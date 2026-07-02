@@ -21,6 +21,9 @@ import {
     Icon,
     ChoiceList,
     Checkbox,
+    FormLayout,
+    InlineGrid,
+    Link,
 } from "@shopify/polaris";
 import { SectionCard } from "../components/SectionCard";
 import {
@@ -72,6 +75,7 @@ import "../styles/settings.css";
 import { REJECTION_EMAIL_PRESETS, getRejectionPresetById } from "../lib/rejection-email-presets";
 import { APPROVAL_EMAIL_PRESETS, getApprovalPresetById } from "../lib/approval-email-presets";
 import { EmailTemplatesPanel } from "../components/email-templates/EmailTemplatesPanel";
+import { SmtpSetupNotice } from "../components/SmtpSetupNotice";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import {
     DEFAULT_APPROVE_BODY,
@@ -2349,17 +2353,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 <fieldset disabled={planBasic} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
                                 <BlockStack gap="400">
                                     <Text as="p" variant="bodyMd" tone="subdued">
-                                        Connect your email server to send rejection emails. Use Gmail for a quick setup or enter your own SMTP details.
+                                        Connect your email server to send approval and rejection emails.
                                     </Text>
-                                    <Banner tone="info" onDismiss={() => {}}>
-                                        <p style={{ margin: 0 }}>
-                                            <strong>Gmail?</strong> Click &quot;Use Gmail&quot; below, then use a <strong>Google App Password</strong> (not your normal password). <a href="https://support.google.com/accounts/answer/185833" target="_blank" rel="noopener noreferrer">Create App Password →</a>
-                                        </p>
-                                    </Banner>
-                                    <Text as="p" variant="bodyMd" tone="subdued">
-                                        <strong>Custom domain email</strong> (e.g. info@yourstore.com): Use your provider’s SMTP host (e.g. smtp.hostinger.com), set <strong>From email</strong> and <strong>Username</strong> to your full address (e.g. info@yourstore.com), and use the password from your email or hosting provider. Enable TLS if your provider requires it (port 465 or 587).
-                                    </Text>
-                                    <InlineStack gap="200" blockAlign="center" wrap>
+                                    <SmtpSetupNotice />
+                                    <InlineStack gap="300" blockAlign="center" wrap>
                                         <Button
                                             variant="secondary"
                                             onClick={() => {
@@ -2373,18 +2370,23 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         >
                                             Use Gmail
                                         </Button>
-                                        <Text as="span" tone="subdued" variant="bodySm">Fills host, port 587, TLS. Then add your Gmail and App Password below.</Text>
+                                        <Text as="span" variant="bodySm" tone="subdued">
+                                            Gmail needs an{" "}
+                                            <Link url="https://support.google.com/accounts/answer/185833" target="_blank">
+                                                App Password
+                                            </Link>
+                                            , not your regular password.
+                                        </Text>
                                     </InlineStack>
-                                    <BlockStack gap="300">
+                                    <FormLayout>
                                         <TextField
                                             label="SMTP host"
                                             value={smtpHost}
                                             onChange={setSmtpHost}
-                                            placeholder="e.g. smtp.gmail.com"
+                                            placeholder="smtp.gmail.com"
                                             autoComplete="off"
-                                            helpText="Leave empty if you don't want to save SMTP."
                                         />
-                                        <InlineStack gap="300" blockAlign="start">
+                                        <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
                                             <TextField
                                                 label="Port"
                                                 type="number"
@@ -2394,59 +2396,59 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                             />
                                             <Box paddingBlockStart="600">
                                                 <Checkbox
-                                                    label="Use TLS (secure)"
+                                                    label="Use TLS"
                                                     checked={smtpSecure}
                                                     onChange={setSmtpSecure}
                                                 />
                                             </Box>
-                                        </InlineStack>
-                                        <TextField
-                                            label="From email"
-                                            type="email"
-                                            value={smtpFromEmail}
-                                            onChange={(val) => {
-                                                setSmtpFromEmail(val);
-                                                if (val && /@gmail\.com$/i.test(val.trim()) && !smtpHost) {
-                                                    setSmtpHost("smtp.gmail.com");
-                                                    setSmtpPort("587");
-                                                    setSmtpSecure(true);
-                                                    setSmtpUser(val.trim());
+                                        </InlineGrid>
+                                        <FormLayout.Group>
+                                            <TextField
+                                                label="From email"
+                                                type="email"
+                                                value={smtpFromEmail}
+                                                onChange={(val) => {
+                                                    setSmtpFromEmail(val);
+                                                    if (val && /@gmail\.com$/i.test(val.trim()) && !smtpHost) {
+                                                        setSmtpHost("smtp.gmail.com");
+                                                        setSmtpPort("587");
+                                                        setSmtpSecure(true);
+                                                        setSmtpUser(val.trim());
+                                                    }
+                                                }}
+                                                placeholder="you@gmail.com"
+                                                autoComplete="off"
+                                            />
+                                            <TextField
+                                                label="From name"
+                                                value={smtpFromName}
+                                                onChange={setSmtpFromName}
+                                                placeholder="Your Store"
+                                                autoComplete="off"
+                                            />
+                                        </FormLayout.Group>
+                                        <FormLayout.Group>
+                                            <TextField
+                                                label="Username"
+                                                value={smtpUser}
+                                                onChange={setSmtpUser}
+                                                placeholder="Same as from email"
+                                                autoComplete="off"
+                                            />
+                                            <TextField
+                                                label="Password"
+                                                type="password"
+                                                value={smtpPassword}
+                                                onChange={setSmtpPassword}
+                                                placeholder={
+                                                    /@gmail\.com$/i.test(smtpFromEmail.trim())
+                                                        ? "App Password"
+                                                        : "Leave blank to keep existing"
                                                 }
-                                            }}
-                                            placeholder="you@gmail.com or noreply@yourstore.com"
-                                            autoComplete="off"
-                                            helpText="Sender address. Use your full Gmail address for Gmail, or your full custom-domain address (e.g. info@yourstore.com) for your provider."
-                                        />
-                                        <TextField
-                                            label="Username"
-                                            value={smtpUser}
-                                            onChange={setSmtpUser}
-                                            placeholder="Usually same as From email (Gmail or custom domain)"
-                                            autoComplete="off"
-                                            helpText={/@gmail\.com$/i.test(smtpFromEmail.trim()) ? "Use your full Gmail (e.g. you@gmail.com)." : "For custom domain, use the same address as From email (e.g. info@yourstore.com)."}
-                                        />
-                                        <TextField
-                                            label="Password"
-                                            type="password"
-                                            value={smtpPassword}
-                                            onChange={setSmtpPassword}
-                                            placeholder={/@gmail\.com$/i.test(smtpFromEmail.trim()) ? "Paste your Gmail App Password here" : "Leave blank to keep existing"}
-                                            autoComplete="new-password"
-                                            helpText={/@gmail\.com$/i.test(smtpFromEmail.trim()) ? "Get one: Google Account → Security → 2-Step Verification → App passwords." : undefined}
-                                        />
-                                        <TextField
-                                            label="From name"
-                                            value={smtpFromName}
-                                            onChange={setSmtpFromName}
-                                            placeholder="e.g. Your Store"
-                                            autoComplete="off"
-                                        />
-                                    </BlockStack>
-                                    <Box paddingBlockStart="200">
-                                        <Text as="p" variant="bodyMd" tone="subdued">
-                                            Click <strong>Save</strong> at the top of this page to apply your SMTP settings.
-                                        </Text>
-                                    </Box>
+                                                autoComplete="new-password"
+                                            />
+                                        </FormLayout.Group>
+                                    </FormLayout>
                                 </BlockStack>
                                 </fieldset>
                                         ) : (
