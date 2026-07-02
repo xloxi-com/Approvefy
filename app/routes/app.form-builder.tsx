@@ -35,7 +35,6 @@ import {
     ActionList,
     Scrollable,
     FormLayout,
-    InlineGrid,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -60,12 +59,16 @@ import {
     THEME_DEFAULTS,
     type ThemeSettings,
 } from "../lib/theme-settings";
-import { STOREFRONT_FORM_DEFAULTS_EN } from "../lib/storefront-form-defaults";
+import {
+    STOREFRONT_FORM_DEFAULTS_EN,
+    readStorefrontCopyFromDb,
+    readStorefrontSubmitButtonFromDb,
+} from "../lib/storefront-form-defaults";
 import {
     formatFormCustomerTagsForInput,
     normalizeFormCustomerTagsFromDb,
     parseFormCustomerTagsInput,
-} from "../lib/form-customer-tags.server";
+} from "../lib/form-customer-tags";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
 import { markOnboardingFormReviewed } from "../lib/onboarding-status.server";
 import {
@@ -1026,6 +1029,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         showProgressBar = formType === "multi_step";
         isDefault = !existingForm;
         enabled = true;
+        storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
+        storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
+        storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
         const a = shopAppearanceFromRow(appRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
@@ -1059,10 +1065,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             isDefault = r.isDefault ?? false;
             enabled = r.enabled !== false;
             showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
-            storefrontHeading = typeof r.storefrontHeading === "string" ? r.storefrontHeading : "";
-            storefrontDescription = typeof r.storefrontDescription === "string" ? r.storefrontDescription : "";
-            storefrontSubmitButtonText =
-                typeof r.storefrontSubmitButtonText === "string" ? r.storefrontSubmitButtonText : "";
+            storefrontHeading = readStorefrontCopyFromDb(r.storefrontHeading);
+            storefrontDescription = readStorefrontCopyFromDb(r.storefrontDescription);
+            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(r.storefrontSubmitButtonText);
             customerTags = formatFormCustomerTagsForInput(r.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
             const a = shopAppearanceFromRow(appRow);
@@ -1102,10 +1107,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             isDefault = r.isDefault ?? false;
             enabled = r.enabled !== false;
             showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
-            storefrontHeading = typeof r.storefrontHeading === "string" ? r.storefrontHeading : "";
-            storefrontDescription = typeof r.storefrontDescription === "string" ? r.storefrontDescription : "";
-            storefrontSubmitButtonText =
-                typeof r.storefrontSubmitButtonText === "string" ? r.storefrontSubmitButtonText : "";
+            storefrontHeading = readStorefrontCopyFromDb(r.storefrontHeading);
+            storefrontDescription = readStorefrontCopyFromDb(r.storefrontDescription);
+            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(r.storefrontSubmitButtonText);
             customerTags = formatFormCustomerTagsForInput(r.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
         } else {
@@ -1113,6 +1117,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             isDefault = true;
             enabled = true;
             name = DEFAULT_CUSTOMER_B2B_FORM_NAME;
+            storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
+            storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
+            storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
         }
         const a = shopAppearanceFromRow(appRow);
         themeSettings = a.themeSettings;
@@ -1285,10 +1292,10 @@ function validateField(raw: unknown): FormField | null {
     return normalizeFieldOptions(field);
 }
 
-function trimStorefrontCopy(raw: FormDataEntryValue | null, maxLen: number): string | null {
-    if (raw == null || typeof raw !== "string") return null;
+function trimStorefrontCopy(raw: FormDataEntryValue | null, maxLen: number): string {
+    if (raw == null || typeof raw !== "string") return "";
     const t = raw.trim();
-    if (!t) return null;
+    if (!t) return "";
     return t.length > maxLen ? t.slice(0, maxLen) : t;
 }
 
@@ -1682,34 +1689,15 @@ export default function FormBuilder() {
         formUpdatedAt: loaderFormUpdatedAt ?? null,
     }));
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(loaderFormUpdatedAt ?? null);
-    const lastSyncedFormIdRef = useRef<string | null | undefined>(undefined);
+    const lastSyncedLoaderRevisionRef = useRef<string | null>(null);
     useEffect(() => {
-        if (lastSyncedFormIdRef.current === undefined) {
-            lastSyncedFormIdRef.current = loaderFormId ?? null;
-            return;
-        }
-        const fid = loaderFormId ?? null;
-        if (lastSyncedFormIdRef.current === fid) return;
-        lastSyncedFormIdRef.current = fid;
+        const revision = `${loaderFormId ?? ""}|${loaderFormUpdatedAt ?? ""}`;
+        if (lastSyncedLoaderRevisionRef.current === revision) return;
+        lastSyncedLoaderRevisionRef.current = revision;
         initialFieldsForMountRef.current = null;
         const tagged = assignSortKeys(normalizeAndDeduplicateFieldTypes(initialConfig.fields || [])).map((f) => ({ ...f }));
         initialFieldsForMountRef.current = tagged;
         setFields(tagged.map((f) => ({ ...f })));
-        setSavedState((s) => ({
-            ...s,
-            fields: tagged.map((f) => ({ ...f })),
-            name: loaderName ?? "",
-            formType: loaderFormType ?? "wholesale",
-            isDefault: loaderIsDefault ?? false,
-            enabled: loaderEnabled !== false,
-            showProgressBar:
-                (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
-            storefrontHeading: loaderStorefrontHeading ?? "",
-            storefrontDescription: loaderStorefrontDescription ?? "",
-            storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
-            customerTags: loaderCustomerTags ?? "",
-            formUpdatedAt: loaderFormUpdatedAt ?? null,
-        }));
         setName(loaderName ?? "");
         setFormType(loaderFormType ?? "wholesale");
         setIsDefault(loaderIsDefault ?? false);
@@ -1721,7 +1709,28 @@ export default function FormBuilder() {
         setStorefrontDescription(loaderStorefrontDescription ?? "");
         setStorefrontSubmitButtonText(loaderStorefrontSubmitButtonText ?? "");
         setCustomerTags(loaderCustomerTags ?? "");
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-bootstrap field ids when switching forms; revalidate keeps the same formId
+        setThemeSettings(loaderThemeSettings);
+        setCustomCss(typeof loaderCustomCss === "string" ? loaderCustomCss : "");
+        setAppearanceTemplateId(loaderAppearanceTemplateId);
+        setSavedState({
+            fields: tagged.map((f) => ({ ...f })),
+            name: loaderName ?? "",
+            formType: loaderFormType ?? "wholesale",
+            isDefault: loaderIsDefault ?? false,
+            enabled: loaderEnabled !== false,
+            showProgressBar:
+                (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
+            storefrontHeading: loaderStorefrontHeading ?? "",
+            storefrontDescription: loaderStorefrontDescription ?? "",
+            storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
+            customerTags: loaderCustomerTags ?? "",
+            themeSettings: loaderThemeSettings,
+            customCss: typeof loaderCustomCss === "string" ? loaderCustomCss : "",
+            appearanceTemplateId: loaderAppearanceTemplateId,
+            formUpdatedAt: loaderFormUpdatedAt ?? null,
+        });
+        setLastSavedAtDisplay(loaderFormUpdatedAt ?? null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- sync editor when loader data changes (refresh/revalidate), not only when switching forms
     }, [
         loaderFormId,
         loaderFormUpdatedAt,
@@ -1734,6 +1743,9 @@ export default function FormBuilder() {
         loaderStorefrontDescription,
         loaderStorefrontSubmitButtonText,
         loaderCustomerTags,
+        loaderThemeSettings,
+        loaderCustomCss,
+        loaderAppearanceTemplateId,
         initialConfig.fields,
     ]);
     const [showToast, setShowToast] = useState(false);
@@ -2269,24 +2281,14 @@ export default function FormBuilder() {
                                                             <BlockStack gap="400">
                                                                 <Text as="h2" variant="headingMd">Form details</Text>
                                                                 <FormLayout>
-                                                                    <FormLayout.Group>
-                                                                        <TextField
-                                                                            label="Heading"
-                                                                            value={storefrontHeading}
-                                                                            onChange={setStorefrontHeading}
-                                                                            autoComplete="off"
-                                                                            placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
-                                                                            maxLength={200}
-                                                                        />
-                                                                        <TextField
-                                                                            label="Button text"
-                                                                            value={storefrontSubmitButtonText}
-                                                                            onChange={setStorefrontSubmitButtonText}
-                                                                            autoComplete="off"
-                                                                            placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_account_btn}
-                                                                            maxLength={100}
-                                                                        />
-                                                                    </FormLayout.Group>
+                                                                    <TextField
+                                                                        label="Heading"
+                                                                        value={storefrontHeading}
+                                                                        onChange={setStorefrontHeading}
+                                                                        autoComplete="off"
+                                                                        placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
+                                                                        maxLength={200}
+                                                                    />
                                                                     <TextField
                                                                         label="Description"
                                                                         value={storefrontDescription}
@@ -2297,37 +2299,36 @@ export default function FormBuilder() {
                                                                         maxLength={2000}
                                                                     />
                                                                     <TextField
+                                                                        label="Button text"
+                                                                        value={storefrontSubmitButtonText}
+                                                                        onChange={setStorefrontSubmitButtonText}
+                                                                        autoComplete="off"
+                                                                        placeholder={STOREFRONT_FORM_DEFAULTS_EN.submit_button_text}
+                                                                        maxLength={100}
+                                                                    />
+                                                                    <TextField
                                                                         label="Customer tags"
                                                                         value={customerTags}
                                                                         onChange={setCustomerTags}
                                                                         autoComplete="off"
                                                                         placeholder="wholesale, B2B"
                                                                     />
-                                                                    <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
-                                                                        <Select
-                                                                            label="Form type"
-                                                                            options={formTypeSelectOptions}
-                                                                            value={formType}
-                                                                            onChange={(v) => {
-                                                                                if (planBasic && v === "multi_step") {
-                                                                                    return;
-                                                                                }
-                                                                                setFormType(v);
-                                                                                if (v === "multi_step") {
-                                                                                    setShowProgressBar(true);
-                                                                                } else {
-                                                                                    setShowProgressBar(false);
-                                                                                }
-                                                                            }}
-                                                                        />
-                                                                        <Box paddingBlockStart="600">
-                                                                            <Checkbox
-                                                                                label="Use as default form"
-                                                                                checked={isDefault}
-                                                                                onChange={setIsDefault}
-                                                                            />
-                                                                        </Box>
-                                                                    </InlineGrid>
+                                                                    <Select
+                                                                        label="Form type"
+                                                                        options={formTypeSelectOptions}
+                                                                        value={formType}
+                                                                        onChange={(v) => {
+                                                                            if (planBasic && v === "multi_step") {
+                                                                                return;
+                                                                            }
+                                                                            setFormType(v);
+                                                                            if (v === "multi_step") {
+                                                                                setShowProgressBar(true);
+                                                                            } else {
+                                                                                setShowProgressBar(false);
+                                                                            }
+                                                                        }}
+                                                                    />
                                                                     {planBasic && (
                                                                         <Text as="p" variant="bodySm" tone="subdued">
                                                                             Multi-step forms require Standard or Premium.
@@ -2554,7 +2555,7 @@ export default function FormBuilder() {
                                                     textAlign: previewTheme.formTitleTextAlign,
                                                 }}
                                             >
-                                                {(storefrontHeading || "").trim() || STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
+                                                {(storefrontHeading || "").trim()}
                                             </h2>
                                             <p
                                                 className="form-description"
@@ -2566,7 +2567,7 @@ export default function FormBuilder() {
                                                     textAlign: previewTheme.formDescriptionTextAlign,
                                                 }}
                                             >
-                                                {(storefrontDescription || "").trim() || STOREFRONT_FORM_DEFAULTS_EN.form_description}
+                                                {(storefrontDescription || "").trim()}
                                             </p>
                                             {formType === "multi_step" && previewStepCount > 1 && (
                                                 <>
@@ -2807,7 +2808,7 @@ export default function FormBuilder() {
                                             ) : (
                                                 <button type="button" className="custom-submit-btn" style={previewPrimaryButtonStyle}>
                                                     {(storefrontSubmitButtonText || "").trim() ||
-                                                        STOREFRONT_FORM_DEFAULTS_EN.create_account_btn}
+                                                        STOREFRONT_FORM_DEFAULTS_EN.submit_button_text}
                                                 </button>
                                             )}
                                         </div>

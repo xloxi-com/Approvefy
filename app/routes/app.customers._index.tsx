@@ -7,7 +7,7 @@ import {
   useFetcher,
   useNavigate,
   Link,
-  useRevalidator,
+  useNavigation,
 } from "react-router";
 import {
   Page,
@@ -59,6 +59,7 @@ import {
   shouldRunAutoApprovalListReconcile,
 } from "../models/approval.server";
 import { getCustomDataLabelsForShopWithAdmin } from "../lib/form-config-labels.server";
+import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
@@ -218,12 +219,18 @@ export function shouldRevalidate({
   currentUrl,
   nextUrl,
   defaultShouldRevalidate,
+  formMethod,
 }: {
   currentUrl: URL;
   nextUrl: URL;
   defaultShouldRevalidate: boolean;
+  formMethod?: string;
 }) {
-  // Skip redundant revalidation on the same route + query (e.g. after action + revalidator).
+  // Approve / reject / delete via fetcher must refresh list + analytics on the same URL.
+  if (formMethod && formMethod.toUpperCase() !== "GET") {
+    return true;
+  }
+  // Skip redundant GET revalidation on the same route + query.
   // Search/filter/pagination still revalidate because `search` changes.
   if (currentUrl.pathname === nextUrl.pathname && currentUrl.search === nextUrl.search) {
     return false;
@@ -262,6 +269,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const isPrefetch =
     secPurpose === "prefetch" || request.headers.get("Purpose") === "prefetch";
   const forceShopifySync = url.searchParams.get("sync") === "1";
+  if (forceShopifySync) {
+    invalidateAnalyticsCache(shop);
+  }
   const canReconcileListNow =
     page === 1 &&
     (status === "all" || status === "pending") &&
@@ -445,10 +455,13 @@ export default function Index() {
   const actionData = mutationFetcher.data;
   const submit = useSubmit();
   const navigate = useNavigate();
-  const revalidator = useRevalidator();
+  const navigation = useNavigation();
   const mutationInFlight =
     mutationFetcher.state === "submitting" ||
     (mutationFetcher.state === "loading" && mutationFetcher.formMethod === "POST");
+  const reloadInFlight =
+    navigation.state === "loading" &&
+    navigation.location?.pathname === "/app/customers";
 
   const [searchValue, setSearchValue] = useState(initialQuery);
   const [selectedTab, setSelectedTab] = useState(() => {
@@ -493,6 +506,25 @@ export default function Index() {
   const [bulkDeletePendingMode, setBulkDeletePendingMode] = useState<CustomerDeleteMode | null>(null);
   const [singleDeleteStep, setSingleDeleteStep] = useState<"choose" | "confirm">("choose");
   const [singleDeletePendingMode, setSingleDeletePendingMode] = useState<CustomerDeleteMode | null>(null);
+  const pendingMutationIdsRef = useRef<string[]>([]);
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, "approved" | "denied">>({});
+  const [mutationTarget, setMutationTarget] = useState<{
+    actionType: "APPROVE" | "DENY" | "DELETE";
+    ids: string[];
+  } | null>(null);
+
+  const isCustomerMutationPending = useCallback(
+    (customerId: string, actionType?: "APPROVE" | "DENY" | "DELETE") => {
+      if (mutationFetcher.state === "idle" || !mutationTarget) return false;
+      if (actionType && mutationTarget.actionType !== actionType) return false;
+      return mutationTarget.ids.includes(customerId);
+    },
+    [mutationFetcher.state, mutationTarget]
+  );
+
+  useEffect(() => {
+    setStatusOverrides({});
+  }, [customers]);
 
   useEffect(() => {
     const prefs = loadColumnPrefs();
@@ -516,7 +548,7 @@ export default function Index() {
 
   useEffect(() => {
     if (!detailCustomerId) return;
-    customerDetailFetcher.load(`/app/customer/${encodeURIComponent(detailCustomerId)}`);
+    customerDetailFetcher.load(`/app/customers/${encodeURIComponent(detailCustomerId)}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when selected row changes; fetcher stable from useFetcher
   }, [detailCustomerId]);
 
@@ -528,14 +560,29 @@ export default function Index() {
 
   useEffect(() => {
     if (mutationFetcher.state !== "idle") return;
+    setMutationTarget(null);
     const data = mutationFetcher.data;
     if (data?.success && (data.count ?? 0) > 0) {
       setShowToast(true);
-      revalidator.revalidate();
+      const ids = pendingMutationIdsRef.current;
+      if (data.actionType === "APPROVE" && ids.length > 0) {
+        setStatusOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = "approved";
+          return next;
+        });
+      } else if (data.actionType === "DENY" && ids.length > 0) {
+        setStatusOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = "denied";
+          return next;
+        });
+      }
+      pendingMutationIdsRef.current = [];
     } else {
       setShowToast(false);
     }
-  }, [mutationFetcher.state, mutationFetcher.data, revalidator]);
+  }, [mutationFetcher.state, mutationFetcher.data]);
 
   const resourceName = {
     singular: "customer",
@@ -574,6 +621,7 @@ export default function Index() {
       limit?: string;
       cursor?: string | null;
       dir?: string | null;
+      sync?: boolean;
     } = {}) => {
       const formData = new FormData();
       const tabs = ["all", "pending", "approved", "denied"];
@@ -587,10 +635,17 @@ export default function Index() {
       formData.set("limit", overrides.limit ?? initialLimitParam);
       if (overrides.cursor) formData.set("cursor", overrides.cursor);
       if (overrides.dir) formData.set("dir", overrides.dir);
+      if (overrides.sync) formData.set("sync", "1");
       return formData;
     },
     [searchValue, selectedTab, fromDate, toDate, initialPage, initialLimitParam]
   );
+
+  const handleReload = useCallback(() => {
+    const formData = buildListFormData({ sync: true });
+    formData.set("_r", String(Date.now()));
+    submit(formData, { method: "get", action: "/app/customers" });
+  }, [buildListFormData, submit]);
 
   const handleTabChange = useCallback(
     (selectedTabIndex: number) => {
@@ -760,6 +815,8 @@ export default function Index() {
     selectedResources.forEach((id: string) => {
       formData.append("customerIds[]", id);
     });
+    pendingMutationIdsRef.current = [...selectedResources];
+    setMutationTarget({ actionType, ids: [...selectedResources] });
     mutationFetcher.submit(formData, { method: "post" });
   };
 
@@ -770,6 +827,8 @@ export default function Index() {
     selectedResources.forEach((id: string) => {
       formData.append("customerIds[]", id);
     });
+    pendingMutationIdsRef.current = [...selectedResources];
+    setMutationTarget({ actionType: "DENY", ids: [...selectedResources] });
     mutationFetcher.submit(formData, { method: "post" });
   };
 
@@ -783,14 +842,19 @@ export default function Index() {
     selectedResources.forEach((id: string) => {
       formData.append("customerIds[]", id);
     });
+    pendingMutationIdsRef.current = [...selectedResources];
+    setMutationTarget({ actionType: "DELETE", ids: [...selectedResources] });
     mutationFetcher.submit(formData, { method: "post" });
   };
 
   const handleSingleApprove = useCallback(
     (id: string) => {
+      if (mutationFetcher.state !== "idle") return;
       const formData = new FormData();
       formData.set("actionType", "APPROVE");
       formData.append("customerIds[]", id);
+      pendingMutationIdsRef.current = [id];
+      setMutationTarget({ actionType: "APPROVE", ids: [id] });
       mutationFetcher.submit(formData, { method: "post" });
     },
     [mutationFetcher]
@@ -850,15 +914,20 @@ export default function Index() {
     {
       content: "Approve",
       onAction: () => handleBulkAction("APPROVE"),
+      loading: mutationTarget?.actionType === "APPROVE" && mutationFetcher.state !== "idle",
+      disabled: mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "APPROVE",
     },
     {
       content: "Reject",
       onAction: () => handleBulkAction("DENY"),
-      disabled: allSelectedAreApproved,
+      disabled: allSelectedAreApproved || (mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "DENY"),
+      loading: mutationTarget?.actionType === "DENY" && mutationFetcher.state !== "idle",
     },
     {
       content: "Delete customers",
       onAction: () => handleBulkAction("DELETE"),
+      disabled: mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "DELETE",
+      loading: mutationTarget?.actionType === "DELETE" && mutationFetcher.state !== "idle",
     },
   ];
 
@@ -1263,7 +1332,9 @@ export default function Index() {
               )}
               {customerDetailFetcher.data.customData &&
                 typeof customerDetailFetcher.data.customData === "object" &&
-                Object.keys(customerDetailFetcher.data.customData as object).length > 0 && (
+                Object.keys(customerDetailFetcher.data.customData as object).some(
+                  (key) => !isInternalRegistrationCustomDataKey(key),
+                ) && (
                   <div>
                     <Text as="p" variant="bodySm" tone="subdued">
                       Other form fields
@@ -1274,7 +1345,9 @@ export default function Index() {
                           string,
                           unknown
                         >
-                      ).map(([key, value]) => {
+                      )
+                        .filter(([key]) => !isInternalRegistrationCustomDataKey(key))
+                        .map(([key, value]) => {
                         const label =
                           (customerDetailFetcher.data as {
                             customDataLabels?: Record<string, string>;
@@ -1488,8 +1561,9 @@ export default function Index() {
                         icon={RefreshIcon}
                         variant="secondary"
                         accessibilityLabel="Reload customers"
-                        onClick={() => revalidator.revalidate()}
-                        disabled={mutationInFlight}
+                        onClick={handleReload}
+                        disabled={mutationInFlight || reloadInFlight}
+                        loading={reloadInFlight}
                       />
                       <Button onClick={() => setDateFilterOpen(true)}>
                         {fromDate && toDate
@@ -1592,20 +1666,31 @@ export default function Index() {
                   >
                     {customers.map((customer: Customer, index: number) => {
                       const { id, firstName, lastName, email, company, phone, tags, createdAt } = customer;
+                      const statusOverride = statusOverrides[id];
+                      const effectiveTags = statusOverride
+                        ? [`status:${statusOverride}`]
+                        : tags;
+                      const isApproved = effectiveTags.includes("status:approved");
+                      const isDenied = effectiveTags.includes("status:denied");
+                      const isApprovingRow = isCustomerMutationPending(id, "APPROVE");
                       return (
                         <IndexTable.Row
                           id={id}
                           key={id}
                           selected={selectedResources.includes(id)}
                           position={index}
-                          onClick={() => navigate(`/app/customer/${encodeURIComponent(id)}`)}
+                          disabled={isApprovingRow}
+                          onClick={() => {
+                            if (mutationFetcher.state !== "idle") return;
+                            navigate(`/app/customers/${encodeURIComponent(id)}`);
+                          }}
                         >
                           {tableColumns.map((columnKey) => {
                             if (columnKey === "name") {
                               return (
                                 <IndexTable.Cell key={`${id}-name`}>
                                   <Link
-                                    to={`/app/customer/${encodeURIComponent(id)}`}
+                                    to={`/app/customers/${encodeURIComponent(id)}`}
                                     prefetch="intent"
                                     style={{
                                       color: "#303030",
@@ -1625,8 +1710,8 @@ export default function Index() {
                             if (columnKey === "status") {
                               return (
                                 <IndexTable.Cell key={`${id}-status`}>
-                                  <Badge tone={tags.includes("status:approved") ? "success" : tags.includes("status:denied") ? "critical" : "attention"}>
-                                    {tags.includes("status:approved") ? "Approved" : tags.includes("status:denied") ? "Rejected" : "Pending"}
+                                  <Badge tone={isApproved ? "success" : isDenied ? "critical" : "attention"}>
+                                    {isApproved ? "Approved" : isDenied ? "Rejected" : "Pending"}
                                   </Badge>
                                 </IndexTable.Cell>
                               );
@@ -1638,6 +1723,7 @@ export default function Index() {
                               return (
                                 <IndexTable.Cell key={`${id}-action`}>
                                   <div
+                                    className="app-customers-row-actions"
                                     style={{ display: "flex", alignItems: "center", gap: "12px" }}
                                     onClick={(e) => e.stopPropagation()}
                                     role="presentation"
@@ -1647,21 +1733,27 @@ export default function Index() {
                                       size="slim"
                                       icon={EditIcon}
                                       accessibilityLabel="Edit customer"
-                                      onClick={() => navigate(`/app/customer/${encodeURIComponent(id)}`)}
+                                      disabled={mutationFetcher.state !== "idle"}
+                                      onClick={() => navigate(`/app/customers/${encodeURIComponent(id)}`)}
                                     />
                                     <Button
                                       variant="tertiary"
                                       size="slim"
                                       icon={DeleteIcon}
                                       accessibilityLabel="Delete customer"
+                                      disabled={mutationFetcher.state !== "idle"}
                                       onClick={() => setSingleDeleteCustomerId(id)}
                                     />
-                                    {!tags.includes("status:approved") && (
+                                    {!isApproved && (
                                       <Button
                                         variant="tertiary"
                                         size="slim"
                                         icon={CheckIcon}
-                                        accessibilityLabel="Approve"
+                                        accessibilityLabel={
+                                          isApprovingRow ? "Approving customer" : "Approve customer"
+                                        }
+                                        loading={isApprovingRow}
+                                        disabled={mutationFetcher.state !== "idle"}
                                         onClick={() => handleSingleApprove(id)}
                                       />
                                     )}

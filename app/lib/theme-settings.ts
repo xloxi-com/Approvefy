@@ -5,11 +5,11 @@ export type ThemeSettings = {
   cardBg: string;
   cardText: string;
   headingColor: string;
-  /** Muted subtitle under the storefront heading (`.form-description`). */
+  /** Muted subtitle under the storefront heading (`.approvefy-form-description`). */
   formDescriptionColor: string;
-  /** Text alignment for the storefront form title (`h2`). */
+  /** Text alignment for the storefront form title (`.approvefy-form-title`). */
   formTitleTextAlign: TextAlignOption;
-  /** Mobile text alignment for the storefront form title (`h2`). */
+  /** Mobile text alignment for the storefront form title (`.approvefy-form-title`). */
   formTitleTextAlignMobile: TextAlignOption;
   /** Text alignment for the storefront form description paragraph. */
   formDescriptionTextAlign: TextAlignOption;
@@ -280,23 +280,33 @@ export function buildThemeCss(theme: ThemeSettings): string {
   box-sizing: border-box;
 }
 
+#custom-registration-container .approvefy-form-title,
+#custom-registration-container h2.approvefy-form-title,
 #custom-registration-container h2 {
+  display: block !important;
+  visibility: visible !important;
   color: ${headingColor} !important;
   font-size: ${formTitleFontSize} !important;
   text-align: ${formTitleTextAlign} !important;
 }
 
+#custom-registration-container .approvefy-form-description,
 #custom-registration-container .form-description {
+  display: block !important;
+  visibility: visible !important;
   font-size: ${formDescriptionFontSize} !important;
   color: ${formDescriptionColor} !important;
   text-align: ${formDescriptionTextAlign} !important;
 }
 
 @media (max-width: 749px) {
+  #custom-registration-container .approvefy-form-title,
+  #custom-registration-container h2.approvefy-form-title,
   #custom-registration-container h2 {
     text-align: ${formTitleTextAlignMobile} !important;
   }
 
+  #custom-registration-container .approvefy-form-description,
   #custom-registration-container .form-description {
     text-align: ${formDescriptionTextAlignMobile} !important;
   }
@@ -374,8 +384,18 @@ export function buildThemeCss(theme: ThemeSettings): string {
   border-color: ${accentColor};
   box-shadow: 0 0 0 3px rgba(${accentRgb}, 0.25);
 }
-#custom-registration-form .custom-phone-country-search:focus {
-  border-bottom-color: ${accentColor};
+#custom-registration-form .custom-dropdown-search:focus,
+#custom-registration-form .custom-phone-country-search:focus,
+#custom-registration-form .custom-country-select-search:focus {
+  border-color: ${accentColor};
+  box-shadow: 0 0 0 1px ${accentColor};
+}
+#custom-registration-form .custom-country-select-trigger:focus,
+#custom-registration-form .custom-country-select-trigger.open,
+#custom-registration-form .custom-select-trigger:focus,
+#custom-registration-form .custom-select-trigger.open {
+  border-color: ${accentColor};
+  box-shadow: 0 0 0 1px ${accentColor};
 }
 #custom-registration-container .custom-radio-item input[type="radio"]:hover,
 #custom-registration-container .custom-checkbox-item input[type="checkbox"]:hover {

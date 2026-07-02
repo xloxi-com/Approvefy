@@ -10,20 +10,32 @@
   {{ 'registration-form.css' | asset_url | stylesheet_tag }}
 {% endif %}
 <script>
-window.__REGISTRATION_FORM_CONFIG__ = {
-  embedFormId: {{ block.settings.form_id | default: '' | json }},
-  pendingMessage: { en: {{ block.settings.pending_message | json }}, fr: {{ block.settings.pending_message_fr | default: block.settings.pending_message | json }} },
-  shop: {{ shop.permanent_domain | json }},
-  shopCountryCode: {{ shop.address.country_code | default: localization.country.iso_code | default: "US" | json }},
-  customerLoggedIn: {% if customer %}true{% else %}false{% endif %},
-  customerTags: {% if customer %}{{ customer.tags | json }}{% else %}[]{% endif %},
-  customerEmail: {% if customer %}{{ customer.email | default: '' | json }}{% else %}""{% endif %},
-  customerFirstName: {% if customer %}{{ customer.first_name | default: '' | json }}{% else %}""{% endif %},
-  customerLastName: {% if customer %}{{ customer.last_name | default: '' | json }}{% else %}""{% endif %},
-  shopifyLoggedInCustomerId: {% if customer %}{{ customer.id | json }}{% else %}null{% endif %},
-  contactPageUrl: {% if pages.contact != blank and pages.contact.url != blank %}{{ pages.contact.url | json }}{% else %}{{ routes.root_url | append: 'pages/contact' | json }}{% endif %},
-  registrationPagePath: {% assign approvefy_reg_page = pages['customer-registration'] %}{% if approvefy_reg_page != blank and approvefy_reg_page.url != blank %}{{ approvefy_reg_page.url | json }}{% else %}{{ '/pages/customer-registration' | json }}{% endif %}
-};
+(function () {
+  var prev = window.__REGISTRATION_FORM_CONFIG__ || {};
+  var blockFormId = {{ block.settings.form_id | default: '' | json }};
+  var blockFormIdTrim =
+    typeof blockFormId === 'string' ? blockFormId.trim() : '';
+  var prevFormIdTrim =
+    typeof prev.embedFormId === 'string' ? prev.embedFormId.trim() : '';
+  var embedFormId = blockFormIdTrim || prevFormIdTrim;
+  window.__REGISTRATION_FORM_CONFIG__ = {
+    embedFormId: embedFormId,
+    pendingMessage: {
+      en: {{ block.settings.pending_message | json }},
+      fr: {{ block.settings.pending_message_fr | default: block.settings.pending_message | json }}
+    },
+    shop: {{ shop.permanent_domain | json }},
+    shopCountryCode: {{ shop.address.country_code | default: localization.country.iso_code | default: "US" | json }},
+    customerLoggedIn: {% if customer %}true{% else %}false{% endif %},
+    customerTags: {% if customer %}{{ customer.tags | json }}{% else %}[]{% endif %},
+    customerEmail: {% if customer %}{{ customer.email | default: '' | json }}{% else %}""{% endif %},
+    customerFirstName: {% if customer %}{{ customer.first_name | default: '' | json }}{% else %}""{% endif %},
+    customerLastName: {% if customer %}{{ customer.last_name | default: '' | json }}{% else %}""{% endif %},
+    shopifyLoggedInCustomerId: {% if customer %}{{ customer.id | json }}{% else %}null{% endif %},
+    contactPageUrl: {% if pages.contact != blank and pages.contact.url != blank %}{{ pages.contact.url | json }}{% else %}{{ routes.root_url | append: 'pages/contact' | json }}{% endif %},
+    registrationPagePath: {% assign approvefy_reg_page = pages['customer-registration'] %}{% if approvefy_reg_page != blank and approvefy_reg_page.url != blank %}{{ approvefy_reg_page.url | json }}{% else %}{{ '/pages/customer-registration' | json }}{% endif %}
+  };
+})();
 window.__approvefySignInRedirectEnabled = true;
 (function () {
   var cfg = window.__REGISTRATION_FORM_CONFIG__;
@@ -155,7 +167,7 @@ window.__approvefySignInRedirectEnabled = true;
 
   function configCacheKeyForCustomer(resolvedLoggedInCustomerId) {
     return (
-      'customer_approval_config_v13_' +
+      'customer_approval_config_v16_' +
       shop +
       '_' +
       embedFormId +
@@ -260,6 +272,7 @@ window.__approvefySignInRedirectEnabled = true;
   window.__approvefyConfigPrefetchUrl = guestConfigUrl;
   var initialConfigFetch = fetchAndCacheConfig(guestConfigUrl, {
     credentials: 'same-origin',
+    cache: 'no-store',
   });
 
   if (cachedConfig) {
@@ -283,12 +296,9 @@ window.__approvefySignInRedirectEnabled = true;
     } else {
       refreshPromise = initialConfigFetch;
     }
-    window.__approvefyConfigPromise = Promise.resolve(cachedConfig);
-    refreshPromise
-      .then(function (fresh) {
-        window.__approvefyConfigPromise = Promise.resolve(fresh);
-      })
-      .catch(function () {});
+    window.__approvefyConfigPromise = refreshPromise.catch(function () {
+      return cachedConfig;
+    });
   } else if (knownLoggedIn) {
     if (syncCustomerId || cfg.shopifyLoggedInCustomerId) {
       var immediateLoggedInId = syncCustomerId || String(cfg.shopifyLoggedInCustomerId);
@@ -320,7 +330,7 @@ window.__approvefySignInRedirectEnabled = true;
     try {
       if (!window.sessionStorage) return;
       var htmlKey =
-        'customer_approval_rendered_form_v13_' +
+        'customer_approval_rendered_form_v16_' +
         shop +
         '_' +
         embedFormId +

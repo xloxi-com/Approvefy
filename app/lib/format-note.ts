@@ -2,6 +2,8 @@
  * Format customer note for display: shorten base64 file/image data
  * so the UI doesn't show huge raw strings.
  */
+import { isInternalRegistrationNoteKey } from "./form-customer-tags";
+
 const MAX_PLAIN_LENGTH = 800;
 const FILE_PLACEHOLDER = "[File attached]";
 
@@ -195,7 +197,7 @@ export function formatNoteForShopify(note: string | null | undefined): string {
     const parsed = JSON.parse(note) as Record<string, unknown>;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const lines: string[] = [];
-      const keys = Object.keys(parsed);
+      const keys = Object.keys(parsed).filter((k) => !isInternalRegistrationNoteKey(k));
       const ordered = [
         ...NOTE_KEY_ORDER.filter((k) => keys.includes(k)),
         ...keys.filter((k) => !NOTE_KEY_ORDER.includes(k)).sort(),

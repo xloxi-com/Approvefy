@@ -48,6 +48,12 @@
   gap: 8px;
   align-items: center;
 }
+
+/* Slim Polaris loading spinner on row approve / action icon buttons */
+.app-customers-page .app-customers-row-actions .Polaris-Button--sizeSlim .Polaris-Spinner svg {
+  block-size: 1rem;
+  inline-size: 1rem;
+}
 @media (max-width: 640px) {
   .app-customers-page .app-index-toolbar {
     align-items: stretch;

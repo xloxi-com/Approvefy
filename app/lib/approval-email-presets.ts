@@ -204,3 +204,42 @@ export const APPROVAL_EMAIL_PRESETS: ApprovalEmailPreset[] = [
 export function getApprovalPresetById(id: string): ApprovalEmailPreset | undefined {
   return APPROVAL_EMAIL_PRESETS.find((p) => p.id === id);
 }
+
+function normalizeForPresetMatch(s: string): string {
+  return s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Match stored subject/body to a preset (same logic as Settings loader). */
+export function inferApprovalPresetId(body: string, subject?: string): string {
+  const bodyNorm = normalizeForPresetMatch(body);
+  const subjectNorm = subject != null ? normalizeForPresetMatch(subject) : "";
+  for (const p of APPROVAL_EMAIL_PRESETS) {
+    const presetBody = normalizeForPresetMatch(p.bodyHtml ?? "");
+    const presetSubj = normalizeForPresetMatch(p.subject ?? "");
+    const bodyMatch =
+      bodyNorm &&
+      presetBody &&
+      (bodyNorm === presetBody ||
+        bodyNorm.includes(presetBody) ||
+        (presetBody.includes(bodyNorm) && bodyNorm.length >= 60));
+    const subjectMatch =
+      subjectNorm &&
+      presetSubj &&
+      (subjectNorm === presetSubj ||
+        subjectNorm.includes(presetSubj) ||
+        presetSubj.includes(subjectNorm));
+    if (bodyMatch || subjectMatch) return p.id;
+  }
+  return "";
+}
+
+export function inferApprovalPresetIdByHeaderTitle(headerTitle: string): string {
+  const ht = headerTitle.trim();
+  if (!ht) return "";
+  const match = APPROVAL_EMAIL_PRESETS.find((p) => p.headerTitle === ht);
+  return match?.id ?? "";
+}

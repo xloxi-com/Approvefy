@@ -19,7 +19,6 @@ import {
     STOREFRONT_REDIRECT_DEFAULTS,
 } from "../lib/storefront-redirect-settings";
 import { fetchStorefrontCustomerTags } from "../lib/storefront-customer-tags.server";
-
 /** App proxy JSON — no cache when response includes per-customer pending state. */
 const CONFIG_JSON_NO_CACHE: Record<string, string> = {
     "Content-Type": "application/json",
@@ -207,6 +206,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             storefrontSubmitButtonText?: string | null;
         } = { fields: [] };
         const formId = url.searchParams.get("formId");
+        const requestedFormId = (formId || "").trim();
         const formType = url.searchParams.get("formType");
 
         let formConfigUpdatedAt: string | null = null;
@@ -222,6 +222,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                           storefrontHeading: null as string | null,
                           storefrontDescription: null as string | null,
                           storefrontSubmitButtonText: null as string | null,
+                          ...(requestedFormId ? { formNotFound: true, requestedFormId } : {}),
                       };
                   }
                   formConfigUpdatedAt = dbConfig.updatedAt.toISOString();
@@ -232,17 +233,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                       name: dbConfig.name ?? "Registration Form",
                       showProgressBar: dbConfig.showProgressBar !== false,
                       storefrontHeading:
-                          typeof dbConfig.storefrontHeading === "string" && dbConfig.storefrontHeading.trim()
+                          typeof dbConfig.storefrontHeading === "string"
                               ? dbConfig.storefrontHeading.trim()
                               : null,
                       storefrontDescription:
-                          typeof dbConfig.storefrontDescription === "string" &&
-                          dbConfig.storefrontDescription.trim()
+                          typeof dbConfig.storefrontDescription === "string"
                               ? dbConfig.storefrontDescription.trim()
                               : null,
                       storefrontSubmitButtonText:
-                          typeof dbConfig.storefrontSubmitButtonText === "string" &&
-                          dbConfig.storefrontSubmitButtonText.trim()
+                          typeof dbConfig.storefrontSubmitButtonText === "string"
                               ? dbConfig.storefrontSubmitButtonText.trim()
                               : null,
                   };
@@ -316,8 +315,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             }
         } catch { /* ignore */ }
 
-        // 2. Fallback to Metafields if DB result is empty (or legacy/migration support)
-        if (admin && config.fields.length === 0) {
+        // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested.
+        if (admin && config.fields.length === 0 && !requestedFormId) {
             const response = await admin.graphql(
                 `#graphql
                 query getAppConfig {
@@ -593,6 +592,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             googleFont,
             customerApprovalSettings,
             settingsUpdatedAt,
+            formConfigUpdatedAt,
             ...(availableForms ? { availableForms } : {}),
             ...(doPendingRegistrationLookup ? { loggedInCustomerHasPendingRegistration } : {}),
             ...(storefrontCustomerTags !== null ? { storefrontCustomerTags } : {}),

@@ -9,12 +9,9 @@ import { getSmtpRowForSend, sendMailViaSmtp } from "./smtp.server";
 import { replaceLiquidPlaceholders, type LiquidReplacementVars } from "./liquid-placeholders";
 import { withEmailSendTimeout } from "./email-timeout.server";
 import { APP_DISPLAY_NAME, APP_URL } from "./app-constants";
+import { resolveApprovalEmailContent } from "./approval-email-content.server";
 // path by importing lazily inside `resolveLogoUrlForEmail` only when an SVG logo
 // actually needs to be rasterised for email clients.
-
-const DEFAULT_APPROVE_SUBJECT = "Your account has been approved";
-const DEFAULT_APPROVE_BODY =
-  "Congratulations! Your customer account has been approved. Use the link below to log in to the store (Shopify may ask you to finish activating your account the first time).";
 
 export type SendApprovalEmailResult = { sent: boolean; reason?: string };
 
@@ -94,7 +91,7 @@ function buildApprovalEmailHtml(
   }
 
   const buttonBg = opts.buttonColor?.trim();
-  const buttonBgCss = buttonBg && HEX_COLOR.test(buttonBg) ? buttonBg : "#16a34a";
+  const buttonBgCss = buttonBg && HEX_COLOR.test(buttonBg) ? buttonBg : "#2563eb";
   const buttonFg = opts.buttonTextColor?.trim();
   const buttonFgCss = buttonFg && HEX_COLOR.test(buttonFg) ? buttonFg : "#fff";
   const buttonAlign = opts.buttonAlign === "center" || opts.buttonAlign === "right" ? opts.buttonAlign : "left";
@@ -209,6 +206,7 @@ export async function sendApprovalEmail(
         ? (cas as Record<string, unknown>).emailOnApprove === true
         : false;
     if (!emailOnApprove) return { sent: false, reason: "Approval email is disabled in Settings." };
+    const resolved = resolveApprovalEmailContent(cas, template);
     const shopDomain = shop.replace(/\.myshopify\.com$/i, "") || shop;
     const shopUrl = `https://${shop}`;
     const replVars: LiquidReplacementVars = {
@@ -222,38 +220,39 @@ export async function sendApprovalEmail(
       currentYear: String(new Date().getFullYear()),
       activationUrl: opts?.activationUrl ?? "",
     };
-    const subject = replaceLiquidPlaceholders(template?.subject?.trim() || DEFAULT_APPROVE_SUBJECT, replVars);
-    let body = template?.bodyHtml?.trim() || template?.bodyText?.trim() || DEFAULT_APPROVE_BODY;
-    body = replaceLiquidPlaceholders(body, replVars);
+    const subject = replaceLiquidPlaceholders(resolved.subject, replVars);
+    let body = replaceLiquidPlaceholders(resolved.body, replVars);
     const bodyHtml = body.includes("<") ? body : body.split("\n").map((line) => (line.trim() ? `<p style="margin:0 0 12px;font-size:15px;line-height:1.65;color:#334155">${escapeHtml(line)}</p>` : "<br/>")).join("");
 
-    const o = cas && typeof cas === "object" && !Array.isArray(cas) ? (cas as Record<string, unknown>) : {};
-    let footerText = (o.approveEmailFooterText as string | null | undefined)?.trim() ?? "";
-    footerText = replaceLiquidPlaceholders(footerText, replVars);
-    const rawLogoUrl = o.approveEmailLogoUrl as string | null | undefined;
-    const logoSizeNum = o.approveEmailLogoSize != null ? Number(o.approveEmailLogoSize) : 200;
+    let footerText = replaceLiquidPlaceholders(resolved.footerText, replVars);
+    const rawLogoUrl = resolved.logoUrl || undefined;
+    const logoSizeNum = resolved.logoSize != null ? Number(resolved.logoSize) : 200;
     const maxLogoW = Number.isFinite(logoSizeNum) && logoSizeNum >= 80 && logoSizeNum <= 400 ? logoSizeNum : 400;
     const logoUrlForEmail = await resolveLogoUrlForEmail(rawLogoUrl, maxLogoW);
     const buttonUrl = (() => {
-      const raw = (o.approveEmailButtonUrl as string | null | undefined)?.trim();
-      if (raw) return replaceLiquidPlaceholders(raw, replVars);
-      return (opts?.activationUrl ?? "").trim() || undefined;
+      const raw = resolved.buttonUrl?.trim();
+      let url = raw ? replaceLiquidPlaceholders(raw, replVars).trim() : "";
+      if (!url) url = (opts?.activationUrl ?? "").trim();
+      if (!url && resolved.buttonText?.trim()) {
+        url = `${shopUrl}/account`;
+      }
+      return url || undefined;
     })();
     const html = buildApprovalEmailHtml(bodyHtml, {
       logoUrl: logoUrlForEmail || rawLogoUrl || undefined,
-      logoSize: o.approveEmailLogoSize as string | number | null | undefined,
-      headerTitle: o.approveEmailHeaderTitle as string | null | undefined,
-      headerTitleSize: o.approveEmailHeaderTitleSize as string | number | null | undefined,
-      headerTitleColor: o.approveEmailHeaderTitleColor as string | null | undefined,
-      headerBgColor: o.approveEmailHeaderBgColor as string | null | undefined,
-      logoAlign: (o.approveEmailLogoAlign === "center" || o.approveEmailLogoAlign === "right") ? o.approveEmailLogoAlign : "left",
-      buttonText: o.approveEmailButtonText as string | null | undefined,
+      logoSize: resolved.logoSize,
+      headerTitle: resolved.headerTitle || undefined,
+      headerTitleSize: resolved.headerTitleSize,
+      headerTitleColor: resolved.headerTitleColor || undefined,
+      headerBgColor: resolved.headerBgColor || undefined,
+      logoAlign: resolved.logoAlign,
+      buttonText: resolved.buttonText || undefined,
       buttonUrl,
-      buttonColor: o.approveEmailButtonColor as string | null | undefined,
-      buttonTextColor: o.approveEmailButtonTextColor as string | null | undefined,
-      buttonAlign: (o.approveEmailButtonAlign === "center" || o.approveEmailButtonAlign === "right") ? o.approveEmailButtonAlign : "left",
+      buttonColor: resolved.buttonColor || undefined,
+      buttonTextColor: resolved.buttonTextColor || undefined,
+      buttonAlign: resolved.buttonAlign,
       footerText: footerText || undefined,
-      showPoweredBy: (o.approveEmailShowPoweredBy as boolean | undefined) === true,
+      showPoweredBy: resolved.showPoweredBy,
       appName: APP_DISPLAY_NAME,
     });
 

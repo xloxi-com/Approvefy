@@ -18,8 +18,9 @@ import {
 import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "../lib/cache.server";
 import {
   extractFormCustomerTagsFromCustomData,
+  isInternalRegistrationCustomDataKey,
   mergeUniqueCustomerTags,
-} from "../lib/form-customer-tags.server";
+} from "../lib/form-customer-tags";
 
 /** Must match Admin REST path version; keep aligned with `shopify.server` ApiVersion. */
 const ADMIN_REST_API_VERSION = ApiVersion.October25;
@@ -147,6 +148,7 @@ async function getNoteForShopifyCustomer(
     const lower = key.toLowerCase();
 
     if (DISALLOWED_KEYS.has(key) || DISALLOWED_KEYS.has(lower)) continue;
+    if (isInternalRegistrationCustomDataKey(key)) continue;
     if (lower.includes("newsletter")) continue;
     if (isFileUploadValue(value)) continue;
     if (lower.includes("file") && lower.includes("upload")) continue;
@@ -500,6 +502,82 @@ function containsEmailTakenMessage(errors: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/** Shopify blocks name/phone/note fields when Protected Customer Data access is not approved. */
+function isProtectedCustomerDataError(errors: unknown): boolean {
+  if (errors == null) return false;
+  const text =
+    typeof errors === "string"
+      ? errors
+      : Array.isArray(errors)
+        ? errors
+            .map((entry) =>
+              typeof entry === "object" && entry && "message" in entry
+                ? String((entry as { message?: string }).message ?? "")
+                : String(entry)
+            )
+            .join(" ")
+        : JSON.stringify(errors);
+  const lower = text.toLowerCase();
+  return (
+    lower.includes("not approved to use") ||
+    lower.includes("protected customer data") ||
+    lower.includes("protected-customer-data")
+  );
+}
+
+function buildMinimalRestCustomerPayload(base: Record<string, unknown>): Record<string, unknown> {
+  const minimal: Record<string, unknown> = {
+    email: base.email,
+    tags: base.tags,
+    verified_email: base.verified_email ?? true,
+    send_email_welcome: base.send_email_welcome ?? false,
+  };
+  if (base.password) {
+    minimal.password = base.password;
+    minimal.password_confirmation = base.password_confirmation ?? base.password;
+  }
+  return minimal;
+}
+
+function buildMinimalGraphqlCustomerInput(base: Record<string, unknown>): Record<string, unknown> {
+  const minimal: Record<string, unknown> = {
+    email: base.email,
+    tags: base.tags,
+  };
+  return minimal;
+}
+
+async function createShopifyCustomerViaGraphql(
+  admin: AdminGraphQL,
+  input: Record<string, unknown>
+): Promise<{
+  customer?: { id: string };
+  userErrors?: Array<{ field?: string[]; message: string }>;
+}> {
+  const createRes = await admin.graphql(
+    `#graphql
+    mutation customerCreate($input: CustomerInput!) {
+      customerCreate(input: $input) {
+        customer { id tags }
+        userErrors { field message }
+      }
+    }`,
+    { variables: { input } }
+  );
+  const createData = await createRes.json();
+  if (Array.isArray(createData.errors) && createData.errors.length > 0) {
+    return {
+      userErrors: createData.errors.map((entry: { message?: string }) => ({
+        message: String(entry?.message ?? "Customer could not be created."),
+      })),
+    };
+  }
+  return (createData.data?.customerCreate ?? {}) as {
+    customer?: { id: string };
+    userErrors?: Array<{ field?: string[]; message: string }>;
+  };
 }
 
 async function syncExistingCustomerAndApproveRegistration(
@@ -1238,13 +1316,39 @@ export async function approveCustomer(
             return {};
           }
         }
-        const errMsg = restData.errors
-          ? formatShopifyCustomerError(restData.errors)
-          : "Could not create customer in Shopify. Please try again.";
-        throw new Error(errMsg);
+        if (isProtectedCustomerDataError(restData?.errors)) {
+          const minimalPayload = buildMinimalRestCustomerPayload(customerPayload);
+          const pcdRetry = await postCustomerRest(minimalPayload);
+          if (pcdRetry.res.ok && pcdRetry.data.customer) {
+            shopifyCustomerId = `gid://shopify/Customer/${pcdRetry.data.customer.id}`;
+            console.warn(
+              "[Approvefy] Customer created via REST with email/tags only (name and phone skipped — Protected Customer Data approval pending)."
+            );
+          } else if (containsEmailTakenMessage(pcdRetry.data?.errors)) {
+            const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
+            if (existingByEmail) {
+              shopifyCustomerId = existingByEmail;
+              await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, reg, tagsToApply);
+              console.log(`Approved existing customer after REST PCD-retry email conflict: ${shopifyCustomerId}`);
+              return {};
+            }
+            throw new Error("This email is already in use by another customer.");
+          } else {
+            const errMsg = pcdRetry.data.errors
+              ? formatShopifyCustomerError(pcdRetry.data.errors)
+              : "Could not create customer in Shopify. Please try again.";
+            throw new Error(errMsg);
+          }
+        } else {
+          const errMsg = restData.errors
+            ? formatShopifyCustomerError(restData.errors)
+            : "Could not create customer in Shopify. Please try again.";
+          throw new Error(errMsg);
+        }
+      } else {
+        shopifyCustomerId = `gid://shopify/Customer/${restData.customer.id}`;
+        console.log(`Customer created via REST with password: ${shopifyCustomerId}`);
       }
-      shopifyCustomerId = `gid://shopify/Customer/${restData.customer.id}`;
-      console.log(`Customer created via REST with password: ${shopifyCustomerId}`);
     } else {
       // Fallback: create via GraphQL (no password), generate activation URL
       const noteForShopify =
@@ -1264,18 +1368,9 @@ export async function approveCustomer(
         };
       }
 
-      const createRes = await admin.graphql(
-        `#graphql
-        mutation customerCreate($input: CustomerInput!) {
-          customerCreate(input: $input) {
-            customer { id firstName lastName tags }
-            userErrors { field message }
-          }
-        }`,
-        { variables: { input } }
-      );
-      const createData = await createRes.json();
-      const createResult = createData.data?.customerCreate;
+      let usedMinimalProtectedCustomerCreate = false;
+
+      const createResult = await createShopifyCustomerViaGraphql(admin, input);
       if (!createResult?.customer || (createResult.userErrors?.length ?? 0) > 0) {
         if (containsEmailTakenMessage(createResult?.userErrors)) {
           const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
@@ -1286,21 +1381,51 @@ export async function approveCustomer(
             return {};
           }
         }
-        const raw = createResult?.userErrors?.map((e: { field?: string[]; message: string }) => e.message).join(", ") ?? "";
-        const friendly = raw.toLowerCase().includes("already been taken")
-          ? (raw.toLowerCase().includes("phone")
-            ? "This phone number is already in use by another customer. Please use a different number or clear the phone field and try again."
-            : raw.toLowerCase().includes("email")
-              ? "This email is already in use by another customer."
-              : raw)
-          : raw;
-        throw new Error(friendly || "Could not create customer in Shopify. Please try again.");
+        const raw =
+          createResult?.userErrors?.map((e: { field?: string[]; message: string }) => e.message).join(", ") ?? "";
+        if (isProtectedCustomerDataError(createResult?.userErrors ?? raw)) {
+          const minimalInput = buildMinimalGraphqlCustomerInput(input);
+          const retryResult = await createShopifyCustomerViaGraphql(admin, minimalInput);
+          if (retryResult?.customer?.id) {
+            shopifyCustomerId = retryResult.customer.id;
+            usedMinimalProtectedCustomerCreate = true;
+            console.warn(
+              "[Approvefy] Customer created via GraphQL with email/tags only (name and phone skipped — Protected Customer Data approval pending)."
+            );
+          } else if (containsEmailTakenMessage(retryResult?.userErrors)) {
+            const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
+            if (existingByEmail) {
+              shopifyCustomerId = existingByEmail;
+              await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, reg, tagsToApply);
+              console.log(`Approved existing customer after GraphQL PCD-retry email conflict: ${shopifyCustomerId}`);
+              return {};
+            }
+            throw new Error("This email is already in use by another customer.");
+          } else {
+            const retryRaw =
+              retryResult?.userErrors?.map((e: { field?: string[]; message: string }) => e.message).join(", ") ??
+              "";
+            throw new Error(
+              retryRaw || raw || "Could not create customer in Shopify. Please try again."
+            );
+          }
+        } else {
+          const friendly = raw.toLowerCase().includes("already been taken")
+            ? raw.toLowerCase().includes("phone")
+              ? "This phone number is already in use by another customer. Please use a different number or clear the phone field and try again."
+              : raw.toLowerCase().includes("email")
+                ? "This email is already in use by another customer."
+                : raw
+            : raw;
+          throw new Error(friendly || "Could not create customer in Shopify. Please try again.");
+        }
+      } else {
+        shopifyCustomerId = createResult.customer.id;
       }
-      shopifyCustomerId = createResult.customer.id;
 
       // Save phone, company, address as default address in Shopify
       const defaultAddress = getDefaultAddressFromRegistration(reg);
-      if (defaultAddress) {
+      if (defaultAddress && !usedMinimalProtectedCustomerCreate) {
         try {
           const countryStr = defaultAddress.country?.trim() || "";
           const countryCode = countryStr.length === 2 ? countryStr.toUpperCase() : null;
@@ -1397,8 +1522,27 @@ export async function approveCustomer(
     console.warn("Could not update registration record in DB:", dbError);
   }
 
+  let activationUrl: string | null = null;
+  try {
+    const activationRes = await admin.graphql(
+      `#graphql
+      mutation generateActivation($customerId: ID!) {
+        customerGenerateAccountActivationUrl(customerId: $customerId) {
+          accountActivationUrl
+          userErrors { field message }
+        }
+      }`,
+      { variables: { customerId: shopifyCustomerId } }
+    );
+    const activationData = await activationRes.json();
+    activationUrl =
+      activationData.data?.customerGenerateAccountActivationUrl?.accountActivationUrl || null;
+  } catch (e) {
+    console.warn("Could not generate activation URL for existing customer:", e);
+  }
+
   console.log(`Customer ${shopifyCustomerId} approved successfully`);
-  return {};
+  return { activationUrl };
 }
 
 // ─── Deny Customer ───
@@ -1889,6 +2033,13 @@ export async function updateShopifyCustomer(
     const payload = json?.data?.customerUpdate;
     if (payload?.userErrors?.length) {
       const msg = payload.userErrors.map((e: { message: string }) => e.message).join(". ");
+      if (isProtectedCustomerDataError(msg)) {
+        console.warn(
+          "[Approvefy] Skipping Shopify customer profile sync (Protected Customer Data approval pending):",
+          msg
+        );
+        return {};
+      }
       return { error: formatShopifyCustomerError(msg) };
     }
     if (!payload?.customer) return { error: "Failed to update Shopify customer." };

@@ -91,19 +91,24 @@ export async function getCachedFormConfig(
         where: { id: formId, shop },
         select: formConfigSelect,
       });
-    } else if (formType) {
+      if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
+      return row;
+    }
+    if (formType) {
       row = (await prisma.formConfig.findFirst({
         where: { shop, formType },
         select: formConfigSelect,
       } as never)) as CachedFormConfigRow | null;
+      if (row) {
+        setCache(cacheKey, row, CACHE_TTL.formConfig);
+        return row;
+      }
     }
-    if (!row) {
-      row = (await prisma.formConfig.findFirst({
-        where: { shop },
-        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-        select: formConfigSelect,
-      } as never)) as CachedFormConfigRow | null;
-    }
+    row = (await prisma.formConfig.findFirst({
+      where: { shop },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      select: formConfigSelect,
+    } as never)) as CachedFormConfigRow | null;
     if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
     return row;
   } catch {

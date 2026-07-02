@@ -533,12 +533,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                         emailOnReject: o.emailOnReject === true,
                         rejectionEmailPresetId: typeof o.rejectionEmailPresetId === "string" ? o.rejectionEmailPresetId.trim() : "",
                         // Prefer email_template table for subject/body so reload always shows last-saved template
-                        rejectEmailSubject: (rejectionTemplate?.subject?.trim() ?? "") !== ""
-                            ? (rejectionTemplate?.subject ?? DEFAULT_REJECT_SUBJECT)
-                            : (typeof o.rejectEmailSubject === "string" ? o.rejectEmailSubject : DEFAULT_REJECT_SUBJECT),
-                        rejectEmailBody: ((rejectionTemplate?.bodyHtml ?? rejectionTemplate?.bodyText)?.trim() ?? "") !== ""
-                            ? (rejectionTemplate?.bodyHtml ?? rejectionTemplate?.bodyText ?? DEFAULT_REJECT_BODY)
-                            : (typeof o.rejectEmailBody === "string" ? o.rejectEmailBody : (rejectionTemplate?.bodyHtml ?? rejectionTemplate?.bodyText ?? DEFAULT_REJECT_BODY)),
+                        rejectEmailSubject: (typeof o.rejectEmailSubject === "string" && o.rejectEmailSubject.trim())
+                            ? o.rejectEmailSubject.trim()
+                            : (rejectionTemplate?.subject?.trim() || DEFAULT_REJECT_SUBJECT),
+                        rejectEmailBody: (typeof o.rejectEmailBody === "string" && o.rejectEmailBody.trim())
+                            ? o.rejectEmailBody.trim()
+                            : (rejectionTemplate?.bodyHtml ?? rejectionTemplate?.bodyText ?? DEFAULT_REJECT_BODY),
                         rejectEmailLogoUrl: typeof o.rejectEmailLogoUrl === "string" ? o.rejectEmailLogoUrl : "",
                         rejectEmailLogoSize: typeof o.rejectEmailLogoSize === "string" && o.rejectEmailLogoSize ? o.rejectEmailLogoSize : "200",
                         rejectEmailHeaderTitle: typeof o.rejectEmailHeaderTitle === "string" ? o.rejectEmailHeaderTitle : "",
@@ -554,12 +554,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                         rejectEmailFooterText: typeof o.rejectEmailFooterText === "string" ? o.rejectEmailFooterText : "",
                         rejectEmailShowPoweredBy: o.rejectEmailShowPoweredBy !== false,
                         emailOnApprove: o.emailOnApprove === true,
-                        approveEmailSubject: (approvalTemplate?.subject?.trim() ?? "") !== ""
-                            ? (approvalTemplate?.subject ?? DEFAULT_APPROVE_SUBJECT)
-                            : (typeof o.approveEmailSubject === "string" ? o.approveEmailSubject : DEFAULT_APPROVE_SUBJECT),
-                        approveEmailBody: ((approvalTemplate?.bodyHtml ?? approvalTemplate?.bodyText)?.trim() ?? "") !== ""
-                            ? (approvalTemplate?.bodyHtml ?? approvalTemplate?.bodyText ?? DEFAULT_APPROVE_BODY)
-                            : (typeof o.approveEmailBody === "string" ? o.approveEmailBody : (approvalTemplate?.bodyHtml ?? approvalTemplate?.bodyText ?? DEFAULT_APPROVE_BODY)),
+                        approveEmailSubject: (typeof o.approveEmailSubject === "string" && o.approveEmailSubject.trim())
+                            ? o.approveEmailSubject.trim()
+                            : (approvalTemplate?.subject?.trim() || DEFAULT_APPROVE_SUBJECT),
+                        approveEmailBody: (typeof o.approveEmailBody === "string" && o.approveEmailBody.trim())
+                            ? o.approveEmailBody.trim()
+                            : (approvalTemplate?.bodyHtml ?? approvalTemplate?.bodyText ?? DEFAULT_APPROVE_BODY),
                         approveEmailLogoUrl: typeof o.approveEmailLogoUrl === "string" ? o.approveEmailLogoUrl : "",
                         approveEmailLogoSize: typeof o.approveEmailLogoSize === "string" && o.approveEmailLogoSize ? o.approveEmailLogoSize : "200",
                         approveEmailHeaderTitle: typeof o.approveEmailHeaderTitle === "string" ? o.approveEmailHeaderTitle : "",
@@ -644,22 +644,69 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             if (aid) {
                 const aPreset = getApprovalPresetById(aid);
                 const currentApproveBody = (customerApprovalSettings.approveEmailBody ?? "").trim();
-                if (aPreset && (currentApproveBody === "" || currentApproveBody === DEFAULT_APPROVE_BODY)) {
+                if (aPreset) {
                     customerApprovalSettings = {
                         ...customerApprovalSettings,
-                        approveEmailSubject: aPreset.subject ?? customerApprovalSettings.approveEmailSubject,
-                        approveEmailBody: aPreset.bodyHtml ?? customerApprovalSettings.approveEmailBody,
-                        approveEmailFooterText: aPreset.footerText ?? customerApprovalSettings.approveEmailFooterText,
-                        approveEmailButtonText: aPreset.buttonText ?? customerApprovalSettings.approveEmailButtonText,
-                        approveEmailButtonUrl: aPreset.buttonUrl ?? customerApprovalSettings.approveEmailButtonUrl,
-                        approveEmailHeaderTitle: aPreset.headerTitle ?? customerApprovalSettings.approveEmailHeaderTitle ?? "",
-                        approveEmailHeaderTitleSize: aPreset.headerTitleSize ?? customerApprovalSettings.approveEmailHeaderTitleSize ?? "24",
-                        approveEmailHeaderTitleColor: aPreset.headerTitleColor ?? customerApprovalSettings.approveEmailHeaderTitleColor ?? "",
-                        approveEmailHeaderBgColor: aPreset.headerBgColor ?? customerApprovalSettings.approveEmailHeaderBgColor ?? "",
-                        approveEmailLogoAlign: (aPreset.logoAlign as "left" | "center" | "right") ?? customerApprovalSettings.approveEmailLogoAlign ?? "left",
-                        approveEmailButtonColor: aPreset.buttonColor ?? customerApprovalSettings.approveEmailButtonColor ?? "",
-                        approveEmailButtonTextColor: aPreset.buttonTextColor ?? customerApprovalSettings.approveEmailButtonTextColor ?? "",
-                        approveEmailButtonAlign: (aPreset.buttonAlign as "left" | "center" | "right") ?? customerApprovalSettings.approveEmailButtonAlign ?? "left",
+                        approveEmailSubject:
+                            customerApprovalSettings.approveEmailSubject?.trim() ||
+                            aPreset.subject ||
+                            customerApprovalSettings.approveEmailSubject,
+                        approveEmailBody:
+                            currentApproveBody && currentApproveBody !== DEFAULT_APPROVE_BODY
+                                ? customerApprovalSettings.approveEmailBody
+                                : aPreset.bodyHtml ?? customerApprovalSettings.approveEmailBody,
+                        approveEmailFooterText:
+                            customerApprovalSettings.approveEmailFooterText?.trim() ||
+                            aPreset.footerText ||
+                            customerApprovalSettings.approveEmailFooterText,
+                        approveEmailButtonText:
+                            customerApprovalSettings.approveEmailButtonText?.trim() ||
+                            aPreset.buttonText ||
+                            customerApprovalSettings.approveEmailButtonText,
+                        approveEmailButtonUrl:
+                            customerApprovalSettings.approveEmailButtonUrl?.trim() ||
+                            aPreset.buttonUrl ||
+                            customerApprovalSettings.approveEmailButtonUrl,
+                        approveEmailHeaderTitle:
+                            customerApprovalSettings.approveEmailHeaderTitle?.trim() ||
+                            aPreset.headerTitle ||
+                            customerApprovalSettings.approveEmailHeaderTitle ||
+                            "",
+                        approveEmailHeaderTitleSize:
+                            customerApprovalSettings.approveEmailHeaderTitleSize?.trim() ||
+                            aPreset.headerTitleSize ||
+                            customerApprovalSettings.approveEmailHeaderTitleSize ||
+                            "24",
+                        approveEmailHeaderTitleColor:
+                            customerApprovalSettings.approveEmailHeaderTitleColor?.trim() ||
+                            aPreset.headerTitleColor ||
+                            customerApprovalSettings.approveEmailHeaderTitleColor ||
+                            "",
+                        approveEmailHeaderBgColor:
+                            customerApprovalSettings.approveEmailHeaderBgColor?.trim() ||
+                            aPreset.headerBgColor ||
+                            customerApprovalSettings.approveEmailHeaderBgColor ||
+                            "",
+                        approveEmailLogoAlign:
+                            customerApprovalSettings.approveEmailLogoAlign ||
+                            aPreset.logoAlign ||
+                            customerApprovalSettings.approveEmailLogoAlign ||
+                            "left",
+                        approveEmailButtonColor:
+                            customerApprovalSettings.approveEmailButtonColor?.trim() ||
+                            aPreset.buttonColor ||
+                            customerApprovalSettings.approveEmailButtonColor ||
+                            "",
+                        approveEmailButtonTextColor:
+                            customerApprovalSettings.approveEmailButtonTextColor?.trim() ||
+                            aPreset.buttonTextColor ||
+                            customerApprovalSettings.approveEmailButtonTextColor ||
+                            "",
+                        approveEmailButtonAlign:
+                            customerApprovalSettings.approveEmailButtonAlign ||
+                            aPreset.buttonAlign ||
+                            customerApprovalSettings.approveEmailButtonAlign ||
+                            "left",
                     };
                 }
             }

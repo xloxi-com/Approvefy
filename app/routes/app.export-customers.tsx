@@ -4,6 +4,7 @@ import prisma from "../db.server";
 import { getCustomersForExport } from "../models/approval.server";
 import type { RegistrationExportRow } from "../models/approval.server";
 import { buildCustomDataLabels, type FormFieldForLabels } from "../lib/form-config-labels.server";
+import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags.server";
 
 function escapeCsvCell(value: string | null | undefined): string {
   if (value == null) return "";
@@ -56,7 +57,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       for (const k of Object.keys(r.customData)) customKeysSet.add(k);
     }
   }
-  const customKeys = Array.from(customKeysSet).sort();
+  const customKeys = Array.from(customKeysSet)
+    .filter((k) => !isInternalRegistrationCustomDataKey(k))
+    .sort();
 
   // Resolve labels for custom columns (same as "Other form fields" on customer detail)
   let customDataLabels: Record<string, string> = {};

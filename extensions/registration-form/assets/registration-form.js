@@ -68,8 +68,18 @@
   }
   if (!locale) locale = 'en';
 
-  var cfg = window.__REGISTRATION_FORM_CONFIG__ || {}; var embedFormId = (typeof cfg.embedFormId === 'string') ? cfg.embedFormId : '';
-  var formIdParam = (typeof embedFormId === 'string' && embedFormId.trim()) ? '&formId=' + encodeURIComponent(embedFormId.trim()) : '';
+  function readRegistrationFormConfig() {
+    return window.__REGISTRATION_FORM_CONFIG__ || {};
+  }
+  function readEmbedFormId() {
+    var id = readRegistrationFormConfig().embedFormId;
+    return typeof id === 'string' ? id.trim() : '';
+  }
+  function buildFormIdParam() {
+    var id = readEmbedFormId();
+    return id ? '&formId=' + encodeURIComponent(id) : '';
+  }
+  var cfg = readRegistrationFormConfig();
   var themeEditorPreviewParam =
     (typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode) ? '&themeEditorPreview=1' : '';
   var CONFIG_FETCH_TIMEOUT_MS = 12000;
@@ -622,12 +632,36 @@
 
   // Config caching: short TTL so Appearance / form saves show on storefront soon; tab focus still forces refresh.
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
-  var CACHE_SCHEMA_VERSION = 'v13';
-  var CONFIG_CACHE_KEY =
-    'customer_approval_config_' + CACHE_SCHEMA_VERSION + '_' + shop + '_' + (embedFormId || '') + '_' + locale + '_' + loggedInCustIdForCache;
+  var CACHE_SCHEMA_VERSION = 'v16';
+  var CONFIG_CACHE_KEY = function () {
+    return (
+      'customer_approval_config_' +
+      CACHE_SCHEMA_VERSION +
+      '_' +
+      shop +
+      '_' +
+      (readEmbedFormId() || '') +
+      '_' +
+      locale +
+      '_' +
+      loggedInCustIdForCache
+    );
+  };
   var CONFIG_CACHE_TTL_MS = 5 * 60 * 1000; // 5 min — fast repeat loads; tab-switch refresh only after long absence (below)
-  var FORM_HTML_CACHE_KEY =
-    'customer_approval_rendered_form_' + CACHE_SCHEMA_VERSION + '_' + shop + '_' + (embedFormId || '') + '_' + locale + '_' + loggedInCustIdForCache;
+  var FORM_HTML_CACHE_KEY = function () {
+    return (
+      'customer_approval_rendered_form_' +
+      CACHE_SCHEMA_VERSION +
+      '_' +
+      shop +
+      '_' +
+      (readEmbedFormId() || '') +
+      '_' +
+      locale +
+      '_' +
+      loggedInCustIdForCache
+    );
+  };
   var FORM_HTML_CACHE_TTL_MS = 30 * 60 * 1000;
 
   function parseCachedConfigPayload(raw) {
@@ -642,16 +676,16 @@
   function readCachedConfigFromStorage(storage) {
     if (!storage) return null;
     try {
-      var raw = storage.getItem(CONFIG_CACHE_KEY);
+      var raw = storage.getItem(CONFIG_CACHE_KEY());
       if (raw) {
         var direct = parseCachedConfigPayload(raw);
         if (direct) return direct;
       }
       var legacyPrefix =
-        'customer_approval_config_v13_' +
+        'customer_approval_config_v15_' +
         shop +
         '_' +
-        (embedFormId || '') +
+        (readEmbedFormId() || '') +
         '_' +
         locale +
         '_' +
@@ -724,9 +758,9 @@
     try {
       var payload = { ts: Date.now(), data: cfg };
       var json = JSON.stringify(payload);
-      if (window.sessionStorage) sessionStorage.setItem(CONFIG_CACHE_KEY, json);
-      if (window.sessionStorage && embedFormId) {
-        sessionStorage.setItem('approvefy_config_' + embedFormId, json);
+      if (window.sessionStorage) sessionStorage.setItem(CONFIG_CACHE_KEY(), json);
+      if (window.sessionStorage && readEmbedFormId()) {
+        sessionStorage.setItem('approvefy_config_' + readEmbedFormId(), json);
       }
     } catch (e) {
       // ignore quota / privacy mode
@@ -735,8 +769,8 @@
 
   function clearStoredApprovalConfigCache() {
     try {
-      if (window.sessionStorage) sessionStorage.removeItem(CONFIG_CACHE_KEY);
-      if (window.localStorage) localStorage.removeItem(CONFIG_CACHE_KEY);
+      if (window.sessionStorage) sessionStorage.removeItem(CONFIG_CACHE_KEY());
+      if (window.localStorage) localStorage.removeItem(CONFIG_CACHE_KEY());
     } catch (eClr) {
       void eClr;
     }
@@ -744,8 +778,10 @@
 
   function clearStoredRenderedFormCache() {
     try {
-      if (window.sessionStorage) sessionStorage.removeItem(FORM_HTML_CACHE_KEY);
-      if (window.localStorage) localStorage.removeItem(FORM_HTML_CACHE_KEY);
+      if (window.sessionStorage) sessionStorage.removeItem(FORM_HTML_CACHE_KEY());
+      if (window.localStorage) localStorage.removeItem(FORM_HTML_CACHE_KEY());
+      var mount = document.querySelector('[data-approvefy-registration-block] .approvefy-registration-mount');
+      if (mount) mount.removeAttribute('data-approvefy-prepainted');
     } catch (eClr) {
       void eClr;
     }
@@ -754,8 +790,8 @@
   function readCachedRenderedFormHtml() {
     try {
       var raw = null;
-      if (window.sessionStorage) raw = sessionStorage.getItem(FORM_HTML_CACHE_KEY);
-      if (!raw && window.localStorage) raw = localStorage.getItem(FORM_HTML_CACHE_KEY);
+      if (window.sessionStorage) raw = sessionStorage.getItem(FORM_HTML_CACHE_KEY());
+      if (!raw && window.localStorage) raw = localStorage.getItem(FORM_HTML_CACHE_KEY());
       if (!raw) return '';
       var parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return '';
@@ -771,8 +807,8 @@
     try {
       if (typeof html !== 'string' || !html.trim()) return;
       var payload = JSON.stringify({ ts: Date.now(), html: html });
-      if (window.sessionStorage) sessionStorage.setItem(FORM_HTML_CACHE_KEY, payload);
-      if (window.localStorage) localStorage.setItem(FORM_HTML_CACHE_KEY, payload);
+      if (window.sessionStorage) sessionStorage.setItem(FORM_HTML_CACHE_KEY(), payload);
+      if (window.localStorage) localStorage.setItem(FORM_HTML_CACHE_KEY(), payload);
     } catch (e) {
       // ignore quota/privacy mode
     }
@@ -791,7 +827,7 @@
     encodeURIComponent(shop) +
     '&locale=' +
     encodeURIComponent(locale) +
-    formIdParam +
+    buildFormIdParam() +
     themeEditorPreviewParam +
     customerShopifyIdParam +
     customerEmailParam;
@@ -810,6 +846,27 @@
       writeCachedConfig(cfg);
       return cfg;
     });
+  }
+  function rebuildConfigPromise() {
+    var nextUrl =
+      '/apps/customer-approval/config?shop=' +
+      encodeURIComponent(shop) +
+      '&locale=' +
+      encodeURIComponent(locale) +
+      buildFormIdParam() +
+      themeEditorPreviewParam +
+      customerShopifyIdParam +
+      customerEmailParam;
+    window.__approvefyConfigPrefetchUrl = nextUrl;
+    var nextPromise = wireConfigPromise(
+      withConfigTimeout(
+        fetchConfigWithTimeout(nextUrl, { credentials: 'same-origin' }, CONFIG_FETCH_TIMEOUT_MS),
+        CONFIG_FETCH_TIMEOUT_MS
+      )
+    );
+    window.__approvefyConfigPromise = nextPromise;
+    configPromise = nextPromise;
+    return nextPromise;
   }
   var seededConfig = readCachedConfig();
   var prefetchHadCustomerId =
@@ -864,6 +921,39 @@
     window.__approvefyConfigPromise = fresh;
     window.__approvefyConfigPrefetchUrl = configUrl;
     return configPromise;
+  }
+
+  /** Always hits the network — used to reconcile stale sessionStorage config after a fast cache render. */
+  function fetchLatestConfigFromNetwork() {
+    return fetchConfigWithTimeout(
+      configUrl + '&_t=' + Date.now(),
+      { cache: 'no-store', credentials: 'same-origin' },
+      CONFIG_FETCH_TIMEOUT_MS,
+    )
+      .then(function (cfg) {
+        if (cfg && typeof cfg === 'object') writeCachedConfig(cfg);
+        return cfg;
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  function reconcileCachedConfigWithNetwork(cachedConfig, initSeq) {
+    fetchLatestConfigFromNetwork().then(function (latestConfig) {
+      try {
+        if (initSeq !== approvefyInitSeq) return;
+        if (!latestConfig || typeof latestConfig !== 'object') return;
+        var cachedFingerprint = configStructureFingerprint(cachedConfig);
+        var latestFingerprint = configStructureFingerprint(latestConfig);
+        if (cachedFingerprint === latestFingerprint) return;
+        if (isRegistrationFormDirty()) return;
+        clearStoredRenderedFormCache();
+        refreshConfigAndForm();
+      } catch (bgErr) {
+        void bgErr;
+      }
+    });
   }
 
   var approvefyInitSeq = 0;
@@ -967,6 +1057,7 @@
       storefrontHeading: cfg.storefrontHeading || '',
       storefrontDescription: cfg.storefrontDescription || '',
       storefrontSubmitButtonText: cfg.storefrontSubmitButtonText || '',
+      formConfigUpdatedAt: cfg.formConfigUpdatedAt || '',
       showProgressBar: cfg.showProgressBar !== false
     });
   }
@@ -1040,7 +1131,7 @@
     return null;
   }
 
-  /** Build custom dropdown: closed = "+33 FR", open list = "+33 France" */
+  /** Build custom dropdown: closed = flag + "+33", open list = flag + dial + country name */
   function buildCountryCodeDropdownHTML(defaultCountry, uniqueId) {
     var dc = (defaultCountry || 'US').toUpperCase();
     var selected = null;
@@ -1048,23 +1139,29 @@
       if (COUNTRY_PHONES[i].c === dc) { selected = COUNTRY_PHONES[i]; break; }
     }
     selected = selected || COUNTRY_PHONES[0];
-    var triggerText = selected.d + ' ' + selected.c;
+    var triggerText = selected.d;
     var listHtml = '';
     COUNTRY_PHONES.forEach(function(cp) {
       var activeClass = cp.c === selected.c ? ' active' : '';
       var codeLower = cp.c.toLowerCase();
-      listHtml += '<div class="custom-phone-country-item' + activeClass + '" data-dial="' + escapeHtml(cp.d) + '" data-code="' + cp.c + '" data-name="' + escapeHtml(cp.n) + '" data-search="' + escapeHtml((cp.d + ' ' + cp.c + ' ' + cp.n).toLowerCase()) + '"><span class="custom-phone-country-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-phone-country-flag" role="presentation"></span>' + cp.d + ' ' + cp.n + '</div>';
+      listHtml += '<div class="custom-phone-country-item' + activeClass + '" data-dial="' + escapeHtml(cp.d) + '" data-code="' + cp.c + '" data-name="' + escapeHtml(cp.n) + '" data-search="' + escapeHtml((cp.d + ' ' + cp.c + ' ' + cp.n).toLowerCase()) + '">' +
+        '<span class="custom-phone-country-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-phone-country-flag" role="presentation"></span>' +
+        '<span class="custom-phone-country-item-dial">' + escapeHtml(cp.d) + '</span>' +
+        '<span class="custom-phone-country-item-name">' + escapeHtml(cp.n) + '</span>' +
+      '</div>';
     });
     return '<div class="custom-phone-country-dropdown" data-unique="' + uniqueId + '">' +
       '<div class="custom-phone-country-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
         '<span class="custom-phone-country-trigger-flag"><img src="' + FLAG_CDN + selected.c.toLowerCase() + '.png" alt="" role="presentation"></span>' +
         '<span class="custom-phone-country-trigger-text">' + triggerText + '</span>' +
-        '<svg viewBox="0 0 12 12"><path fill="currentColor" d="M6 8L1 3h10z"/></svg>' +
+        '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
       '</div>' +
-      '<div class="custom-phone-country-list" role="listbox">' +
-        '<input type="text" class="custom-phone-country-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '">' +
-        '<div class="custom-phone-country-no-results">No country found</div>' +
-        '<div class="custom-phone-country-list-inner">' + listHtml + '</div>' +
+      '<div class="custom-phone-country-list custom-dropdown-panel" role="listbox">' +
+        '<div class="custom-dropdown-search-wrap">' +
+          '<input type="text" class="custom-phone-country-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '">' +
+        '</div>' +
+        '<div class="custom-phone-country-no-results custom-dropdown-no-results">No country found</div>' +
+        '<div class="custom-phone-country-list-inner custom-dropdown-list-inner">' + listHtml + '</div>' +
       '</div>' +
       '<input type="hidden" name="phoneCountryCode" value="' + escapeHtml(selected.d) + '">' +
     '</div>';
@@ -1517,7 +1614,7 @@
         '<div class="custom-select-dropdown" id="' + ddId + '" data-field-name="' + name + '" data-field-type="dropdown" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqDataAttr + '>' +
           '<div class="custom-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
             '<span class="custom-select-trigger-text placeholder">' + escapeHtml(placeholder) + '</span>' +
-            '<svg viewBox="0 0 12 12"><path fill="currentColor" d="M6 8L1 3h10z"/></svg>' +
+            '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
           '</div>' +
           '<div class="custom-select-list" role="listbox">' + listHtml + '</div>' +
           '<input type="hidden" name="' + name + '" value=""' + reqInputAttr + '>' +
@@ -1616,7 +1713,10 @@
         var activeClass = cp.c === (selectedCountry && selectedCountry.c) ? ' active' : '';
         var searchText = (cp.c + ' ' + cp.n).toLowerCase();
         var codeLower = cp.c.toLowerCase();
-        listItemsHtml += '<div class="custom-country-select-item' + activeClass + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(cp.n) + '" data-search="' + escapeHtml(searchText) + '"><span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-country-select-flag" role="presentation"></span>' + escapeHtml(cp.n) + '</div>';
+        listItemsHtml += '<div class="custom-country-select-item' + activeClass + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(cp.n) + '" data-search="' + escapeHtml(searchText) + '">' +
+          '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-country-select-flag" role="presentation"></span>' +
+          '<span class="custom-country-select-item-name">' + escapeHtml(cp.n) + '</span>' +
+        '</div>';
       });
       var triggerFlagSrc = selectedCountry ? FLAG_CDN + selectedCountry.c.toLowerCase() + '.png' : '';
       return '<div class="custom-form-field ' + widthClass + '">' +
@@ -1626,12 +1726,14 @@
           '<div class="custom-country-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
             (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" alt="" role="presentation"></span>' : '') +
             '<span class="custom-country-select-trigger-text' + (triggerPlaceholder ? ' placeholder' : '') + '">' + escapeHtml(triggerText) + '</span>' +
-            '<svg viewBox="0 0 12 12"><path fill="currentColor" d="M6 8L1 3h10z"/></svg>' +
+            '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
           '</div>' +
-          '<div class="custom-country-select-list" role="listbox">' +
-            '<input type="text" class="custom-country-select-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '" style="border-radius: 0;">' +
-            '<div class="custom-country-select-no-results">No country found</div>' +
-            '<div class="custom-country-select-list-inner">' + listItemsHtml + '</div>' +
+          '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' +
+            '<div class="custom-dropdown-search-wrap">' +
+              '<input type="text" class="custom-country-select-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '">' +
+            '</div>' +
+            '<div class="custom-country-select-no-results custom-dropdown-no-results">No country found</div>' +
+            '<div class="custom-country-select-list-inner custom-dropdown-list-inner">' + listItemsHtml + '</div>' +
           '</div>' +
           '<input type="hidden" name="' + name + '" value="' + escapeHtml(selectedCountry ? selectedCountry.c : '') + '"' + requiredAttr + '>' +
         '</div>' +
@@ -1956,6 +2058,12 @@
     return '/';
   }
 
+  function markInlineRegistrationMounted(inlineBlock) {
+    if (!inlineBlock) return;
+    inlineBlock.setAttribute('data-approvefy-mounted', '1');
+    inlineBlock.setAttribute('data-approvefy-mounted-form-id', readEmbedFormId());
+  }
+
   // For inline section blocks, start immediately when the mount exists; otherwise wait for DOM
   // so async-loaded scripts don't exit before `[data-approvefy-registration-block]` is parsed.
   var approvefyInlineMountEarly = document.querySelector('[data-approvefy-registration-block]');
@@ -1985,8 +2093,22 @@
       if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
     };
 
-    if (isInline && inlineRoot.getAttribute('data-approvefy-mounted') === '1') {
-      return;
+    if (isInline && inlineRoot) {
+      var activeFormId = readEmbedFormId();
+      var mountedFormId = inlineRoot.getAttribute('data-approvefy-mounted-form-id') || '';
+      if (
+        inlineRoot.getAttribute('data-approvefy-mounted') === '1' &&
+        mountedFormId === activeFormId
+      ) {
+        return;
+      }
+      if (inlineRoot.getAttribute('data-approvefy-mounted') === '1' && mountedFormId !== activeFormId) {
+        inlineRoot.removeAttribute('data-approvefy-mounted');
+        window.__approvefyRegistrationFormMounted = false;
+        clearStoredRenderedFormCache();
+        clearStoredApprovalConfigCache();
+        rebuildConfigPromise();
+      }
     }
     if (!isInline && window.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
       if (isRegistrationFormDirty()) return;
@@ -2070,25 +2192,8 @@
       var cachedConfig = readCachedConfig();
       if (cachedConfig && typeof cachedConfig === 'object') {
         config = cachedConfig;
-        // Background sync: if backend config changed, remount with fresh data.
-        configPromise.then(function (latestConfig) {
-          try {
-            if (initSeq !== approvefyInitSeq) return;
-            if (!latestConfig || typeof latestConfig !== 'object') return;
-            writeCachedConfig(latestConfig);
-            var cachedFingerprint = configStructureFingerprint(cachedConfig);
-            var latestFingerprint = configStructureFingerprint(latestConfig);
-            if (cachedFingerprint !== latestFingerprint) {
-              if (isRegistrationFormDirty()) return;
-              clearStoredRenderedFormCache();
-              refreshConfigAndForm();
-            }
-          } catch (bgErr) {
-            void bgErr;
-          }
-        }).catch(function (cfgErr) {
-          void cfgErr;
-        });
+        // Background sync: compare cache against a fresh network response (not the prefetch promise, which may already be resolved to the same stale cache).
+        reconcileCachedConfigWithNetwork(cachedConfig, initSeq);
       } else {
         config = await configPromise;
       }
@@ -2267,11 +2372,23 @@
         '</div></div>';
     }
     
-    var customH = isInline && inlineRoot && inlineRoot.getAttribute('data-heading');
-    var customD = isInline && inlineRoot && inlineRoot.getAttribute('data-description');
-    var cfgHeading = config && typeof config.storefrontHeading === 'string' ? String(config.storefrontHeading).trim() : '';
-    var cfgDesc = config && typeof config.storefrontDescription === 'string' ? String(config.storefrontDescription).trim() : '';
-    var cfgSubmitBtn = config && typeof config.storefrontSubmitButtonText === 'string' ? String(config.storefrontSubmitButtonText).trim() : '';
+    var headingFromApi = config ? config.storefrontHeading : null;
+    var descFromApi = config ? config.storefrontDescription : null;
+    var submitFromApi = config ? config.storefrontSubmitButtonText : null;
+    var cfgHeading = typeof headingFromApi === 'string' ? String(headingFromApi).trim() : '';
+    var cfgDesc = typeof descFromApi === 'string' ? String(descFromApi).trim() : '';
+    var cfgSubmitBtn = typeof submitFromApi === 'string' ? String(submitFromApi).trim() : '';
+    var headingUnset = headingFromApi == null;
+    var descUnset = descFromApi == null;
+    var submitUnset = submitFromApi == null;
+    var blockHeading =
+      isInline && inlineRoot && inlineRoot.getAttribute('data-heading')
+        ? String(inlineRoot.getAttribute('data-heading') || '').trim()
+        : '';
+    var blockDescription =
+      isInline && inlineRoot && inlineRoot.getAttribute('data-description')
+        ? String(inlineRoot.getAttribute('data-description') || '').trim()
+        : '';
     function isCustomerRegistrationPagePath() {
       try {
         var path = (window.location.pathname || '').replace(/\/+$/, '') || '/';
@@ -2286,13 +2403,30 @@
       }
       return false;
     }
-    var skipFormHeader = isInline && isCustomerRegistrationPagePath();
-    var h2Text = customH
-      ? escapeHtml(customH)
-      : (cfgHeading ? escapeHtml(cfgHeading) : escapeHtml(t('createYourAccount')));
-    var descText = customD
-      ? escapeHtml(customD)
-      : (cfgDesc ? escapeHtml(cfgDesc) : escapeHtml(t('formDescription')));
+    var hasBuilderStorefrontCopy = !!(cfgHeading || cfgDesc);
+    var hasThemeBlockCopy = !!(blockHeading || blockDescription);
+    var skipFormHeader =
+      isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
+    var h2Text = cfgHeading
+      ? escapeHtml(cfgHeading)
+      : blockHeading
+        ? escapeHtml(blockHeading)
+        : headingUnset
+          ? escapeHtml(t('createYourAccount'))
+          : '';
+    var descText = cfgDesc
+      ? escapeHtml(cfgDesc)
+      : blockDescription
+        ? escapeHtml(blockDescription)
+        : descUnset
+          ? escapeHtml(t('formDescription'))
+          : '';
+    var formHeaderHtml = '';
+    if (!skipFormHeader && (h2Text || descText)) {
+      formHeaderHtml =
+        (h2Text ? '<h2 class="approvefy-form-title">' + h2Text + '</h2>' : '') +
+        (descText ? '<p class="approvefy-form-description form-description">' + descText + '</p>' : '');
+    }
     var customerAlreadyApproved = cfg.customerLoggedIn && customerHasApprovedTagFromSettings(config && config.customerApprovalSettings);
 
     function storefrontAccountPath(segment) {
@@ -2386,7 +2520,7 @@
         }
         pm.innerHTML = htmlStr;
         writeCachedRenderedFormHtml(htmlStr);
-        inlineRoot.setAttribute('data-approvefy-mounted', '1');
+        markInlineRegistrationMounted(inlineRoot);
       } else {
         var ctn = document.getElementById('custom-registration-container');
         if (!ctn) {
@@ -2457,7 +2591,7 @@
         }
         approvedMount.innerHTML = approvedHTML;
         writeCachedRenderedFormHtml(approvedHTML);
-        inlineRoot.setAttribute('data-approvefy-mounted', '1');
+        markInlineRegistrationMounted(inlineRoot);
       } else {
         if (!container) {
           container = document.createElement('div');
@@ -2515,13 +2649,12 @@
     const formHTML = `
       <div id="custom-registration-container">
         ${authTabsHtml}
-        ${skipFormHeader ? '' : `<h2>${h2Text}</h2>
-        <p class="form-description">${descText}</p>`}
+        ${formHeaderHtml}
         <form id="custom-registration-form" novalidate>
           ${formFieldsHTML}
           ${stepNavHTML}
           <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ${stepCount > 1 ? 'style="display:none"' : ''}>
-            <span id="btn-text">${escapeHtml(cfgSubmitBtn || t('createAccount'))}</span>
+            <span id="btn-text">${escapeHtml(cfgSubmitBtn || (submitUnset ? (t('submit') || 'Submit') : ''))}</span>
             <span id="btn-loading" class="custom-btn-loading" style="display:none;">
               <span class="custom-btn-spinner" aria-hidden="true"></span>
               <span>${escapeHtml(t('processing'))}</span>
@@ -2546,19 +2679,6 @@
         console.warn('[Approvefy] Failed to apply custom CSS from settings:', e);
       }
     }
-    (function () {
-      var oldOverride = document.getElementById('customer-approval-override-style');
-      if (oldOverride) oldOverride.remove();
-      var override = document.createElement('style');
-      override.id = 'customer-approval-override-style';
-      override.type = 'text/css';
-      override.appendChild(
-        document.createTextNode(
-          '#custom-registration-form .custom-country-select-search,#custom-registration-form .custom-country-select-search:focus{border-radius:0!important;}'
-        )
-      );
-      document.head.appendChild(override);
-    })();
 
     function injectGoogleFontDeferred() {
       var existingFontLink = document.getElementById('customer-approval-google-font');
@@ -2588,7 +2708,7 @@
       }
       mountPt.innerHTML = formHTML;
       writeCachedRenderedFormHtml(formHTML);
-      inlineRoot.setAttribute('data-approvefy-mounted', '1');
+      markInlineRegistrationMounted(inlineRoot);
     } else {
       // If no container exists yet, create one now at the right place
       if (!container) {
@@ -3006,7 +3126,7 @@
             var code = item.getAttribute('data-code');
             hidden.value = dial;
             var triggerTextEl = trigger.querySelector('.custom-phone-country-trigger-text');
-            if (triggerTextEl) triggerTextEl.textContent = dial + ' ' + code;
+            if (triggerTextEl) triggerTextEl.textContent = dial;
             var triggerFlagImg = trigger.querySelector('.custom-phone-country-trigger-flag img');
             if (triggerFlagImg && code) triggerFlagImg.src = FLAG_CDN + code.toLowerCase() + '.png';
             list.querySelectorAll('.custom-phone-country-item').forEach(function(i) { i.classList.remove('active'); });
@@ -3039,7 +3159,7 @@
           var cp = parsed.country;
           hidden.value = cp.d;
           var triggerText = trigger.querySelector('.custom-phone-country-trigger-text');
-          if (triggerText) triggerText.textContent = cp.d + ' ' + cp.c;
+          if (triggerText) triggerText.textContent = cp.d;
           var triggerFlagImg = trigger.querySelector('.custom-phone-country-trigger-flag img');
           if (triggerFlagImg && cp.c) triggerFlagImg.src = FLAG_CDN + cp.c.toLowerCase() + '.png';
           if (list) {
@@ -3872,7 +3992,7 @@
 
         var submitFormId =
           (config && config.id && String(config.id).trim()) ||
-          (typeof embedFormId === 'string' ? embedFormId.trim() : '');
+          (typeof readEmbedFormId() === 'string' ? readEmbedFormId() : '');
         if (submitFormId) {
           formData.set('formId', submitFormId);
         }
@@ -4032,6 +4152,10 @@
   }
 
   if (isShopifyDesignMode()) {
+    document.addEventListener('shopify:section:load', function () {
+      var block = document.querySelector('[data-approvefy-registration-block]');
+      if (block) init(shop);
+    });
     var approvefyDesignMountObserver = new MutationObserver(function () {
       var pendingMount = document.querySelector(
         '[data-approvefy-registration-block]:not([data-approvefy-mounted="1"])'
