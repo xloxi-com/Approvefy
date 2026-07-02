@@ -24,6 +24,7 @@ export type CachedFormConfigRow = {
   showProgressBar: boolean;
   storefrontHeading: string | null;
   storefrontDescription: string | null;
+  storefrontSubmitButtonText: string | null;
   customerTags: unknown;
   updatedAt: Date;
 };
@@ -48,6 +49,7 @@ const formConfigSelect = {
   showProgressBar: true,
   storefrontHeading: true,
   storefrontDescription: true,
+  storefrontSubmitButtonText: true,
   customerTags: true,
   updatedAt: true,
 } as const;

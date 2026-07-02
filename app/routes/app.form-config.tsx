@@ -8,7 +8,6 @@ import {
     Card,
     EmptyState,
     IndexTable,
-    InlineGrid,
     Layout,
     Page,
     Text,
@@ -21,7 +20,6 @@ import {
     Toast,
 } from "@shopify/polaris";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SectionCard } from "../components/SectionCard";
 import { EditIcon, DeleteIcon, PlusIcon, ClipboardIcon, DuplicateIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -246,7 +244,7 @@ type FormConfigDataViewProps = {
     onCopyFormId: (formId: string) => void;
     onDeleteClick: (form: FormConfigItem) => void;
     onCloneForm: (form: FormConfigItem) => void;
-    onOpenCreate: () => void;
+    onCreateForm: () => void;
     basicBlocksNewForm: boolean;
 };
 
@@ -258,7 +256,7 @@ function FormConfigDataView({
     onCopyFormId,
     onDeleteClick,
     onCloneForm,
-    onOpenCreate,
+    onCreateForm,
     basicBlocksNewForm,
 }: FormConfigDataViewProps) {
     const resourceName = { singular: "form", plural: "forms" };
@@ -272,7 +270,7 @@ function FormConfigDataView({
                     ? undefined
                     : {
                           content: "Create form",
-                          onAction: onOpenCreate,
+                          onAction: onCreateForm,
                       }
             }
             image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
@@ -390,7 +388,6 @@ export default function FormConfig() {
     const navigate = useNavigate();
     const submit = useSubmit();
     const revalidator = useRevalidator();
-    const [createModalOpen, setCreateModalOpen] = useState(false);
     const [deleteModalOpen, setDeleteModalOpen] = useState(false);
     const [formToDelete, setFormToDelete] = useState<FormConfigItem | null>(null);
     const [copyToast, setCopyToast] = useState(false);
@@ -449,8 +446,12 @@ export default function FormConfig() {
 
     const basicBlocksNewForm = merchantPlan === "basic" && formCount >= 1;
 
+    const handleCreateForm = useCallback(() => {
+        navigate("/app/form-builder?new=1&formType=wholesale");
+    }, [navigate]);
+
     const createFormAction = (
-        <Button variant="primary" icon={PlusIcon} disabled={basicBlocksNewForm} onClick={() => setCreateModalOpen(true)}>
+        <Button variant="primary" icon={PlusIcon} disabled={basicBlocksNewForm} onClick={handleCreateForm}>
             Create form
         </Button>
     );
@@ -483,55 +484,6 @@ export default function FormConfig() {
                     <Text as="p">
                         Are you sure you want to delete &quot;{formToDelete?.name}&quot;? This cannot be undone.
                     </Text>
-                </Modal.Section>
-            </Modal>
-            <Modal open={createModalOpen} onClose={() => setCreateModalOpen(false)} title="Create form" size="large">
-                <Modal.Section>
-                    <BlockStack gap="400">
-                        <Text as="p" tone="subdued">
-                            Choose the form layout that best matches how you want customers to register. You can edit all fields later.
-                        </Text>
-                        <InlineGrid columns={{ xs: 1, sm: 2 }} gap="400">
-                            {FORM_TYPES.map((t) => {
-                                const multiLocked = merchantPlan === "basic" && t.value === "multi_step";
-                                return (
-                                <SectionCard key={t.value}>
-                                    <BlockStack gap="300">
-                                        <Text as="h2" variant="headingMd" fontWeight="bold">
-                                            {t.label}
-                                        </Text>
-                                        <Text as="p" variant="bodyMd" tone="subdued">
-                                            {t.description}
-                                        </Text>
-                                        {multiLocked && (
-                                            <PlanUpgradeBanner
-                                                requiredPlan="Standard"
-                                                message="Multi-step registration forms require Standard or Premium."
-                                            />
-                                        )}
-                                        <Box paddingBlockStart="200">
-                                            <Button
-                                                fullWidth
-                                                variant="primary"
-                                                disabled={multiLocked}
-                                                onClick={() => {
-                                                    if (multiLocked) return;
-                                                    setCreateModalOpen(false);
-                                                    navigate(`/app/form-builder?new=1&formType=${encodeURIComponent(t.value)}`);
-                                                }}
-                                            >
-                                                Create form
-                                            </Button>
-                                        </Box>
-                                        <Text as="p" variant="bodySm" tone="subdued">
-                                            {t.displayCondition}
-                                        </Text>
-                                    </BlockStack>
-                                </SectionCard>
-                            );
-                            })}
-                        </InlineGrid>
-                    </BlockStack>
                 </Modal.Section>
             </Modal>
             {copyToast && (
@@ -588,7 +540,7 @@ export default function FormConfig() {
                                         onCopyFormId={handleCopyFormId}
                                         onDeleteClick={handleDeleteClick}
                                         onCloneForm={handleCloneForm}
-                                        onOpenCreate={() => setCreateModalOpen(true)}
+                                        onCreateForm={handleCreateForm}
                                         basicBlocksNewForm={basicBlocksNewForm}
                                     />
                                 )}

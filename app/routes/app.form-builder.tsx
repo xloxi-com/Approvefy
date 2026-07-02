@@ -4,7 +4,6 @@ import {
     useEffect,
     useCallback,
     memo,
-    useId,
     useRef,
     type CSSProperties,
     type FormEvent,
@@ -35,6 +34,8 @@ import {
     Tabs,
     ActionList,
     Scrollable,
+    FormLayout,
+    InlineGrid,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -262,28 +263,6 @@ function lockedFieldOptionsToActionListItems(options: FieldTypeSelectOption[]) {
         content: opt.label,
         disabled: true,
     }));
-}
-
-function typePickerOptionsToActionListItems(
-    options: FieldTypeSelectOption[],
-    ctx: {
-        normalizedFieldType: string;
-        isDefault: boolean;
-        isAddressBundleField: boolean;
-        onPick: (value: string) => void;
-    },
-) {
-    return options.map((opt) => {
-        const optNorm = normalizeFieldType(opt.value);
-        const planLockedTarget = !!opt.lockedByPlan && optNorm !== ctx.normalizedFieldType;
-        const unusable = ctx.isDefault || ctx.isAddressBundleField || planLockedTarget;
-        return {
-            content: opt.label,
-            disabled: unusable,
-            active: optNorm === ctx.normalizedFieldType,
-            onAction: unusable ? undefined : () => ctx.onPick(opt.value),
-        };
-    });
 }
 
 function getDefaultLabelForType(type: string): string {
@@ -596,7 +575,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onToggleExpand,
     onUpdate,
     onRemove,
-    typeOptions,
     shopCountryCode,
     showStepField,
 }: {
@@ -607,7 +585,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onToggleExpand: (i: number) => void;
     onUpdate: (i: number, key: keyof FormField, val: string | boolean | number | string[]) => void;
     onRemove: (i: number) => void;
-    typeOptions: FieldTypeSelectOption[];
     shopCountryCode: string;
     showStepField?: boolean;
 }) {
@@ -623,52 +600,9 @@ const SortableFieldRow = memo(function SortableFieldRow({
     const isExpanded = expandedIndex === index;
     const isDefault = !!field.isDefault;
     const normalizedFieldType = normalizeFieldType(field.type);
-    const isAddressBundleField = ADDRESS_BUNDLE_TYPES.includes(
-        normalizedFieldType as (typeof ADDRESS_BUNDLE_TYPES)[number],
-    );
     const isRequiredLocked = LOCKED_REQUIRED_FIELD_TYPES.has(normalizedFieldType);
     const canRemoveField = !isDefault && !ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedFieldType);
     const canToggleStorefrontVisibility = true;
-
-    const [typePopoverActive, setTypePopoverActive] = useState(false);
-    const typeFieldLabelId = useId();
-
-    useEffect(() => {
-        if (!isExpanded) setTypePopoverActive(false);
-    }, [isExpanded]);
-
-    const groupedTypePickerOptions = partitionPlanLockedFieldOptions(typeOptions);
-
-    const pickFieldType = useCallback(
-        (value: string) => {
-            onUpdate(index, "type", value);
-            setTypePopoverActive(false);
-        },
-        [index, onUpdate],
-    );
-
-    const typePickerCtx = useMemo(
-        () => ({
-            normalizedFieldType,
-            isDefault,
-            isAddressBundleField,
-            onPick: pickFieldType,
-        }),
-        [normalizedFieldType, isDefault, isAddressBundleField, pickFieldType],
-    );
-
-    const availableTypePickerItems = useMemo(
-        () => typePickerOptionsToActionListItems(groupedTypePickerOptions.available, typePickerCtx),
-        [groupedTypePickerOptions.available, typePickerCtx],
-    );
-    const standardLockedTypePickerItems = useMemo(
-        () => typePickerOptionsToActionListItems(groupedTypePickerOptions.standardTierLocked, typePickerCtx),
-        [groupedTypePickerOptions.standardTierLocked, typePickerCtx],
-    );
-    const premiumLockedTypePickerItems = useMemo(
-        () => typePickerOptionsToActionListItems(groupedTypePickerOptions.premiumTierLocked, typePickerCtx),
-        [groupedTypePickerOptions.premiumTierLocked, typePickerCtx],
-    );
 
     const style = {
         transform: CSS.Transform.toString(transform),
@@ -850,87 +784,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             onChange={(val) => onUpdate(index, "minRequired", parseInt(val, 10) || 0)}
                         />
                     )}
-                    <div style={{ gridColumn: "1 / -1" }}>
-                        <BlockStack gap="100">
-                            <Text as="p" variant="bodyMd" fontWeight="semibold" id={typeFieldLabelId}>
-                                Type
-                            </Text>
-                            <Popover
-                                active={typePopoverActive}
-                                preferredPosition="below"
-                                preferredAlignment="left"
-                                fullWidth
-                                onClose={() => setTypePopoverActive(false)}
-                                activator={
-                                    <Button
-                                        fullWidth
-                                        textAlign="start"
-                                        disclosure="select"
-                                        pressed={typePopoverActive}
-                                        disabled={isDefault || isAddressBundleField}
-                                        onClick={() => {
-                                            if (!isDefault && !isAddressBundleField) setTypePopoverActive((open) => !open);
-                                        }}
-                                        aria-labelledby={typeFieldLabelId}
-                                    >
-                                        {typeOptions.find((o) => o.value === field.type)?.label ?? field.type}
-                                    </Button>
-                                }
-                            >
-                                <Popover.Pane maxHeight="min(320px, 50vh)">
-                                    <Scrollable style={{ maxHeight: "min(320px, 50vh)" }} scrollbarWidth="thin">
-                                        <BlockStack gap="0">
-                                            {availableTypePickerItems.length > 0 ? (
-                                                <ActionList actionRole="menuitem" items={availableTypePickerItems} />
-                                            ) : null}
-                                            {groupedTypePickerOptions.standardTierLocked.length > 0 ? (
-                                                <>
-                                                    {groupedTypePickerOptions.available.length > 0 ? (
-                                                        <Box paddingBlockStart="150" paddingBlockEnd="050">
-                                                            <Divider />
-                                                        </Box>
-                                                    ) : null}
-                                                    <Box paddingInline="300" paddingBlockStart="200" paddingBlockEnd="100">
-                                                        <BlockStack gap="050">
-                                                            <Text as="span" variant="headingSm" tone="subdued">
-                                                                Standard & Premium fields
-                                                            </Text>
-                                                            <Text as="span" variant="bodySm" tone="subdued">
-                                                                Included on Standard and Premium. Upgrade in Pricing to
-                                                                unlock.
-                                                            </Text>
-                                                        </BlockStack>
-                                                    </Box>
-                                                    <ActionList actionRole="menuitem" items={standardLockedTypePickerItems} />
-                                                </>
-                                            ) : null}
-                                            {groupedTypePickerOptions.premiumTierLocked.length > 0 ? (
-                                                <>
-                                                    {groupedTypePickerOptions.available.length > 0 ||
-                                                    groupedTypePickerOptions.standardTierLocked.length > 0 ? (
-                                                        <Box paddingBlockStart="150" paddingBlockEnd="050">
-                                                            <Divider />
-                                                        </Box>
-                                                    ) : null}
-                                                    <Box paddingInline="300" paddingBlockStart="200" paddingBlockEnd="100">
-                                                        <BlockStack gap="050">
-                                                            <Text as="span" variant="headingSm" tone="subdued">
-                                                                Premium fields
-                                                            </Text>
-                                                            <Text as="span" variant="bodySm" tone="subdued">
-                                                                Included on Premium. Upgrade in Pricing to unlock.
-                                                            </Text>
-                                                        </BlockStack>
-                                                    </Box>
-                                                    <ActionList actionRole="menuitem" items={premiumLockedTypePickerItems} />
-                                                </>
-                                            ) : null}
-                                        </BlockStack>
-                                    </Scrollable>
-                                </Popover.Pane>
-                            </Popover>
-                        </BlockStack>
-                    </div>
                     {((field.type || "").toLowerCase() === "phone" || (field.type || "").toLowerCase() === "country") && (
                         <Select
                             label={field.type === "country" ? "Default country" : "Default country code"}
@@ -1148,6 +1001,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     let showProgressBar = formTypeParam === "multi_step";
     let storefrontHeading = "";
     let storefrontDescription = "";
+    let storefrontSubmitButtonText = "";
     let customerTags = "";
     let themeSettings: ThemeSettings = THEME_DEFAULTS;
     let customCss = "";
@@ -1172,7 +1026,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         showProgressBar = formType === "multi_step";
         isDefault = !existingForm;
         enabled = true;
-        name = DEFAULT_CUSTOMER_B2B_FORM_NAME;
         const a = shopAppearanceFromRow(appRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
@@ -1196,6 +1049,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 showProgressBar?: boolean;
                 storefrontHeading?: string | null;
                 storefrontDescription?: string | null;
+                storefrontSubmitButtonText?: string | null;
                 customerTags?: unknown;
             };
             formId = dbForm.id;
@@ -1207,6 +1061,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
             storefrontHeading = typeof r.storefrontHeading === "string" ? r.storefrontHeading : "";
             storefrontDescription = typeof r.storefrontDescription === "string" ? r.storefrontDescription : "";
+            storefrontSubmitButtonText =
+                typeof r.storefrontSubmitButtonText === "string" ? r.storefrontSubmitButtonText : "";
             customerTags = formatFormCustomerTagsForInput(r.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
             const a = shopAppearanceFromRow(appRow);
@@ -1236,6 +1092,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 showProgressBar?: boolean;
                 storefrontHeading?: string | null;
                 storefrontDescription?: string | null;
+                storefrontSubmitButtonText?: string | null;
                 customerTags?: unknown;
             };
             formId = dbForm.id;
@@ -1247,6 +1104,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
             storefrontHeading = typeof r.storefrontHeading === "string" ? r.storefrontHeading : "";
             storefrontDescription = typeof r.storefrontDescription === "string" ? r.storefrontDescription : "";
+            storefrontSubmitButtonText =
+                typeof r.storefrontSubmitButtonText === "string" ? r.storefrontSubmitButtonText : "";
             customerTags = formatFormCustomerTagsForInput(r.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
         } else {
@@ -1326,6 +1185,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         showProgressBar,
         storefrontHeading,
         storefrontDescription,
+        storefrontSubmitButtonText,
         customerTags,
         isNew,
         merchantPlan,
@@ -1485,6 +1345,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const showProgressBarRaw = formData.get("showProgressBar");
     const storefrontHeading = trimStorefrontCopy(formData.get("storefrontHeading"), 200);
     const storefrontDescription = trimStorefrontCopy(formData.get("storefrontDescription"), 2000);
+    const storefrontSubmitButtonText = trimStorefrontCopy(formData.get("storefrontSubmitButtonText"), 100);
     const customerTagsJson = normalizeFormCustomerTagsFromDb(
         parseFormCustomerTagsInput(String(formData.get("customerTags") || "")),
     );
@@ -1565,6 +1426,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     showProgressBar,
                     storefrontHeading,
                     storefrontDescription,
+                    storefrontSubmitButtonText,
                     customerTags: customerTagsJson,
                 },
             } as never);
@@ -1625,6 +1487,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     showProgressBar,
                     storefrontHeading,
                     storefrontDescription,
+                    storefrontSubmitButtonText,
                     customerTags: customerTagsJson,
                 },
             } as never);
@@ -1708,6 +1571,7 @@ export default function FormBuilder() {
         showProgressBar: loaderShowProgressBar,
         storefrontHeading: loaderStorefrontHeading,
         storefrontDescription: loaderStorefrontDescription,
+        storefrontSubmitButtonText: loaderStorefrontSubmitButtonText,
         customerTags: loaderCustomerTags,
         isNew: loaderIsNew,
         themeSettings: loaderThemeSettings,
@@ -1743,6 +1607,9 @@ export default function FormBuilder() {
     );
     const [storefrontHeading, setStorefrontHeading] = useState(loaderStorefrontHeading ?? "");
     const [storefrontDescription, setStorefrontDescription] = useState(loaderStorefrontDescription ?? "");
+    const [storefrontSubmitButtonText, setStorefrontSubmitButtonText] = useState(
+        loaderStorefrontSubmitButtonText ?? "",
+    );
     const [customerTags, setCustomerTags] = useState(loaderCustomerTags ?? "");
     const [themeSettings, setThemeSettings] = useState<ThemeSettings>(loaderThemeSettings);
     const [debouncedThemeSettings, setDebouncedThemeSettings] = useState<ThemeSettings>(loaderThemeSettings);
@@ -1807,6 +1674,7 @@ export default function FormBuilder() {
             (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
         storefrontHeading: loaderStorefrontHeading ?? "",
         storefrontDescription: loaderStorefrontDescription ?? "",
+        storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
         customerTags: loaderCustomerTags ?? "",
         themeSettings: loaderThemeSettings,
         customCss: typeof loaderCustomCss === "string" ? loaderCustomCss : "",
@@ -1838,6 +1706,7 @@ export default function FormBuilder() {
                 (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
             storefrontHeading: loaderStorefrontHeading ?? "",
             storefrontDescription: loaderStorefrontDescription ?? "",
+            storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
             customerTags: loaderCustomerTags ?? "",
             formUpdatedAt: loaderFormUpdatedAt ?? null,
         }));
@@ -1850,6 +1719,7 @@ export default function FormBuilder() {
         );
         setStorefrontHeading(loaderStorefrontHeading ?? "");
         setStorefrontDescription(loaderStorefrontDescription ?? "");
+        setStorefrontSubmitButtonText(loaderStorefrontSubmitButtonText ?? "");
         setCustomerTags(loaderCustomerTags ?? "");
         // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-bootstrap field ids when switching forms; revalidate keeps the same formId
     }, [
@@ -1862,6 +1732,7 @@ export default function FormBuilder() {
         loaderShowProgressBar,
         loaderStorefrontHeading,
         loaderStorefrontDescription,
+        loaderStorefrontSubmitButtonText,
         loaderCustomerTags,
         initialConfig.fields,
     ]);
@@ -1946,6 +1817,7 @@ export default function FormBuilder() {
                 showProgressBar: formType === "multi_step" ? showProgressBar : false,
                 storefrontHeading,
                 storefrontDescription,
+                storefrontSubmitButtonText,
                 customerTags,
                 themeSettings,
                 customCss,
@@ -1964,6 +1836,7 @@ export default function FormBuilder() {
         showProgressBar,
         storefrontHeading,
         storefrontDescription,
+        storefrontSubmitButtonText,
         customerTags,
         themeSettings,
         customCss,
@@ -2041,23 +1914,6 @@ export default function FormBuilder() {
     const groupedAddFieldOptions = useMemo(
         () => partitionPlanLockedFieldOptions(addableCustomFieldTypeOptions),
         [addableCustomFieldTypeOptions],
-    );
-    const getAvailableCustomTypeOptionsForIndex = useCallback(
-        (index: number): FieldTypeSelectOption[] => {
-            const currentType = normalizeFieldType(fields[index]?.type);
-            return getSelectableCustomTypeOptions(CUSTOM_FIELD_TYPE_OPTIONS, currentType)
-                .filter((opt) => {
-                    const normalizedType = normalizeFieldType(opt.value);
-                    if (!SINGLE_INSTANCE_FIELD_TYPES.has(normalizedType)) return true;
-                    if (normalizedType === currentType) return true;
-                    return !fields.some((f, i) => i !== index && normalizeFieldType(f.type) === normalizedType);
-                })
-                .map((opt) => ({
-                    ...opt,
-                    lockedByPlan: !isCustomFieldTypeAllowedForPlanClient(opt.value, merchantPlan),
-                }));
-        },
-        [fields, merchantPlan],
     );
 
     const removeField = (index: number) => {
@@ -2171,6 +2027,7 @@ export default function FormBuilder() {
         );
         setStorefrontHeading(savedState.storefrontHeading ?? "");
         setStorefrontDescription(savedState.storefrontDescription ?? "");
+        setStorefrontSubmitButtonText(savedState.storefrontSubmitButtonText ?? "");
         setCustomerTags(savedState.customerTags ?? "");
         setThemeSettings(savedState.themeSettings);
         setCustomCss(savedState.customCss ?? "");
@@ -2188,6 +2045,7 @@ export default function FormBuilder() {
         (formType === "multi_step" ? showProgressBar !== (savedState.showProgressBar !== false) : false) ||
         (storefrontHeading ?? "").trim() !== (savedState.storefrontHeading ?? "").trim() ||
         (storefrontDescription ?? "").trim() !== (savedState.storefrontDescription ?? "").trim() ||
+        (storefrontSubmitButtonText ?? "").trim() !== (savedState.storefrontSubmitButtonText ?? "").trim() ||
         (customerTags ?? "").trim() !== (savedState.customerTags ?? "").trim() ||
         JSON.stringify(themeSettings) !== JSON.stringify(savedState.themeSettings) ||
         (customCss ?? "").trim() !== (savedState.customCss ?? "").trim() ||
@@ -2210,6 +2068,7 @@ export default function FormBuilder() {
             fd.set("showProgressBar", formType === "multi_step" && showProgressBar ? "true" : "false");
             fd.set("storefrontHeading", storefrontHeading);
             fd.set("storefrontDescription", storefrontDescription);
+            fd.set("storefrontSubmitButtonText", storefrontSubmitButtonText);
             fd.set("customerTags", customerTags);
             fd.set(
                 "shopAppearance",
@@ -2232,6 +2091,7 @@ export default function FormBuilder() {
             showProgressBar,
             storefrontHeading,
             storefrontDescription,
+            storefrontSubmitButtonText,
             customerTags,
             themeSettings,
             customCss,
@@ -2283,15 +2143,6 @@ export default function FormBuilder() {
         lastSavedAtDisplay != null
             ? `Last saved: ${new Date(lastSavedAtDisplay).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
             : undefined;
-
-    const defaultRowTypeOptions = useMemo(
-        () =>
-            FIELD_TYPE_OPTIONS.map((o) => ({
-                ...o,
-                lockedByPlan: !isCustomFieldTypeAllowedForPlanClient(o.value, merchantPlan),
-            })),
-        [merchantPlan],
-    );
 
     const getInputType = (fieldType: string) => {
         const map: Record<string, string> = {
@@ -2415,79 +2266,81 @@ export default function FormBuilder() {
                                                             </BlockStack>
                                                         </Card>
                                                         <Card>
-                                                            <BlockStack gap="300">
+                                                            <BlockStack gap="400">
                                                                 <Text as="h2" variant="headingMd">Form details</Text>
-                                                                <TextField
-                                                                    label="Storefront heading"
-                                                                    value={storefrontHeading}
-                                                                    onChange={setStorefrontHeading}
-                                                                    autoComplete="off"
-                                                                    placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
-                                                                    helpText="Large title above the form on your store. Leave blank to use Settings → Translations."
-                                                                    maxLength={200}
-                                                                    showCharacterCount
-                                                                />
-                                                                <TextField
-                                                                    label="Storefront description"
-                                                                    value={storefrontDescription}
-                                                                    onChange={setStorefrontDescription}
-                                                                    autoComplete="off"
-                                                                    placeholder={STOREFRONT_FORM_DEFAULTS_EN.form_description}
-                                                                    helpText="Subtitle under the heading. Leave blank to use the translation default."
-                                                                    multiline={3}
-                                                                    maxLength={2000}
-                                                                    showCharacterCount
-                                                                />
-                                                                <TextField
-                                                                    label="Customer tags"
-                                                                    value={customerTags}
-                                                                    onChange={setCustomerTags}
-                                                                    autoComplete="off"
-                                                                    placeholder="wholesale, B2B"
-                                                                    helpText="Comma-separated Shopify customer tags applied automatically when someone submits this form. Each form has its own tags."
-                                                                />
-                                                                <div className="fb-form-details-row">
-                                                                    <InlineStack gap="400" blockAlign="start" wrap>
-                                                                        <div className="fb-form-type-select" style={{ minWidth: 0 }}>
-                                                                            <Select
-                                                                                label="Form type"
-                                                                                options={formTypeSelectOptions}
-                                                                                value={formType}
-                                                                                onChange={(v) => {
-                                                                                    if (planBasic && v === "multi_step") {
-                                                                                        return;
-                                                                                    }
-                                                                                    setFormType(v);
-                                                                                    if (v === "multi_step") {
-                                                                                        setShowProgressBar(true);
-                                                                                    } else {
-                                                                                        setShowProgressBar(false);
-                                                                                    }
-                                                                                }}
-                                                                                helpText={
-                                                                                    planBasic
-                                                                                        ? "All form types are listed here. Multi-step is locked on Basic — upgrade on Pricing (Standard or Premium)."
-                                                                                        : undefined
+                                                                <FormLayout>
+                                                                    <FormLayout.Group>
+                                                                        <TextField
+                                                                            label="Heading"
+                                                                            value={storefrontHeading}
+                                                                            onChange={setStorefrontHeading}
+                                                                            autoComplete="off"
+                                                                            placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
+                                                                            maxLength={200}
+                                                                        />
+                                                                        <TextField
+                                                                            label="Button text"
+                                                                            value={storefrontSubmitButtonText}
+                                                                            onChange={setStorefrontSubmitButtonText}
+                                                                            autoComplete="off"
+                                                                            placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_account_btn}
+                                                                            maxLength={100}
+                                                                        />
+                                                                    </FormLayout.Group>
+                                                                    <TextField
+                                                                        label="Description"
+                                                                        value={storefrontDescription}
+                                                                        onChange={setStorefrontDescription}
+                                                                        autoComplete="off"
+                                                                        placeholder={STOREFRONT_FORM_DEFAULTS_EN.form_description}
+                                                                        multiline={2}
+                                                                        maxLength={2000}
+                                                                    />
+                                                                    <TextField
+                                                                        label="Customer tags"
+                                                                        value={customerTags}
+                                                                        onChange={setCustomerTags}
+                                                                        autoComplete="off"
+                                                                        placeholder="wholesale, B2B"
+                                                                    />
+                                                                    <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
+                                                                        <Select
+                                                                            label="Form type"
+                                                                            options={formTypeSelectOptions}
+                                                                            value={formType}
+                                                                            onChange={(v) => {
+                                                                                if (planBasic && v === "multi_step") {
+                                                                                    return;
                                                                                 }
-                                                                            />
-                                                                        </div>
-                                                                        <Box paddingBlockStart="400">
+                                                                                setFormType(v);
+                                                                                if (v === "multi_step") {
+                                                                                    setShowProgressBar(true);
+                                                                                } else {
+                                                                                    setShowProgressBar(false);
+                                                                                }
+                                                                            }}
+                                                                        />
+                                                                        <Box paddingBlockStart="600">
                                                                             <Checkbox
-                                                                                label="Use as default form (shown on storefront when no form is selected)"
+                                                                                label="Use as default form"
                                                                                 checked={isDefault}
                                                                                 onChange={setIsDefault}
                                                                             />
                                                                         </Box>
-                                                                    </InlineStack>
-                                                                </div>
-                                                                {formType === "multi_step" && (
-                                                                    <Checkbox
-                                                                        label="Show progress bar on storefront"
-                                                                        checked={showProgressBar}
-                                                                        onChange={setShowProgressBar}
-                                                                        helpText="Shows a bar and completion percentage between steps (multi-step forms only)."
-                                                                    />
-                                                                )}
+                                                                    </InlineGrid>
+                                                                    {planBasic && (
+                                                                        <Text as="p" variant="bodySm" tone="subdued">
+                                                                            Multi-step forms require Standard or Premium.
+                                                                        </Text>
+                                                                    )}
+                                                                    {formType === "multi_step" && (
+                                                                        <Checkbox
+                                                                            label="Show progress bar"
+                                                                            checked={showProgressBar}
+                                                                            onChange={setShowProgressBar}
+                                                                        />
+                                                                    )}
+                                                                </FormLayout>
                                                             </BlockStack>
                                                         </Card>
                                                         <Card padding="0">
@@ -2519,13 +2372,6 @@ export default function FormBuilder() {
                                                                             onToggleExpand={toggleExpand}
                                                                             onUpdate={updateField}
                                                                             onRemove={removeField}
-                                                                            typeOptions={
-                                                                                field.isDefault
-                                                                                    ? defaultRowTypeOptions
-                                                                                    : getAvailableCustomTypeOptionsForIndex(
-                                                                                          index,
-                                                                                      )
-                                                                            }
                                                                             shopCountryCode={shopCountryCode}
                                                                             showStepField={formType === "multi_step"}
                                                                         />
@@ -2960,7 +2806,8 @@ export default function FormBuilder() {
                                                 </div>
                                             ) : (
                                                 <button type="button" className="custom-submit-btn" style={previewPrimaryButtonStyle}>
-                                                    {STOREFRONT_FORM_DEFAULTS_EN.create_account_btn}
+                                                    {(storefrontSubmitButtonText || "").trim() ||
+                                                        STOREFRONT_FORM_DEFAULTS_EN.create_account_btn}
                                                 </button>
                                             )}
                                         </div>

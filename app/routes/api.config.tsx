@@ -204,6 +204,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             showProgressBar?: boolean;
             storefrontHeading?: string | null;
             storefrontDescription?: string | null;
+            storefrontSubmitButtonText?: string | null;
         } = { fields: [] };
         const formId = url.searchParams.get("formId");
         const formType = url.searchParams.get("formType");
@@ -220,6 +221,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                           showProgressBar: true,
                           storefrontHeading: null as string | null,
                           storefrontDescription: null as string | null,
+                          storefrontSubmitButtonText: null as string | null,
                       };
                   }
                   formConfigUpdatedAt = dbConfig.updatedAt.toISOString();
@@ -237,6 +239,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                           typeof dbConfig.storefrontDescription === "string" &&
                           dbConfig.storefrontDescription.trim()
                               ? dbConfig.storefrontDescription.trim()
+                              : null,
+                      storefrontSubmitButtonText:
+                          typeof dbConfig.storefrontSubmitButtonText === "string" &&
+                          dbConfig.storefrontSubmitButtonText.trim()
+                              ? dbConfig.storefrontSubmitButtonText.trim()
                               : null,
                   };
               })

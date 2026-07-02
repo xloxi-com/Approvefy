@@ -114,6 +114,8 @@ model FormConfig {
   storefrontHeading     String?
   /// Subtitle under the title. Empty = use translation default.
   storefrontDescription String?
+  /// Submit button label. Empty = use translation default (e.g. Create Account).
+  storefrontSubmitButtonText String?
   /// Shopify customer tags applied when a shopper submits this form (JSON string array).
   customerTags          Json     @default("[]")
 

@@ -966,6 +966,7 @@
       availableLocales: cfg.availableLocales || [],
       storefrontHeading: cfg.storefrontHeading || '',
       storefrontDescription: cfg.storefrontDescription || '',
+      storefrontSubmitButtonText: cfg.storefrontSubmitButtonText || '',
       showProgressBar: cfg.showProgressBar !== false
     });
   }
@@ -2270,6 +2271,7 @@
     var customD = isInline && inlineRoot && inlineRoot.getAttribute('data-description');
     var cfgHeading = config && typeof config.storefrontHeading === 'string' ? String(config.storefrontHeading).trim() : '';
     var cfgDesc = config && typeof config.storefrontDescription === 'string' ? String(config.storefrontDescription).trim() : '';
+    var cfgSubmitBtn = config && typeof config.storefrontSubmitButtonText === 'string' ? String(config.storefrontSubmitButtonText).trim() : '';
     function isCustomerRegistrationPagePath() {
       try {
         var path = (window.location.pathname || '').replace(/\/+$/, '') || '/';
@@ -2519,7 +2521,7 @@
           ${formFieldsHTML}
           ${stepNavHTML}
           <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ${stepCount > 1 ? 'style="display:none"' : ''}>
-            <span id="btn-text">${escapeHtml(t('createAccount'))}</span>
+            <span id="btn-text">${escapeHtml(cfgSubmitBtn || t('createAccount'))}</span>
             <span id="btn-loading" class="custom-btn-loading" style="display:none;">
               <span class="custom-btn-spinner" aria-hidden="true"></span>
               <span>${escapeHtml(t('processing'))}</span>
