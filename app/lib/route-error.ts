@@ -115,13 +115,42 @@ export function getAppErrorDetails(error: unknown): AppErrorDetails {
   };
 }
 
-/** Shopify OAuth/session flows must still use the library error boundary. */
+/** App Bridge bounce / exit-iframe pages are thrown as HTML document responses (status 200). */
+function isShopifyAppBridgeDocumentError(error: unknown): boolean {
+  if (!isRouteErrorResponse(error) || error.status !== 200) return false;
+  const data = error.data;
+  return (
+    typeof data === "string" &&
+    (data.includes("app-bridge") || data.includes("data-api-key"))
+  );
+}
+
+/**
+ * Shopify OAuth/session flows must use the library error boundary — not AppErrorPage.
+ * Includes App Bridge HTML (status 200), re-auth (401), and OAuth redirects (301/302).
+ */
 export function shouldUseShopifyBoundary(error: unknown): boolean {
   if (isRouteErrorResponse(error)) {
-    return error.status === 401 || error.status === 302 || error.status === 301;
+    if (error.status === 404) return false;
+    if (
+      error.status === 401 ||
+      error.status === 302 ||
+      error.status === 301 ||
+      isShopifyAppBridgeDocumentError(error)
+    ) {
+      return true;
+    }
+    return false;
   }
   if (error instanceof Response) {
-    return error.status === 401 || error.status === 302 || error.status === 301;
+    if (error.status === 404) return false;
+    if (error.status >= 500) return false;
+    return (
+      error.status === 401 ||
+      error.status === 302 ||
+      error.status === 301 ||
+      error.status === 200
+    );
   }
   return false;
 }

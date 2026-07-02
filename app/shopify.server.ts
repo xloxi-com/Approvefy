@@ -15,7 +15,15 @@ import { invalidateMerchantPlanCache } from "./lib/merchant-plan.server";
 function resolveAppUrl(): string {
   const explicit =
     process.env.SHOPIFY_APP_URL?.trim() || process.env.HOST?.trim();
-  if (explicit) return explicit.replace(/\/$/, "");
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit.replace(/\/$/, ""));
+      // Base URL only — application_url path (/app) must not be in SHOPIFY_APP_URL.
+      return `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      return explicit.replace(/\/$/, "");
+    }
+  }
 
   const prod = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
   if (prod)
