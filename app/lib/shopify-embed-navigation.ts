@@ -53,16 +53,31 @@ export function isEmbeddedShopifyAdminEntry(request: Request, url: URL): boolean
 }
 
 /**
- * True when Pricing is the app entry (legacy `application_url` / Shopify admin open),
- * not in-app navigation from another Approvefy admin route.
+ * True when the merchant opened the app from Shopify admin (sidebar Approvefy click,
+ * fresh load, legacy `application_url`), not via in-app nav (e.g. Home → Pricing).
  */
 export function isLegacyPricingColdOpen(request: Request, url: URL): boolean {
     if (url.searchParams.has("appLoadId")) return true;
+
     const referer = request.headers.get("Referer")?.trim() ?? "";
-    if (!referer) return false;
+    if (!referer) return true;
+
     try {
         const refUrl = new URL(referer);
-        return refUrl.origin !== url.origin;
+        if (
+            refUrl.hostname === "admin.shopify.com" ||
+            refUrl.hostname.endsWith(".admin.shopify.com")
+        ) {
+            return true;
+        }
+        if (refUrl.origin !== url.origin) return true;
+
+        const fromPath = refUrl.pathname.replace(/\/+$/, "") || "/";
+        const toPath = url.pathname.replace(/\/+$/, "") || "/";
+        // Sidebar re-open while already on Pricing (same-origin referer).
+        if (fromPath === toPath) return true;
+
+        return false;
     } catch {
         return false;
     }

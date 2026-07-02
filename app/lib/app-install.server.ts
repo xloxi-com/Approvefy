@@ -1,4 +1,5 @@
 import { ensureDefaultCustomerB2BForm } from "./default-form-config.server";
+import { ensureDefaultStorefrontRedirectSettings } from "./customer-approval-settings.server";
 import {
   ensureRegistrationStorefrontPage,
   invalidateRegistrationPageCache,
@@ -66,6 +67,7 @@ async function runAppInstallSetupOnce(
 
   try {
     await ensureDefaultCustomerB2BForm(shop);
+    await ensureDefaultStorefrontRedirectSettings(shop);
     await ensureOnboardingFormReviewedWhenFormsExist(shop);
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
       accessToken,

@@ -2493,7 +2493,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     setCustomerApprovalSettings((prev) => ({
                                                         ...prev,
                                                         redirectGuestsFromCheckout: checked,
-                                                        ...(checked ? {} : { blockLoggedInWithoutApprovedTag: false }),
+                                                        ...(checked
+                                                            ? { blockLoggedInWithoutApprovedTag: true }
+                                                            : { blockLoggedInWithoutApprovedTag: false }),
                                                     }))
                                                 }
                                                 helpText={storeUi.redirectGuestsHelp}

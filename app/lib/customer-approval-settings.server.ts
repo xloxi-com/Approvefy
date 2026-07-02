@@ -1,6 +1,12 @@
 import prisma from "../db.server";
 import { normalizeMerchantPlan } from "./merchant-plan.server";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { toDbJson } from "./prisma-json.server";
+
+import {
+  STOREFRONT_REDIRECT_DEFAULTS,
+  readStorefrontRedirectBooleanSetting,
+} from "./storefront-redirect-settings";
 
 export {
   STOREFRONT_REDIRECT_DEFAULTS,
@@ -37,6 +43,44 @@ export function readApprovalModeFromParsedSettings(
     .trim()
     .toLowerCase();
   return raw === "auto" ? "auto" : "manual";
+}
+
+/** Seed storefront redirect toggles on install when keys are still unset in JSON. */
+export async function ensureDefaultStorefrontRedirectSettings(shop: string): Promise<void> {
+  if (!shop?.trim()) return;
+
+  const row = await prisma.appSettings.findUnique({
+    where: { shop },
+    select: { customerApprovalSettings: true },
+  });
+  const parsed = parseCustomerApprovalSettings(row?.customerApprovalSettings);
+  const next: Record<string, unknown> = { ...parsed };
+  let changed = false;
+
+  for (const key of [
+    "redirectGuestsFromCheckout",
+    "blockLoggedInWithoutApprovedTag",
+    "redirectSignInLinksToFormPage",
+  ] as const) {
+    if (typeof parsed[key] !== "boolean") {
+      next[key] = STOREFRONT_REDIRECT_DEFAULTS[key];
+      changed = true;
+    }
+  }
+
+  const redirectUrl = parsed.guestCheckoutRedirectUrl;
+  if (typeof redirectUrl !== "string" || !redirectUrl.trim()) {
+    next.guestCheckoutRedirectUrl = STOREFRONT_REDIRECT_DEFAULTS.guestCheckoutRedirectUrl;
+    changed = true;
+  }
+
+  if (!changed) return;
+
+  await prisma.appSettings.upsert({
+    where: { shop },
+    create: { shop, customerApprovalSettings: toDbJson(next) },
+    update: { customerApprovalSettings: toDbJson(next) },
+  });
 }
 
 export type RegistrationAfterSubmitSettings = {

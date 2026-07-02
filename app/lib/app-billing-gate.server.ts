@@ -66,7 +66,7 @@ export function enforceAppBillingGate(
     if (billingCallback && (pathname === APP_EMBED_ENTRY_PATH || pathname === APP_PRICING_PATH)) {
       throw redirect(mergeEmbedParamsForServerPath(APP_EMBED_ENTRY_PATH, url.searchParams));
     }
-    /** Legacy application_url pointed at Pricing — subscribed merchants open Home instead. */
+    /** Sidebar Approvefy click / legacy application_url — subscribed merchants land on Home. */
     if (pathname === APP_PRICING_PATH && isLegacyPricingColdOpen(request, url)) {
       throw redirect(mergeEmbedParamsForServerPath(APP_EMBED_ENTRY_PATH, url.searchParams));
     }

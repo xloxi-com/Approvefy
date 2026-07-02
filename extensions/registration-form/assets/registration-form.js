@@ -2136,9 +2136,9 @@
         redirectUrl: '',
         successMessage: '',
         approvedTag: 'status:approved',
-        redirectGuestsFromCheckout: false,
+        redirectGuestsFromCheckout: true,
         guestCheckoutRedirectUrl: '/pages/customer-registration',
-        blockLoggedInWithoutApprovedTag: false,
+        blockLoggedInWithoutApprovedTag: true,
         loggedInCheckoutBlockedMessage: '',
         showAuthTabsOnRegistration: true,
         redirectSignInLinksToFormPage: true
