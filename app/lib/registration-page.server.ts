@@ -7,7 +7,6 @@ import {
   cleanRegistrationFormOffDefaultPageTemplate,
   createCustomerRegistrationPageTemplate,
   ensureRegistrationPageThemeTemplate,
-  installRegistrationFormOnCustomerRegistrationTemplate,
   readRegistrationPageTemplateOnMainTheme,
   REGISTRATION_PAGE_TEMPLATE,
 } from "./theme-registration-template.server";
@@ -722,7 +721,7 @@ export async function runAddRegistrationFormSetup(
 
     if (templateExists && !blockOnTemplate) {
       const templateResult = await ensureRegistrationPageThemeTemplate(admin, {
-        quick: false,
+        quick: true,
         shop,
         accessToken,
       });
@@ -969,77 +968,52 @@ export async function runCreateRegistrationTemplateSetup(
   };
 
   try {
-    await syncRegistrationPageRedirectSettings(shop);
-
-    const install = await installRegistrationFormOnCustomerRegistrationTemplate(admin, {
-      shop,
-      accessToken,
-      quick: false,
+    void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
+      console.warn("[RegistrationPage] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
+    });
+    void ensureAppEmbedEnabled(admin).catch((err) => {
+      console.warn("[RegistrationPage] ensureAppEmbedEnabled background failed:", err);
     });
 
-    let themeState = await readRegistrationPageTemplateOnMainTheme(admin);
-    let templateExists = install.templateExists || !!themeState.raw?.trim();
-    let blockOnTemplate = install.blockOnTemplate || themeState.blockOnTemplate;
-    let savedViaApi = install.savedViaApi;
-    let formSavedViaApi = install.blockOnTemplate;
+    const setup = await ensureRegistrationPageAndTemplateForSetup(admin, shop, {
+      accessToken,
+    });
+
+    let templateExists = setup.templateExists;
+    let blockOnTemplate = setup.blockOnTemplate;
+    let savedViaApi = setup.templateCreated;
     let themeFileWriteAccessDenied = false;
 
-    if (!blockOnTemplate) {
-      await createCustomerRegistrationPageTemplate(admin, shop, {
-        quick: false,
-        accessToken,
-      });
-      const themeResult = await ensureRegistrationPageThemeTemplate(admin, {
-        quick: false,
+    if (templateExists && !blockOnTemplate) {
+      const templateResult = await ensureRegistrationPageThemeTemplate(admin, {
+        quick: true,
         shop,
         accessToken,
       });
-      themeState = await readRegistrationPageTemplateOnMainTheme(admin);
-      templateExists = themeResult.templateExists || !!themeState.raw?.trim();
-      blockOnTemplate = themeResult.blockOnTemplate || themeState.blockOnTemplate;
-      savedViaApi = savedViaApi || themeResult.created || themeResult.blockOnTemplate;
-      formSavedViaApi = blockOnTemplate;
-      themeFileWriteAccessDenied = themeResult.themeFileWriteAccessDenied;
+      templateExists = templateResult.templateExists || templateExists;
+      blockOnTemplate = templateResult.blockOnTemplate;
+      savedViaApi = savedViaApi || templateResult.created || templateResult.blockOnTemplate;
+      themeFileWriteAccessDenied = templateResult.themeFileWriteAccessDenied;
+
+      if (!blockOnTemplate) {
+        const verified = await readRegistrationPageTemplateOnMainTheme(admin);
+        templateExists = templateExists || !!verified.raw?.trim();
+        blockOnTemplate = verified.blockOnTemplate;
+      }
     }
 
-    let page = await findRegistrationPage(admin);
-    let pageCreated = false;
-    if (!page) {
-      const createResult = await createCustomerRegistrationPageViaAdminApi(admin, {
-        isPublished: true,
-        useDedicatedTemplate: templateExists,
-      });
-      if (createResult.created) pageCreated = true;
-      page = await findRegistrationPage(admin);
-    }
-
-    if (!page) {
+    if (!setup.pageExists) {
       console.warn("[RegistrationPage] create-template: Customer Registration page was not created");
       return failure;
     }
 
-    if (!page.isPublished) {
-      await syncRegistrationPageStorefrontVisibility(admin, shop, true);
-      page = await findRegistrationPage(admin);
-    }
-
-    if (templateExists) {
-      await syncRegistrationPageTemplateSuffix(admin);
-      page = await findRegistrationPage(admin);
-    }
-
-    await ensureAppEmbedEnabled(admin);
-
     const pageResult = {
       pageExists: true,
-      pagePublished: page?.isPublished === true,
-      pageCreated,
+      pagePublished: setup.pagePublished,
+      pageCreated: setup.pageCreated,
     };
 
     if (templateExists && blockOnTemplate) {
-      void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
-        console.warn("[RegistrationPage] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
-      });
       return {
         pageExists: true,
         pagePublished: pageResult.pagePublished,
@@ -1047,7 +1021,7 @@ export async function runCreateRegistrationTemplateSetup(
         templateExists: true,
         blockOnTemplate: true,
         savedViaApi,
-        formSavedViaApi,
+        formSavedViaApi: blockOnTemplate,
         needsManualTemplate: false,
         needsEditorSave: false,
         themeEditorUrl: buildEditorUrl({
@@ -1056,10 +1030,6 @@ export async function runCreateRegistrationTemplateSetup(
         }),
       };
     }
-
-    void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
-      console.warn("[RegistrationPage] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
-    });
 
     const needsManualTemplate = !templateExists;
     const needsDeepLinkFallback = templateExists && !blockOnTemplate;
@@ -1072,7 +1042,7 @@ export async function runCreateRegistrationTemplateSetup(
       templateExists,
       blockOnTemplate,
       savedViaApi,
-      formSavedViaApi,
+      formSavedViaApi: blockOnTemplate,
       needsManualTemplate,
       needsEditorSave,
       themeEditorUrl: templateExists

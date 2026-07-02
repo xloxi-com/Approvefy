@@ -645,8 +645,7 @@ async function pollForThemeFile(
 }
 
 function quickThemeFilePoll(): ThemeFilePollOptions {
-  // Theme copy/upsert jobs can take a few seconds on live stores — short polls caused false failures.
-  return { attempts: 12, delayMs: 450 };
+  return { attempts: 6, delayMs: 300 };
 }
 
 async function upsertDedicatedRegistrationTemplateShell(
@@ -880,7 +879,7 @@ async function persistRegistrationPageTemplate(
   }
 
   const themeNumericId = themeNumericIdFromGid(themeId);
-  if (shop && themeNumericId && canUseThemeCliPush()) {
+  if (!quick && shop && themeNumericId && canUseThemeCliPush()) {
     const cli = await pushRegistrationTemplateViaCli(shop, themeNumericId, {
       timeoutMs: resolveThemeCliPushTimeoutMs(quick),
       templateBody,
@@ -992,6 +991,8 @@ export type InstallRegistrationFormOnPageOptions = {
   accessToken?: string;
   /** Background install — skip long theme job waits. Merchant setup should leave this false. */
   quick?: boolean;
+  /** When false (default), do not retry with slow CLI / long theme job waits after a quick pass. */
+  allowSlowRetry?: boolean;
 };
 
 /**
@@ -1018,7 +1019,7 @@ export async function installRegistrationFormOnCustomerRegistrationTemplate(
       shop: opts?.shop,
       accessToken: opts?.accessToken,
     });
-    if (!result.blockOnTemplate && !result.themeFileWriteAccessDenied) {
+    if (!result.blockOnTemplate && !result.themeFileWriteAccessDenied && opts?.allowSlowRetry) {
       result = await ensureRegistrationPageThemeTemplate(admin, {
         quick: false,
         shop: opts?.shop,
@@ -1334,7 +1335,7 @@ export async function createCustomerRegistrationPageTemplate(
       return !!verified?.trim();
     };
 
-    if (await tryCliPushRegistrationTemplate(templateBody)) {
+    if (!quick && (await tryCliPushRegistrationTemplate(templateBody))) {
       console.info(
         "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI",
       );
@@ -1362,7 +1363,7 @@ export async function createCustomerRegistrationPageTemplate(
       });
     }
 
-    if (await tryCliPushRegistrationTemplate(templateBody)) {
+    if (!quick && (await tryCliPushRegistrationTemplate(templateBody))) {
       console.info(
         "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI (shell)",
       );

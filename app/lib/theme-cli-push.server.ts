@@ -39,7 +39,7 @@ export function canUseThemeCliPush(): boolean {
 }
 
 const CLI_PUSH_TIMEOUT_MS = 60_000;
-const CLI_PUSH_QUICK_TIMEOUT_MS = 45_000;
+const CLI_PUSH_QUICK_TIMEOUT_MS = 10_000;
 /** Vercel serverless — stay under function timeout while attempting theme push. */
 const CLI_PUSH_SERVERLESS_TIMEOUT_MS = 8_000;
 
