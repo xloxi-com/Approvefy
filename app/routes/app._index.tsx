@@ -24,6 +24,7 @@ import {
   PageIcon,
   FormsIcon,
   SettingsIcon,
+  RefreshIcon,
 } from "@shopify/polaris-icons";
 import { APP_DISPLAY_NAME, APP_URL } from "../lib/app-constants";
 import { parseThemeExtensionSetupStatus } from "../lib/theme-extension-setup-status";
@@ -222,12 +223,25 @@ export default function Index() {
   const revalidator = useRevalidator();
   const appEmbedFetcher = useFetcher<typeof action>();
   const registrationFetcher = useFetcher<typeof action>();
+  const setupRefreshFetcher = useFetcher<typeof action>();
   const pendingAppEmbedOpenRef = useRef(false);
   const lastRegistrationResultRef = useRef<unknown>(null);
+  const lastSetupRefreshDataRef = useRef<unknown>(null);
   const [appEmbedNotice, setAppEmbedNotice] = useState<string | null>(null);
   const [registrationNotice, setRegistrationNotice] = useState<string | null>(null);
   const progressLabelId = useId();
 
+  type LiveSetupStatus = {
+    appEmbedEnabled: boolean;
+    registrationFormBlockOnPage: boolean;
+    registrationFormOnDefaultPage: boolean;
+    themeSetupCheckAvailable: boolean;
+    registrationPagePublished: boolean;
+    registrationPageThemeEditorUrl: string;
+    registrationPageStorefrontUrl: string;
+  };
+
+  const [liveSetup, setLiveSetup] = useState<LiveSetupStatus | null>(null);
   const [extensionSetup, setExtensionSetup] = useState({
     appEmbedEnabled: false,
     registrationFormBlockOnPage: false,
@@ -250,16 +264,30 @@ export default function Index() {
     }
   }, []);
 
-  const appEmbedDone = themeSetupCheckAvailable
-    ? appEmbedEnabled
+  const effectiveAppEmbedEnabled = liveSetup?.appEmbedEnabled ?? appEmbedEnabled;
+  const effectiveRegistrationFormBlockOnPage =
+    liveSetup?.registrationFormBlockOnPage ?? registrationFormBlockOnPage;
+  const effectiveRegistrationFormOnDefaultPage =
+    liveSetup?.registrationFormOnDefaultPage ?? registrationFormOnDefaultPage;
+  const effectiveThemeSetupCheckAvailable =
+    liveSetup?.themeSetupCheckAvailable ?? themeSetupCheckAvailable;
+  const effectiveRegistrationPagePublished =
+    liveSetup?.registrationPagePublished ?? registrationPagePublished;
+  const effectiveRegistrationPageThemeEditorUrl =
+    liveSetup?.registrationPageThemeEditorUrl || registrationPageThemeEditorUrl;
+  const effectiveRegistrationPageStorefrontUrl =
+    liveSetup?.registrationPageStorefrontUrl || registrationPageStorefrontUrl;
+
+  const appEmbedDone = effectiveThemeSetupCheckAvailable
+    ? effectiveAppEmbedEnabled
     : extensionSetup.loaded
       ? extensionSetup.appEmbedEnabled
-      : appEmbedEnabled;
-  const registrationPageFormDone = themeSetupCheckAvailable
-    ? registrationFormBlockOnPage
+      : effectiveAppEmbedEnabled;
+  const registrationPageFormDone = effectiveThemeSetupCheckAvailable
+    ? effectiveRegistrationFormBlockOnPage
     : extensionSetup.loaded
       ? extensionSetup.registrationFormBlockOnPage
-      : registrationFormBlockOnPage;
+      : effectiveRegistrationFormBlockOnPage;
   const formDone = formReviewed;
   const settingsDone = settingsSaved;
 
@@ -273,9 +301,40 @@ export default function Index() {
     ? Math.min(100, Math.round((100 * setupTasksComplete) / setupTasksTotal))
     : 0;
 
+  const setupRefreshing = setupRefreshFetcher.state !== "idle";
+
   useEffect(() => {
     void refreshExtensionSetup();
   }, [refreshExtensionSetup]);
+
+  const reloadSetupStatus = useCallback(() => {
+    void refreshExtensionSetup();
+    setupRefreshFetcher.submit({ intent: "refresh-setup" }, { method: "post" });
+  }, [setupRefreshFetcher, refreshExtensionSetup]);
+
+  useEffect(() => {
+    if (setupRefreshFetcher.state !== "idle") return;
+    const result = setupRefreshFetcher.data;
+    if (
+      !result ||
+      !("intent" in result) ||
+      result.intent !== "refresh-setup" ||
+      !result.ok
+    ) {
+      return;
+    }
+    if (lastSetupRefreshDataRef.current === result) return;
+    lastSetupRefreshDataRef.current = result;
+    setLiveSetup({
+      appEmbedEnabled: result.appEmbedEnabled,
+      registrationFormBlockOnPage: result.registrationFormBlockOnPage,
+      registrationFormOnDefaultPage: result.registrationFormOnDefaultPage,
+      themeSetupCheckAvailable: result.themeSetupCheckAvailable,
+      registrationPagePublished: result.registrationPagePublished,
+      registrationPageThemeEditorUrl: result.registrationPageThemeEditorUrl,
+      registrationPageStorefrontUrl: result.registrationPageStorefrontUrl,
+    });
+  }, [setupRefreshFetcher.state, setupRefreshFetcher.data]);
 
   useEffect(() => {
     if (!billingPending) return;
@@ -284,19 +343,18 @@ export default function Index() {
   }, [billingPending, revalidator]);
 
   useEffect(() => {
-    const refreshSetup = () => {
+    const onFocus = () => {
       if (document.visibilityState === "visible") {
-        revalidator.revalidate();
         void refreshExtensionSetup();
       }
     };
-    window.addEventListener("focus", refreshSetup);
-    document.addEventListener("visibilitychange", refreshSetup);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
     return () => {
-      window.removeEventListener("focus", refreshSetup);
-      document.removeEventListener("visibilitychange", refreshSetup);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [revalidator, refreshExtensionSetup]);
+  }, [refreshExtensionSetup]);
 
   const enableAppEmbed = useCallback(() => {
     setAppEmbedNotice(null);
@@ -520,13 +578,23 @@ export default function Index() {
                 </Text>
               </BlockStack>
               <Divider />
-              <InlineStack align="space-between" blockAlign="center" wrap={false}>
+              <InlineStack align="space-between" blockAlign="center" wrap gap="300">
                 <Text id={progressLabelId} as="span" variant="bodySm" fontWeight="medium">
                   {setupTasksComplete} of {setupTasksTotal} steps done
                 </Text>
-                <Text as="span" variant="bodySm" tone="subdued">
-                  {progressPercent}%
-                </Text>
+                <InlineStack gap="200" blockAlign="center" wrap={false}>
+                  <Text as="span" variant="bodySm" tone="subdued">
+                    {progressPercent}%
+                  </Text>
+                  <Button
+                    icon={RefreshIcon}
+                    variant="plain"
+                    accessibilityLabel="Reload setup status"
+                    onClick={reloadSetupStatus}
+                    loading={setupRefreshing}
+                    disabled={setupRefreshing}
+                  />
+                </InlineStack>
               </InlineStack>
               <ProgressBar
                 progress={progressPercent}
@@ -540,7 +608,7 @@ export default function Index() {
 
         <Layout.Section>
           <BlockStack gap="400">
-            {registrationFormOnDefaultPage && (
+            {effectiveRegistrationFormOnDefaultPage && (
               <Banner tone="warning" title="Form on wrong template">
                 Registration Form is on <Text as="span" variant="bodyMd" fontWeight="semibold">Default page</Text>.
                 Remove it there (Template → Apps → Registration Form), click Save, then run{" "}
@@ -567,7 +635,7 @@ export default function Index() {
                 <p style={{ margin: 0 }}>{registrationNotice}</p>
               </Banner>
             ) : null}
-            {!themeSetupCheckAvailable && !extensionSetup.loaded && (
+            {!effectiveThemeSetupCheckAvailable && !extensionSetup.loaded && (
               <Banner tone="info" title="Theme status unavailable">
                 Couldn&apos;t read theme files. Re-open the app, approve permissions, and refresh.
               </Banner>
@@ -595,7 +663,7 @@ export default function Index() {
                     </Button>
                   )}
                   <Button
-                    url={registrationPageStorefrontUrl || `${storefrontUrl}${registrationPagePath}`}
+                    url={effectiveRegistrationPageStorefrontUrl || `${storefrontUrl}${registrationPagePath}`}
                     variant="secondary"
                     external
                   >
@@ -646,7 +714,7 @@ export default function Index() {
                 <>
                   {registrationPageFormDone ? (
                     <Button
-                      url={registrationPageThemeEditorUrl || themeEditorUrl}
+                      url={effectiveRegistrationPageThemeEditorUrl || themeEditorUrl}
                       variant="secondary"
                       external
                     >
@@ -661,8 +729,8 @@ export default function Index() {
                       Set up registration page
                     </Button>
                   )}
-                  {registrationPageStorefrontUrl && registrationPagePublished ? (
-                    <Button url={registrationPageStorefrontUrl} variant="secondary" external>
+                  {effectiveRegistrationPageStorefrontUrl && effectiveRegistrationPagePublished ? (
+                    <Button url={effectiveRegistrationPageStorefrontUrl} variant="secondary" external>
                       Preview page
                     </Button>
                   ) : null}
@@ -674,7 +742,7 @@ export default function Index() {
               step={3}
               icon={FormsIcon}
               title="Review registration form"
-              description="A default B2B form is included. Customize it anytime in Form Builder."
+              description="Open Form Builder, review the default form, and save to complete this step."
               complete={formDone}
               actions={
                 <Link to="/app/form-config" prefetch="render">

@@ -4,6 +4,19 @@
 import prisma from "../db.server";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
 
+/** Coalesce concurrent identical reads within one warm lambda (avoids duplicate pool waits). */
+const inflightReads = new Map<string, Promise<unknown>>();
+
+function dedupeInflight<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const pending = inflightReads.get(key);
+  if (pending) return pending as Promise<T>;
+  const promise = load().finally(() => {
+    inflightReads.delete(key);
+  });
+  inflightReads.set(key, promise);
+  return promise;
+}
+
 export type CachedAppSettingsRow = {
   updatedAt: Date;
   defaultLanguage: string;
@@ -21,6 +34,8 @@ export type CachedFormConfigRow = {
   fields: unknown;
   name: string;
   formType: string;
+  isDefault: boolean;
+  enabled: boolean;
   showProgressBar: boolean;
   storefrontHeading: string | null;
   storefrontDescription: string | null;
@@ -46,6 +61,8 @@ const formConfigSelect = {
   fields: true,
   name: true,
   formType: true,
+  isDefault: true,
+  enabled: true,
   showProgressBar: true,
   storefrontHeading: true,
   storefrontDescription: true,
@@ -59,16 +76,20 @@ export async function getCachedAppSettings(shop: string): Promise<CachedAppSetti
   const cached = getCache<CachedAppSettingsRow>(key);
   if (cached) return cached;
 
-  try {
-    const row = await prisma.appSettings.findUnique({
-      where: { shop },
-      select: appSettingsSelect,
-    });
-    if (row) setCache(key, row, CACHE_TTL.appSettings);
-    return row;
-  } catch {
-    return null;
-  }
+  return dedupeInflight(key, async () => {
+    const hit = getCache<CachedAppSettingsRow>(key);
+    if (hit) return hit;
+    try {
+      const row = await prisma.appSettings.findUnique({
+        where: { shop },
+        select: appSettingsSelect,
+      });
+      if (row) setCache(key, row, CACHE_TTL.appSettings);
+      return row;
+    } catch {
+      return null;
+    }
+  });
 }
 
 export async function getCachedFormConfig(
@@ -84,34 +105,38 @@ export async function getCachedFormConfig(
   const cached = getCache<CachedFormConfigRow>(cacheKey);
   if (cached) return cached;
 
-  try {
-    let row: CachedFormConfigRow | null = null;
-    if (formId) {
-      row = await prisma.formConfig.findFirst({
-        where: { id: formId, shop },
-        select: formConfigSelect,
-      });
-      if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
-      return row;
-    }
-    if (formType) {
-      row = (await prisma.formConfig.findFirst({
-        where: { shop, formType },
-        select: formConfigSelect,
-      } as never)) as CachedFormConfigRow | null;
-      if (row) {
-        setCache(cacheKey, row, CACHE_TTL.formConfig);
+  return dedupeInflight(cacheKey, async () => {
+    const hit = getCache<CachedFormConfigRow>(cacheKey);
+    if (hit) return hit;
+    try {
+      let row: CachedFormConfigRow | null = null;
+      if (formId) {
+        row = await prisma.formConfig.findFirst({
+          where: { id: formId, shop },
+          select: formConfigSelect,
+        });
+        if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
         return row;
       }
+      if (formType) {
+        row = (await prisma.formConfig.findFirst({
+          where: { shop, formType },
+          select: formConfigSelect,
+        } as never)) as CachedFormConfigRow | null;
+        if (row) {
+          setCache(cacheKey, row, CACHE_TTL.formConfig);
+          return row;
+        }
+      }
+      row = (await prisma.formConfig.findFirst({
+        where: { shop },
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+        select: formConfigSelect,
+      } as never)) as CachedFormConfigRow | null;
+      if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
+      return row;
+    } catch {
+      return null;
     }
-    row = (await prisma.formConfig.findFirst({
-      where: { shop },
-      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-      select: formConfigSelect,
-    } as never)) as CachedFormConfigRow | null;
-    if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);
-    return row;
-  } catch {
-    return null;
-  }
+  });
 }

@@ -67,10 +67,14 @@
   #custom-registration-container h2 {
     display: block !important;
     visibility: visible !important;
-    margin-bottom: 12px;
+    margin: 0 0 12px 0;
+    padding: 0;
     font-size: 32px;
     font-weight: 700;
+    line-height: 1.25;
     letter-spacing: -0.02em;
+    word-break: break-word;
+    overflow-wrap: break-word;
   }
 
   #custom-registration-container .approvefy-form-description,
@@ -99,6 +103,22 @@
     margin-top: 0;
     margin-bottom: 24px;
     padding: 24px 28px 28px;
+  }
+
+  /* After submit: hide theme page title/description above the success card */
+  body.approvefy-post-submit-success .shopify-section[data-approvefy-hidden-for-success="1"],
+  body.approvefy-post-submit-success [data-approvefy-hidden-for-success="1"] {
+    display: none !important;
+  }
+
+  /* Also hide main-page intro whenever a post-submit card is present (incl. cached paint) */
+  #MainContent:has(.approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  #MainContent:has(.approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  #MainContent:has(.approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has(.approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has(.approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has(.approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])) {
+    display: none !important;
   }
 
   body.approvefy-registration-page .shopify-section:has([data-approvefy-registration-block]) {
@@ -151,7 +171,7 @@
     outline: none;
   }
   #custom-registration-container .approvefy-auth-tab--link:focus-visible {
-    outline: 2px solid #667eea;
+    outline: 2px solid #003128;
     outline-offset: 2px;
   }
   #custom-registration-container .approvefy-auth-tab:hover {
@@ -167,7 +187,7 @@
     outline: none;
   }
   #custom-registration-container .approvefy-auth-tab:focus-visible {
-    outline: 2px solid #667eea;
+    outline: 2px solid #003128;
     outline-offset: 2px;
   }
 
@@ -620,7 +640,7 @@
   .custom-form-field input:not([type="radio"]):not([type="checkbox"]):focus,
   .custom-form-field select:focus {
     outline: none;
-    border-color: #667eea;
+    border-color: #003128;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
   }
 
@@ -663,7 +683,7 @@
     box-sizing: border-box;
   }
   .custom-date-input-wrap:focus-within {
-    border-color: #667eea;
+    border-color: #003128;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
   }
   .custom-date-input-wrap input {
@@ -1149,7 +1169,7 @@
 
   .custom-form-field textarea:focus {
     outline: none;
-    border-color: #667eea;
+    border-color: #003128;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
   }
 
@@ -1164,9 +1184,10 @@
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    column-gap: 8px;
+    column-gap: var(--approvefy-choice-gap, 8px);
     cursor: pointer;
     font-weight: 400;
+    font-size: var(--approvefy-input-font-size, 15px);
     line-height: 1.35;
   }
 
@@ -1179,9 +1200,9 @@
   .custom-radio-item input[type="radio"] {
     appearance: none;
     -webkit-appearance: none;
-    width: 20px;
-    height: 20px;
-    min-width: 20px;
+    width: var(--approvefy-choice-control-size, 16px);
+    height: var(--approvefy-choice-control-size, 16px);
+    min-width: var(--approvefy-choice-control-size, 16px);
     flex-shrink: 0;
     margin: 0;
     cursor: pointer;
@@ -1191,17 +1212,17 @@
     transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
   }
   .custom-radio-item input[type="radio"]:hover {
-    border-color: #667eea;
+    border-color: #003128;
   }
   .custom-radio-item input[type="radio"]:focus {
     outline: none;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.25);
   }
   .custom-radio-item input[type="radio"]:checked {
-    border-color: #667eea;
+    border-color: #003128;
     border-width: 2px;
     background: #fff;
-    background-image: radial-gradient(circle at center, #667eea 35%, transparent 36%);
+    background-image: radial-gradient(circle at center, #003128 35%, transparent 36%);
   }
   .custom-radio-item input[type="radio"]:checked:hover {
     border-color: #5a67d8;
@@ -1226,9 +1247,9 @@
     .custom-checkbox-item input[type="checkbox"] {
     appearance: none;
     -webkit-appearance: none;
-    width: 20px;
-    height: 20px;
-    min-width: 20px;
+    width: var(--approvefy-choice-control-size, 16px);
+    height: var(--approvefy-choice-control-size, 16px);
+    min-width: var(--approvefy-choice-control-size, 16px);
     flex-shrink: 0;
     margin: 0;
     cursor: pointer;
@@ -1238,15 +1259,15 @@
     transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
   }
   .custom-checkbox-item input[type="checkbox"]:hover {
-    border-color: #667eea;
+    border-color: #003128;
   }
   .custom-checkbox-item input[type="checkbox"]:focus {
     outline: none;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.25);
   }
   .custom-checkbox-item input[type="checkbox"]:checked {
-    border-color: #667eea;
-    background: #667eea;
+    border-color: #003128;
+    background: #003128;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10l4 4 8-8'/%3E%3C/svg%3E");
   }
   .custom-checkbox-item input[type="checkbox"]:checked:hover {
@@ -1813,18 +1834,18 @@
       padding: 20px 16px;
     }
     .custom-radio-item, .custom-checkbox-item {
-      min-height: 28px;
+      min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px);
       padding: 4px 0;
     }
     .custom-radio-item input[type="radio"] {
-      width: 22px;
-      height: 22px;
-      min-width: 22px;
+      width: calc(var(--approvefy-choice-control-size, 16px) + 2px);
+      height: calc(var(--approvefy-choice-control-size, 16px) + 2px);
+      min-width: calc(var(--approvefy-choice-control-size, 16px) + 2px);
     }
     .custom-checkbox-item input[type="checkbox"] {
-      width: 20px;
-      height: 20px;
-      min-width: 20px;
+      width: var(--approvefy-choice-control-size, 16px);
+      height: var(--approvefy-choice-control-size, 16px);
+      min-width: var(--approvefy-choice-control-size, 16px);
     }
     .custom-date-input-wrap {
       min-height: 52px;

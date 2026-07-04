@@ -55,6 +55,7 @@ import {
   getCustomerNotificationRecipient,
   getCustomerApprovalModeForShop,
   getOfflineAccessTokenForShop,
+  getAvailableFormTypesForShop,
   reconcilePendingRegistrationsForAutoApprovalShop,
   shouldRunAutoApprovalListReconcile,
 } from "../models/approval.server";
@@ -74,8 +75,45 @@ interface Customer {
   email: string;
   company: string | null;
   phone: string | null;
+  formType: string;
   tags: string[];
   createdAt: string;
+}
+
+function formTypeDisplayLabel(value: string | null | undefined): string {
+  const v = String(value || "wholesale").trim().toLowerCase();
+  if (v === "multi_step") return "Multi-step form";
+  if (v === "company") return "B2B company";
+  if (v === "wholesale") return "Wholesale registration form";
+  return value?.trim() || "Wholesale registration form";
+}
+
+function normalizeFormTypeFilter(
+  value: string | null | undefined,
+  availableFormTypes?: readonly string[],
+): string {
+  const v = String(value || "all").trim().toLowerCase();
+  if (v === "all") return "all";
+  if (availableFormTypes && availableFormTypes.length > 0) {
+    return availableFormTypes.includes(v) ? v : "all";
+  }
+  if (v === "wholesale" || v === "multi_step" || v === "company") return v;
+  return "all";
+}
+
+function formTypeFilterButtonLabel(value: string): string {
+  if (value === "all") return "Form type";
+  return formTypeDisplayLabel(value);
+}
+
+function buildFormTypeFilterChoices(availableFormTypes: readonly string[]) {
+  return [
+    { label: "All form types", value: "all" },
+    ...availableFormTypes.map((value) => ({
+      label: formTypeDisplayLabel(value),
+      value,
+    })),
+  ];
 }
 
 type CustomerDeleteMode = "shopify" | "app" | "both";
@@ -84,23 +122,24 @@ function deleteModeConfirmSummary(mode: CustomerDeleteMode, count: number): stri
   const who = count === 1 ? "this customer" : `${count} selected customers`;
   switch (mode) {
     case "shopify":
-      return `Remove ${who} from Shopify only. App records will remain.`;
+      return `Remove ${who} from Shopify customers and Companies only. App records will remain.`;
     case "app":
-      return `Remove ${who} from the app database only. Shopify customers will remain.`;
+      return `Remove ${who} from the app database only. Shopify customers and Companies will remain.`;
     case "both":
-      return `Permanently remove ${who} from Shopify and the app. This cannot be undone.`;
+      return `Permanently remove ${who} from Shopify customers, Companies, and the app. This cannot be undone.`;
     default:
       return "";
   }
 }
 
-const COLUMN_KEYS = ["name", "email", "company", "phone", "status", "dateJoin", "action"] as const;
+const COLUMN_KEYS = ["name", "email", "company", "phone", "formType", "status", "dateJoin", "action"] as const;
 type ColumnKey = (typeof COLUMN_KEYS)[number];
 const COLUMN_LABELS: Record<ColumnKey, string> = {
   name: "Customer name",
   email: "Email",
   company: "Company",
   phone: "Phone",
+  formType: "Form type",
   status: "Status",
   dateJoin: "Date Join",
   action: "Action",
@@ -110,6 +149,7 @@ const DEFAULT_COLUMNS: Record<ColumnKey, boolean> = {
   email: true,
   company: true,
   phone: true,
+  formType: true,
   status: true,
   dateJoin: true,
   action: true,
@@ -117,14 +157,91 @@ const DEFAULT_COLUMNS: Record<ColumnKey, boolean> = {
 const DEFAULT_COLUMN_ORDER: ColumnKey[] = [...COLUMN_KEYS];
 const STORAGE_KEY = "b2b-customer-approvals-columns";
 
-function formatDisplayDate(value: string | null | undefined): string {
-  if (!value) return "";
+type DatePreset = "today" | "yesterday" | "last7" | "last30" | "custom";
+
+const DATE_PRESET_CHOICES: Array<{ label: string; value: DatePreset }> = [
+  { label: "Today", value: "today" },
+  { label: "Yesterday", value: "yesterday" },
+  { label: "Last 7 days", value: "last7" },
+  { label: "Last 30 days", value: "last30" },
+  { label: "Select date", value: "custom" },
+];
+
+function startOfLocalDay(d = new Date()): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function toLocalDateString(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseLocalDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (match) {
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
   const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatDisplayDate(value: string | null | undefined): string {
+  const d = parseLocalDate(value);
+  if (!d) return "";
   const day = String(d.getDate()).padStart(2, "0");
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const year = d.getFullYear();
   return `${day}/${month}/${year}`;
+}
+
+function getDateRangeForPreset(preset: Exclude<DatePreset, "custom">): { from: string; to: string } {
+  const today = startOfLocalDay();
+  if (preset === "today") {
+    const s = toLocalDateString(today);
+    return { from: s, to: s };
+  }
+  if (preset === "yesterday") {
+    const y = startOfLocalDay();
+    y.setDate(y.getDate() - 1);
+    const s = toLocalDateString(y);
+    return { from: s, to: s };
+  }
+  if (preset === "last7") {
+    const start = startOfLocalDay();
+    start.setDate(start.getDate() - 6);
+    return { from: toLocalDateString(start), to: toLocalDateString(today) };
+  }
+  const start = startOfLocalDay();
+  start.setDate(start.getDate() - 29);
+  return { from: toLocalDateString(start), to: toLocalDateString(today) };
+}
+
+function detectDatePreset(from: string, to: string): DatePreset | "" {
+  if (!from && !to) return "";
+  for (const preset of ["today", "yesterday", "last7", "last30"] as const) {
+    const range = getDateRangeForPreset(preset);
+    if (range.from === from && range.to === to) return preset;
+  }
+  return "custom";
+}
+
+function dateFilterButtonLabel(from: string, to: string): string {
+  const preset = detectDatePreset(from, to);
+  if (preset === "today") return "Today";
+  if (preset === "yesterday") return "Yesterday";
+  if (preset === "last7") return "Last 7 days";
+  if (preset === "last30") return "Last 30 days";
+  if (from && to) {
+    if (from === to) return formatDisplayDate(from);
+    return `${formatDisplayDate(from)} – ${formatDisplayDate(to)}`;
+  }
+  if (from) return `From ${formatDisplayDate(from)}`;
+  if (to) return `To ${formatDisplayDate(to)}`;
+  return "Date filter";
 }
 
 function normalizeColumnOrder(raw: unknown): ColumnKey[] {
@@ -251,6 +368,54 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const cursor = url.searchParams.get("cursor") || "";
   const direction = url.searchParams.get("dir") === "prev" ? "backward" as const : "forward" as const;
 
+  // Wall-clock for the awaited DB fan-out — emitted as `Server-Timing: db;dur=…` so we
+  // can spot regressions (slow Supabase pool, missing index) directly from DevTools.
+  const secPurpose = request.headers.get("Sec-Fetch-Purpose");
+  const isPrefetch =
+    secPurpose === "prefetch" || request.headers.get("Purpose") === "prefetch";
+  const forceShopifySync = url.searchParams.get("sync") === "1";
+  if (forceShopifySync) {
+    invalidateAnalyticsCache(shop);
+  }
+
+  const t0 = performance.now();
+  const rawFormTypeParam = url.searchParams.get("formType");
+  const preliminaryFormTypeFilter =
+    rawFormTypeParam && rawFormTypeParam.trim().toLowerCase() !== "all"
+      ? rawFormTypeParam.trim().toLowerCase()
+      : null;
+
+  const canReconcileListNow =
+    page === 1 &&
+    (status === "all" || status === "pending") &&
+    !preliminaryFormTypeFilter &&
+    !query.trim() &&
+    !from &&
+    !to;
+
+  const [availableFormTypes, initialCustomersData, initialAnalytics, approvalMode] = await Promise.all([
+    getAvailableFormTypesForShop(shop),
+    getCustomers(
+      shop,
+      query,
+      status,
+      from || null,
+      to || null,
+      pageSize,
+      page,
+      cursor || null,
+      direction,
+      preliminaryFormTypeFilter,
+    ),
+    getAnalytics(shop),
+    canReconcileListNow && !isPrefetch
+      ? getCustomerApprovalModeForShop(shop)
+      : Promise.resolve("manual" as const),
+  ]);
+
+  const formType = normalizeFormTypeFilter(rawFormTypeParam, availableFormTypes);
+  const effectiveFormTypeFilter = formType === "all" ? null : formType;
+
   const loadParams = [
     shop,
     query,
@@ -261,35 +426,22 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page,
     cursor || null,
     direction,
+    effectiveFormTypeFilter,
   ] as const;
-
-  // Wall-clock for the awaited DB fan-out — emitted as `Server-Timing: db;dur=…` so we
-  // can spot regressions (slow Supabase pool, missing index) directly from DevTools.
-  const secPurpose = request.headers.get("Sec-Fetch-Purpose");
-  const isPrefetch =
-    secPurpose === "prefetch" || request.headers.get("Purpose") === "prefetch";
-  const forceShopifySync = url.searchParams.get("sync") === "1";
-  if (forceShopifySync) {
-    invalidateAnalyticsCache(shop);
-  }
-  const canReconcileListNow =
-    page === 1 &&
-    (status === "all" || status === "pending") &&
-    !query.trim() &&
-    !from &&
-    !to;
-
-  const t0 = performance.now();
-  const [initialCustomersData, initialAnalytics, approvalMode] = await Promise.all([
-    getCustomers(...loadParams),
-    getAnalytics(shop),
-    canReconcileListNow && !isPrefetch
-      ? getCustomerApprovalModeForShop(shop)
-      : Promise.resolve("manual" as const),
-  ]);
   let dbMs = Math.round(performance.now() - t0);
   let customersData = initialCustomersData;
   let analytics = initialAnalytics;
+
+  // Stale bookmark: form type removed from shop — normalization drops filter; refetch once.
+  if (
+    preliminaryFormTypeFilter &&
+    effectiveFormTypeFilter == null &&
+    !availableFormTypes.includes(preliminaryFormTypeFilter)
+  ) {
+    const tRefetch = performance.now();
+    customersData = await getCustomers(...loadParams);
+    dbMs += Math.round(performance.now() - tRefetch);
+  }
 
   // Auto-approval: reconcile stuck "pending" rows against Shopify — throttled so every navigation
   // / revalidate does not fire dozens of Admin API calls (add ?sync=1 to force once).
@@ -328,6 +480,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       analytics,
       query,
       status,
+      formType,
+      availableFormTypes,
       from,
       to,
       page,
@@ -444,6 +598,8 @@ export default function Index() {
     analytics,
     query: initialQuery,
     status: initialStatus,
+    formType: initialFormType,
+    availableFormTypes,
     from: initialFrom,
     to: initialTo,
     page: initialPage,
@@ -482,22 +638,25 @@ export default function Index() {
   const [draggingColumn, setDraggingColumn] = useState<ColumnKey | null>(null);
   const [fromDate, setFromDate] = useState(initialFrom || "");
   const [toDate, setToDate] = useState(initialTo || "");
+  const [formTypeFilter, setFormTypeFilter] = useState(() =>
+    normalizeFormTypeFilter(initialFormType, availableFormTypes),
+  );
+  const [formTypeFilterOpen, setFormTypeFilterOpen] = useState(false);
+  const formTypeFilterChoices = buildFormTypeFilterChoices(availableFormTypes);
+  const showFormTypeFilter = availableFormTypes.length > 1;
   const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const [datePresetSelection, setDatePresetSelection] = useState<DatePreset | "">(() =>
+    detectDatePreset(initialFrom || "", initialTo || ""),
+  );
+  const [draftFromDate, setDraftFromDate] = useState(initialFrom || "");
+  const [draftToDate, setDraftToDate] = useState(initialTo || "");
   const [datePickerMonth, setDatePickerMonth] = useState(() => {
-    const base = initialFrom || initialTo;
-    if (base) {
-      const d = new Date(base);
-      if (!Number.isNaN(d.getTime())) return d.getMonth();
-    }
-    return new Date().getMonth();
+    const base = parseLocalDate(initialFrom || initialTo);
+    return base ? base.getMonth() : new Date().getMonth();
   });
   const [datePickerYear, setDatePickerYear] = useState(() => {
-    const base = initialFrom || initialTo;
-    if (base) {
-      const d = new Date(base);
-      if (!Number.isNaN(d.getTime())) return d.getFullYear();
-    }
-    return new Date().getFullYear();
+    const base = parseLocalDate(initialFrom || initialTo);
+    return base ? base.getFullYear() : new Date().getFullYear();
   });
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportScope, setExportScope] = useState<"current" | "all" | "selected">("all");
@@ -615,6 +774,7 @@ export default function Index() {
     (overrides: {
       query?: string;
       status?: string;
+      formType?: string;
       from?: string;
       to?: string;
       page?: number;
@@ -627,6 +787,11 @@ export default function Index() {
       const tabs = ["all", "pending", "approved", "denied"];
       formData.set("query", overrides.query ?? searchValue);
       formData.set("status", overrides.status ?? tabs[selectedTab]);
+      const nextFormType = normalizeFormTypeFilter(
+        overrides.formType !== undefined ? overrides.formType : formTypeFilter,
+        availableFormTypes,
+      );
+      if (nextFormType !== "all") formData.set("formType", nextFormType);
       if (overrides.from !== undefined) formData.set("from", overrides.from);
       else if (fromDate) formData.set("from", fromDate);
       if (overrides.to !== undefined) formData.set("to", overrides.to);
@@ -638,7 +803,7 @@ export default function Index() {
       if (overrides.sync) formData.set("sync", "1");
       return formData;
     },
-    [searchValue, selectedTab, fromDate, toDate, initialPage, initialLimitParam]
+    [searchValue, selectedTab, formTypeFilter, availableFormTypes, fromDate, toDate, initialPage, initialLimitParam]
   );
 
   const handleReload = useCallback(() => {
@@ -671,30 +836,107 @@ export default function Index() {
     [buildListFormData, submit]
   );
 
-  const handleDateChange = useCallback(
-    (range: { start: Date; end: Date }) => {
-      const startStr = range.start.toISOString().slice(0, 10);
-      const endStr = range.end.toISOString().slice(0, 10);
-      setFromDate(startStr);
-      setToDate(endStr);
-    },
-    []
-  );
-
   const handleMonthChange = useCallback((month: number, year: number) => {
     setDatePickerMonth(month);
     setDatePickerYear(year);
   }, []);
 
-  const handleApplyFilters = useCallback(() => {
-    const formData = buildListFormData({ page: 1 });
+  const openDateFilter = useCallback(() => {
+    const preset = detectDatePreset(fromDate, toDate);
+    setDatePresetSelection(preset);
+    setDraftFromDate(fromDate);
+    setDraftToDate(toDate);
+    const base = parseLocalDate(fromDate || toDate) || startOfLocalDay();
+    setDatePickerMonth(base.getMonth());
+    setDatePickerYear(base.getFullYear());
+    setDateFilterOpen(true);
+  }, [fromDate, toDate]);
+
+  const handleDatePresetChange = useCallback(
+    (selected: string[]) => {
+      const preset = (selected[0] || "") as DatePreset | "";
+      if (!preset) return;
+
+      if (preset === "custom") {
+        setDatePresetSelection("custom");
+        const today = toLocalDateString(startOfLocalDay());
+        const nextFrom = fromDate || today;
+        const nextTo = toDate || fromDate || today;
+        setDraftFromDate(nextFrom);
+        setDraftToDate(nextTo);
+        const base = parseLocalDate(nextFrom) || startOfLocalDay();
+        setDatePickerMonth(base.getMonth());
+        setDatePickerYear(base.getFullYear());
+        return;
+      }
+
+      const range = getDateRangeForPreset(preset);
+      setDatePresetSelection(preset);
+      setFromDate(range.from);
+      setToDate(range.to);
+      setDraftFromDate(range.from);
+      setDraftToDate(range.to);
+      setDateFilterOpen(false);
+      const formData = buildListFormData({ from: range.from, to: range.to, page: 1 });
+      submit(formData, { method: "get", action: "/app/customers" });
+    },
+    [buildListFormData, fromDate, submit, toDate],
+  );
+
+  const handleCustomDateChange = useCallback((range: { start: Date; end: Date }) => {
+    setDraftFromDate(toLocalDateString(range.start));
+    setDraftToDate(toLocalDateString(range.end));
+  }, []);
+
+  const handleApplyCustomDateFilter = useCallback(() => {
+    if (!draftFromDate || !draftToDate) return;
+    setFromDate(draftFromDate);
+    setToDate(draftToDate);
+    setDatePresetSelection("custom");
+    setDateFilterOpen(false);
+    const formData = buildListFormData({ from: draftFromDate, to: draftToDate, page: 1 });
+    submit(formData, { method: "get", action: "/app/customers" });
+  }, [buildListFormData, draftFromDate, draftToDate, submit]);
+
+  const handleClearDateFilter = useCallback(() => {
+    setFromDate("");
+    setToDate("");
+    setDraftFromDate("");
+    setDraftToDate("");
+    setDatePresetSelection("");
+    setDateFilterOpen(false);
+    const formData = buildListFormData({ from: "", to: "", page: 1 });
     submit(formData, { method: "get", action: "/app/customers" });
   }, [buildListFormData, submit]);
 
-  const handleClearFilters = useCallback(() => {
+  const handleFormTypeFilterChange = useCallback(
+    (selected: string[]) => {
+      const value = normalizeFormTypeFilter(selected[0], availableFormTypes);
+      setFormTypeFilter(value);
+      setFormTypeFilterOpen(false);
+      const formData = buildListFormData({ formType: value, page: 1 });
+      submit(formData, { method: "get", action: "/app/customers" });
+    },
+    [availableFormTypes, buildListFormData, submit],
+  );
+
+  const handleResetAllFilters = useCallback(() => {
+    setSelectedTab(0);
+    setSearchValue("");
+    setFormTypeFilter("all");
     setFromDate("");
     setToDate("");
-    const formData = buildListFormData({ from: "", to: "", page: 1 });
+    setDraftFromDate("");
+    setDraftToDate("");
+    setDatePresetSelection("");
+    const formData = buildListFormData({
+      query: "",
+      status: "all",
+      formType: "all",
+      from: "",
+      to: "",
+      page: 1,
+    });
     submit(formData, { method: "get", action: "/app/customers" });
   }, [buildListFormData, submit]);
 
@@ -734,6 +976,7 @@ export default function Index() {
       if (searchValue) params.set("query", searchValue);
       const tabs = ["all", "pending", "approved", "denied"];
       params.set("status", tabs[selectedTab]);
+      if (showFormTypeFilter && formTypeFilter !== "all") params.set("formType", formTypeFilter);
       if (fromDate) params.set("from", fromDate);
       if (toDate) params.set("to", toDate);
       if (scope === "selected" && selectedResources.length > 0) {
@@ -765,7 +1008,7 @@ export default function Index() {
         /* ignore */
       }
     },
-    [searchValue, selectedTab, fromDate, toDate, selectedResources, customers]
+    [searchValue, selectedTab, formTypeFilter, showFormTypeFilter, fromDate, toDate, selectedResources, customers]
   );
 
   const handleExportModalExport = useCallback(() => {
@@ -934,7 +1177,7 @@ export default function Index() {
   const emptyStateMarkup = !customers.length ? (
     <EmptyState
       heading="No customers found"
-      action={{ content: "Reset filters", onAction: () => handleTabChange(0) }}
+      action={{ content: "Reset filters", onAction: handleResetAllFilters }}
       image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
     >
       <p>Try changing your search or filters.</p>
@@ -1003,7 +1246,7 @@ export default function Index() {
                   <strong>Delete from Shopify only</strong>
                   <br />
                   <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove customer from Shopify backend. App records will remain.
+                    Remove from Shopify customers and Companies. App records will remain.
                   </span>
                 </button>
                 <button
@@ -1026,7 +1269,7 @@ export default function Index() {
                   <strong>Delete from App server only</strong>
                   <br />
                   <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from app database. Shopify customer will remain.
+                    Remove from app database. Shopify customers and Companies will remain.
                   </span>
                 </button>
                 <button
@@ -1050,7 +1293,7 @@ export default function Index() {
                   <strong>Delete from Both</strong>
                   <br />
                   <span style={{ fontSize: "13px" }}>
-                    Remove customer from Shopify and app database. This cannot be undone.
+                    Remove from Shopify customers, Companies, and app database. This cannot be undone.
                   </span>
                 </button>
               </BlockStack>
@@ -1144,7 +1387,7 @@ export default function Index() {
                   <strong>Delete from Shopify only</strong>
                   <br />
                   <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove customer from Shopify backend. App records will remain.
+                    Remove from Shopify customers and Companies. App records will remain.
                   </span>
                 </button>
                 <button
@@ -1167,7 +1410,7 @@ export default function Index() {
                   <strong>Delete from App server only</strong>
                   <br />
                   <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from app database. Shopify customer will remain.
+                    Remove from app database. Shopify customers and Companies will remain.
                   </span>
                 </button>
                 <button
@@ -1191,7 +1434,7 @@ export default function Index() {
                   <strong>Delete from Both</strong>
                   <br />
                   <span style={{ fontSize: "13px" }}>
-                    Remove customer from Shopify and app database. This cannot be undone.
+                    Remove from Shopify customers, Companies, and app database. This cannot be undone.
                   </span>
                 </button>
               </BlockStack>
@@ -1412,74 +1655,6 @@ export default function Index() {
         </Modal.Section>
       </Modal>
 
-      <Modal
-        open={dateFilterOpen}
-        onClose={() => setDateFilterOpen(false)}
-        title="Filter by date"
-        primaryAction={{
-          content: "Apply",
-          onAction: () => {
-            handleApplyFilters();
-            setDateFilterOpen(false);
-          },
-        }}
-        secondaryActions={[
-          {
-            content: "Cancel",
-            onAction: () => setDateFilterOpen(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <BlockStack gap="300">
-            <div className="app-modal-form-row">
-              <div className="app-modal-form-field">
-                <TextField
-                  label="From"
-                  value={formatDisplayDate(fromDate)}
-                  autoComplete="off"
-                  readOnly
-                />
-              </div>
-              <div className="app-modal-form-field">
-                <TextField
-                  label="To"
-                  value={formatDisplayDate(toDate)}
-                  autoComplete="off"
-                  readOnly
-                />
-              </div>
-            </div>
-            <DatePicker
-              month={datePickerMonth}
-              year={datePickerYear}
-              onChange={handleDateChange}
-              onMonthChange={handleMonthChange}
-              selected={
-                fromDate && toDate
-                  ? {
-                      start: new Date(fromDate),
-                      end: new Date(toDate),
-                    }
-                  : undefined
-              }
-              allowRange
-            />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "4px" }}>
-              <Button
-                onClick={() => {
-                  handleClearFilters();
-                  setDateFilterOpen(false);
-                }}
-                variant="tertiary"
-              >
-                Clear filter
-              </Button>
-            </div>
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
-
       <Page title="Customers" fullWidth className="app-customers-page">
         <div className="app-nav-tabs-mobile" style={{ marginBottom: 12 }}>
         <BlockStack gap="200" inlineAlign="start">
@@ -1565,15 +1740,115 @@ export default function Index() {
                         disabled={mutationInFlight || reloadInFlight}
                         loading={reloadInFlight}
                       />
-                      <Button onClick={() => setDateFilterOpen(true)}>
-                        {fromDate && toDate
-                          ? `${formatDisplayDate(fromDate)} – ${formatDisplayDate(toDate)}`
-                          : fromDate
-                            ? `From ${formatDisplayDate(fromDate)}`
-                            : toDate
-                              ? `To ${formatDisplayDate(toDate)}`
-                              : "Date filter"}
-                      </Button>
+                      {showFormTypeFilter && (
+                        <Popover
+                          active={formTypeFilterOpen}
+                          autofocusTarget="first-node"
+                          onClose={() => setFormTypeFilterOpen(false)}
+                          activator={
+                            <Button
+                              onClick={() => setFormTypeFilterOpen((open) => !open)}
+                              disclosure
+                            >
+                              {formTypeFilterButtonLabel(formTypeFilter)}
+                            </Button>
+                          }
+                        >
+                          <Box padding="300" minWidth="240px">
+                            <ChoiceList
+                              title="Form type"
+                              titleHidden
+                              choices={formTypeFilterChoices}
+                              selected={[formTypeFilter]}
+                              onChange={handleFormTypeFilterChange}
+                            />
+                          </Box>
+                        </Popover>
+                      )}
+                      <Popover
+                        active={dateFilterOpen}
+                        autofocusTarget="first-node"
+                        preferredAlignment="right"
+                        onClose={() => setDateFilterOpen(false)}
+                        activator={
+                          <Button onClick={openDateFilter} disclosure>
+                            {dateFilterButtonLabel(fromDate, toDate)}
+                          </Button>
+                        }
+                      >
+                        <Box padding="300" minWidth="280px">
+                          <BlockStack gap="300">
+                            <ChoiceList
+                              title="Date range"
+                              titleHidden
+                              choices={DATE_PRESET_CHOICES}
+                              selected={datePresetSelection ? [datePresetSelection] : []}
+                              onChange={handleDatePresetChange}
+                            />
+                            {datePresetSelection === "custom" && (
+                              <BlockStack gap="300">
+                                <div className="app-modal-form-row">
+                                  <div className="app-modal-form-field">
+                                    <TextField
+                                      label="From"
+                                      value={formatDisplayDate(draftFromDate)}
+                                      autoComplete="off"
+                                      readOnly
+                                    />
+                                  </div>
+                                  <div className="app-modal-form-field">
+                                    <TextField
+                                      label="To"
+                                      value={formatDisplayDate(draftToDate)}
+                                      autoComplete="off"
+                                      readOnly
+                                    />
+                                  </div>
+                                </div>
+                                <DatePicker
+                                  month={datePickerMonth}
+                                  year={datePickerYear}
+                                  onChange={handleCustomDateChange}
+                                  onMonthChange={handleMonthChange}
+                                  selected={
+                                    draftFromDate && draftToDate
+                                      ? {
+                                          start: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
+                                          end: parseLocalDate(draftToDate) ?? startOfLocalDay(),
+                                        }
+                                      : draftFromDate
+                                        ? {
+                                            start: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
+                                            end: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
+                                          }
+                                        : undefined
+                                  }
+                                  allowRange
+                                />
+                                <InlineStack align="end" gap="200">
+                                  <Button onClick={handleClearDateFilter} variant="plain">
+                                    Clear
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    onClick={handleApplyCustomDateFilter}
+                                    disabled={!draftFromDate || !draftToDate}
+                                  >
+                                    Apply
+                                  </Button>
+                                </InlineStack>
+                              </BlockStack>
+                            )}
+                            {datePresetSelection && datePresetSelection !== "custom" && (
+                              <InlineStack align="end">
+                                <Button onClick={handleClearDateFilter} variant="plain">
+                                  Clear
+                                </Button>
+                              </InlineStack>
+                            )}
+                          </BlockStack>
+                        </Box>
+                      </Popover>
                       <Button
                         onClick={() => {
                           setExportScope(selectedResources.length > 0 ? "selected" : "all");
@@ -1665,7 +1940,7 @@ export default function Index() {
                     emptyState={emptyStateMarkup}
                   >
                     {customers.map((customer: Customer, index: number) => {
-                      const { id, firstName, lastName, email, company, phone, tags, createdAt } = customer;
+                      const { id, firstName, lastName, email, company, phone, formType, tags, createdAt } = customer;
                       const statusOverride = statusOverrides[id];
                       const effectiveTags = statusOverride
                         ? [`status:${statusOverride}`]
@@ -1707,6 +1982,13 @@ export default function Index() {
                             if (columnKey === "email") return <IndexTable.Cell key={`${id}-email`}>{email}</IndexTable.Cell>;
                             if (columnKey === "company") return <IndexTable.Cell key={`${id}-company`}>{company ?? "—"}</IndexTable.Cell>;
                             if (columnKey === "phone") return <IndexTable.Cell key={`${id}-phone`}>{phone ?? "—"}</IndexTable.Cell>;
+                            if (columnKey === "formType") {
+                              return (
+                                <IndexTable.Cell key={`${id}-formType`}>
+                                  {formTypeDisplayLabel(formType)}
+                                </IndexTable.Cell>
+                              );
+                            }
                             if (columnKey === "status") {
                               return (
                                 <IndexTable.Cell key={`${id}-status`}>

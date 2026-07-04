@@ -330,7 +330,7 @@ export const FormAppearancePanel = memo(function FormAppearancePanel({
                                         <Select
                                             label="Heading alignment"
                                             options={STOREFRONT_TEXT_ALIGN_OPTIONS}
-                                            value={previewTheme.formTitleTextAlign}
+                                            value={themeSettings.formTitleTextAlign}
                                             onChange={(val) =>
                                                 setThemeSettings((prev) => ({
                                                     ...prev,
@@ -344,7 +344,7 @@ export const FormAppearancePanel = memo(function FormAppearancePanel({
                                         <Select
                                             label="Description alignment"
                                             options={STOREFRONT_TEXT_ALIGN_OPTIONS}
-                                            value={previewTheme.formDescriptionTextAlign}
+                                            value={themeSettings.formDescriptionTextAlign}
                                             onChange={(val) =>
                                                 setThemeSettings((prev) => ({
                                                     ...prev,
@@ -363,7 +363,7 @@ export const FormAppearancePanel = memo(function FormAppearancePanel({
                                         <Select
                                             label="Heading alignment"
                                             options={STOREFRONT_TEXT_ALIGN_OPTIONS}
-                                            value={previewTheme.formTitleTextAlignMobile}
+                                            value={themeSettings.formTitleTextAlignMobile}
                                             onChange={(val) =>
                                                 setThemeSettings((prev) => ({
                                                     ...prev,
@@ -377,7 +377,7 @@ export const FormAppearancePanel = memo(function FormAppearancePanel({
                                         <Select
                                             label="Description alignment"
                                             options={STOREFRONT_TEXT_ALIGN_OPTIONS}
-                                            value={previewTheme.formDescriptionTextAlignMobile}
+                                            value={themeSettings.formDescriptionTextAlignMobile}
                                             onChange={(val) =>
                                                 setThemeSettings((prev) => ({
                                                     ...prev,

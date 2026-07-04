@@ -1,10 +1,12 @@
 /** OAuth scopes Approvefy must request on every install / re-auth (includes all-theme write). */
 export const APP_OAUTH_SCOPES = [
   "read_customers",
+  "read_companies",
   "read_locales",
   "read_online_store_pages",
   "read_themes",
   "write_app_proxy",
+  "write_companies",
   "write_customers",
   "write_online_store_pages",
   "write_products",

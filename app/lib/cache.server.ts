@@ -28,6 +28,10 @@ export const CACHE_TTL = {
   registrationPage: 90_000,
   /** Skip re-running full install setup when already completed recently */
   installSetupDone: 15 * 60_000,
+  /** Distinct form types configured for a shop (customer list filter) */
+  formTypes: 120_000,
+  /** Approved customer tags from AppSettings */
+  approvedTags: 60_000,
 } as const;
 
 export function shopKey(shop: string, resource: string): string {

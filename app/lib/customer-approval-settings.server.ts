@@ -1,6 +1,7 @@
 import prisma from "../db.server";
 import { normalizeMerchantPlan } from "./merchant-plan.server";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { getCachedAppSettings } from "./cached-settings.server";
 import { toDbJson } from "./prisma-json.server";
 
 import {
@@ -110,10 +111,7 @@ export async function getRegistrationAfterSubmitSettings(
   if (cached) return cached;
 
   try {
-    const settings = await prisma.appSettings.findUnique({
-      where: { shop },
-      select: { customerApprovalSettings: true, merchantPlan: true },
-    });
+    const settings = await getCachedAppSettings(shop);
     const parsed = parseCustomerApprovalSettings(settings?.customerApprovalSettings);
     approvalMode = readApprovalModeFromParsedSettings(parsed, settings?.merchantPlan);
     afterSubmit = parsed.afterSubmit === "redirect" ? "redirect" : "message";

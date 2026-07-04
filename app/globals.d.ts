@@ -12,7 +12,7 @@ declare global {
       "s-link": React.DetailedHTMLProps<
         React.HTMLAttributes<HTMLElement>,
         HTMLElement
-      > & { href?: string };
+      > & { href?: string; rel?: string };
       "s-page": React.DetailedHTMLProps<
         React.HTMLAttributes<HTMLElement>,
         HTMLElement

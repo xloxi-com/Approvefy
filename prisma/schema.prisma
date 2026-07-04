@@ -121,6 +121,7 @@ model FormConfig {
 
   @@index([shop])
   @@index([shop, isDefault])
+  @@index([shop, formType], map: "FormConfig_shop_formType_idx")
   @@index([shop, isDefault, enabled], map: "FormConfig_shop_isDefault_enabled_idx")
 }
 

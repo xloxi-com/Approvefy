@@ -37,6 +37,7 @@ function getDatabaseUrlWithPool(): string {
     const poolTimeout = (process.env.DATABASE_POOL_TIMEOUT ?? "20").trim();
     if (!parsed.searchParams.has("connection_limit")) parsed.searchParams.set("connection_limit", connLimit);
     if (!parsed.searchParams.has("pool_timeout")) parsed.searchParams.set("pool_timeout", poolTimeout);
+    if (!parsed.searchParams.has("connect_timeout")) parsed.searchParams.set("connect_timeout", "10");
     return parsed.toString();
   } catch {
     return url;

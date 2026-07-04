@@ -94,6 +94,8 @@ const BACKEND_FIELD_KEY_MAP: Record<string, string> = {
     email: "email",
     phone: "phone",
     company: "company",
+    company_id: "companyId",
+    tax_id: "taxId",
     password: "password",
     address: "address",
     zip_code: "zipCode",

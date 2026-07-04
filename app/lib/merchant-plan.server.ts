@@ -1,6 +1,6 @@
-import prisma from "../db.server";
 import type { PricingTierId } from "./pricing-tiers";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
+import { getCachedAppSettings } from "./cached-settings.server";
 
 export type MerchantPlanId = PricingTierId;
 
@@ -36,10 +36,7 @@ export async function getMerchantPlanForShop(shop: string): Promise<MerchantPlan
   if (cached) return cached;
 
   try {
-    const row = await prisma.appSettings.findUnique({
-      where: { shop: key },
-      select: { merchantPlan: true },
-    });
+    const row = await getCachedAppSettings(key);
     const plan = resolveMerchantPlan(row?.merchantPlan ?? undefined);
     setCache(cacheKey, plan, CACHE_TTL.merchantPlan);
     return plan;
@@ -70,6 +67,8 @@ const BASIC_ALLOWED_FIELD_TYPES = new Set([
   "password",
   "phone",
   "company",
+  "company_id",
+  "tax_id",
   "address",
   "city",
   "state",
@@ -126,10 +125,14 @@ export function sanitizeFormFieldsJsonForPlan(fields: unknown[], plan: MerchantP
   });
 }
 
-export function sanitizeFormTypeForPlan(formType: string, plan: MerchantPlanId): "wholesale" | "multi_step" {
-  const ft = formType === "multi_step" ? "multi_step" : "wholesale";
-  if (ft === "multi_step" && !planIsAtLeast(plan, "standard")) return "wholesale";
-  return ft;
+export function sanitizeFormTypeForPlan(
+    formType: string,
+    plan: MerchantPlanId,
+): "wholesale" | "multi_step" | "company" {
+    if (formType === "company") return "company";
+    const ft = formType === "multi_step" ? "multi_step" : "wholesale";
+    if (ft === "multi_step" && !planIsAtLeast(plan, "standard")) return "wholesale";
+    return ft;
 }
 
 type ApprovalLike = Record<string, unknown>;

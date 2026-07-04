@@ -29,13 +29,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
   const query = url.searchParams.get("query") || "";
   const status = url.searchParams.get("status") || "all";
+  const formTypeRaw = (url.searchParams.get("formType") || "all").trim().toLowerCase();
+  const formType =
+    formTypeRaw === "wholesale" || formTypeRaw === "multi_step" || formTypeRaw === "company"
+      ? formTypeRaw
+      : null;
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
   const idsParam = url.searchParams.get("ids");
   const ids = idsParam ? idsParam.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
 
   const [{ rows, error }, dbConfig] = await Promise.all([
-    getCustomersForExport(shop, query, status, from || null, to || null, 10000, ids),
+    getCustomersForExport(shop, query, status, from || null, to || null, 10000, ids, formType),
     prisma.formConfig.findFirst({
       where: { shop },
       orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],

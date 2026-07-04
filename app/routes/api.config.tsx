@@ -10,7 +10,7 @@ import { REGISTRATION_PAGE_PATH } from "../lib/registration-page.constants";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import {
     filterStorefrontFieldsForPlan,
-    getMerchantPlanForShop,
+    resolveMerchantPlan,
     sanitizeFormTypeForPlan,
 } from "../lib/merchant-plan.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
@@ -19,6 +19,11 @@ import {
     STOREFRONT_REDIRECT_DEFAULTS,
 } from "../lib/storefront-redirect-settings";
 import { fetchStorefrontCustomerTags } from "../lib/storefront-customer-tags.server";
+import {
+    resolveStorefrontDescriptionForFormType,
+    resolveStorefrontHeadingForFormType,
+} from "../lib/storefront-form-defaults";
+import { filterFieldsForFormType } from "../lib/default-form-config";
 /** App proxy JSON — no cache when response includes per-customer pending state. */
 const CONFIG_JSON_NO_CACHE: Record<string, string> = {
     "Content-Type": "application/json",
@@ -147,8 +152,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             );
         }
 
-        const merchantPlan = await getMerchantPlanForShop(shop);
-
         /** Computed early so pending-registration lookup can run in parallel with form + settings. */
         const pendingCheckDigits =
             customerShopifyIdForPending && /^\d{1,20}$/.test(customerShopifyIdForPending)
@@ -262,6 +265,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             pendingRegistrationPromise,
             storefrontCustomerTagsPromise,
         ]);
+        const merchantPlan = resolveMerchantPlan(settings?.merchantPlan ?? undefined);
         if (formConfigResult.fields.length > 0) {
             config = formConfigResult;
         }
@@ -558,11 +562,22 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             };
         }
 
-        const tierFilteredFields = filterStorefrontFieldsForPlan(fieldsForStorefront, merchantPlan);
         const resolvedFormType =
             typeof config.formType === "string"
                 ? sanitizeFormTypeForPlan(config.formType, merchantPlan)
                 : sanitizeFormTypeForPlan("wholesale", merchantPlan);
+        const tierFilteredFields = filterFieldsForFormType(
+            filterStorefrontFieldsForPlan(fieldsForStorefront, merchantPlan),
+            resolvedFormType,
+        );
+        const resolvedStorefrontHeading = resolveStorefrontHeadingForFormType(
+            resolvedFormType,
+            config.storefrontHeading,
+        );
+        const resolvedStorefrontDescription = resolveStorefrontDescriptionForFormType(
+            resolvedFormType,
+            config.storefrontDescription,
+        );
 
         const availableForms =
             themeEditorPreview && shop
@@ -583,6 +598,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         const payload = {
             ...config,
             formType: resolvedFormType,
+            storefrontHeading: resolvedStorefrontHeading,
+            storefrontDescription: resolvedStorefrontDescription,
             fields: tierFilteredFields,
             shopCountryCode,
             translations,

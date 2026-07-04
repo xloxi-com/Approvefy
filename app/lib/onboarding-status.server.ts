@@ -1,29 +1,12 @@
 import prisma from "../db.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 
-export const ONBOARDING_FORM_REVIEWED_KEY = "onboardingFormReviewed";
+/** Set only when the merchant saves a form in Form Builder (not when a default form is seeded). */
+export const ONBOARDING_FORM_REVIEWED_KEY = "onboardingFormSaved";
 export const ONBOARDING_SETTINGS_SAVED_KEY = "onboardingSettingsSaved";
 
 export function isOnboardingFormReviewed(settings: Record<string, unknown> | null | undefined): boolean {
   return settings?.[ONBOARDING_FORM_REVIEWED_KEY] === true;
-}
-
-/** True when the shop has at least one form (default form is seeded on install). */
-export async function shopHasRegistrationForm(shop: string): Promise<boolean> {
-  if (!shop) return false;
-  try {
-    const count = await prisma.formConfig.count({ where: { shop } });
-    return count > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Persist onboardingFormReviewed when forms already exist (e.g. after install). */
-export async function ensureOnboardingFormReviewedWhenFormsExist(shop: string): Promise<void> {
-  if (!shop) return;
-  if (!(await shopHasRegistrationForm(shop))) return;
-  await markOnboardingFormReviewed(shop);
 }
 
 export function isOnboardingSettingsSaved(settings: Record<string, unknown> | null | undefined): boolean {
@@ -35,7 +18,7 @@ export function withOnboardingSettingsSaved<T extends Record<string, unknown>>(s
   return { ...settings, [ONBOARDING_SETTINGS_SAVED_KEY]: true };
 }
 
-/** Mark form builder step complete after merchant saves a form, or when a default form exists on install. */
+/** Mark Step 3 complete after the merchant saves a form in Form Builder. */
 export async function markOnboardingFormReviewed(shop: string): Promise<void> {
   if (!shop) return;
 

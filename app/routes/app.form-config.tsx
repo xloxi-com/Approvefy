@@ -8,6 +8,7 @@ import {
     Card,
     EmptyState,
     IndexTable,
+    InlineGrid,
     Layout,
     Page,
     Text,
@@ -20,6 +21,7 @@ import {
     Toast,
 } from "@shopify/polaris";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SectionCard } from "../components/SectionCard";
 import { EditIcon, DeleteIcon, PlusIcon, ClipboardIcon, DuplicateIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -27,13 +29,22 @@ import { getMerchantPlanForShop, type MerchantPlanId } from "../lib/merchant-pla
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
 import { ensureDefaultCustomerB2BForm } from "../lib/default-form-config.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
-import { DEFAULT_CUSTOMER_B2B_FORM_NAME } from "../lib/default-form-config";
+import { DEFAULT_COMPANY_B2B_FORM_NAME, readShowProgressBarForForm } from "../lib/default-form-config";
 import { normalizeFormCustomerTagsFromDb } from "../lib/form-customer-tags.server";
 
 export const FORM_TYPES = [
     { value: "wholesale", label: "Wholesale registration form", description: "Wholesale registration form helps streamline the registration process for companies that sell products to retailers or distributors.", displayCondition: "This form can show on all pages of the store-front." },
     { value: "multi_step", label: "Multi-step form", description: "Multi-step form helps gather detailed information about potential partners or distributors step by step.", displayCondition: "This form can only show on Customer Account Page after login." },
 ] as const;
+
+const CREATE_FORM_MODAL_TYPES = FORM_TYPES.filter((t) => t.value === "wholesale");
+
+const SHOPIFY_COMPANY_OPTION = {
+    label: "Shopify B2B company",
+    description:
+        "Collect company name, company ID, main contact, and tax ID on your storefront, then create a Shopify B2B company when approved.",
+    displayCondition: "This form can show on all pages of the store-front.",
+} as const;
 
 interface FormConfigItem {
     id: string;
@@ -81,7 +92,7 @@ async function fetchFormsForShop(shop: string): Promise<FormConfigItem[]> {
         return rows.map((row) => ({
             id: row.id,
             shop: row.shop,
-            name: (row.name ?? "").trim() || DEFAULT_CUSTOMER_B2B_FORM_NAME,
+            name: (row.name ?? "").trim() || DEFAULT_COMPANY_B2B_FORM_NAME,
             formType: row.formType ?? "wholesale",
             status: row.enabled !== false ? "enabled" : "disabled",
             fieldsCount: Number(row.fieldsCount),
@@ -109,11 +120,11 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
     const themeEditorUrl = `https://admin.shopify.com/store/${storeHandle}/themes/current/editor?template=customers/register&context=apps`;
-    const [merchantPlan, formCount] = await Promise.all([
+    const [merchantPlan] = await Promise.all([
         getMerchantPlanForShop(shop),
-        prisma.formConfig.count({ where: { shop } }),
         ensureDefaultCustomerB2BForm(shop),
     ]);
+    const formCount = await prisma.formConfig.count({ where: { shop } });
 
     return {
         themeEditorUrl,
@@ -171,8 +182,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     fields: row.fields ?? [],
                     isDefault: false,
                     enabled: row.enabled !== false,
-                    showProgressBar:
-                        (row.formType ?? "wholesale") === "multi_step" ? row.showProgressBar !== false : false,
+                    showProgressBar: readShowProgressBarForForm(row.formType, row.showProgressBar),
                     customerTags: normalizeFormCustomerTagsFromDb(row.customerTags),
                 } as never,
             });
@@ -233,6 +243,7 @@ function formTypeLabel(value: string): string {
     const v = (value || "").toLowerCase();
     if (v === "wholesale") return "Wholesale registration form";
     if (v === "multi_step") return "Multi-step form";
+    if (v === "company") return "Shopify B2B company";
     return FORM_TYPES.find((t) => t.value === value)?.label ?? value;
 }
 
@@ -244,7 +255,7 @@ type FormConfigDataViewProps = {
     onCopyFormId: (formId: string) => void;
     onDeleteClick: (form: FormConfigItem) => void;
     onCloneForm: (form: FormConfigItem) => void;
-    onCreateForm: () => void;
+    onOpenCreate: () => void;
     basicBlocksNewForm: boolean;
 };
 
@@ -256,7 +267,7 @@ function FormConfigDataView({
     onCopyFormId,
     onDeleteClick,
     onCloneForm,
-    onCreateForm,
+    onOpenCreate,
     basicBlocksNewForm,
 }: FormConfigDataViewProps) {
     const resourceName = { singular: "form", plural: "forms" };
@@ -265,14 +276,7 @@ function FormConfigDataView({
     const emptyStateMarkup = !forms.length ? (
         <EmptyState
             heading="No forms configured"
-            action={
-                basicBlocksNewForm
-                    ? undefined
-                    : {
-                          content: "Create form",
-                          onAction: onCreateForm,
-                      }
-            }
+            action={{ content: "Create form", onAction: onOpenCreate }}
             image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
         >
             <p>Build your first registration form to start collecting B2B customer applications.</p>
@@ -388,6 +392,7 @@ export default function FormConfig() {
     const navigate = useNavigate();
     const submit = useSubmit();
     const revalidator = useRevalidator();
+    const [createModalOpen, setCreateModalOpen] = useState(false);
     const [deleteModalOpen, setDeleteModalOpen] = useState(false);
     const [formToDelete, setFormToDelete] = useState<FormConfigItem | null>(null);
     const [copyToast, setCopyToast] = useState(false);
@@ -446,12 +451,25 @@ export default function FormConfig() {
 
     const basicBlocksNewForm = merchantPlan === "basic" && formCount >= 1;
 
-    const handleCreateForm = useCallback(() => {
-        navigate("/app/form-builder?new=1&formType=wholesale");
+    const handleOpenCreate = useCallback(() => {
+        setCreateModalOpen(true);
+    }, []);
+
+    const handleCreateRegistrationForm = useCallback(
+        (formType: string) => {
+            setCreateModalOpen(false);
+            navigate(`/app/form-builder?new=1&formType=${encodeURIComponent(formType)}`);
+        },
+        [navigate],
+    );
+
+    const handleCreateCompanyForm = useCallback(() => {
+        setCreateModalOpen(false);
+        navigate("/app/form-builder?new=1&formType=company");
     }, [navigate]);
 
     const createFormAction = (
-        <Button variant="primary" icon={PlusIcon} disabled={basicBlocksNewForm} onClick={handleCreateForm}>
+        <Button variant="primary" icon={PlusIcon} onClick={handleOpenCreate}>
             Create form
         </Button>
     );
@@ -484,6 +502,66 @@ export default function FormConfig() {
                     <Text as="p">
                         Are you sure you want to delete &quot;{formToDelete?.name}&quot;? This cannot be undone.
                     </Text>
+                </Modal.Section>
+            </Modal>
+            <Modal open={createModalOpen} onClose={() => setCreateModalOpen(false)} title="Create form" size="large">
+                <Modal.Section>
+                    <BlockStack gap="400">
+                        <Text as="p" tone="subdued">
+                            Choose how you want to collect B2B customers — build a registration form or create a company
+                            directly in Shopify Admin.
+                        </Text>
+                        <InlineGrid columns={{ xs: 1, sm: 2 }} gap="400">
+                            {CREATE_FORM_MODAL_TYPES.map((t) => (
+                                <SectionCard key={t.value}>
+                                    <BlockStack gap="300">
+                                        <Text as="h2" variant="headingMd" fontWeight="bold">
+                                            {t.label}
+                                        </Text>
+                                        <Text as="p" variant="bodyMd" tone="subdued">
+                                            {t.description}
+                                        </Text>
+                                        <Box paddingBlockStart="200">
+                                            <Button
+                                                fullWidth
+                                                variant="primary"
+                                                disabled={basicBlocksNewForm}
+                                                onClick={() => handleCreateRegistrationForm(t.value)}
+                                            >
+                                                Create form
+                                            </Button>
+                                        </Box>
+                                        <Text as="p" variant="bodySm" tone="subdued">
+                                            {t.displayCondition}
+                                        </Text>
+                                    </BlockStack>
+                                </SectionCard>
+                            ))}
+                            <SectionCard>
+                                <BlockStack gap="300">
+                                    <Text as="h2" variant="headingMd" fontWeight="bold">
+                                        {SHOPIFY_COMPANY_OPTION.label}
+                                    </Text>
+                                    <Text as="p" variant="bodyMd" tone="subdued">
+                                        {SHOPIFY_COMPANY_OPTION.description}
+                                    </Text>
+                                    <Box paddingBlockStart="200">
+                                        <Button
+                                            fullWidth
+                                            variant="primary"
+                                            disabled={basicBlocksNewForm}
+                                            onClick={handleCreateCompanyForm}
+                                        >
+                                            Create company
+                                        </Button>
+                                    </Box>
+                                    <Text as="p" variant="bodySm" tone="subdued">
+                                        {SHOPIFY_COMPANY_OPTION.displayCondition}
+                                    </Text>
+                                </BlockStack>
+                            </SectionCard>
+                        </InlineGrid>
+                    </BlockStack>
                 </Modal.Section>
             </Modal>
             {copyToast && (
@@ -540,7 +618,7 @@ export default function FormConfig() {
                                         onCopyFormId={handleCopyFormId}
                                         onDeleteClick={handleDeleteClick}
                                         onCloneForm={handleCloneForm}
-                                        onCreateForm={handleCreateForm}
+                                        onOpenCreate={handleOpenCreate}
                                         basicBlocksNewForm={basicBlocksNewForm}
                                     />
                                 )}

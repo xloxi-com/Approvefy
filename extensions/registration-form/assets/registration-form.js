@@ -196,6 +196,8 @@
     submit: 'submit',
     createYourAccount: 'create_your_account',
     formDescription: 'form_description',
+    b2bCompanyHeading: 'b2b_company_heading',
+    b2bCompanyDescription: 'b2b_company_description',
     formNotConfigured: 'form_not_configured',
     enterPrefix: 'enter_prefix',
     enterYour: 'enter_your',
@@ -229,6 +231,9 @@
     fieldRequired: 'field_required',
     invalidEmailFormat: 'invalid_email_format',
     newsletterOptionYes: 'newsletter_option_yes',
+    newsletterOptionEmail: 'newsletter_option_email',
+    newsletterOptionSms: 'newsletter_option_sms',
+    newsletterOptionWhatsapp: 'newsletter_option_whatsapp',
     approvedAccountHeading: 'approved_account_heading',
     approvedAccountMessage: 'approved_account_message',
     registrationPendingHeading: 'registration_pending_heading',
@@ -258,6 +263,7 @@
   var LABEL_TO_KEY = {
     'First Name': 'first_name', 'Last Name': 'last_name', 'Email': 'email', 'Password': 'password',
     'Phone Number': 'phone', 'Phone': 'phone', 'Company Name': 'company', 'Company': 'company',
+    'Company ID': 'company_id', 'Tax ID': 'tax_id',
     'Address': 'address', 'City': 'city', 'State / Province': 'state', 'State': 'state',
     'Country': 'country', 'Zip / Postal Code': 'zip_code', 'Zip Code': 'zip_code',
     'Preferred Language': 'language', 'Street address': 'street_address',
@@ -276,6 +282,9 @@
       of: 'of',
       createYourAccount: 'Create Your Account',
       formDescription: 'Please fill out the information below. Your registration will be reviewed by our team.',
+      b2bCompanyHeading: 'B2B Company',
+      b2bCompanyDescription:
+        'Please fill out the information below to register your company. Your application will be reviewed by our team.',
       formNotConfigured: 'Registration form is not configured yet. Please contact the store owner.',
       enterPrefix: 'Enter ',
       enterYour: 'Enter your',
@@ -1108,6 +1117,38 @@
 
   var FLAG_CDN = 'https://flagcdn.com/24x18/';
 
+  /**
+   * National significant number (NSN) length by ISO country code.
+   * Digits after the selected country dial code, without a leading trunk "0"
+   * (e.g. Sri Lanka 0763798551 → 763798551 = 9 digits with +94).
+   */
+  var PHONE_NSN_LENGTH = {
+    AF:{min:9,max:9},AL:{min:8,max:9},DZ:{min:8,max:9},AD:{min:6,max:9},AO:{min:9,max:9},AG:{min:7,max:7},AR:{min:10,max:10},AM:{min:8,max:8},AU:{min:9,max:9},AT:{min:10,max:13},AZ:{min:9,max:9},
+    BS:{min:7,max:7},BH:{min:8,max:8},BD:{min:8,max:10},BB:{min:7,max:7},BY:{min:9,max:9},BE:{min:8,max:9},BZ:{min:7,max:7},BJ:{min:8,max:8},BT:{min:7,max:8},BO:{min:8,max:8},BA:{min:8,max:8},BW:{min:7,max:8},
+    BR:{min:10,max:11},BN:{min:7,max:7},BG:{min:8,max:9},BF:{min:8,max:8},BI:{min:8,max:8},KH:{min:8,max:9},CM:{min:8,max:9},CA:{min:10,max:10},CV:{min:7,max:7},CF:{min:8,max:8},TD:{min:8,max:8},CL:{min:9,max:9},
+    CN:{min:11,max:11},CO:{min:10,max:10},KM:{min:7,max:7},CG:{min:9,max:9},CD:{min:9,max:9},CR:{min:8,max:8},CI:{min:8,max:10},HR:{min:8,max:9},CU:{min:8,max:8},CY:{min:8,max:8},CZ:{min:9,max:9},
+    DK:{min:8,max:8},DJ:{min:8,max:8},DM:{min:7,max:7},DO:{min:7,max:7},EC:{min:9,max:9},EG:{min:9,max:10},SV:{min:8,max:8},GQ:{min:9,max:9},ER:{min:7,max:7},EE:{min:7,max:8},SZ:{min:8,max:8},ET:{min:9,max:9},
+    FJ:{min:7,max:7},FI:{min:9,max:10},FR:{min:9,max:9},GA:{min:7,max:8},GM:{min:7,max:7},GE:{min:9,max:9},DE:{min:10,max:11},GH:{min:9,max:9},GR:{min:10,max:10},GD:{min:7,max:7},GT:{min:8,max:8},GN:{min:8,max:9},GW:{min:7,max:7},GY:{min:7,max:7},
+    HT:{min:8,max:8},HN:{min:8,max:8},HK:{min:8,max:8},HU:{min:8,max:9},IS:{min:7,max:7},IN:{min:10,max:10},ID:{min:9,max:12},IR:{min:10,max:10},IQ:{min:10,max:10},IE:{min:9,max:9},IL:{min:8,max:9},IT:{min:9,max:10},
+    JM:{min:7,max:7},JP:{min:10,max:10},JO:{min:8,max:9},KZ:{min:10,max:10},KE:{min:9,max:9},KI:{min:5,max:8},KP:{min:6,max:10},KR:{min:9,max:10},KW:{min:8,max:8},KG:{min:9,max:9},LA:{min:8,max:10},LV:{min:8,max:8},LB:{min:7,max:8},LS:{min:8,max:8},LR:{min:7,max:9},LY:{min:9,max:9},LI:{min:7,max:9},LT:{min:8,max:8},LU:{min:9,max:9},
+    MO:{min:8,max:8},MG:{min:9,max:9},MW:{min:7,max:9},MY:{min:9,max:10},MV:{min:7,max:7},ML:{min:8,max:8},MT:{min:8,max:8},MH:{min:7,max:7},MR:{min:8,max:8},MU:{min:7,max:8},MX:{min:10,max:10},FM:{min:7,max:7},MD:{min:8,max:8},MC:{min:8,max:9},MN:{min:8,max:8},ME:{min:8,max:8},MA:{min:9,max:9},MZ:{min:9,max:9},MM:{min:8,max:10},
+    NA:{min:9,max:9},NR:{min:7,max:7},NP:{min:10,max:10},NL:{min:9,max:9},NZ:{min:8,max:10},NI:{min:8,max:8},NE:{min:8,max:8},NG:{min:8,max:10},MK:{min:8,max:8},NO:{min:8,max:8},OM:{min:8,max:8},PK:{min:10,max:10},PW:{min:7,max:7},PA:{min:7,max:8},PG:{min:7,max:8},PY:{min:9,max:9},PE:{min:9,max:9},PH:{min:10,max:10},PL:{min:9,max:9},PT:{min:9,max:9},PR:{min:7,max:7},QA:{min:8,max:8},
+    RO:{min:9,max:9},RU:{min:10,max:10},RW:{min:9,max:9},KN:{min:7,max:7},LC:{min:7,max:7},VC:{min:7,max:7},WS:{min:5,max:7},SM:{min:6,max:10},ST:{min:7,max:7},SA:{min:9,max:9},SN:{min:9,max:9},RS:{min:8,max:9},SC:{min:7,max:7},SL:{min:8,max:8},SG:{min:8,max:8},SK:{min:9,max:9},SI:{min:8,max:8},SB:{min:7,max:7},SO:{min:7,max:9},ZA:{min:9,max:9},SS:{min:9,max:9},ES:{min:9,max:9},LK:{min:9,max:9},SD:{min:9,max:9},SR:{min:6,max:7},SE:{min:7,max:9},CH:{min:9,max:9},SY:{min:8,max:9},
+    TW:{min:9,max:9},TJ:{min:9,max:9},TZ:{min:9,max:9},TH:{min:9,max:9},TL:{min:7,max:8},TG:{min:8,max:8},TO:{min:5,max:7},TT:{min:7,max:7},TN:{min:8,max:8},TR:{min:10,max:10},TM:{min:8,max:8},TV:{min:5,max:6},UG:{min:9,max:9},UA:{min:9,max:9},AE:{min:9,max:9},GB:{min:10,max:10},US:{min:10,max:10},UY:{min:8,max:8},UZ:{min:9,max:9},VU:{min:5,max:7},VA:{min:6,max:10},VE:{min:10,max:10},VN:{min:9,max:10},YE:{min:9,max:9},ZM:{min:9,max:9},ZW:{min:9,max:9},XK:{min:8,max:8}
+  };
+
+  function getPhoneNsnRule(countryCode, dialCode) {
+    var code = String(countryCode || '').toUpperCase();
+    if (code && PHONE_NSN_LENGTH[code]) return PHONE_NSN_LENGTH[code];
+    var dialDigits = String(dialCode || '').replace(/\D/g, '');
+    var maxByE164 = Math.max(4, 15 - dialDigits.length);
+    return { min: Math.min(7, maxByE164), max: maxByE164 };
+  }
+
+  function getNationalPhoneDigits(value) {
+    return String(value || '').replace(/\D/g, '').replace(/^0+/, '');
+  }
+
   /** Dial codes sorted by length descending so +353 matches before +33, +33 before +3 */
   var COUNTRY_PHONES_BY_DIAL_LENGTH = COUNTRY_PHONES.slice().sort(function(a, b) { return (b.d.length - a.d.length); });
 
@@ -1180,6 +1221,8 @@
       phone: 'tel',
       number: 'number',
       company: 'text',
+      company_id: 'text',
+      tax_id: 'text',
       date: 'date',
       address: 'text',
       zip_code: 'text',
@@ -1199,6 +1242,8 @@
       email: 'email',
       phone: 'phone',
       company: 'company',
+      company_id: 'companyId',
+      tax_id: 'taxId',
       password: 'password',
       address: 'address',
       zip_code: 'zipCode',
@@ -1655,21 +1700,86 @@
     }
 
     if (field.type === 'newsletter') {
-      var translatedNewsletterLabel = t('newsletterOptionYes');
-      var hasTranslatedNewsletter =
-        translatedNewsletterLabel &&
-        translatedNewsletterLabel !== 'newsletterOptionYes';
-      var newsletterLabel = hasTranslatedNewsletter
-        ? translatedNewsletterLabel
-        : ((field.options && field.options.length > 0 && String(field.options[0]).trim())
-            ? String(field.options[0]).trim()
-            : 'Yes, I want email updates');
+      var newsletterChannelMeta = {
+        email: { translationKey: 'newsletterOptionEmail', fallback: 'Email marketing' },
+        sms: { translationKey: 'newsletterOptionSms', fallback: 'SMS marketing' },
+        whatsapp: { translationKey: 'newsletterOptionWhatsapp', fallback: 'WhatsApp marketing' }
+      };
+      var defaultNewsletterOrder = ['email', 'sms', 'whatsapp'];
+      var newsletterOrder = [];
+      var seenNewsletterChannels = {};
+      if (Array.isArray(field.newsletterChannelOrder)) {
+        field.newsletterChannelOrder.forEach(function(rawChannel) {
+          var key = String(rawChannel || '').trim().toLowerCase();
+          if (!newsletterChannelMeta[key] || seenNewsletterChannels[key]) return;
+          seenNewsletterChannels[key] = true;
+          newsletterOrder.push(key);
+        });
+      }
+      defaultNewsletterOrder.forEach(function(key) {
+        if (!seenNewsletterChannels[key]) newsletterOrder.push(key);
+      });
+      var channelEnabledMap = field.newsletterChannels && typeof field.newsletterChannels === 'object'
+        ? field.newsletterChannels
+        : {};
+      var isNewsletterChannelShown = function(channelValue) {
+        var flag = channelEnabledMap[channelValue];
+        if (flag === false || flag === 0 || flag === 'false' || flag === '0' || flag === 'off' || flag === 'no') return false;
+        return true;
+      };
+      var newsletterCheckHtml = '';
+      var visibleChannelCount = 0;
+      newsletterOrder.forEach(function(channelValue, optionIndex) {
+        if (!isNewsletterChannelShown(channelValue)) return;
+        visibleChannelCount += 1;
+        var meta = newsletterChannelMeta[channelValue];
+        var fromOptions =
+          field.options &&
+          field.options.length > optionIndex &&
+          String(field.options[optionIndex] || '').trim()
+            ? String(field.options[optionIndex]).trim()
+            : '';
+        // Prefer merchant-configured labels; fall back to translations, then defaults.
+        var channelLabel = fromOptions;
+        if (!channelLabel) {
+          var translated = t(meta.translationKey);
+          if (
+            translated &&
+            translated !== meta.translationKey &&
+            translated !== 'newsletter_option_' + channelValue
+          ) {
+            channelLabel = translated;
+          }
+        }
+        if (!channelLabel && channelValue === 'email') {
+          var legacyYes = t('newsletterOptionYes');
+          if (legacyYes && legacyYes !== 'newsletterOptionYes' && legacyYes !== 'newsletter_option_yes') {
+            channelLabel = legacyYes;
+          }
+        }
+        if (!channelLabel) channelLabel = meta.fallback;
+        newsletterCheckHtml +=
+          '<label class="custom-checkbox-item"><input type="checkbox" name="' +
+          name +
+          '" value="' +
+          channelValue +
+          '" data-field-type="newsletter" data-marketing-channel="' +
+          channelValue +
+          '" data-field-label="' +
+          escapeHtml(field.label) +
+          '" data-step="' +
+          (field.step || 1) +
+          '"><span class="custom-option-label-text">' +
+          escapeHtml(channelLabel) +
+          '</span></label>';
+      });
+      if (visibleChannelCount === 0) return '';
       var newsletterRequired = field.required ? 1 : 0;
       return '<div class="custom-form-field ' + widthClass + '">' +
         '<label>' + escapeHtml(displayLabel) + (newsletterRequired ? ' <span class="required">*</span>' : '') + '</label>' +
         helpHtml +
         '<div class="custom-options-group" data-min-required="' + newsletterRequired + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' +
-          '<label class="custom-checkbox-item"><input type="checkbox" name="' + name + '" value="yes" data-field-type="newsletter" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"><span class="custom-option-label-text">' + escapeHtml(newsletterLabel) + '</span></label>' +
+          newsletterCheckHtml +
         '</div>' +
         '<div class="custom-checkbox-error" style="display:none;"></div>' +
       '</div>';
@@ -1768,27 +1878,26 @@
     '</div>';
   }
   
-  // Build form HTML - ONLY fields with "Show in form" enabled. When formType === 'wholesale' no steps.
+  // Build form HTML - ONLY fields with "Show in form" enabled.
   // Password: always render when the field exists in config (ignores the visibility toggle) so the storefront
   // matches the live preview. Remove the field in the app if you do not want a password on the form.
-  function buildFormFieldsHTML(fields, formType) {
+  function buildFormFieldsHTML(fields) {
     if (!fields || fields.length === 0) return { html: '', steps: 1 };
     const enabledFields = fields.filter(function(f) {
       if (f && String(f.type || '').toLowerCase() === 'password') return true;
       return f.enabled !== false;
     });
     if (enabledFields.length === 0) return { html: '', steps: 1 };
-    var useSteps = (formType || '').toLowerCase() === 'multi_step';
     const steps = {};
     let maxStep = 1;
     enabledFields.forEach(function(field, index) {
-      const step = useSteps ? (field.step || 1) : 1;
+      const step = field.step || 1;
       maxStep = Math.max(maxStep, step);
       if (!steps[step]) steps[step] = [];
       steps[step].push({ field: field, index: index });
     });
     let html = '';
-    const stepCount = useSteps ? maxStep : 1;
+    const stepCount = maxStep;
     if (stepCount > 1) {
       for (let s = 1; s <= stepCount; s++) {
         const stepFields = steps[s] || [];
@@ -2213,7 +2322,7 @@
       }
       if (config.fields && Array.isArray(config.fields) && config.fields.length > 0) {
         var formType = (config.formType || '').toLowerCase();
-        const formResult = buildFormFieldsHTML(config.fields, formType);
+        const formResult = buildFormFieldsHTML(config.fields);
         formFieldsHTML = formResult.html;
         hasConfig = formFieldsHTML.length > 0;
         window.__registrationFormSteps = formResult.steps;
@@ -2407,19 +2516,20 @@
     var hasThemeBlockCopy = !!(blockHeading || blockDescription);
     var skipFormHeader =
       isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
+    var isCompanyForm = (config && config.formType || window.__registrationFormType || '').toLowerCase() === 'company';
     var h2Text = cfgHeading
       ? escapeHtml(cfgHeading)
       : blockHeading
         ? escapeHtml(blockHeading)
         : headingUnset
-          ? escapeHtml(t('createYourAccount'))
+          ? escapeHtml(isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount'))
           : '';
     var descText = cfgDesc
       ? escapeHtml(cfgDesc)
       : blockDescription
         ? escapeHtml(blockDescription)
         : descUnset
-          ? escapeHtml(t('formDescription'))
+          ? escapeHtml(isCompanyForm ? t('b2bCompanyDescription') : t('formDescription'))
           : '';
     var formHeaderHtml = '';
     if (!skipFormHeader && (h2Text || descText)) {
@@ -2472,6 +2582,58 @@
       void eLoginHref;
     }
 
+    function buildGuestRegistrationSuccessHtml(successMsg, opts) {
+      var showLogin = !!(opts && opts.showLogin);
+      var cardTitle = showLogin
+        ? 'Registration successful!'
+        : t('registrationPendingHeading');
+      if (!showLogin && (!cardTitle || cardTitle === 'registrationPendingHeading')) {
+        cardTitle = 'Your registration has been submitted successfully.';
+      }
+      var bodyMsg = (successMsg && String(successMsg).trim()) || '';
+      if (!bodyMsg) {
+        if (showLogin) {
+          bodyMsg =
+            'Thank you for registering! Your account is ready. You can log in and start browsing and ordering products.';
+        } else {
+          var trOk = t('success_message');
+          bodyMsg =
+            trOk && trOk !== 'success_message'
+              ? trOk
+              : 'Registration successful! Your account is pending approval. You will receive an email once approved.';
+        }
+      }
+      var successCardIcon =
+        '<svg class="approvefy-approved-card__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.65"/>' +
+        '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '</svg>';
+      var loginLabel = t('logInTab');
+      if (!loginLabel || loginLabel === 'logInTab') loginLabel = 'Log in';
+      var loginCtaHtml = showLogin
+        ? '<a href="' +
+          escapeHtml(shopifyLoginHref) +
+          '" class="custom-submit-btn approvefy-approved-cta approvefy-approved-cta--modern" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none;">' +
+          escapeHtml(loginLabel) +
+          '</a>'
+        : '';
+      return (
+        '<div id="custom-registration-container" class="approvefy-approved-screen approvefy-success-screen">' +
+          '<div class="approvefy-approved-notice approvefy-approved-notice--modern" role="status">' +
+            '<div class="approvefy-approved-card">' +
+              '<div class="approvefy-approved-card__accent" aria-hidden="true"></div>' +
+              '<div class="approvefy-approved-card__icon-wrap">' +
+                successCardIcon +
+              '</div>' +
+              '<h3 class="approvefy-approved-card__title">' + escapeHtml(cardTitle) + '</h3>' +
+              '<p class="approvefy-approved-card__body">' + escapeHtml(bodyMsg) + '</p>' +
+            '</div>' +
+          '</div>' +
+          loginCtaHtml +
+        '</div>'
+      );
+    }
+
     function buildLoggedInPendingSubmittedHtml() {
       var casPending = config && config.customerApprovalSettings;
       var backendPendingTitle =
@@ -2511,6 +2673,46 @@
       );
     }
 
+    /** Hide theme page title/description (e.g. main-page "Customer Registration") after submit. */
+    function hideThemePageIntroForPostSubmit() {
+      try {
+        document.body.classList.add('approvefy-post-submit-success');
+        var regBlock = document.querySelector('[data-approvefy-registration-block]');
+        var regSection = regBlock && regBlock.closest ? regBlock.closest('.shopify-section') : null;
+        if (regSection) {
+          var prev = regSection.previousElementSibling;
+          while (prev) {
+            if (prev.classList && prev.classList.contains('shopify-section')) {
+              prev.setAttribute('data-approvefy-hidden-for-success', '1');
+              prev.style.setProperty('display', 'none', 'important');
+              break;
+            }
+            prev = prev.previousElementSibling;
+          }
+        }
+        var mainEl =
+          document.getElementById('MainContent') ||
+          document.querySelector('main') ||
+          document.querySelector('[role="main"]');
+        var scope = mainEl || document;
+        scope.querySelectorAll('.main-page-title, h1.main-page-title, .page-title, .page-header, .main-page-content').forEach(function(el) {
+          var section = el.closest ? el.closest('.shopify-section') : null;
+          if (section && section.querySelector('[data-approvefy-registration-block], #custom-registration-container')) {
+            return;
+          }
+          if (section) {
+            section.setAttribute('data-approvefy-hidden-for-success', '1');
+            section.style.setProperty('display', 'none', 'important');
+          } else {
+            el.setAttribute('data-approvefy-hidden-for-success', '1');
+            el.style.setProperty('display', 'none', 'important');
+          }
+        });
+      } catch (eHideIntro) {
+        void eHideIntro;
+      }
+    }
+
     function mountLoggedInPendingHtml(htmlStr) {
       if (isInline && inlineRoot) {
         var pm = inlineRoot.querySelector('.approvefy-registration-mount');
@@ -2537,6 +2739,7 @@
       if (existingRegisterForm) {
         existingRegisterForm.style.display = 'none';
       }
+      hideThemePageIntroForPostSubmit();
     }
 
     var preferLoginTab =
@@ -2608,6 +2811,7 @@
       if (existingRegisterForm) {
         existingRegisterForm.style.display = 'none';
       }
+      hideThemePageIntroForPostSubmit();
       return;
     }
 
@@ -3132,45 +3336,102 @@
             list.querySelectorAll('.custom-phone-country-item').forEach(function(i) { i.classList.remove('active'); });
             item.classList.add('active');
             close();
+            var phoneInput = dd.closest('.custom-phone-wrapper') &&
+              dd.closest('.custom-phone-wrapper').querySelector('input[type="tel"], input[name="phone"], input[data-field-type="phone"]');
+            if (phoneInput) {
+              enforcePhoneNationalFormat(phoneInput);
+              var fmtErr = validatePhoneInput(phoneInput);
+              var phoneErrorEl = document.getElementById('phone-field-error');
+              if (phoneErrorEl) {
+                if (fmtErr && phoneInput.value.replace(/\D/g, '')) {
+                  phoneErrorEl.textContent = fmtErr;
+                  phoneErrorEl.style.display = 'block';
+                } else {
+                  phoneErrorEl.style.display = 'none';
+                  phoneErrorEl.textContent = '';
+                }
+              }
+            }
           });
         });
       });
     }
 
-    /** When user types a number starting with + (e.g. +33), sync country dropdown and show only national number in input */
-    function initPhoneInputSyncCountryCode() {
-      var phoneInputs = form.querySelectorAll('.custom-phone-wrapper input[type="tel"], .custom-phone-wrapper input[name="phone"], .custom-phone-wrapper input[data-field-type="phone"]');
-      phoneInputs.forEach(function(phoneInput) {
-        function stripPhoneSpaces() {
-          var v = (phoneInput.value || '').replace(/\s/g, '');
-          if (v !== phoneInput.value) phoneInput.value = v;
-        }
-        function syncFromValue() {
-          stripPhoneSpaces();
-          var val = (phoneInput.value && phoneInput.value.trim()) || '';
-          var parsed = parsePhoneWithCountryCode(val);
-          if (!parsed) return;
+    function getSelectedPhoneCountry(phoneInput) {
+      var wrapper = phoneInput && phoneInput.closest('.custom-phone-wrapper');
+      var dd = wrapper && wrapper.querySelector('.custom-phone-country-dropdown');
+      if (!dd) return null;
+      var active = dd.querySelector('.custom-phone-country-item.active');
+      if (active) {
+        return {
+          c: active.getAttribute('data-code') || '',
+          d: active.getAttribute('data-dial') || '',
+          n: active.getAttribute('data-name') || '',
+        };
+      }
+      var hidden = dd.querySelector('input[name="phoneCountryCode"]');
+      var dial = hidden && hidden.value ? String(hidden.value).trim() : '';
+      for (var i = 0; i < COUNTRY_PHONES.length; i++) {
+        if (COUNTRY_PHONES[i].d === dial) return COUNTRY_PHONES[i];
+      }
+      return dial ? { c: '', d: dial, n: '' } : null;
+    }
+
+    /** Digits-only national number, no leading 0, capped to selected country max length. */
+    function enforcePhoneNationalFormat(phoneInput) {
+      if (!phoneInput) return;
+      var val = phoneInput.value || '';
+      var startsWithPlus = val.replace(/\s/g, '').charAt(0) === '+';
+      if (startsWithPlus) {
+        var parsed = parsePhoneWithCountryCode(val.replace(/\s/g, ''));
+        if (parsed) {
           var wrapper = phoneInput.closest('.custom-phone-wrapper');
           var dd = wrapper && wrapper.querySelector('.custom-phone-country-dropdown');
           var hidden = dd && dd.querySelector('input[name="phoneCountryCode"]');
           var trigger = dd && dd.querySelector('.custom-phone-country-trigger');
           var list = dd && dd.querySelector('.custom-phone-country-list');
-          if (!hidden || !trigger) return;
           var cp = parsed.country;
-          hidden.value = cp.d;
-          var triggerText = trigger.querySelector('.custom-phone-country-trigger-text');
+          if (hidden) hidden.value = cp.d;
+          var triggerText = trigger && trigger.querySelector('.custom-phone-country-trigger-text');
           if (triggerText) triggerText.textContent = cp.d;
-          var triggerFlagImg = trigger.querySelector('.custom-phone-country-trigger-flag img');
+          var triggerFlagImg = trigger && trigger.querySelector('.custom-phone-country-trigger-flag img');
           if (triggerFlagImg && cp.c) triggerFlagImg.src = FLAG_CDN + cp.c.toLowerCase() + '.png';
           if (list) {
             list.querySelectorAll('.custom-phone-country-item').forEach(function(i) {
               i.classList.toggle('active', i.getAttribute('data-dial') === cp.d);
             });
           }
-          phoneInput.value = parsed.nationalNumber.replace(/\s/g, '');
+          val = parsed.nationalNumber;
+        }
+      }
+      var digits = getNationalPhoneDigits(val);
+      var country = getSelectedPhoneCountry(phoneInput);
+      var rule = getPhoneNsnRule(country && country.c, country && country.d);
+      if (digits.length > rule.max) digits = digits.slice(0, rule.max);
+      phoneInput.value = digits;
+      phoneInput.setAttribute('maxlength', String(rule.max));
+      phoneInput.setAttribute('inputmode', 'numeric');
+      phoneInput.setAttribute('pattern', '[0-9]*');
+      if (rule.min === rule.max) {
+        phoneInput.setAttribute('data-phone-nsn-len', String(rule.max));
+      } else {
+        phoneInput.setAttribute('data-phone-nsn-len', rule.min + '-' + rule.max);
+      }
+    }
+
+    /** When user types a number starting with + (e.g. +33), sync country dropdown and show only national number in input */
+    function initPhoneInputSyncCountryCode() {
+      var phoneInputs = form.querySelectorAll('.custom-phone-wrapper input[type="tel"], .custom-phone-wrapper input[name="phone"], .custom-phone-wrapper input[data-field-type="phone"]');
+      phoneInputs.forEach(function(phoneInput) {
+        enforcePhoneNationalFormat(phoneInput);
+        function syncFromValue() {
+          enforcePhoneNationalFormat(phoneInput);
         }
         phoneInput.addEventListener('input', syncFromValue);
         phoneInput.addEventListener('blur', syncFromValue);
+        phoneInput.addEventListener('paste', function() {
+          setTimeout(syncFromValue, 0);
+        });
       });
     }
 
@@ -3359,39 +3620,52 @@
       var wrapper = phoneInput.closest('.custom-phone-wrapper');
       var codeInput = wrapper && wrapper.querySelector('input[name="phoneCountryCode"]');
       var code = (codeInput && codeInput.value) ? String(codeInput.value).replace(/\s/g, '') : '';
-      var num = (phoneInput.value || '').replace(/^\+\s*/, '').replace(/\s/g, '').trim();
+      var num = getNationalPhoneDigits(phoneInput.value);
       return code ? code + num : num;
     }
 
     /**
-     * Validate phone using selected dial code + national digits (storefront UX).
-     * NANP (+1 US/CA): full international digits must be exactly 11 and match ITU NANP pattern.
-     * Others: E.164 total 8–15 digits, national part at least 7.
+     * Validate phone using selected country NSN length/format.
+     * Leading trunk "0" is not counted (country code is selected separately).
      */
     function validatePhoneInput(phoneInput) {
       if (!phoneInput) return null;
-      var nationalDigits = (phoneInput.value || '').replace(/\D/g, '');
+      var nationalDigits = getNationalPhoneDigits(phoneInput.value);
       if (!nationalDigits) return null;
-      var wrapper = phoneInput.closest('.custom-phone-wrapper');
-      var codeInput = wrapper && wrapper.querySelector('input[name="phoneCountryCode"]');
-      var dial = (codeInput && codeInput.value) ? String(codeInput.value).trim() : '';
+      var country = getSelectedPhoneCountry(phoneInput);
+      var countryName = (country && country.n) || 'the selected country';
+      var dial = (country && country.d) || '';
       var dialDigits = dial.replace(/\D/g, '');
-      var totalDigits = dialDigits.length + nationalDigits.length;
+      var rule = getPhoneNsnRule(country && country.c, dial);
+      var len = nationalDigits.length;
+
+      if (len > rule.max) {
+        return 'Enter a valid ' + (rule.min === rule.max ? rule.max : rule.min + '–' + rule.max) +
+          '-digit phone number for ' + countryName + ' (without the leading 0).';
+      }
+      if (len < rule.min) {
+        return 'Enter a valid ' + (rule.min === rule.max ? rule.min : rule.min + '–' + rule.max) +
+          '-digit phone number for ' + countryName + ' (without the leading 0).';
+      }
+
+      // NANP (+1 US/CA and territories with 10-digit NSN): area/exchange cannot start with 0/1.
+      if (dialDigits === '1' && rule.max === 10) {
+        if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(nationalDigits)) {
+          return 'Enter a valid phone number for ' + countryName + ' (10 digits: area code + local number).';
+        }
+      }
+      // India mobiles start with 6–9.
+      if ((country && country.c) === 'IN' && !/^[6-9]\d{9}$/.test(nationalDigits)) {
+        return 'Enter a valid 10-digit mobile number for India.';
+      }
+      // Sri Lanka mobiles start with 7 (e.g. 763798551 from 0763798551).
+      if ((country && country.c) === 'LK' && !/^7\d{8}$/.test(nationalDigits)) {
+        return 'Enter a valid 9-digit phone number for Sri Lanka (e.g. 763798551).';
+      }
+
+      var totalDigits = dialDigits.length + len;
       if (totalDigits < 8 || totalDigits > 15) {
         return 'Phone number must be between 8 and 15 digits (including country code).';
-      }
-      if (dialDigits === '1') {
-        var full = dialDigits + nationalDigits;
-        if (full.length !== 11 || !/^1[2-9]\d{2}[2-9]\d{6}$/.test(full)) {
-          return 'Enter a valid US or Canadian number (10 digits: area code + local number).';
-        }
-        return null;
-      }
-      if (dialDigits === '91' && nationalDigits.length !== 10) {
-        return 'Enter a valid 10-digit phone number for India.';
-      }
-      if (nationalDigits.length < 7) {
-        return 'Phone number looks too short for the selected country.';
       }
       return null;
     }
@@ -4036,41 +4310,22 @@
           var trReg = t('registrationSuccess');
           if (!trReg || trReg === 'registrationSuccess') trReg = '';
           var successMsg = serverLine || trOk || trReg || 'Registration successful!';
-          var msgBox = messageDiv && messageDiv.isConnected ? messageDiv : document.getElementById('custom-message');
-          if (!msgBox) {
-            console.warn('[Approvefy] Missing #custom-message; cannot show success text.');
-          } else {
-            msgBox.innerHTML = successMsg;
-            msgBox.className = 'custom-message success';
-            msgBox.style.display = 'block';
-            try {
-              msgBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            } catch (scrollErr) { /* ignore */ }
-          }
-          form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach(function(el) { el.value = ''; });
-          form.querySelectorAll('.custom-select-trigger-text').forEach(function(el) { el.textContent = el.classList.contains('placeholder') ? (form.querySelector('[data-field-type="dropdown"]') ? t('selectPlaceholder') : '') : ''; el.classList.add('placeholder'); });
-          form.querySelectorAll('.custom-country-select-trigger-text').forEach(function(el) { el.textContent = t('selectCountry') || 'Select country'; el.classList.add('placeholder'); });
-          form.querySelectorAll('input[type="hidden"]').forEach(function(el) { if (el.name) el.value = ''; });
-          Object.keys(fileDataMap).forEach(function(k) { delete fileDataMap[k]; });
-          form.querySelectorAll('.custom-file-upload-zone').forEach(function(zone) {
-            zone.classList.remove('has-file');
-            var textEl = zone.querySelector('.custom-file-upload-text');
-            var hintEl = zone.querySelector('.custom-file-upload-hint');
-            if (textEl) textEl.textContent = t('uploadClickOrDrag');
-            if (hintEl) { var mb = zone.getAttribute('data-max-file-size-mb') || '5'; var h = t('uploadHintMax'); hintEl.textContent = (h && h !== 'uploadHintMax') ? h.replace('{max}', mb) : 'JPG, PNG, PDF \u2014 Max ' + mb + ' MB'; }
-            var listEl = zone.querySelector('.custom-file-upload-list');
-            if (listEl) listEl.innerHTML = '';
-            var inp = zone.querySelector('input[type="file"]');
-            if (inp) inp.value = '';
-          });
-          // Keep the full form visible (heading, fields, button) like the storefront example; only hide step chrome so multi-step nav is not used after success.
-          form.querySelectorAll('.form-step-nav, .approvefy-step-nav-wrap').forEach(function(el) {
-            el.style.display = 'none';
-          });
-          if (submitBtn) {
-            submitBtn.style.display = 'flex';
-          }
+          var isAutoApproved = data.approved === true || data.approvalMode === 'auto';
+          // Hide all fields / tabs / submit and show a large success card only.
+          // Auto-approval: include Log in button so the customer can sign in immediately.
+          clearStoredApprovalConfigCache();
+          mountLoggedInPendingHtml(
+            buildGuestRegistrationSuccessHtml(successMsg, { showLogin: isAutoApproved }),
+          );
           registrationSucceeded = true;
+          try {
+            var successRoot =
+              document.querySelector('.approvefy-success-screen') ||
+              document.getElementById('custom-registration-container');
+            if (successRoot && successRoot.scrollIntoView) {
+              successRoot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          } catch (scrollErr) { /* ignore */ }
           }
         } else {
           const rawErr = data.error || data.message || (data.details && data.details.map(function(d){ return d.message; }).join(', ')) || '';

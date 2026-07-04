@@ -61,7 +61,7 @@ export const THEME_DEFAULTS: ThemeSettings = {
   inputRadius: "8px",
   buttonRadius: "10px",
   containerMaxWidth: "700px",
-  accentColor: "#667eea",
+  accentColor: "#003128",
   errorColor: "#dc2626",
 };
 
@@ -116,6 +116,77 @@ function normalizePx(
   const safe = Number.isFinite(num) ? Math.round(num) : fallback;
   const clamped = Math.min(max, Math.max(min, safe));
   return `${clamped}px`;
+}
+
+/** Checkbox / radio control size derived from Input size (reference: 15px input → 16px control). */
+export function choiceControlSizeFromInputFontSize(inputFontSize: string): string {
+  const n = Number.parseInt(inputFontSize, 10);
+  const base = Number.isFinite(n) ? n : Number.parseInt(THEME_DEFAULTS.inputFontSize, 10);
+  return `${Math.min(24, Math.max(14, Math.round(base * 1.067)))}px`;
+}
+
+/** Gap between choice control and label text, scaled with Input size. */
+export function choiceGapFromInputFontSize(inputFontSize: string): string {
+  const n = Number.parseInt(inputFontSize, 10);
+  const base = Number.isFinite(n) ? n : Number.parseInt(THEME_DEFAULTS.inputFontSize, 10);
+  return `${Math.max(6, Math.round(base * 0.533))}px`;
+}
+
+/** Sliders / continuous controls — debounce live preview updates. Discrete selects (alignment) apply immediately. */
+const THEME_PREVIEW_DEBOUNCED_KEYS: (keyof ThemeSettings)[] = [
+  "fontFamily",
+  "cardBg",
+  "cardText",
+  "headingColor",
+  "formDescriptionColor",
+  "baseFontSize",
+  "formTitleFontSize",
+  "formDescriptionFontSize",
+  "labelFontSize",
+  "inputFontSize",
+  "buttonFontSize",
+  "primaryButtonBg",
+  "primaryButtonText",
+  "inputBg",
+  "inputBorder",
+  "inputRadius",
+  "buttonRadius",
+  "containerMaxWidth",
+  "accentColor",
+  "errorColor",
+];
+
+export function themePreviewNeedsDebounce(prev: ThemeSettings, next: ThemeSettings): boolean {
+  return THEME_PREVIEW_DEBOUNCED_KEYS.some((key) => prev[key] !== next[key]);
+}
+
+export function themeSettingsEqual(a: ThemeSettings, b: ThemeSettings): boolean {
+  return (
+    a.fontFamily === b.fontFamily &&
+    a.cardBg === b.cardBg &&
+    a.cardText === b.cardText &&
+    a.headingColor === b.headingColor &&
+    a.formDescriptionColor === b.formDescriptionColor &&
+    a.formTitleTextAlign === b.formTitleTextAlign &&
+    a.formTitleTextAlignMobile === b.formTitleTextAlignMobile &&
+    a.formDescriptionTextAlign === b.formDescriptionTextAlign &&
+    a.formDescriptionTextAlignMobile === b.formDescriptionTextAlignMobile &&
+    a.baseFontSize === b.baseFontSize &&
+    a.formTitleFontSize === b.formTitleFontSize &&
+    a.formDescriptionFontSize === b.formDescriptionFontSize &&
+    a.labelFontSize === b.labelFontSize &&
+    a.inputFontSize === b.inputFontSize &&
+    a.buttonFontSize === b.buttonFontSize &&
+    a.primaryButtonBg === b.primaryButtonBg &&
+    a.primaryButtonText === b.primaryButtonText &&
+    a.inputBg === b.inputBg &&
+    a.inputBorder === b.inputBorder &&
+    a.inputRadius === b.inputRadius &&
+    a.buttonRadius === b.buttonRadius &&
+    a.containerMaxWidth === b.containerMaxWidth &&
+    a.accentColor === b.accentColor &&
+    a.errorColor === b.errorColor
+  );
 }
 
 function normalizeFontFamily(raw: unknown, fallback: string): string {
@@ -254,7 +325,7 @@ export function buildThemeCss(theme: ThemeSettings): string {
     accentColor,
     errorColor,
   } = theme;
-  const accentRgb = hexToRgb(accentColor) ?? "102, 126, 234";
+  const accentRgb = hexToRgb(accentColor) ?? "0, 49, 40";
   const errorRgb = hexToRgb(errorColor) ?? "220, 38, 38";
 
   return `/* Apply selected font to all text in the form so it overrides base CSS */
@@ -278,6 +349,9 @@ export function buildThemeCss(theme: ThemeSettings): string {
   border-radius: 16px;
   overflow: hidden;
   box-sizing: border-box;
+  --approvefy-input-font-size: ${inputFontSize};
+  --approvefy-choice-control-size: ${choiceControlSizeFromInputFontSize(inputFontSize)};
+  --approvefy-choice-gap: ${choiceGapFromInputFontSize(inputFontSize)};
 }
 
 #custom-registration-container .approvefy-form-title,
@@ -287,6 +361,11 @@ export function buildThemeCss(theme: ThemeSettings): string {
   visibility: visible !important;
   color: ${headingColor} !important;
   font-size: ${formTitleFontSize} !important;
+  line-height: 1.25 !important;
+  margin: 0 0 12px 0 !important;
+  padding: 0 !important;
+  word-break: break-word;
+  overflow-wrap: break-word;
   text-align: ${formTitleTextAlign} !important;
 }
 
@@ -324,6 +403,13 @@ export function buildThemeCss(theme: ThemeSettings): string {
 #custom-registration-container .custom-radio-item,
 #custom-registration-container .custom-checkbox-item {
   color: ${cardText};
+  font-size: ${inputFontSize} !important;
+  column-gap: var(--approvefy-choice-gap, 8px);
+}
+
+#custom-registration-container .custom-radio-item .custom-option-label-text,
+#custom-registration-container .custom-checkbox-item .custom-option-label-text {
+  font-size: inherit !important;
 }
 
 #custom-registration-form .custom-form-field input:not([type="radio"]):not([type="checkbox"]),

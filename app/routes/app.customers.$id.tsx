@@ -2,9 +2,9 @@ import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { useLoaderData, useActionData, useNavigation, useNavigate, Form, useFetcher, redirect } from "react-router";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { flushSync } from "react-dom";
-import { Page, BlockStack, InlineStack, Text, TextField, Button, Banner, Thumbnail, Box, ButtonGroup, Modal, Select } from "@shopify/polaris";
+import { Page, BlockStack, InlineStack, Text, TextField, Button, Banner, Thumbnail, Box, ButtonGroup, Modal, Select, Checkbox, ChoiceList, Layout, Badge } from "@shopify/polaris";
 import { SectionCard } from "../components/SectionCard";
-import { FileIcon } from "@shopify/polaris-icons";
+import { DeleteIcon, FileIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import {
   getRegistrationDetails,
@@ -12,6 +12,7 @@ import {
   approveCustomer,
   updateShopifyCustomer,
   deleteCustomer,
+  applyMarketingConsentToShopifyCustomer,
 } from "../models/approval.server";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
@@ -19,12 +20,45 @@ import { sendApprovalEmail } from "../lib/approval-email.server";
 import {
   buildCustomDataLabels,
   buildRegistrationAdminLayout,
-  getRegistrationFormFieldsForShopWithAdmin,
+  getRegistrationFormFieldsForRegistration,
   type RegistrationDetailLayoutItem,
 } from "../lib/form-config-labels.server";
-import { normalizeRegistrationPhone, validateStoredRegistrationPhone } from "../lib/registration-phone";
+import {
+  normalizeRegistrationPhone,
+  ensureE164RegistrationPhone,
+  validateRegistrationFormFields,
+  validateStoredRegistrationPhone,
+} from "../lib/registration-phone";
 import { getMerchantPlanForShop, type MerchantPlanId } from "../lib/merchant-plan.server";
 import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags";
+import {
+  B2B_TAX_SETTING_OPTIONS,
+  buildPaymentTermsSelectOptions,
+  readB2bCompanyAdminSettings,
+  writeB2bCompanyAdminSettings,
+  normalizeB2bInternalCustomDataKeys,
+  type B2bTaxSetting,
+} from "../lib/b2b-company-admin-settings";
+import {
+  fetchPaymentTermsTemplates,
+  ensureCompanyLocationIdOnCustomData,
+  registrationIsCompanyForm,
+  resolveShopifyCustomerIdForRegistration,
+  syncCompanyB2bSettingsForRegistration,
+  buildCompanyRegistrationPayload,
+} from "../lib/shopify-company.server";
+import {
+  getMarketingOptIns,
+  ADMIN_NEWSLETTER_CUSTOM_DATA_KEY,
+  marketingOptInsToSerialized,
+  normalizeNewsletterChannelEnabled,
+  normalizeNewsletterChannelOrder,
+  parseNewsletterSelectedChannels,
+  resolveNewsletterLabelsByChannel,
+  serializeNewsletterSelectedChannels,
+  stashMarketingOptInsInCustomData,
+  type MarketingChannel,
+} from "../lib/marketing-consent";
 
 type RegistrationLite = NonNullable<
   Awaited<ReturnType<typeof getRegistrationDetails>>
@@ -47,6 +81,9 @@ type LoaderData =
       customDataLabels: Record<string, string>;
       registrationLayout: RegistrationDetailLayoutItem[];
       merchantPlan: MerchantPlanId;
+      isCompanyRegistration: boolean;
+      paymentTermsOptions: { label: string; value: string }[];
+      b2bCompanySettings: ReturnType<typeof readB2bCompanyAdminSettings> | null;
     });
 
 type ActionJson = { success: boolean; error?: string; resendRejection?: boolean; resendApproval?: boolean };
@@ -54,6 +91,49 @@ function isActionJson(
   data: unknown
 ): data is ActionJson {
   return typeof data === "object" && data !== null && !(data instanceof Response);
+}
+
+function mergeRegistrationCustomDataFromForm(
+  existingCustomData: Record<string, unknown>,
+  formData: FormData,
+  isCompanyForm: boolean,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...existingCustomData };
+
+  for (const [key, value] of formData.entries()) {
+    if (typeof key === "string" && key.startsWith("customData.") && typeof value === "string") {
+      merged[key.slice("customData.".length)] = value;
+    }
+  }
+
+  if (isCompanyForm) {
+    writeB2bCompanyAdminSettings(merged, {
+      paymentTermsTemplateId: String(formData.get("b2bPaymentTermsTemplateId") ?? ""),
+      editableShippingAddress: formData.get("b2bEditableShippingAddress") === "true",
+      checkoutToDraft: formData.get("b2bCheckoutToDraft") === "true",
+      taxSetting: String(formData.get("b2bTaxSetting") ?? "collect_unless_exemptions") as B2bTaxSetting,
+      taxRegistrationId: String(formData.get("b2bTaxRegistrationId") ?? ""),
+    });
+    normalizeB2bInternalCustomDataKeys(merged);
+  }
+
+  // Keep approve-time marketing flags in sync when admin edits newsletter checkboxes.
+  const stringMap: Record<string, string> = {};
+  for (const [key, value] of Object.entries(merged)) {
+    if (typeof value === "string") stringMap[key] = value;
+    else if (value != null) stringMap[key] = JSON.stringify(value);
+  }
+  stashMarketingOptInsInCustomData(stringMap, getMarketingOptIns(merged));
+  for (const key of [
+    "_approvefyMarketingEmail",
+    "_approvefyMarketingSms",
+    "_approvefyMarketingWhatsapp",
+  ] as const) {
+    if (stringMap[key]) merged[key] = stringMap[key];
+    else delete merged[key];
+  }
+
+  return merged;
 }
 
 function normalizeCustomDataValueForText(value: unknown): string {
@@ -210,7 +290,59 @@ function buildCustomDataValuesFromLoader(
       if (!(item.apiKey in initial)) initial[item.apiKey] = "";
     }
   }
+
+  const hasStorefrontNewsletter = data.registrationLayout.some(
+    (item) => item.kind === "field" && item.fieldType === "newsletter",
+  );
+  const hasPublicNewsletterKey = Object.keys(initial).some(
+    (key) =>
+      !isInternalRegistrationCustomDataKey(key) &&
+      (/newsletter/i.test(key) || /marketing/i.test(key)),
+  );
+  if (!hasStorefrontNewsletter && !hasPublicNewsletterKey) {
+    const stored = initial[ADMIN_NEWSLETTER_CUSTOM_DATA_KEY];
+    initial[ADMIN_NEWSLETTER_CUSTOM_DATA_KEY] =
+      stored && stored.trim()
+        ? stored
+        : marketingOptInsToSerialized(getMarketingOptIns(data.customData));
+  }
+
   return initial;
+}
+
+function resolveNewsletterAdminField(
+  data: Exclude<LoaderData, { error: string }>,
+): Extract<RegistrationDetailLayoutItem, { kind: "field" }> {
+  const fromLayout = data.registrationLayout.find(
+    (item) => item.kind === "field" && item.fieldType === "newsletter",
+  );
+  if (fromLayout && fromLayout.kind === "field") {
+    return fromLayout;
+  }
+
+  const cd =
+    data.customData && typeof data.customData === "object" && !Array.isArray(data.customData)
+      ? (data.customData as Record<string, unknown>)
+      : null;
+  if (cd) {
+    for (const key of Object.keys(cd)) {
+      if (isInternalRegistrationCustomDataKey(key)) continue;
+      if (!/newsletter/i.test(key) && !/marketing/i.test(key)) continue;
+      return {
+        kind: "field",
+        fieldType: "newsletter",
+        apiKey: key,
+        label: data.customDataLabels?.[key] ?? "Newsletter",
+      };
+    }
+  }
+
+  return {
+    kind: "field",
+    fieldType: "newsletter",
+    apiKey: ADMIN_NEWSLETTER_CUSTOM_DATA_KEY,
+    label: "Newsletter",
+  };
 }
 
 function registrationFormStateFromLoader(data: LoaderData): RegistrationFormState {
@@ -253,6 +385,7 @@ function registrationLoaderRevision(data: LoaderData): string {
     data.reviewedAt ?? "",
     JSON.stringify(data.customData ?? null),
     String(data.registrationLayout.length),
+    data.isCompanyRegistration ? JSON.stringify(data.b2bCompanySettings ?? null) : "",
   ].join("\0");
 }
 
@@ -266,26 +399,44 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const id = decodeURIComponent(rawId);
 
   try {
-    const [details, formFields, merchantPlan] = await Promise.all([
+    const [details, merchantPlan] = await Promise.all([
       getRegistrationDetails(id, shop),
-      getRegistrationFormFieldsForShopWithAdmin(shop, admin),
       getMerchantPlanForShop(shop),
     ]);
     if (!details) {
       return { error: "Customer not found" };
     }
 
-    const customDataLabels = buildCustomDataLabels(formFields);
-    const registrationLayout = buildRegistrationAdminLayout(formFields);
+    const isCompanyRegistration = registrationIsCompanyForm(details.customData);
+
+    const effectiveFormFields = await getRegistrationFormFieldsForRegistration(
+      shop,
+      details.customData,
+      admin,
+    );
+
+    const resolvedCustomDataLabels = buildCustomDataLabels(effectiveFormFields);
+    const resolvedRegistrationLayout = buildRegistrationAdminLayout(effectiveFormFields);
+
+    const paymentTermsOptions = isCompanyRegistration
+      ? buildPaymentTermsSelectOptions(await fetchPaymentTermsTemplates(admin))
+      : [];
+
+    const b2bCompanySettings = isCompanyRegistration
+      ? readB2bCompanyAdminSettings(details.customData)
+      : null;
 
     return {
       id: params.id ?? "",
       ...details,
       createdAt: details.createdAt.toISOString(),
       reviewedAt: details.reviewedAt?.toISOString() ?? null,
-      customDataLabels,
-      registrationLayout,
+      customDataLabels: resolvedCustomDataLabels,
+      registrationLayout: resolvedRegistrationLayout,
       merchantPlan,
+      isCompanyRegistration,
+      paymentTermsOptions,
+      b2bCompanySettings,
     };
   } catch (error) {
     console.error("Error loading customer details", error);
@@ -360,14 +511,68 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (intent !== "save") return { success: false, error: "Invalid intent" };
 
     const newStatus = formData.get("status") as string;
+    const isCompanyForm = registrationIsCompanyForm(currentRegistration.customData);
+    // Already-approved edits stay in the app DB only — do not push profile/B2B changes to Shopify.
+    const isAlreadyApproved = currentRegistration.status === "approved";
+
+    const phoneRaw = (formData.get("phone") as string) || "";
+    const formValidationError = validateRegistrationFormFields({
+      firstName: String(formData.get("firstName") ?? ""),
+      lastName: String(formData.get("lastName") ?? ""),
+      email: String(formData.get("email") ?? currentRegistration.email ?? ""),
+      phone: phoneRaw,
+      company: String(formData.get("company") ?? ""),
+      isCompanyRegistration: isCompanyForm,
+    });
+    if (formValidationError) {
+      return { success: false, error: formValidationError };
+    }
+
+    const phoneNormalized = ensureE164RegistrationPhone(phoneRaw) || null;
+
+    const existingCustomData = (currentRegistration.customData as Record<string, unknown>) || {};
+    const mergedCustomData = mergeRegistrationCustomDataFromForm(
+      existingCustomData,
+      formData,
+      isCompanyForm,
+    );
+
+    const registrationPatch = {
+      firstName: (formData.get("firstName") as string)?.trim() ?? "",
+      lastName: (formData.get("lastName") as string)?.trim() ?? "",
+      phone: phoneNormalized,
+      company: ((formData.get("company") as string) || "").trim() || null,
+      customData: mergedCustomData,
+    };
 
     let approvalActivationUrl: string | null = null;
+    let approvedShopifyCustomerId: string | null = null;
     // When saving as "Approved", if this is a pending registration (db-*), create customer in Shopify first
     if (newStatus === "approved" && id.startsWith("db-")) {
       if (currentRegistration.status === "pending") {
         try {
-          const { activationUrl } = await approveCustomer(admin, id, shop, session?.accessToken ?? "");
-          if (activationUrl) approvalActivationUrl = activationUrl;
+          const approveResult = await approveCustomer(admin, id, shop, session?.accessToken ?? "", {
+            registrationPatch,
+          });
+          if (approveResult.activationUrl) approvalActivationUrl = approveResult.activationUrl;
+          if (approveResult.shopifyCustomerId) {
+            approvedShopifyCustomerId = approveResult.shopifyCustomerId;
+          }
+          if (approveResult.shopifyCompanyId) {
+            writeB2bCompanyAdminSettings(mergedCustomData, {
+              shopifyCompanyId: approveResult.shopifyCompanyId,
+            });
+          }
+          if (approveResult.shopifyCompanyLocationId) {
+            writeB2bCompanyAdminSettings(mergedCustomData, {
+              shopifyCompanyLocationId: approveResult.shopifyCompanyLocationId,
+            });
+          }
+          if (approveResult.shopifyCompanyContactId) {
+            writeB2bCompanyAdminSettings(mergedCustomData, {
+              shopifyCompanyContactId: approveResult.shopifyCompanyContactId,
+            });
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : "Failed to create customer in Shopify";
           return { success: false, error: message };
@@ -375,21 +580,45 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       }
     }
 
-    const existingCustomData = currentRegistration.customData as Record<string, unknown> || {};
-    const mergedCustomData: Record<string, unknown> = { ...existingCustomData };
-    
-    const phoneRaw = (formData.get("phone") as string) || "";
-    const phoneValidationError = validateStoredRegistrationPhone(phoneRaw);
-    if (phoneValidationError) {
-      return { success: false, error: phoneValidationError };
-    }
-    const phoneNormalized = normalizeRegistrationPhone(phoneRaw) || null;
+    // B2B company settings sync only on the approve transition, not on later edits.
+    const shouldSyncB2bToShopify =
+      isCompanyForm && newStatus === "approved" && !isAlreadyApproved;
 
-    for (const [key, value] of formData.entries()) {
-      if (typeof key === "string" && key.startsWith("customData.") && typeof value === "string") {
-        mergedCustomData[key.slice("customData.".length)] = value;
-      }
+    const shopifyCustomerIdForSync = isAlreadyApproved
+      ? null
+      : await resolveShopifyCustomerIdForRegistration(admin, {
+          customerId:
+            approvedShopifyCustomerId ??
+            (id.startsWith("db-") ? currentRegistration.customerId : id),
+          email: currentRegistration.email,
+        });
+
+    if (shouldSyncB2bToShopify) {
+      await ensureCompanyLocationIdOnCustomData(admin, mergedCustomData, {
+        shopifyCustomerId: shopifyCustomerIdForSync,
+      });
     }
+
+    const companyRegistrationPayload =
+      isCompanyForm && shouldSyncB2bToShopify
+        ? buildCompanyRegistrationPayload({
+            company: ((formData.get("company") as string) || "").trim() || null,
+            firstName: (formData.get("firstName") as string)?.trim() ?? "",
+            lastName: (formData.get("lastName") as string)?.trim() ?? "",
+            email: (formData.get("email") as string)?.trim() ?? currentRegistration.email,
+            phone: phoneNormalized,
+            customData: mergedCustomData,
+          })
+        : null;
+    const companySyncPayload = companyRegistrationPayload
+      ? {
+          companyName: companyRegistrationPayload.companyName,
+          companyExternalId: companyRegistrationPayload.companyId,
+          firstName: companyRegistrationPayload.firstName,
+          lastName: companyRegistrationPayload.lastName,
+          phone: companyRegistrationPayload.phone,
+        }
+      : null;
 
     const result = await updateRegistrationDetails(id, shop, {
       firstName: formData.get("firstName") as string,
@@ -439,11 +668,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       }
     }
 
-    // Sync approved customer edits to Shopify
-    const shopifyCustomerId = id.startsWith("db-")
-      ? currentRegistration.customerId ?? null
-      : id;
-    if (shopifyCustomerId) {
+    // Sync to Shopify only on approve (or non-approved saves with an existing customer).
+    // Already-approved edits are app-DB only — do not push profile/marketing to Shopify.
+    const shopifyCustomerId = shopifyCustomerIdForSync;
+    if (shopifyCustomerId && !isAlreadyApproved) {
       const firstName = (formData.get("firstName") as string)?.trim() ?? "";
       const lastName = (formData.get("lastName") as string)?.trim() ?? "";
       const phone = phoneNormalized;
@@ -458,6 +686,31 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
         customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData as Record<string, string> : undefined,
       });
       if (updateResult.error) return { success: false, error: updateResult.error };
+
+      const marketingOptIns = getMarketingOptIns(mergedCustomData);
+      await applyMarketingConsentToShopifyCustomer(
+        admin,
+        shopifyCustomerId,
+        marketingOptIns,
+        Boolean((phone || "").trim()),
+        { shopDomain: shop, accessToken: session?.accessToken ?? "" },
+      );
+    }
+
+    if (shouldSyncB2bToShopify) {
+      try {
+        await syncCompanyB2bSettingsForRegistration(admin, mergedCustomData, {
+          shopifyCustomerId: shopifyCustomerIdForSync,
+          registration: companySyncPayload ?? undefined,
+        });
+        await updateRegistrationDetails(id, shop, {
+          customData: mergedCustomData as Record<string, string>,
+        });
+      } catch (syncErr) {
+        const message =
+          syncErr instanceof Error ? syncErr.message : "Failed to sync B2B company settings to Shopify.";
+        return { success: false, error: message };
+      }
     }
 
     return { success: true };
@@ -495,6 +748,10 @@ export default function CustomerDetailPage() {
   const [showResendErrorBanner, setShowResendErrorBanner] = useState(true);
   const [showResendApprovalSuccessBanner, setShowResendApprovalSuccessBanner] = useState(true);
   const [showResendApprovalErrorBanner, setShowResendApprovalErrorBanner] = useState(true);
+  const [saveBanner, setSaveBanner] = useState<{
+    tone: "success" | "critical";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (resendResult) {
@@ -509,6 +766,27 @@ export default function CustomerDetailPage() {
       setShowResendApprovalErrorBanner(true);
     }
   }, [resendApprovalResult]);
+
+  useEffect(() => {
+    if (!actionData || !isActionJson(actionData)) return;
+    if (actionData.resendRejection || actionData.resendApproval) return;
+    if (actionData.success) {
+      setSaveBanner({ tone: "success", message: "Customer details saved." });
+      return;
+    }
+    if (actionData.error) {
+      setSaveBanner({ tone: "critical", message: actionData.error });
+      if (!("error" in data)) {
+        setStatus(data.status ?? "pending");
+      }
+    }
+  }, [actionData, data]);
+
+  useEffect(() => {
+    if (!saveBanner) return;
+    const timer = window.setTimeout(() => setSaveBanner(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [saveBanner]);
 
   const handleDownload = useCallback(async (url: string, fileName: string) => {
     try {
@@ -542,6 +820,16 @@ export default function CustomerDetailPage() {
   const [customDataValues, setCustomDataValues] = useState<Record<string, string>>(
     initialFormState.customDataValues,
   );
+  const initialB2b = !("error" in data) && data.b2bCompanySettings ? data.b2bCompanySettings : null;
+  const [b2bPaymentTerms, setB2bPaymentTerms] = useState(initialB2b?.paymentTermsTemplateId ?? "");
+  const [b2bEditableShipping, setB2bEditableShipping] = useState(
+    initialB2b?.editableShippingAddress ?? false,
+  );
+  const [b2bCheckoutToDraft, setB2bCheckoutToDraft] = useState(initialB2b?.checkoutToDraft ?? false);
+  const [b2bTaxSetting, setB2bTaxSetting] = useState<B2bTaxSetting>(
+    initialB2b?.taxSetting ?? "collect_unless_exemptions",
+  );
+  const [b2bTaxId, setB2bTaxId] = useState(initialB2b?.taxRegistrationId ?? "");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [activeSubmitAction, setActiveSubmitAction] = useState<"save" | "approve" | "reject" | null>(null);
   const lastSyncedLoaderRevisionRef = useRef<string | null>(
@@ -572,6 +860,13 @@ export default function CustomerDetailPage() {
     setNote(next.note);
     setStatus(next.status);
     setCustomDataValues(next.customDataValues);
+    if (data.b2bCompanySettings) {
+      setB2bPaymentTerms(data.b2bCompanySettings.paymentTermsTemplateId);
+      setB2bEditableShipping(data.b2bCompanySettings.editableShippingAddress);
+      setB2bCheckoutToDraft(data.b2bCompanySettings.checkoutToDraft);
+      setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
+      setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
+    }
   }, [data]);
 
   const hasUnsavedChanges = useMemo(() => {
@@ -595,11 +890,43 @@ export default function CustomerDetailPage() {
 
     const keys = new Set([...Object.keys(baseCd), ...Object.keys(customDataValues)]);
     for (const key of keys) {
+      if (!(key in baseCd) && key === ADMIN_NEWSLETTER_CUSTOM_DATA_KEY) {
+        const currentSerialized =
+          customDataValues[key] ?? marketingOptInsToSerialized(getMarketingOptIns(data.customData));
+        const savedSerialized = marketingOptInsToSerialized(getMarketingOptIns(data.customData));
+        if (currentSerialized !== savedSerialized) return true;
+        continue;
+      }
       const original = normalizeCustomDataValueForText(baseCd[key]);
       if ((customDataValues[key] ?? original) !== original) return true;
     }
+
+    if (data.isCompanyRegistration && data.b2bCompanySettings) {
+      const saved = data.b2bCompanySettings;
+      if (b2bPaymentTerms !== saved.paymentTermsTemplateId) return true;
+      if (b2bEditableShipping !== saved.editableShippingAddress) return true;
+      if (b2bCheckoutToDraft !== saved.checkoutToDraft) return true;
+      if (b2bTaxSetting !== saved.taxSetting) return true;
+      if (b2bTaxId !== saved.taxRegistrationId) return true;
+    }
+
     return false;
-  }, [data, firstName, lastName, email, phone, company, note, status, customDataValues]);
+  }, [
+    data,
+    firstName,
+    lastName,
+    email,
+    phone,
+    company,
+    note,
+    status,
+    customDataValues,
+    b2bPaymentTerms,
+    b2bEditableShipping,
+    b2bCheckoutToDraft,
+    b2bTaxSetting,
+    b2bTaxId,
+  ]);
 
   const handleDiscard = useCallback(() => {
     if ("error" in data) return;
@@ -613,55 +940,249 @@ export default function CustomerDetailPage() {
     setNote(next.note);
     setStatus(next.status);
     setCustomDataValues(next.customDataValues);
+    if (data.b2bCompanySettings) {
+      setB2bPaymentTerms(data.b2bCompanySettings.paymentTermsTemplateId);
+      setB2bEditableShipping(data.b2bCompanySettings.editableShippingAddress);
+      setB2bCheckoutToDraft(data.b2bCompanySettings.checkoutToDraft);
+      setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
+      setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
+    }
   }, [data]);
 
   const handlePhoneChange = (value: string) => {
-    const cleaned = normalizeRegistrationPhone(value);
+    const cleaned = ensureE164RegistrationPhone(value) || normalizeRegistrationPhone(value);
     setPhone(cleaned);
     setPhoneError(validateStoredRegistrationPhone(cleaned));
   };
+
+  const registrationValidationError = useMemo(() => {
+    if ("error" in data) return null;
+    return validateRegistrationFormFields({
+      firstName,
+      lastName,
+      email,
+      phone,
+      company,
+      isCompanyRegistration: data.isCompanyRegistration,
+    });
+  }, [data, firstName, lastName, email, phone, company]);
+
+  const submitRegistration = useCallback(
+    (nextStatus: string, action: "save" | "approve" | "reject") => {
+      if (isSaving) return;
+      if (registrationValidationError) {
+        setSaveBanner({ tone: "critical", message: registrationValidationError });
+        setPhoneError(phone ? validateStoredRegistrationPhone(phone) : null);
+        return;
+      }
+      setActiveSubmitAction(action);
+      setStatus(nextStatus);
+      window.requestAnimationFrame(() => {
+        formRef.current?.requestSubmit();
+      });
+    },
+    [isSaving, registrationValidationError, phone],
+  );
 
   const handleBack = useCallback(() => {
     navigate("/app/customers");
   }, [navigate]);
 
+  const persistedStatus = "error" in data ? "pending" : (data.status ?? "pending");
   const statusMeta = useMemo(() => {
-    if (status === "approved") {
-      return { label: "Approved", color: "#008060" };
+    if (persistedStatus === "approved") {
+      return { label: "Approved", badgeTone: "success" as const };
     }
-    if (status === "denied") {
-      return { label: "Rejected", color: "#D72C0D" };
+    if (persistedStatus === "denied") {
+      return { label: "Rejected", badgeTone: "critical" as const };
     }
-    return { label: "Pending", color: "#8A6116" };
-  }, [status]);
-
-  const layoutApiKeys = useMemo(() => {
-    if (!data || "error" in data) return new Set<string>();
-    return new Set(
-      data.registrationLayout.filter((i) => i.kind === "field").map((i) => i.apiKey)
-    );
-  }, [data]);
+    return { label: "Pending", badgeTone: "attention" as const };
+  }, [persistedStatus]);
 
   const useLegacyRegistrationLayout = useMemo(() => {
     if (!data || "error" in data) return true;
     return data.registrationLayout.length === 0;
   }, [data]);
 
-  const orphanCustomDataEntries = useMemo(() => {
-    if (!data || "error" in data) return [];
-    if (data.registrationLayout.length === 0) return [];
-    if (!data.customData || typeof data.customData !== "object" || Array.isArray(data.customData)) {
-      return [];
-    }
-    return Object.entries(data.customData as Record<string, unknown>).filter(
-      ([k]) => !layoutApiKeys.has(k) && !isInternalRegistrationCustomDataKey(k)
+  const newsletterAdminField = useMemo((): Extract<
+    RegistrationDetailLayoutItem,
+    { kind: "field" }
+  > | null => {
+    if (!data || "error" in data) return null;
+    return resolveNewsletterAdminField(data);
+  }, [data]);
+
+  const renderNewsletterChoiceList = (
+    apiKey: string,
+    label: string,
+    helpText: string | undefined,
+    rawValue: unknown,
+    options: string[] | undefined,
+    newsletterChannels: unknown,
+    newsletterChannelOrder: unknown,
+  ) => {
+    const order = normalizeNewsletterChannelOrder(newsletterChannelOrder);
+    const enabledMap = normalizeNewsletterChannelEnabled(newsletterChannels);
+    const labelsByChannel = resolveNewsletterLabelsByChannel(order, options);
+    const stored =
+      customDataValues[apiKey] ??
+      (typeof rawValue === "string"
+        ? rawValue
+        : Array.isArray(rawValue)
+          ? JSON.stringify(rawValue)
+          : "");
+    const selected = parseNewsletterSelectedChannels(
+      customDataValues[apiKey] !== undefined ? customDataValues[apiKey] : rawValue,
     );
-  }, [data, layoutApiKeys]);
+    const choices = order
+      .filter((channel) => enabledMap[channel])
+      .map((channel) => ({
+        label: labelsByChannel[channel],
+        value: channel,
+      }));
+
+    if (choices.length === 0) {
+      return (
+        <TextField
+          key={`newsletter-${apiKey}`}
+          label={label}
+          helpText={helpText}
+          name={`customData.${apiKey}`}
+          value={stored}
+          onChange={(v) =>
+            setCustomDataValues((prev) => ({
+              ...prev,
+              [apiKey]: v,
+            }))
+          }
+          autoComplete="off"
+          multiline
+        />
+      );
+    }
+
+    const selectedValues = selected.filter((channel) =>
+      choices.some((choice) => choice.value === channel),
+    );
+
+    return (
+      <BlockStack key={`newsletter-${apiKey}`} gap="200">
+        <input
+          type="hidden"
+          name={`customData.${apiKey}`}
+          value={serializeNewsletterSelectedChannels(selectedValues)}
+        />
+        <ChoiceList
+          title={label}
+          titleHidden={false}
+          allowMultiple
+          choices={choices}
+          selected={selectedValues}
+          onChange={(next) => {
+            const nextSelected = next.filter((value): value is MarketingChannel =>
+              value === "email" || value === "sms" || value === "whatsapp",
+            );
+            setCustomDataValues((prev) => ({
+              ...prev,
+              [apiKey]: serializeNewsletterSelectedChannels(nextSelected),
+            }));
+          }}
+        />
+        {helpText ? (
+          <Text as="p" variant="bodySm" tone="subdued">
+            {helpText}
+          </Text>
+        ) : null}
+      </BlockStack>
+    );
+  };
+
+  const renderNewsletterCheckboxRow = (
+    apiKey: string,
+    label: string,
+    helpText: string | undefined,
+    rawValue: unknown,
+    options: string[] | undefined,
+    newsletterChannels: unknown,
+    newsletterChannelOrder: unknown,
+  ) => {
+    const order = normalizeNewsletterChannelOrder(newsletterChannelOrder);
+    const enabledMap = normalizeNewsletterChannelEnabled(newsletterChannels);
+    const labelsByChannel = resolveNewsletterLabelsByChannel(order, options);
+    const selected = parseNewsletterSelectedChannels(
+      customDataValues[apiKey] !== undefined ? customDataValues[apiKey] : rawValue,
+    );
+    const choices = order
+      .filter((channel) => enabledMap[channel])
+      .map((channel) => ({
+        label: labelsByChannel[channel],
+        value: channel,
+      }));
+    const selectedValues = selected.filter((channel) =>
+      choices.some((choice) => choice.value === channel),
+    );
+
+    if (choices.length === 0) {
+      return renderNewsletterChoiceList(
+        apiKey,
+        label,
+        helpText,
+        rawValue,
+        options,
+        newsletterChannels,
+        newsletterChannelOrder,
+      );
+    }
+
+    return (
+      <SectionCard title={label || "Newsletter"}>
+        <BlockStack gap="300">
+          <input
+            type="hidden"
+            name={`customData.${apiKey}`}
+            value={serializeNewsletterSelectedChannels(selectedValues)}
+          />
+          <BlockStack gap="200">
+            {choices.map((choice) => (
+              <Checkbox
+                key={choice.value}
+                label={choice.label}
+                checked={selectedValues.includes(choice.value)}
+                onChange={(checked) => {
+                  const nextSelected = checked
+                    ? [...selectedValues.filter((c) => c !== choice.value), choice.value]
+                    : selectedValues.filter((c) => c !== choice.value);
+                  setCustomDataValues((prev) => ({
+                    ...prev,
+                    [apiKey]: serializeNewsletterSelectedChannels(nextSelected),
+                  }));
+                }}
+              />
+            ))}
+          </BlockStack>
+          {helpText ? (
+            <Text as="p" variant="bodySm" tone="subdued">
+              {helpText}
+            </Text>
+          ) : null}
+        </BlockStack>
+      </SectionCard>
+    );
+  };
 
   const renderOneCustomDataEntry = (key: string, value: unknown) => {
     if (!data || "error" in data) return null;
     const { fileList, isFileField, plainText } = parseCustomDataValueForAdmin(value);
     const label = data.customDataLabels?.[key] ?? key.replace(/_/g, " ");
+
+    const looksLikeNewsletter =
+      /newsletter/i.test(key) || /subscribe\s+to\s+newsletter/i.test(label);
+    if (!isFileField && looksLikeNewsletter) {
+      if (newsletterAdminField?.apiKey === key) {
+        return null;
+      }
+      return renderNewsletterChoiceList(key, label, undefined, value, undefined, undefined, undefined);
+    }
 
     let displayValue = customDataValues[key] ?? plainText;
     if (
@@ -781,23 +1302,53 @@ export default function CustomerDetailPage() {
     <Page
       title={`${data.firstName} ${data.lastName}`}
       backAction={{ content: "Back", onAction: handleBack }}
+      primaryAction={
+        hasUnsavedChanges
+          ? {
+              content: "Save changes",
+              disabled: isSaving || !!registrationValidationError,
+              loading: isSaving && activeSubmitAction === "save",
+              onAction: () => {
+                if (isSaving || registrationValidationError) return;
+                submitRegistration(status, "save");
+              },
+            }
+          : undefined
+      }
+      secondaryActions={
+        hasUnsavedChanges
+          ? [
+              {
+                content: "Discard",
+                disabled: isSaving,
+                onAction: () => {
+                  if (isSaving) return;
+                  flushSync(() => {
+                    handleDiscard();
+                  });
+                },
+              },
+            ]
+          : undefined
+      }
     >
       <BlockStack gap="400">
-        {actionData && isActionJson(actionData) && actionData.success && (
-          <Banner tone="success" onDismiss={() => {}}>
-            Customer details saved.
+        {saveBanner ? (
+          <Banner tone={saveBanner.tone} onDismiss={() => setSaveBanner(null)}>
+            {saveBanner.message}
           </Banner>
-        )}
-        {actionData && isActionJson(actionData) && actionData.error && (
-          <Banner tone="critical" onDismiss={() => {}}>
-            {actionData.error}
-          </Banner>
-        )}
+        ) : null}
+        <Text as="p" variant="bodySm" tone="subdued">
+          Saves after approval stay in the app only. Edit first, then approve, to sync to Shopify.
+        </Text>
         <Form id="customer-edit-form" method="post" ref={formRef}>
           <input type="hidden" name="intent" value="save" />
           <input type="hidden" name="status" value={status} />
-          <SectionCard title="Registration details">
-            <BlockStack gap="400">
+          <input type="hidden" name="note" value={note} />
+          <Layout>
+            <Layout.Section>
+              <SectionCard title="Registration details">
+                <BlockStack gap="500">
               {useLegacyRegistrationLayout ? (
                 <>
                   <TextField
@@ -847,7 +1398,7 @@ export default function CustomerDetailPage() {
                   {data.registrationLayout.map((item, layoutIdx) => {
                     if (item.kind === "heading") {
                       return (
-                        <BlockStack key={`heading-${layoutIdx}`} gap="100">
+                        <BlockStack key={`heading-${layoutIdx}`} gap="200">
                           <Text as="h3" variant="headingSm">
                             {item.label}
                           </Text>
@@ -859,8 +1410,22 @@ export default function CustomerDetailPage() {
                         </BlockStack>
                       );
                     }
-                    const { apiKey, label, helpText, fieldType, options } = item;
+                    const {
+                      apiKey,
+                      label,
+                      helpText,
+                      fieldType,
+                      options,
+                      newsletterChannels,
+                      newsletterChannelOrder,
+                    } = item;
                     if (fieldType === "password") return null;
+                    if (
+                      data.isCompanyRegistration &&
+                      (fieldType === "tax_id" || apiKey === "taxId")
+                    ) {
+                      return null;
+                    }
 
                     if (apiKey === "firstName") {
                       return (
@@ -936,6 +1501,28 @@ export default function CustomerDetailPage() {
                       );
                     }
 
+                    if (fieldType === "company_id" || apiKey === "companyId") {
+                      const rawCompanyId = data.customData?.[apiKey];
+                      const companyIdValue =
+                        customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCompanyId);
+                      return (
+                        <TextField
+                          key={`fld-${layoutIdx}-${apiKey}`}
+                          label={label}
+                          helpText={helpText}
+                          name={`customData.${apiKey}`}
+                          value={companyIdValue}
+                          onChange={(v) =>
+                            setCustomDataValues((prev) => ({
+                              ...prev,
+                              [apiKey]: v,
+                            }))
+                          }
+                          autoComplete="off"
+                        />
+                      );
+                    }
+
                     const rawCustom = data.customData?.[apiKey];
                     if (fieldType === "email") {
                       const lockedEmailValue =
@@ -963,6 +1550,19 @@ export default function CustomerDetailPage() {
                         <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
                           {renderOneCustomDataEntry(apiKey, rawCustom)}
                         </Fragment>
+                      );
+                    }
+
+                    if (fieldType === "newsletter") {
+                      if (newsletterAdminField) return null;
+                      return renderNewsletterChoiceList(
+                        apiKey,
+                        label,
+                        helpText,
+                        rawCustom,
+                        options,
+                        newsletterChannels,
+                        newsletterChannelOrder,
                       );
                     }
 
@@ -1046,150 +1646,6 @@ export default function CustomerDetailPage() {
                   })}
                 </>
               )}
-              <BlockStack gap="200">
-                <Text as="p" variant="bodySm" tone="subdued">
-                  Status
-                </Text>
-                <InlineStack gap="200" blockAlign="center">
-                  <div
-                    aria-hidden
-                    style={{
-                      width: "8px",
-                      height: "24px",
-                      borderRadius: "999px",
-                      backgroundColor: statusMeta.color,
-                    }}
-                  />
-                  <Text as="p">{statusMeta.label}</Text>
-                </InlineStack>
-              </BlockStack>
-              {data.status === "pending" && (
-                <InlineStack gap="200" blockAlign="start">
-                  <Button
-                    disabled={isSaving || !!phoneError}
-                    loading={isSaving && activeSubmitAction === "approve"}
-                    onClick={() => {
-                      setActiveSubmitAction("approve");
-                      setStatus("approved");
-                      window.requestAnimationFrame(() => {
-                        formRef.current?.requestSubmit();
-                      });
-                    }}
-                  >
-                    Approve customer
-                  </Button>
-                  <Button
-                    tone="critical"
-                    disabled={isSaving || !!phoneError}
-                    loading={isSaving && activeSubmitAction === "reject"}
-                    onClick={() => {
-                      setActiveSubmitAction("reject");
-                      setStatus("denied");
-                      window.requestAnimationFrame(() => {
-                        formRef.current?.requestSubmit();
-                      });
-                    }}
-                  >
-                    Reject customer
-                  </Button>
-                </InlineStack>
-              )}
-              {data.status === "denied" && (
-                <InlineStack gap="200" blockAlign="start">
-                  <Button
-                    variant="secondary"
-                    onClick={() => fetcher.submit({ intent: "resendRejection" }, { method: "post" })}
-                    disabled={fetcher.state !== "idle"}
-                    loading={isResendingRejection}
-                  >
-                    Resend rejection email
-                  </Button>
-                </InlineStack>
-              )}
-              {data.status === "approved" && (
-                <BlockStack gap="150">
-                  <InlineStack gap="200" blockAlign="start">
-                    <Button
-                      variant="secondary"
-                      onClick={() => fetcher.submit({ intent: "resendApproval" }, { method: "post" })}
-                      disabled={planBasic || fetcher.state !== "idle"}
-                      loading={isResendingApproval}
-                    >
-                      Resend approval email
-                    </Button>
-                  </InlineStack>
-                  {planBasic ? (
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      <Text as="span" fontWeight="semibold">
-                        Standard or Premium:
-                      </Text>{" "}
-                      Resending the approval email from this page unlocks after you upgrade (Settings → Pricing).
-                    </Text>
-                  ) : null}
-                </BlockStack>
-              )}
-              {resendResult && resendResult.success && showResendSuccessBanner && (
-                <Banner tone="success" onDismiss={() => setShowResendSuccessBanner(false)}>
-                  Rejection email sent.
-                </Banner>
-              )}
-              {resendResult && !resendResult.success && resendResult.error && showResendErrorBanner && (
-                <Banner tone="critical" onDismiss={() => setShowResendErrorBanner(false)}>
-                  <BlockStack gap="200">
-                    <Text as="p">{resendResult.error}</Text>
-                    {isRejectionEmailDisabled && (
-                      <InlineStack>
-                        <Button
-                          size="slim"
-                          onClick={() => navigate("/app/settings?section=email&sub=smtp")}
-                        >
-                          Go to SMTP setup
-                        </Button>
-                      </InlineStack>
-                    )}
-                  </BlockStack>
-                </Banner>
-              )}
-              {resendApprovalResult && resendApprovalResult.success && showResendApprovalSuccessBanner && (
-                <Banner tone="success" onDismiss={() => setShowResendApprovalSuccessBanner(false)}>
-                  Approval email sent.
-                </Banner>
-              )}
-              {resendApprovalResult && !resendApprovalResult.success && resendApprovalResult.error && showResendApprovalErrorBanner && (
-                <Banner tone="critical" onDismiss={() => setShowResendApprovalErrorBanner(false)}>
-                  <BlockStack gap="200">
-                    <Text as="p">{resendApprovalResult.error}</Text>
-                    {isApprovalEmailDisabled && (
-                      <InlineStack>
-                        <Button
-                          size="slim"
-                          onClick={() => navigate("/app/settings?section=email&sub=smtp")}
-                        >
-                          Go to SMTP setup
-                        </Button>
-                      </InlineStack>
-                    )}
-                  </BlockStack>
-                </Banner>
-              )}
-              <input type="hidden" name="note" value={note} />
-
-              <BlockStack gap="200">
-                <Text as="p" variant="bodySm" tone="subdued">Date joined</Text>
-                <Text as="p">{data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}</Text>
-              </BlockStack>
-              {data.reviewedAt && (
-                <BlockStack gap="200">
-                  <Text as="p" variant="bodySm" tone="subdued">Reviewed at</Text>
-                  <Text as="p">{new Date(data.reviewedAt).toLocaleString()}</Text>
-                </BlockStack>
-              )}
-              {data.reviewedBy && (
-                <BlockStack gap="200">
-                  <Text as="p" variant="bodySm" tone="subdued">Reviewed by</Text>
-                  <Text as="p">{data.reviewedBy}</Text>
-                </BlockStack>
-              )}
               {useLegacyRegistrationLayout &&
                 data.customData &&
                 typeof data.customData === "object" &&
@@ -1204,50 +1660,257 @@ export default function CustomerDetailPage() {
                       .map(([key, value]) => renderOneCustomDataEntry(key, value))}
                   </BlockStack>
                 )}
-              {!useLegacyRegistrationLayout && orphanCustomDataEntries.length > 0 && (
-                <BlockStack gap="300">
-                  <Text as="p" variant="bodySm" fontWeight="semibold">
-                    Additional saved fields
-                  </Text>
-                  {orphanCustomDataEntries.map(([key, value]) => renderOneCustomDataEntry(key, value))}
                 </BlockStack>
-              )}
-              <InlineStack gap="300" wrap blockAlign="start">
-                <Button
-                  variant="primary"
-                  submit
-                  disabled={isSaving || !!phoneError}
-                  loading={isSaving && activeSubmitAction === "save"}
-                  onClick={() => setActiveSubmitAction("save")}
-                >
-                  Save changes
-                </Button>
-                {hasUnsavedChanges && (
+              </SectionCard>
+            </Layout.Section>
+            <Layout.Section variant="oneThird">
+              <BlockStack gap="400">
+              <SectionCard>
+                <InlineStack align="space-between" blockAlign="center">
+                  <Text as="h2" variant="headingMd">
+                    Status
+                  </Text>
                   <Button
-                    variant="secondary"
-                    onClick={() => {
-                      if (isSaving) return;
-                      flushSync(() => {
-                        handleDiscard();
-                      });
-                    }}
-                    disabled={isSaving}
-                  >
-                    Discard
-                  </Button>
-                )}
-                <Button
-                  variant="primary"
-                  tone="critical"
-                  disabled={isSaving || deleteFetcher.state !== "idle"}
-                  loading={deleteFetcher.state !== "idle"}
-                  onClick={() => setShowDeleteModal(true)}
-                >
-                  Delete customer
-                </Button>
-              </InlineStack>
-            </BlockStack>
-          </SectionCard>
+                    variant="plain"
+                    icon={DeleteIcon}
+                    accessibilityLabel="Delete customer"
+                    tone="critical"
+                    disabled={isSaving || deleteFetcher.state !== "idle"}
+                    loading={deleteFetcher.state !== "idle"}
+                    onClick={() => setShowDeleteModal(true)}
+                  />
+                </InlineStack>
+                <BlockStack gap="300">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text as="span" variant="bodySm" tone="subdued">
+                      Status
+                    </Text>
+                    <Badge tone={statusMeta.badgeTone}>{statusMeta.label}</Badge>
+                  </InlineStack>
+                  {data.status === "pending" && (
+                    <ButtonGroup>
+                      <Button
+                        size="slim"
+                        variant="primary"
+                        disabled={isSaving || !!registrationValidationError}
+                        loading={isSaving && activeSubmitAction === "approve"}
+                        onClick={() => submitRegistration("approved", "approve")}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="slim"
+                        tone="critical"
+                        disabled={isSaving || !!registrationValidationError}
+                        loading={isSaving && activeSubmitAction === "reject"}
+                        onClick={() => submitRegistration("denied", "reject")}
+                      >
+                        Reject
+                      </Button>
+                    </ButtonGroup>
+                  )}
+                  {data.status === "denied" && (
+                    <Button
+                      size="slim"
+                      variant="secondary"
+                      onClick={() => fetcher.submit({ intent: "resendRejection" }, { method: "post" })}
+                      disabled={fetcher.state !== "idle"}
+                      loading={isResendingRejection}
+                    >
+                      Resend rejection email
+                    </Button>
+                  )}
+                  {data.status === "approved" && (
+                    <BlockStack gap="150">
+                      <Button
+                        size="slim"
+                        variant="secondary"
+                        onClick={() => fetcher.submit({ intent: "resendApproval" }, { method: "post" })}
+                        disabled={planBasic || fetcher.state !== "idle"}
+                        loading={isResendingApproval}
+                      >
+                        Resend approval email
+                      </Button>
+                      {planBasic ? (
+                        <Text as="p" variant="bodySm" tone="subdued">
+                          <Text as="span" fontWeight="semibold">
+                            Standard or Premium:
+                          </Text>{" "}
+                          Resending the approval email from this page unlocks after you upgrade (Settings → Pricing).
+                        </Text>
+                      ) : null}
+                    </BlockStack>
+                  )}
+                  {resendResult && resendResult.success && showResendSuccessBanner && (
+                    <Banner tone="success" onDismiss={() => setShowResendSuccessBanner(false)}>
+                      Rejection email sent.
+                    </Banner>
+                  )}
+                  {resendResult && !resendResult.success && resendResult.error && showResendErrorBanner && (
+                    <Banner tone="critical" onDismiss={() => setShowResendErrorBanner(false)}>
+                      <BlockStack gap="200">
+                        <Text as="p">{resendResult.error}</Text>
+                        {isRejectionEmailDisabled && (
+                          <InlineStack>
+                            <Button
+                              size="slim"
+                              onClick={() => navigate("/app/settings?section=email&sub=smtp")}
+                            >
+                              Go to SMTP setup
+                            </Button>
+                          </InlineStack>
+                        )}
+                      </BlockStack>
+                    </Banner>
+                  )}
+                  {resendApprovalResult && resendApprovalResult.success && showResendApprovalSuccessBanner && (
+                    <Banner tone="success" onDismiss={() => setShowResendApprovalSuccessBanner(false)}>
+                      Approval email sent.
+                    </Banner>
+                  )}
+                  {resendApprovalResult &&
+                    !resendApprovalResult.success &&
+                    resendApprovalResult.error &&
+                    showResendApprovalErrorBanner && (
+                      <Banner tone="critical" onDismiss={() => setShowResendApprovalErrorBanner(false)}>
+                        <BlockStack gap="200">
+                          <Text as="p">{resendApprovalResult.error}</Text>
+                          {isApprovalEmailDisabled && (
+                            <InlineStack>
+                              <Button
+                                size="slim"
+                                onClick={() => navigate("/app/settings?section=email&sub=smtp")}
+                              >
+                                Go to SMTP setup
+                              </Button>
+                            </InlineStack>
+                          )}
+                        </BlockStack>
+                      </Banner>
+                    )}
+                  <BlockStack gap="100">
+                    <Text as="p" variant="bodySm" tone="subdued">
+                      Date joined
+                    </Text>
+                    <Text as="p" variant="bodyMd">
+                      {data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}
+                    </Text>
+                  </BlockStack>
+                  {data.reviewedAt && (
+                    <BlockStack gap="100">
+                      <Text as="p" variant="bodySm" tone="subdued">
+                        Reviewed at
+                      </Text>
+                      <Text as="p" variant="bodyMd">{new Date(data.reviewedAt).toLocaleString()}</Text>
+                    </BlockStack>
+                  )}
+                  {data.reviewedBy && (
+                    <BlockStack gap="100">
+                      <Text as="p" variant="bodySm" tone="subdued">
+                        Reviewed by
+                      </Text>
+                      <Text as="p" variant="bodyMd">{data.reviewedBy}</Text>
+                    </BlockStack>
+                  )}
+                </BlockStack>
+              </SectionCard>
+              {newsletterAdminField && !data.isCompanyRegistration
+                ? renderNewsletterCheckboxRow(
+                    newsletterAdminField.apiKey,
+                    newsletterAdminField.label,
+                    newsletterAdminField.helpText,
+                    customDataValues[newsletterAdminField.apiKey] ??
+                      data.customData?.[newsletterAdminField.apiKey],
+                    newsletterAdminField.options,
+                    newsletterAdminField.newsletterChannels,
+                    newsletterAdminField.newsletterChannelOrder,
+                  )
+                : null}
+              {data.isCompanyRegistration && (
+                <>
+                  <SectionCard title="Checkout">
+                    <BlockStack gap="300">
+                      <input
+                        type="hidden"
+                        name="b2bEditableShippingAddress"
+                        value={b2bEditableShipping ? "true" : "false"}
+                      />
+                      <Checkbox
+                        label="Allow customers to ship to any one-time address"
+                        checked={b2bEditableShipping}
+                        onChange={setB2bEditableShipping}
+                      />
+                      <input
+                        type="hidden"
+                        name="b2bCheckoutToDraft"
+                        value={b2bCheckoutToDraft ? "true" : "false"}
+                      />
+                      <ChoiceList
+                        title="Order submission"
+                        choices={[
+                          {
+                            label: "Automatically submit orders",
+                            value: "auto",
+                            helpText:
+                              "Orders without shipping addresses will be submitted as draft orders",
+                          },
+                          {
+                            label: "Submit all orders as drafts for review",
+                            value: "draft",
+                          },
+                        ]}
+                        selected={[b2bCheckoutToDraft ? "draft" : "auto"]}
+                        onChange={(selected) => setB2bCheckoutToDraft(selected[0] === "draft")}
+                      />
+                    </BlockStack>
+                  </SectionCard>
+                  {newsletterAdminField
+                    ? renderNewsletterCheckboxRow(
+                        newsletterAdminField.apiKey,
+                        newsletterAdminField.label,
+                        newsletterAdminField.helpText,
+                        customDataValues[newsletterAdminField.apiKey] ??
+                          data.customData?.[newsletterAdminField.apiKey],
+                        newsletterAdminField.options,
+                        newsletterAdminField.newsletterChannels,
+                        newsletterAdminField.newsletterChannelOrder,
+                      )
+                    : null}
+                  <SectionCard title="Tax details">
+                    <BlockStack gap="400">
+                      <TextField
+                        label="Tax ID"
+                        name="b2bTaxRegistrationId"
+                        value={b2bTaxId}
+                        onChange={setB2bTaxId}
+                        autoComplete="off"
+                      />
+                      <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
+                      <Select
+                        label="Tax settings"
+                        options={B2B_TAX_SETTING_OPTIONS}
+                        value={b2bTaxSetting}
+                        onChange={(value) => setB2bTaxSetting(value as B2bTaxSetting)}
+                      />
+                    </BlockStack>
+                  </SectionCard>
+                  <SectionCard title="Payment terms">
+                    <BlockStack gap="400">
+                      <Select
+                        label="Payment terms"
+                        labelHidden
+                        options={data.paymentTermsOptions}
+                        value={b2bPaymentTerms}
+                        onChange={setB2bPaymentTerms}
+                      />
+                      <input type="hidden" name="b2bPaymentTermsTemplateId" value={b2bPaymentTerms} />
+                    </BlockStack>
+                  </SectionCard>
+                </>
+              )}
+              </BlockStack>
+            </Layout.Section>
+          </Layout>
         </Form>
         <Modal
           open={showDeleteModal}
@@ -1283,7 +1946,7 @@ export default function CustomerDetailPage() {
                       Delete from Shopify only
                     </Text>
                     <Text as="p" tone="subdued">
-                      Remove customer from Shopify backend. App records will remain.
+                      Remove from Shopify customers and Companies. App records will remain.
                     </Text>
                   </BlockStack>
                 </button>
@@ -1310,7 +1973,7 @@ export default function CustomerDetailPage() {
                       Delete from App server only
                     </Text>
                     <Text as="p" tone="subdued">
-                      Remove from app database. Shopify customer will remain.
+                      Remove from app database. Shopify customers and Companies will remain.
                     </Text>
                   </BlockStack>
                 </button>
@@ -1337,7 +2000,7 @@ export default function CustomerDetailPage() {
                       Delete from Both
                     </Text>
                     <Text as="p" tone="critical">
-                      Remove customer from Shopify and app database. This cannot be undone.
+                      Remove from Shopify customers, Companies, and app database. This cannot be undone.
                     </Text>
                   </BlockStack>
                 </button>

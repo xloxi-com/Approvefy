@@ -1090,6 +1090,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         invalidateCustomerApprovalModeCache(shop);
         invalidateCache(shopKey(shop, "appSettings"));
         invalidateCache(shopKey(shop, "registrationAfterSubmit"));
+        invalidateCache(shopKey(shop, "approvalMode"));
+        invalidateCache(shopKey(shop, "approvedTags"));
+        invalidateCache(shopKey(shop, "merchantPlan"));
         invalidateMerchantPlanCache(shop);
         try {
             if (settingsToPersist.redirectSignInLinksToFormPage === true) {

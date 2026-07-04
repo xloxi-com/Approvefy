@@ -5,6 +5,104 @@
  */
 
 import prisma from "../db.server";
+import { extractFormTypeFromCustomData } from "./form-customer-tags";
+
+/** Field types synced to native Shopify customer/company fields — omit from customer Notes. */
+export const SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES = new Set([
+  "first_name",
+  "last_name",
+  "email",
+  "phone",
+  "company",
+  "company_id",
+  "tax_id",
+  "password",
+  "address",
+  "zip_code",
+  "city",
+  "state",
+  "country",
+  "heading",
+  "newsletter",
+]);
+
+/** Fallback when form config is unavailable: never duplicate these customData keys in Notes. */
+export const SHOPIFY_NATIVE_CUSTOM_DATA_KEYS = new Set([
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "company",
+  "companyId",
+  "company_id",
+  "taxId",
+  "tax_id",
+  "password",
+  "address",
+  "zipCode",
+  "city",
+  "state",
+  "country",
+]);
+
+/**
+ * customData keys that should appear in Shopify Notes (dropdown, radio, custom text, etc.).
+ * Excludes phone, company, tax ID, and other native Shopify profile fields.
+ */
+export function buildNoteEligibleApiKeys(fields: FormFieldForLayout[]): Set<string> {
+  const eligible = new Set<string>();
+  const enabled = fields.filter((f) => f && f.enabled !== false);
+  enabled.forEach((field, index) => {
+    if (field.type === "heading" || field.type === "password") return;
+    if (field.type === "newsletter") return;
+    if (SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES.has(field.type)) return;
+    if (field.type === "file_upload") return;
+    eligible.add(getRegistrationInputName(field, index));
+  });
+  return eligible;
+}
+
+async function loadRegistrationFormFieldsByType(
+  shop: string,
+  formType: string | null | undefined,
+): Promise<FormFieldForLayout[]> {
+  const normalized = String(formType ?? "wholesale").trim().toLowerCase() || "wholesale";
+  try {
+    const config = (await prisma.formConfig.findFirst({
+      where: { shop, formType: normalized },
+      orderBy: { createdAt: "asc" },
+      select: { fields: true },
+    } as never)) as { fields?: unknown } | null;
+    if (config?.fields && Array.isArray(config.fields)) {
+      return config.fields as FormFieldForLayout[];
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+/** Form fields for a specific registration row (uses `_approvefyFormType` in customData). */
+export async function getRegistrationFormFieldsForRegistration(
+  shop: string,
+  customData: unknown,
+  admin?: AdminWithGraphql | null,
+): Promise<FormFieldForLayout[]> {
+  const formType = extractFormTypeFromCustomData(customData) ?? "wholesale";
+  const typedFields = await loadRegistrationFormFieldsByType(shop, formType);
+  if (typedFields.length > 0) return typedFields;
+  return getRegistrationFormFieldsForShopWithAdmin(shop, admin);
+}
+
+export async function getRegistrationFormFieldsForNote(
+  shop: string,
+  customData: unknown,
+): Promise<FormFieldForLayout[]> {
+  const formType = extractFormTypeFromCustomData(customData) ?? "wholesale";
+  const typedFields = await loadRegistrationFormFieldsByType(shop, formType);
+  if (typedFields.length > 0) return typedFields;
+  return [];
+}
 
 /** Mirrors `getFieldName` in extensions/registration-form/assets/registration-form.js */
 const BACKEND_MAP: Record<string, string> = {
@@ -13,6 +111,8 @@ const BACKEND_MAP: Record<string, string> = {
   email: "email",
   phone: "phone",
   company: "company",
+  company_id: "companyId",
+  tax_id: "taxId",
   password: "password",
   address: "address",
   zip_code: "zipCode",
@@ -42,6 +142,8 @@ export interface FormFieldForLabels {
 export interface FormFieldForLayout extends FormFieldForLabels {
   helpText?: string;
   options?: string[];
+  newsletterChannels?: unknown;
+  newsletterChannelOrder?: unknown;
 }
 
 export type RegistrationDetailLayoutItem =
@@ -53,6 +155,8 @@ export type RegistrationDetailLayoutItem =
       helpText?: string;
       apiKey: string;
       options?: string[];
+      newsletterChannels?: unknown;
+      newsletterChannelOrder?: unknown;
     };
 
 /**
@@ -79,9 +183,31 @@ export function buildRegistrationAdminLayout(fields: FormFieldForLayout[]): Regi
       helpText: field.helpText,
       apiKey,
       options: opts && opts.length > 0 ? opts : undefined,
+      newsletterChannels: field.newsletterChannels,
+      newsletterChannelOrder: field.newsletterChannelOrder,
     });
   });
   return out;
+}
+
+/** JSON note stored on Registration at submit — only custom / dropdown fields (not native profile or newsletter). */
+export function buildRegistrationStoredNoteJson(
+  fields: FormFieldForLayout[],
+  customFields: Record<string, string>,
+  extras?: { companyId?: string; taxId?: string },
+): string | undefined {
+  const eligible = buildNoteEligibleApiKeys(fields);
+  const noteObj: Record<string, string> = {};
+  for (const key of eligible) {
+    const val = customFields[key];
+    if (val != null && String(val).trim()) noteObj[key] = String(val);
+  }
+  const companyId = extras?.companyId?.trim();
+  const taxId = extras?.taxId?.trim();
+  if (companyId) noteObj.companyId = companyId;
+  if (taxId) noteObj.taxId = taxId;
+  if (Object.keys(noteObj).length === 0) return undefined;
+  return JSON.stringify(noteObj);
 }
 
 /**

@@ -153,14 +153,60 @@ export function formatNoteForDisplay(note: string | null | undefined): string {
   return note;
 }
 
-/** Known key -> readable label for Shopify customer note */
+/** Known key -> readable label for Shopify customer note (custom fields only). */
 const NOTE_LABELS: Record<string, string> = {
-  company: "Company",
   address: "Address",
   city: "City",
   state: "State",
   zipCode: "ZIP Code",
 };
+
+const SHOPIFY_NOTE_OMIT_API_KEYS = new Set([
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "company",
+  "companyId",
+  "company_id",
+  "taxId",
+  "tax_id",
+  "password",
+  "address",
+  "zipCode",
+  "zip",
+  "zipcode",
+  "city",
+  "state",
+  "country",
+  "language",
+]);
+
+const SHOPIFY_NOTE_OMIT_LABELS = new Set([
+  "address",
+  "city",
+  "state",
+  "country",
+  "company",
+  "zip code",
+  "zipcode",
+  "phone",
+  "email",
+  "first name",
+  "last name",
+  "language",
+]);
+
+/** Keys or labels that must not appear in the Shopify customer note field. */
+export function shouldOmitFromShopifyCustomerNote(key: string): boolean {
+  if (!key || isInternalRegistrationNoteKey(key)) return true;
+  const lower = key.toLowerCase();
+  if (lower.includes("newsletter") || lower.includes("marketing")) return true;
+  if (SHOPIFY_NOTE_OMIT_API_KEYS.has(key) || SHOPIFY_NOTE_OMIT_API_KEYS.has(lower)) return true;
+  const labelNorm = lower.replace(/_/g, " ").trim();
+  if (SHOPIFY_NOTE_OMIT_LABELS.has(labelNorm)) return true;
+  return false;
+}
 
 function keyToLabel(key: string): string {
   if (NOTE_LABELS[key]) return NOTE_LABELS[key];
@@ -184,7 +230,7 @@ function keyToLabel(key: string): string {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-const NOTE_KEY_ORDER = ["company", "address", "city", "state", "zipCode"];
+const NOTE_KEY_ORDER: string[] = [];
 
 /**
  * Format note for Shopify customer note field: JSON → readable lines.
@@ -197,7 +243,9 @@ export function formatNoteForShopify(note: string | null | undefined): string {
     const parsed = JSON.parse(note) as Record<string, unknown>;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const lines: string[] = [];
-      const keys = Object.keys(parsed).filter((k) => !isInternalRegistrationNoteKey(k));
+      const keys = Object.keys(parsed).filter(
+        (k) => !shouldOmitFromShopifyCustomerNote(k),
+      );
       const ordered = [
         ...NOTE_KEY_ORDER.filter((k) => keys.includes(k)),
         ...keys.filter((k) => !NOTE_KEY_ORDER.includes(k)).sort(),

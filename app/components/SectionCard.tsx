@@ -14,7 +14,7 @@ export const SectionCard = memo(function SectionCard({ title, children }: Props)
   return (
     <div className="app-backend-card">
       <Card>
-        <BlockStack gap="400">
+        <BlockStack gap="500">
           {title ? (
             <Text as="h2" variant="headingMd">
               {title}

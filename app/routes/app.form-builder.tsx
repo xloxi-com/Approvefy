@@ -40,6 +40,7 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
+import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
 import { TEXT_FORMAT_OPTIONS, normalizeTextFormat, getTextFormatPlaceholder, getTextFormatHelp } from "../lib/text-format";
 import "../styles/form-builder.css";
 import "../styles/settings.css";
@@ -55,14 +56,21 @@ import {
 } from "../lib/merchant-plan.server";
 import {
     buildThemeCss,
+    choiceControlSizeFromInputFontSize,
+    choiceGapFromInputFontSize,
     normalizeThemeSettings,
+    themePreviewNeedsDebounce,
+    themeSettingsEqual,
     THEME_DEFAULTS,
     type ThemeSettings,
 } from "../lib/theme-settings";
 import {
     STOREFRONT_FORM_DEFAULTS_EN,
+    STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
     readStorefrontCopyFromDb,
     readStorefrontSubmitButtonFromDb,
+    resolveStorefrontHeadingForFormType,
+    resolveStorefrontDescriptionForFormType,
 } from "../lib/storefront-form-defaults";
 import {
     formatFormCustomerTagsForInput,
@@ -74,7 +82,35 @@ import { markOnboardingFormReviewed } from "../lib/onboarding-status.server";
 import {
     DEFAULT_CUSTOMER_B2B_FORM_FIELDS,
     DEFAULT_CUSTOMER_B2B_FORM_NAME,
+    DEFAULT_COMPANY_B2B_FORM_FIELDS,
+    DEFAULT_COMPANY_B2B_FORM_NAME,
+    filterFieldsForFormType,
+    formSupportsMultiStepSettings,
+    isCompanyFormOnlyFieldType,
+    isCompanyFormExcludedFieldType,
+    isRemovedFormFieldType,
+    readShowProgressBarForForm,
 } from "../lib/default-form-config";
+import {
+    DEFAULT_NEWSLETTER_CHANNEL_ENABLED,
+    DEFAULT_NEWSLETTER_CHANNEL_ORDER,
+    DEFAULT_NEWSLETTER_OPTION_LABELS,
+    defaultLabelForMarketingChannel,
+    newsletterOptionsFromOrder,
+    normalizeNewsletterChannelEnabled,
+    normalizeNewsletterChannelOrder,
+    resolveNewsletterLabelsByChannel,
+    type MarketingChannel,
+    type NewsletterChannelEnabled,
+} from "../lib/marketing-consent";
+
+type FieldUpdateValue =
+    | string
+    | boolean
+    | number
+    | string[]
+    | NewsletterChannelEnabled
+    | MarketingChannel[];
 
 import {
     DndContext,
@@ -144,6 +180,8 @@ const FIELD_TYPE_OPTIONS: { label: string; value: string }[] = [
     { label: "Password", value: "password" },
     { label: "Phone", value: "phone" },
     { label: "Company", value: "company" },
+    { label: "Company ID", value: "company_id" },
+    { label: "Tax ID", value: "tax_id" },
     { label: "Address", value: "address" },
     { label: "City", value: "city" },
     { label: "State / Province", value: "state" },
@@ -170,6 +208,8 @@ const BASIC_ALLOWED_FIELD_TYPES = new Set([
     "password",
     "phone",
     "company",
+    "company_id",
+    "tax_id",
     "address",
     "city",
     "state",
@@ -183,11 +223,14 @@ const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "password",
     "phone",
     "company",
+    "company_id",
+    "tax_id",
     "address",
     "city",
     "state",
     "zip_code",
     "country",
+    "newsletter",
 ]);
 const ADDRESS_BUNDLE_TYPES = ["address", "city", "state", "zip_code", "country"] as const;
 const ADDRESS_BUNDLE_CHILD_TYPES = new Set(["city", "state", "zip_code", "country"]);
@@ -210,6 +253,8 @@ function normalizeFieldType(value: unknown): string {
     if (raw === "password") return "password";
     if (raw === "phone") return "phone";
     if (raw === "company") return "company";
+    if (raw === "company_id") return "company_id";
+    if (raw === "tax_id") return "tax_id";
     if (raw === "address") return "address";
     if (raw === "city") return "city";
     if (["state", "state_province", "province", "state / province"].includes(raw)) return "state";
@@ -293,7 +338,9 @@ function createFieldFromType(type: string, step = 1): FormField {
     }
     if (normalizedType === "newsletter") {
         field.label = "Subscribe to newsletter";
-        field.options = ["Yes, I want email updates"];
+        field.newsletterChannelOrder = [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
+        field.options = [...DEFAULT_NEWSLETTER_OPTION_LABELS];
+        field.newsletterChannels = { ...DEFAULT_NEWSLETTER_CHANNEL_ENABLED };
         field.minRequired = 0;
     }
     if (normalizedType === "date") {
@@ -317,19 +364,25 @@ function getSelectableCustomTypeOptions(
 }
 function normalizeAndDeduplicateFieldTypes(list: FormField[]): FormField[] {
     const seenSingleInstanceTypes = new Set<string>();
-    return list.map((field) => {
+    const out: FormField[] = [];
+    for (const field of list) {
         const normalizedType = normalizeFieldType(field.type);
-        if (!normalizedType) return { ...field, type: "text" };
+        if (!normalizedType) {
+            out.push({ ...field, type: "text" });
+            continue;
+        }
+        const nextField = normalizedType === field.type ? field : { ...field, type: normalizedType };
         if (!SINGLE_INSTANCE_FIELD_TYPES.has(normalizedType)) {
-            return normalizedType === field.type ? field : { ...field, type: normalizedType };
+            out.push(nextField);
+            continue;
         }
-        if (!seenSingleInstanceTypes.has(normalizedType)) {
-            seenSingleInstanceTypes.add(normalizedType);
-            return normalizedType === field.type ? field : { ...field, type: normalizedType };
+        if (seenSingleInstanceTypes.has(normalizedType)) {
+            continue;
         }
-        // Keep duplicate row, but downgrade type so unique system fields stay single-instance.
-        return { ...field, type: "text" };
-    });
+        seenSingleInstanceTypes.add(normalizedType);
+        out.push(nextField);
+    }
+    return out;
 }
 
 const FORM_BUILDER_LEFT_TABS = [
@@ -392,6 +445,10 @@ interface FormField {
     maxFileSizeMb?: number;
     /** Minimum number of options that must be selected for type "checkbox" (0–10; 0 = no minimum). */
     minRequired?: number;
+    /** Newsletter only: which marketing channels appear on the storefront. */
+    newsletterChannels?: NewsletterChannelEnabled;
+    /** Newsletter only: display order of marketing channels. */
+    newsletterChannelOrder?: MarketingChannel[];
     /**
      * Stable id for @dnd-kit sortable rows. Assigned in the form builder only; not read by the storefront
      * and omitted when fields are validated for persistence.
@@ -538,6 +595,8 @@ const FIELD_ICONS: Record<string, { icon: React.ReactNode; bg: string }> = {
     password: { icon: <IconText />, bg: "#f3f0ff" },
     phone: { icon: <IconPhone />, bg: "#edfaf0" },
     company: { icon: <IconCompany />, bg: "#f0f0ff" },
+    company_id: { icon: <IconCompany />, bg: "#f0f0ff" },
+    tax_id: { icon: <IconText />, bg: "#fff4e5" },
     text: { icon: <IconText />, bg: "#f0f0f0" },
     number: { icon: <IconNumber />, bg: "#fff8e6" },
     date: { icon: <IconCalendar />, bg: "#f0f8ff" },
@@ -569,6 +628,154 @@ function DragHandleIcon() {
     );
 }
 
+const NEWSLETTER_CHANNEL_TITLES: Record<MarketingChannel, string> = {
+    email: "Email marketing",
+    sms: "SMS marketing",
+    whatsapp: "WhatsApp marketing",
+};
+
+function NewsletterChannelsEditor({
+    field,
+    index,
+    onUpdate,
+}: {
+    field: FormField;
+    index: number;
+    onUpdate: (i: number, key: keyof FormField, val: FieldUpdateValue) => void;
+}) {
+    const order = normalizeNewsletterChannelOrder(field.newsletterChannelOrder);
+    const enabledMap = normalizeNewsletterChannelEnabled(field.newsletterChannels);
+    const labelsByChannel = resolveNewsletterLabelsByChannel(order, field.options);
+    const [draggingChannel, setDraggingChannel] = useState<MarketingChannel | null>(null);
+    const [dropTargetChannel, setDropTargetChannel] = useState<MarketingChannel | null>(null);
+
+    const reorderTo = useCallback(
+        (fromChannel: MarketingChannel, toChannel: MarketingChannel) => {
+            if (fromChannel === toChannel) return;
+            const oldIndex = order.indexOf(fromChannel);
+            const newIndex = order.indexOf(toChannel);
+            if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+            onUpdate(index, "newsletterChannelOrder", arrayMove(order, oldIndex, newIndex));
+        },
+        [index, onUpdate, order],
+    );
+
+    return (
+        <div style={{ gridColumn: "1 / -1" }}>
+            <BlockStack gap="300">
+                <Text as="p" variant="bodySm" tone="subdued">
+                    Drag the handle to reorder. Enable or disable each marketing option on the storefront. Edit the label text as needed.
+                </Text>
+                {order.map((channel) => {
+                    const isDragging = draggingChannel === channel;
+                    const isDropTarget = dropTargetChannel === channel && draggingChannel !== channel;
+                    return (
+                        <div
+                            key={channel}
+                            onDragOver={(e) => {
+                                if (!draggingChannel || draggingChannel === channel) return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                setDropTargetChannel(channel);
+                            }}
+                            onDragLeave={() => {
+                                setDropTargetChannel((current) => (current === channel ? null : current));
+                            }}
+                            onDrop={(e) => {
+                                e.preventDefault();
+                                const from = (e.dataTransfer.getData("text/newsletter-channel") ||
+                                    draggingChannel ||
+                                    "") as MarketingChannel;
+                                reorderTo(from, channel);
+                                setDraggingChannel(null);
+                                setDropTargetChannel(null);
+                            }}
+                            style={{
+                                padding: "6px 0",
+                                opacity: isDragging ? 0.45 : 1,
+                                borderTop: isDropTarget
+                                    ? "2px solid var(--p-color-border-focus)"
+                                    : "2px solid transparent",
+                                borderRadius: 4,
+                            }}
+                        >
+                            <InlineStack gap="300" blockAlign="center" wrap={false}>
+                                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- native HTML5 drag handle */}
+                                <div
+                                    className="fb-drag-handle"
+                                    draggable
+                                    aria-label={`Drag to reorder ${NEWSLETTER_CHANNEL_TITLES[channel]}`}
+                                    title="Drag to reorder"
+                                    onDragStart={(e) => {
+                                        e.stopPropagation();
+                                        e.dataTransfer.effectAllowed = "move";
+                                        e.dataTransfer.setData("text/newsletter-channel", channel);
+                                        e.dataTransfer.setData("text/plain", channel);
+                                        setDraggingChannel(channel);
+                                    }}
+                                    onDragEnd={() => {
+                                        setDraggingChannel(null);
+                                        setDropTargetChannel(null);
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                        cursor: isDragging ? "grabbing" : "grab",
+                                        flex: "0 0 auto",
+                                        touchAction: "none",
+                                        userSelect: "none",
+                                    }}
+                                >
+                                    <Icon source={DragHandleIcon} tone="subdued" />
+                                </div>
+                                <div style={{ flex: "0 0 auto" }}>
+                                    <Checkbox
+                                        label={NEWSLETTER_CHANNEL_TITLES[channel]}
+                                        labelHidden
+                                        checked={enabledMap[channel]}
+                                        onChange={(checked) =>
+                                            onUpdate(index, "newsletterChannels", {
+                                                ...enabledMap,
+                                                [channel]: checked,
+                                            })
+                                        }
+                                    />
+                                </div>
+                                <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+                                    <TextField
+                                        label={NEWSLETTER_CHANNEL_TITLES[channel]}
+                                        labelHidden
+                                        value={labelsByChannel[channel]}
+                                        onChange={(val) => {
+                                            const nextLabels = { ...labelsByChannel, [channel]: val };
+                                            onUpdate(
+                                                index,
+                                                "options",
+                                                newsletterOptionsFromOrder(order, nextLabels),
+                                            );
+                                        }}
+                                        autoComplete="off"
+                                        placeholder={defaultLabelForMarketingChannel(channel)}
+                                        disabled={!enabledMap[channel]}
+                                    />
+                                </div>
+                                <div style={{ flex: "0 0 auto", minWidth: 72 }}>
+                                    <Text
+                                        as="span"
+                                        variant="bodySm"
+                                        tone={enabledMap[channel] ? "success" : "subdued"}
+                                    >
+                                        {enabledMap[channel] ? "Shown" : "Hidden"}
+                                    </Text>
+                                </div>
+                            </InlineStack>
+                        </div>
+                    );
+                })}
+            </BlockStack>
+        </div>
+    );
+}
+
 // ─── Sortable Field Row ───
 const SortableFieldRow = memo(function SortableFieldRow({
     field,
@@ -586,7 +793,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     fieldId: string;
     expandedIndex: number | null;
     onToggleExpand: (i: number) => void;
-    onUpdate: (i: number, key: keyof FormField, val: string | boolean | number | string[]) => void;
+    onUpdate: (i: number, key: keyof FormField, val: FieldUpdateValue) => void;
     onRemove: (i: number) => void;
     shopCountryCode: string;
     showStepField?: boolean;
@@ -702,165 +909,210 @@ const SortableFieldRow = memo(function SortableFieldRow({
 
             {isExpanded && (
                 <div className="fb-edit-panel">
-                    <TextField
-                        label={field.type === "heading" ? "Heading text" : "Label"}
-                        value={field.label}
-                        onChange={(val) => onUpdate(index, "label", val)}
-                        autoComplete="off"
-                    />
-                    <TextField
-                        label="Help text"
-                        value={field.helpText ?? ""}
-                        onChange={(val) => onUpdate(index, "helpText", val)}
-                        autoComplete="off"
-                        placeholder="Optional helper or description"
-                    />
-                    {field.type !== "heading" && (
-                        <TextField
-                            label="Placeholder"
-                            value={field.placeholder ?? ""}
-                            onChange={(val) => onUpdate(index, "placeholder", val)}
-                            autoComplete="off"
-                            placeholder="Placeholder text for input"
-                        />
-                    )}
-                    {normalizedFieldType === "password" && (
-                        <div style={{ gridColumn: "1 / -1" }}>
+                    <FormLayout>
+                        <FormLayout.Group>
+                            <TextField
+                                label={field.type === "heading" ? "Heading text" : "Label"}
+                                value={field.label}
+                                onChange={(val) => onUpdate(index, "label", val)}
+                                autoComplete="off"
+                            />
+                            <TextField
+                                label="Help text"
+                                value={field.helpText ?? ""}
+                                onChange={(val) => onUpdate(index, "helpText", val)}
+                                autoComplete="off"
+                                placeholder="Optional helper or description"
+                            />
+                        </FormLayout.Group>
+
+                        {field.type === "heading" ? (
+                            <FormLayout.Group>
+                                <Select
+                                    label="Field width"
+                                    options={[
+                                        { label: "100%", value: "100" },
+                                        { label: "50%", value: "50" },
+                                        { label: "33%", value: "30" },
+                                    ]}
+                                    value={field.width ?? "100"}
+                                    onChange={(val) => onUpdate(index, "width", val as "30" | "50" | "100")}
+                                />
+                                <Select
+                                    label="Heading level"
+                                    options={[
+                                        { label: "Heading 2", value: "h2" },
+                                        { label: "Heading 3", value: "h3" },
+                                        { label: "Heading 4", value: "h4" },
+                                    ]}
+                                    value={field.headingLevel ?? "h3"}
+                                    onChange={(val) => onUpdate(index, "headingLevel", val as "h2" | "h3" | "h4")}
+                                />
+                            </FormLayout.Group>
+                        ) : (
+                            <FormLayout.Group>
+                                <TextField
+                                    label="Placeholder"
+                                    value={field.placeholder ?? ""}
+                                    onChange={(val) => onUpdate(index, "placeholder", val)}
+                                    autoComplete="off"
+                                    placeholder="Placeholder text for input"
+                                />
+                                <Select
+                                    label="Field width"
+                                    options={[
+                                        { label: "100%", value: "100" },
+                                        { label: "50%", value: "50" },
+                                        { label: "33%", value: "30" },
+                                    ]}
+                                    value={field.width ?? "100"}
+                                    onChange={(val) => onUpdate(index, "width", val as "30" | "50" | "100")}
+                                />
+                            </FormLayout.Group>
+                        )}
+
+                        {normalizedFieldType === "password" && (
                             <Text as="p" tone="critical" variant="bodySm">
                                 Note: This field only works on stores that still use legacy customer accounts. It does not apply to all new customer account experiences.
                             </Text>
-                        </div>
-                    )}
-                    <Select
-                        label="Field width"
-                        options={[
-                            { label: "100%", value: "100" },
-                            { label: "50%", value: "50" },
-                            { label: "33%", value: "30" },
-                        ]}
-                        value={field.width ?? "100"}
-                        onChange={(val) => onUpdate(index, "width", val as "30" | "50" | "100")}
-                    />
-                    {field.type === "heading" && (
-                        <Select
-                            label="Heading level"
-                            options={[
-                                { label: "Heading 2", value: "h2" },
-                                { label: "Heading 3", value: "h3" },
-                                { label: "Heading 4", value: "h4" },
-                            ]}
-                            value={field.headingLevel ?? "h3"}
-                            onChange={(val) => onUpdate(index, "headingLevel", val as "h2" | "h3" | "h4")}
-                        />
-                    )}
-                    {["dropdown", "checkbox", "radio", "newsletter"].includes((field.type || "").toLowerCase()) && (
-                        <TextField
-                            label="Options (one per line)"
-                            value={(field.options || []).join("\n")}
-                            onChange={(val) => onUpdate(index, "options", parseOptionsFromText(val))}
-                            autoComplete="off"
-                            multiline={3}
-                            placeholder={
-                                (field.type || "").toLowerCase() === "newsletter"
-                                    ? "Yes, I want email updates"
-                                    : "Option 1\nOption 2\nOption 3"
-                            }
-                        />
-                    )}
-                    {(field.type || "").toLowerCase() === "checkbox" && (
-                        <Select
-                            label="Minimum required"
-                            options={[
-                                { label: "None", value: "0" },
-                                { label: "1", value: "1" },
-                                { label: "2", value: "2" },
-                                { label: "3", value: "3" },
-                                { label: "4", value: "4" },
-                                { label: "5", value: "5" },
-                                { label: "6", value: "6" },
-                                { label: "7", value: "7" },
-                                { label: "8", value: "8" },
-                                { label: "9", value: "9" },
-                                { label: "10", value: "10" },
-                            ]}
-                            value={String(field.minRequired ?? 0)}
-                            onChange={(val) => onUpdate(index, "minRequired", parseInt(val, 10) || 0)}
-                        />
-                    )}
-                    {((field.type || "").toLowerCase() === "phone" || (field.type || "").toLowerCase() === "country") && (
-                        <Select
-                            label={field.type === "country" ? "Default country" : "Default country code"}
-                            options={COUNTRY_OPTIONS}
-                            value={field.phoneCountryCode || shopCountryCode}
-                            onChange={(val) => onUpdate(index, "phoneCountryCode", val)}
-                        />
-                    )}
-                    {(field.type || "").toLowerCase() === "date" && (
-                        <Select
-                            label="Date format"
-                            options={DATE_FORMAT_OPTIONS}
-                            value={field.dateFormat ?? "dd_slash_mm_yyyy"}
-                            onChange={(val) => onUpdate(index, "dateFormat", val)}
-                        />
-                    )}
-                    {(["text", "textarea"] as const).includes(
-                        normalizedFieldType as "text" | "textarea",
-                    ) && (
-                        <Select
-                            label="Format"
-                            options={TEXT_FORMAT_OPTIONS}
-                            value={field.textFormat ?? "text"}
-                            onChange={(val) => onUpdate(index, "textFormat", val)}
-                            helpText={getTextFormatHelp(field.textFormat ?? "text")}
-                        />
-                    )}
-                    {(field.type || "").toLowerCase() === "file_upload" && (
-                        <>
+                        )}
+
+                        {["dropdown", "checkbox", "radio"].includes((field.type || "").toLowerCase()) && (
                             <TextField
-                                label="Max file upload count"
-                                type="number"
-                                value={String(field.maxFileCount ?? 1)}
-                                onChange={(val) => {
-                                    const n = val === "" ? 1 : parseInt(val, 10);
-                                    onUpdate(index, "maxFileCount", Number.isNaN(n) || n < 1 ? 1 : n > 20 ? 20 : n);
-                                }}
+                                label="Options (one per line)"
+                                value={(field.options || []).join("\n")}
+                                onChange={(val) => onUpdate(index, "options", parseOptionsFromText(val))}
                                 autoComplete="off"
-                                min={1}
-                                max={20}
-                                helpText="Number of files the customer can upload (1–20)."
-                            />
-                            <Select
-                                label="Max file size (MB)"
-                                options={[
-                                    { label: "2 MB", value: "2" },
-                                    { label: "5 MB", value: "5" },
-                                    { label: "10 MB", value: "10" },
-                                    { label: "15 MB", value: "15" },
-                                    { label: "20 MB", value: "20" },
-                                    { label: "25 MB", value: "25" },
-                                ]}
-                                value={String(field.maxFileSizeMb ?? 5)}
-                                onChange={(val) => onUpdate(index, "maxFileSizeMb", parseInt(val, 10) || 5)}
-                            />
-                        </>
-                    )}
-                    <div className="fb-edit-full">
-                        <Checkbox
-                            label="Required"
-                            checked={field.required}
-                            onChange={(val) => onUpdate(index, "required", val)}
-                            disabled={(field.type || "").toLowerCase() === "heading" || isRequiredLocked}
-                        />
-                        {showStepField !== false && (
-                            <TextField
-                                label="Step"
-                                type="number"
-                                value={String(field.step ?? 1)}
-                                onChange={(val) => onUpdate(index, "step", val === "" ? 1 : parseInt(val, 10) || 1)}
-                                autoComplete="off"
+                                multiline={3}
+                                placeholder="Option 1\nOption 2\nOption 3"
                             />
                         )}
-                    </div>
+
+                        {normalizedFieldType === "newsletter" && (
+                            <NewsletterChannelsEditor field={field} index={index} onUpdate={onUpdate} />
+                        )}
+
+                        {(field.type || "").toLowerCase() === "checkbox" && (
+                            <FormLayout.Group>
+                                <Select
+                                    label="Minimum required"
+                                    options={[
+                                        { label: "None", value: "0" },
+                                        { label: "1", value: "1" },
+                                        { label: "2", value: "2" },
+                                        { label: "3", value: "3" },
+                                        { label: "4", value: "4" },
+                                        { label: "5", value: "5" },
+                                        { label: "6", value: "6" },
+                                        { label: "7", value: "7" },
+                                        { label: "8", value: "8" },
+                                        { label: "9", value: "9" },
+                                        { label: "10", value: "10" },
+                                    ]}
+                                    value={String(field.minRequired ?? 0)}
+                                    onChange={(val) => onUpdate(index, "minRequired", parseInt(val, 10) || 0)}
+                                />
+                                <div aria-hidden="true" />
+                            </FormLayout.Group>
+                        )}
+
+                        {((field.type || "").toLowerCase() === "phone" || (field.type || "").toLowerCase() === "country") && (
+                            <FormLayout.Group>
+                                <Select
+                                    label={field.type === "country" ? "Default country" : "Default country code"}
+                                    options={COUNTRY_OPTIONS}
+                                    value={field.phoneCountryCode || shopCountryCode}
+                                    onChange={(val) => onUpdate(index, "phoneCountryCode", val)}
+                                />
+                                <div aria-hidden="true" />
+                            </FormLayout.Group>
+                        )}
+
+                        {(field.type || "").toLowerCase() === "date" && (
+                            <FormLayout.Group>
+                                <Select
+                                    label="Date format"
+                                    options={DATE_FORMAT_OPTIONS}
+                                    value={field.dateFormat ?? "dd_slash_mm_yyyy"}
+                                    onChange={(val) => onUpdate(index, "dateFormat", val)}
+                                />
+                                <div aria-hidden="true" />
+                            </FormLayout.Group>
+                        )}
+
+                        {(["text", "textarea"] as const).includes(
+                            normalizedFieldType as "text" | "textarea",
+                        ) && (
+                            <FormLayout.Group>
+                                <div aria-hidden="true" />
+                                <Select
+                                    label="Format"
+                                    options={TEXT_FORMAT_OPTIONS}
+                                    value={field.textFormat ?? "text"}
+                                    onChange={(val) => onUpdate(index, "textFormat", val)}
+                                    helpText={getTextFormatHelp(field.textFormat ?? "text")}
+                                />
+                            </FormLayout.Group>
+                        )}
+
+                        {(field.type || "").toLowerCase() === "file_upload" && (
+                            <FormLayout.Group>
+                                <TextField
+                                    label="Max file upload count"
+                                    type="number"
+                                    value={String(field.maxFileCount ?? 1)}
+                                    onChange={(val) => {
+                                        const n = val === "" ? 1 : parseInt(val, 10);
+                                        onUpdate(
+                                            index,
+                                            "maxFileCount",
+                                            Number.isNaN(n) || n < 1 ? 1 : n > 20 ? 20 : n,
+                                        );
+                                    }}
+                                    autoComplete="off"
+                                    min={1}
+                                    max={20}
+                                    helpText="Number of files the customer can upload (1–20)."
+                                />
+                                <Select
+                                    label="Max file size (MB)"
+                                    options={[
+                                        { label: "2 MB", value: "2" },
+                                        { label: "5 MB", value: "5" },
+                                        { label: "10 MB", value: "10" },
+                                        { label: "15 MB", value: "15" },
+                                        { label: "20 MB", value: "20" },
+                                        { label: "25 MB", value: "25" },
+                                    ]}
+                                    value={String(field.maxFileSizeMb ?? 5)}
+                                    onChange={(val) => onUpdate(index, "maxFileSizeMb", parseInt(val, 10) || 5)}
+                                />
+                            </FormLayout.Group>
+                        )}
+
+                        <FormLayout.Group>
+                            <Checkbox
+                                label="Required"
+                                checked={field.required}
+                                onChange={(val) => onUpdate(index, "required", val)}
+                                disabled={(field.type || "").toLowerCase() === "heading" || isRequiredLocked}
+                            />
+                            {showStepField !== false ? (
+                                <TextField
+                                    label="Step"
+                                    type="number"
+                                    value={String(field.step ?? 1)}
+                                    onChange={(val) =>
+                                        onUpdate(index, "step", val === "" ? 1 : parseInt(val, 10) || 1)
+                                    }
+                                    autoComplete="off"
+                                    min={1}
+                                />
+                            ) : (
+                                <div aria-hidden="true" />
+                            )}
+                        </FormLayout.Group>
+                    </FormLayout>
                 </div>
             )}
         </div>
@@ -922,6 +1174,16 @@ const COUNTRY_OPTIONS = Object.entries(COUNTRY_TO_DIAL)
     .sort(([a], [b]) => (COUNTRY_NAMES[a] || a).localeCompare(COUNTRY_NAMES[b] || b))
     .map(([cc, dial]) => ({ label: `${dial} ${COUNTRY_NAMES[cc] || cc}`, value: cc }));
 
+const PHONE_FLAG_CDN = "https://flagcdn.com/24x18/";
+
+function resolvePhonePreviewCountry(
+    phoneCountryCode: string | undefined,
+    shopCountryCode: string,
+): { code: string; dial: string } {
+    const code = (phoneCountryCode || shopCountryCode || "US").toUpperCase();
+    return { code, dial: COUNTRY_TO_DIAL[code] ?? "+1" };
+}
+
 /** Normalize options for radio/checkbox/dropdown before saving/loading */
 function normalizeFieldOptions(field: FormField): FormField {
     const type = (field.type || "").toLowerCase();
@@ -931,11 +1193,6 @@ function normalizeFieldOptions(field: FormField): FormField {
         .filter(Boolean);
     return { ...field, options: opts };
 }
-
-const FORM_TYPE_OPTIONS = [
-    { label: "Wholesale registration form", value: "wholesale" },
-    { label: "Multi-step form", value: "multi_step" },
-];
 
 const SHOP_COUNTRY_CODE_CACHE_TTL_MS = 10 * 60_000;
 const SHOP_COUNTRY_CODE_CACHE_MAX = 500;
@@ -980,11 +1237,15 @@ async function resolveShopCountryCode(
 export const loader = async ({ request }: LoaderFunctionArgs) => {
     const { admin, session } = await authenticate.admin(request);
     const shop = session.shop;
-    const merchantPlan = await getMerchantPlanForShop(shop);
     const url = new URL(request.url);
     const formIdParam = url.searchParams.get("formId");
     const isNew = url.searchParams.get("new") === "1";
     const formTypeParam = url.searchParams.get("formType") || "wholesale";
+
+    const [settingsRow, merchantPlan] = await Promise.all([
+        getCachedAppSettings(shop),
+        getMerchantPlanForShop(shop),
+    ]);
 
     if (isNew && merchantPlan === "basic") {
         const n = await prisma.formConfig.count({ where: { shop } });
@@ -1000,8 +1261,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     let formType = formTypeParam;
     let isDefault = false;
     let enabled = true;
-    /** Multi-step only: storefront progress bar. Default on for new multi-step forms. */
-    let showProgressBar = formTypeParam === "multi_step";
+    /** Storefront progress bar — wholesale, multi-step, and company forms. */
+    let showProgressBar = readShowProgressBarForForm(formTypeParam, true);
     let storefrontHeading = "";
     let storefrontDescription = "";
     let storefrontSubmitButtonText = "";
@@ -1010,67 +1271,60 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     let customCss = "";
     let appearanceTemplateId: AppearanceTemplateId = getAppearanceTemplateId(undefined);
     let formUpdatedAt: string | null = null;
-    const appSettingsSelect = {
-        themeSettings: true,
-        customCss: true,
-        customerApprovalSettings: true,
-        shopCountryCode: true,
-    } as const;
 
     if (isNew) {
-        const [resolvedShopCountryCode, existingForm, appRow] = await Promise.all([
+        const [resolvedShopCountryCode, existingForm] = await Promise.all([
             shopCountryCodePromise,
             prisma.formConfig.findFirst({ where: { shop }, select: { id: true } }),
-            prisma.appSettings.findUnique({ where: { shop }, select: appSettingsSelect }),
         ]);
         shopCountryCode = resolvedShopCountryCode;
-        config = { fields: [...DEFAULT_FIELDS] };
-        formType = ["wholesale", "multi_step"].includes(formTypeParam) ? formTypeParam : "wholesale";
-        showProgressBar = formType === "multi_step";
+        if (formTypeParam === "company") {
+            config = { fields: DEFAULT_COMPANY_B2B_FORM_FIELDS.map((f) => ({ ...f })) };
+            formType = "company";
+            name = DEFAULT_COMPANY_B2B_FORM_NAME;
+            showProgressBar = readShowProgressBarForForm("company", true);
+        } else {
+            config = { fields: [...DEFAULT_FIELDS] };
+            formType = ["wholesale", "multi_step", "company"].includes(formTypeParam) ? formTypeParam : "wholesale";
+            showProgressBar = readShowProgressBarForForm(formType, true);
+        }
         isDefault = !existingForm;
         enabled = true;
-        storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
-        storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
+        if (formType === "company") {
+            storefrontHeading = STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading;
+            storefrontDescription = STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description;
+        } else {
+            storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
+            storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
+        }
         storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
-        const a = shopAppearanceFromRow(appRow);
+        const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
         appearanceTemplateId = a.appearanceTemplateId;
     } else if (formIdParam) {
         try {
-            const [resolvedShopCountryCode, dbForm, appRow] = await Promise.all([
+            const [resolvedShopCountryCode, dbForm] = await Promise.all([
                 shopCountryCodePromise,
-                prisma.formConfig.findFirst({ where: { id: formIdParam, shop } }),
-                prisma.appSettings.findUnique({ where: { shop }, select: appSettingsSelect }),
+                getCachedFormConfig(shop, { formId: formIdParam }),
             ]);
             shopCountryCode = resolvedShopCountryCode;
             if (!dbForm) {
                 return new Response(null, { status: 302, headers: { Location: "/app/form-config" } });
             }
-            const r = dbForm as {
-                name?: string;
-                formType?: string;
-                isDefault?: boolean;
-                enabled?: boolean;
-                showProgressBar?: boolean;
-                storefrontHeading?: string | null;
-                storefrontDescription?: string | null;
-                storefrontSubmitButtonText?: string | null;
-                customerTags?: unknown;
-            };
             formId = dbForm.id;
             formUpdatedAt = dbForm.updatedAt.toISOString();
-            name = r.name ?? name;
-            formType = r.formType ?? "wholesale";
-            isDefault = r.isDefault ?? false;
-            enabled = r.enabled !== false;
-            showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
-            storefrontHeading = readStorefrontCopyFromDb(r.storefrontHeading);
-            storefrontDescription = readStorefrontCopyFromDb(r.storefrontDescription);
-            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(r.storefrontSubmitButtonText);
-            customerTags = formatFormCustomerTagsForInput(r.customerTags);
+            name = dbForm.name ?? name;
+            formType = dbForm.formType ?? "wholesale";
+            isDefault = dbForm.isDefault ?? false;
+            enabled = dbForm.enabled !== false;
+            showProgressBar = readShowProgressBarForForm(dbForm.formType, dbForm.showProgressBar);
+            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading);
+            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription);
+            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(dbForm.storefrontSubmitButtonText);
+            customerTags = formatFormCustomerTagsForInput(dbForm.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
-            const a = shopAppearanceFromRow(appRow);
+            const a = shopAppearanceFromRow(settingsRow);
             themeSettings = a.themeSettings;
             customCss = a.customCss;
             appearanceTemplateId = a.appearanceTemplateId;
@@ -1079,38 +1333,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             return new Response(null, { status: 302, headers: { Location: "/app/form-config" } });
         }
     } else {
-        const [resolvedShopCountryCode, dbForm, appRow] = await Promise.all([
+        const [resolvedShopCountryCode, dbForm] = await Promise.all([
             shopCountryCodePromise,
-            prisma.formConfig.findFirst({
-                where: { shop },
-                orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-            } as never),
-            prisma.appSettings.findUnique({ where: { shop }, select: appSettingsSelect }),
+            getCachedFormConfig(shop, {}),
         ]);
         shopCountryCode = resolvedShopCountryCode;
         if (dbForm) {
-            const r = dbForm as {
-                name?: string;
-                formType?: string;
-                isDefault?: boolean;
-                enabled?: boolean;
-                showProgressBar?: boolean;
-                storefrontHeading?: string | null;
-                storefrontDescription?: string | null;
-                storefrontSubmitButtonText?: string | null;
-                customerTags?: unknown;
-            };
             formId = dbForm.id;
             formUpdatedAt = dbForm.updatedAt.toISOString();
-            name = r.name ?? name;
-            formType = r.formType ?? "wholesale";
-            isDefault = r.isDefault ?? false;
-            enabled = r.enabled !== false;
-            showProgressBar = r.formType === "multi_step" ? r.showProgressBar !== false : false;
-            storefrontHeading = readStorefrontCopyFromDb(r.storefrontHeading);
-            storefrontDescription = readStorefrontCopyFromDb(r.storefrontDescription);
-            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(r.storefrontSubmitButtonText);
-            customerTags = formatFormCustomerTagsForInput(r.customerTags);
+            name = dbForm.name ?? name;
+            formType = dbForm.formType ?? "wholesale";
+            isDefault = dbForm.isDefault ?? false;
+            enabled = dbForm.enabled !== false;
+            showProgressBar = readShowProgressBarForForm(dbForm.formType, dbForm.showProgressBar);
+            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading);
+            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription);
+            storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(dbForm.storefrontSubmitButtonText);
+            customerTags = formatFormCustomerTagsForInput(dbForm.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
         } else {
             config = { fields: [...DEFAULT_FIELDS] };
@@ -1121,16 +1360,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
             storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
         }
-        const a = shopAppearanceFromRow(appRow);
+        const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
         appearanceTemplateId = a.appearanceTemplateId;
     }
 
+    const hadRemovedFields = config.fields.some((f) => isRemovedFormFieldType(f?.type));
     config.fields = config.fields.map((f) => {
         const normalized = normalizeFieldOptions(f as FormField);
         const normalizedType = normalizeFieldType(f.type);
-        return {
+        const next: FormField = {
             ...normalized,
             type: normalizedType,
             required: Boolean(f.required),
@@ -1138,7 +1378,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             width: f.width === "30" || f.width === "50" ? f.width : "100",
             phoneCountryCode: f.phoneCountryCode && COUNTRY_TO_DIAL[(f.phoneCountryCode as string).toUpperCase()] ? (f.phoneCountryCode as string).toUpperCase() : undefined,
         };
+        if (normalizedType === "newsletter") {
+            const order = normalizeNewsletterChannelOrder((f as FormField).newsletterChannelOrder);
+            const labelsByChannel = resolveNewsletterLabelsByChannel(order, next.options);
+            next.newsletterChannelOrder = order;
+            next.options = newsletterOptionsFromOrder(order, labelsByChannel);
+            next.newsletterChannels = normalizeNewsletterChannelEnabled(
+                (f as FormField).newsletterChannels,
+            );
+        }
+        return next;
     });
+    config.fields = filterFieldsForFormType(config.fields, formType) as FormField[];
 
     const defaultTypes = ["first_name", "last_name", "email"];
     const hasAllDefaults = defaultTypes.every((t) => config.fields.some((f) => f.type === t));
@@ -1177,6 +1428,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     config.fields = sanitizeFormFieldsJsonForPlan(config.fields as unknown[], merchantPlan) as FormField[];
     formType = sanitizeFormTypeForPlan(formType, merchantPlan);
 
+    const fieldCountBeforeDedup = config.fields.length;
+    config.fields = normalizeAndDeduplicateFieldTypes(config.fields as FormField[]);
+    const hadDuplicateSingleInstanceFields = config.fields.length !== fieldCountBeforeDedup;
+
+    /** Drop retired fields (e.g. VAT Number) from the saved form so they stay gone. */
+    if (formId && (hadRemovedFields || hadDuplicateSingleInstanceFields)) {
+        try {
+            await prisma.formConfig.update({
+                where: { id: formId },
+                data: { fields: config.fields as never },
+            });
+            formUpdatedAt = new Date().toISOString();
+        } catch (e) {
+            console.warn("Failed to strip removed or duplicate form fields:", e);
+        }
+    }
+
     return {
         config,
         shopCountryCode,
@@ -1206,6 +1474,7 @@ function validateField(raw: unknown): FormField | null {
     const label = typeof o.label === "string" ? o.label.trim() : "Field";
     const type = typeof o.type === "string" ? String(o.type).trim() || "text" : "text";
     const normalizedType = normalizeFieldType(type);
+    if (isRemovedFormFieldType(normalizedType)) return null;
     const required = LOCKED_REQUIRED_FIELD_TYPES.has(normalizedType) ? true : Boolean(o.required);
     const enabled = coalesceFieldEnabled(o.enabled);
     const step = typeof o.step === "number" && o.step >= 1 ? o.step : 1;
@@ -1288,7 +1557,21 @@ function validateField(raw: unknown): FormField | null {
         maxFileCount: maxFileCount ?? undefined,
         maxFileSizeMb: maxFileSizeMb ?? undefined,
         minRequired: minRequired ?? undefined,
+        newsletterChannels:
+            normalizedType === "newsletter"
+                ? normalizeNewsletterChannelEnabled(o.newsletterChannels)
+                : undefined,
+        newsletterChannelOrder:
+            normalizedType === "newsletter"
+                ? normalizeNewsletterChannelOrder(o.newsletterChannelOrder)
+                : undefined,
     };
+    if (normalizedType === "newsletter") {
+        const order = field.newsletterChannelOrder ?? [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
+        const labelsByChannel = resolveNewsletterLabelsByChannel(order, field.options);
+        field.newsletterChannelOrder = order;
+        field.options = newsletterOptionsFromOrder(order, labelsByChannel);
+    }
     return normalizeFieldOptions(field);
 }
 
@@ -1369,15 +1652,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (!Array.isArray(config.fields)) {
         config.fields = [];
     }
-    const validatedFields = config.fields.map(validateField).filter((f): f is FormField => f != null);
-    const fieldsJson = sanitizeFormFieldsJsonForPlan(JSON.parse(JSON.stringify(validatedFields)), merchantPlan);
+    const validatedFields = normalizeAndDeduplicateFieldTypes(
+        config.fields.map(validateField).filter((f): f is FormField => f != null),
+    );
 
     const safeFormType = sanitizeFormTypeForPlan(
-        ["wholesale", "multi_step"].includes(formType) ? formType : "wholesale",
+        ["wholesale", "multi_step", "company"].includes(formType) ? formType : "wholesale",
         merchantPlan,
     );
+    const fieldsJson = filterFieldsForFormType(
+        sanitizeFormFieldsJsonForPlan(JSON.parse(JSON.stringify(validatedFields)), merchantPlan),
+        safeFormType,
+    );
     const showProgressBar =
-        safeFormType === "multi_step" && showProgressBarRaw !== "false" && showProgressBarRaw !== "0";
+        formSupportsMultiStepSettings(safeFormType) &&
+        showProgressBarRaw !== "false" &&
+        showProgressBarRaw !== "0";
 
     let appearancePayload: { themeSettings: ThemeSettings; customCss: string; appearanceTemplateId: string } | null = null;
     const shopAppearanceRaw = formData.get("shopAppearance") as string | null;
@@ -1415,6 +1705,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // (customer detail, customers list, CSV export) see the new schema immediately.
         invalidateFormFieldsCache(shop);
         invalidateCache(shopKey(shop, "formConfig"));
+        invalidateCache(shopKey(shop, "formTypes"));
         if (formIdParam) invalidateCache(shopKey(shop, `formConfig:${formIdParam}`));
 
         if (formIdParam) {
@@ -1610,7 +1901,7 @@ export default function FormBuilder() {
     const [isDefault, setIsDefault] = useState(loaderIsDefault ?? false);
     const [enabled, setEnabled] = useState(loaderEnabled !== false);
     const [showProgressBar, setShowProgressBar] = useState(
-        (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false
+        readShowProgressBarForForm(loaderFormType, loaderShowProgressBar),
     );
     const [storefrontHeading, setStorefrontHeading] = useState(loaderStorefrontHeading ?? "");
     const [storefrontDescription, setStorefrontDescription] = useState(loaderStorefrontDescription ?? "");
@@ -1619,40 +1910,85 @@ export default function FormBuilder() {
     );
     const [customerTags, setCustomerTags] = useState(loaderCustomerTags ?? "");
     const [themeSettings, setThemeSettings] = useState<ThemeSettings>(loaderThemeSettings);
-    const [debouncedThemeSettings, setDebouncedThemeSettings] = useState<ThemeSettings>(loaderThemeSettings);
+    const themeSettingsNorm = useMemo(() => normalizeThemeSettings(themeSettings), [themeSettings]);
+    const [debouncedThemeSettings, setDebouncedThemeSettings] = useState<ThemeSettings>(() =>
+        normalizeThemeSettings(loaderThemeSettings),
+    );
+    const prevThemeNormRef = useRef(themeSettingsNorm);
     useEffect(() => {
-        const timer = setTimeout(() => setDebouncedThemeSettings(themeSettings), 200);
+        const prev = prevThemeNormRef.current;
+        prevThemeNormRef.current = themeSettingsNorm;
+        if (!themePreviewNeedsDebounce(prev, themeSettingsNorm)) {
+            return;
+        }
+        const timer = setTimeout(() => setDebouncedThemeSettings(themeSettingsNorm), 200);
         return () => clearTimeout(timer);
-    }, [themeSettings]);
+    }, [themeSettingsNorm]);
     const [customCss, setCustomCss] = useState(() => (typeof loaderCustomCss === "string" ? loaderCustomCss : ""));
     const [appearanceTemplateId, setAppearanceTemplateId] = useState(loaderAppearanceTemplateId);
-    const previewTheme = useMemo(() => normalizeThemeSettings(debouncedThemeSettings), [debouncedThemeSettings]);
+    const previewVisualTheme = debouncedThemeSettings;
     const previewContainerStyle = useMemo(
         (): CSSProperties => ({
-            fontFamily: previewTheme.fontFamily,
-            fontSize: previewTheme.baseFontSize || "14px",
+            fontFamily: previewVisualTheme.fontFamily,
+            fontSize: previewVisualTheme.baseFontSize || "14px",
             borderRadius: "12px",
-            background: previewTheme.cardBg,
-            color: previewTheme.cardText,
+            background: previewVisualTheme.cardBg,
+            color: previewVisualTheme.cardText,
             width: "100%",
-            maxWidth: previewTheme.containerMaxWidth,
+            maxWidth: previewVisualTheme.containerMaxWidth,
             boxSizing: "border-box",
+            ["--approvefy-input-font-size" as string]: previewVisualTheme.inputFontSize,
+            ["--approvefy-choice-control-size" as string]: choiceControlSizeFromInputFontSize(
+                previewVisualTheme.inputFontSize,
+            ),
+            ["--approvefy-choice-gap" as string]: choiceGapFromInputFontSize(previewVisualTheme.inputFontSize),
+            ["--approvefy-phone-trigger-divider" as string]: previewVisualTheme.inputBorder,
+            ["--approvefy-input-radius" as string]: previewVisualTheme.inputRadius,
+            ["--approvefy-title-text-align" as string]: themeSettingsNorm.formTitleTextAlign,
+            ["--approvefy-title-text-align-mobile" as string]: themeSettingsNorm.formTitleTextAlignMobile,
+            ["--approvefy-desc-text-align" as string]: themeSettingsNorm.formDescriptionTextAlign,
+            ["--approvefy-desc-text-align-mobile" as string]: themeSettingsNorm.formDescriptionTextAlignMobile,
         }),
-        [previewTheme],
+        [previewVisualTheme, themeSettingsNorm],
     );
     const previewFieldInputStyle = useMemo(
         (): CSSProperties => ({
             width: "100%",
             padding: "8px 10px",
-            borderRadius: previewTheme.inputRadius,
-            border: `1px solid ${previewTheme.inputBorder}`,
-            background: previewTheme.inputBg,
-            color: previewTheme.cardText,
+            borderRadius: previewVisualTheme.inputRadius,
+            border: `1px solid ${previewVisualTheme.inputBorder}`,
+            background: previewVisualTheme.inputBg,
+            color: previewVisualTheme.cardText,
             fontFamily: "inherit",
-            fontSize: previewTheme.inputFontSize,
+            fontSize: previewVisualTheme.inputFontSize,
             boxSizing: "border-box",
         }),
-        [previewTheme],
+        [previewVisualTheme],
+    );
+    const previewPhoneWrapperStyle = useMemo(
+        (): CSSProperties => ({
+            border: `1px solid ${previewVisualTheme.inputBorder}`,
+            borderRadius: previewVisualTheme.inputRadius,
+            background: previewVisualTheme.inputBg,
+        }),
+        [previewVisualTheme],
+    );
+    const previewPhoneInputStyle = useMemo(
+        (): CSSProperties => ({
+            flex: 1,
+            minWidth: 0,
+            width: "auto",
+            padding: "8px 10px",
+            border: "none",
+            borderRadius: `0 ${previewVisualTheme.inputRadius} ${previewVisualTheme.inputRadius} 0`,
+            background: "transparent",
+            color: previewVisualTheme.cardText,
+            fontFamily: "inherit",
+            fontSize: previewVisualTheme.inputFontSize,
+            boxSizing: "border-box",
+            boxShadow: "none",
+        }),
+        [previewVisualTheme],
     );
     const previewPrimaryButtonStyle = useMemo(
         (): CSSProperties => ({
@@ -1660,16 +1996,16 @@ export default function FormBuilder() {
             width: "100%",
             maxWidth: "100%",
             border: "none",
-            borderRadius: previewTheme.buttonRadius,
-            background: previewTheme.primaryButtonBg,
-            color: previewTheme.primaryButtonText,
+            borderRadius: previewVisualTheme.buttonRadius,
+            background: previewVisualTheme.primaryButtonBg,
+            color: previewVisualTheme.primaryButtonText,
             fontFamily: "inherit",
-            fontSize: previewTheme.buttonFontSize,
+            fontSize: previewVisualTheme.buttonFontSize,
             fontWeight: 600,
             cursor: "default",
             boxSizing: "border-box",
         }),
-        [previewTheme],
+        [previewVisualTheme],
     );
     const [savedState, setSavedState] = useState(() => ({
         fields: bootstrapFieldListFromLoader(),
@@ -1677,8 +2013,7 @@ export default function FormBuilder() {
         formType: loaderFormType ?? "wholesale",
         isDefault: loaderIsDefault ?? false,
         enabled: loaderEnabled !== false,
-        showProgressBar:
-            (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
+        showProgressBar: readShowProgressBarForForm(loaderFormType, loaderShowProgressBar),
         storefrontHeading: loaderStorefrontHeading ?? "",
         storefrontDescription: loaderStorefrontDescription ?? "",
         storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
@@ -1702,14 +2037,15 @@ export default function FormBuilder() {
         setFormType(loaderFormType ?? "wholesale");
         setIsDefault(loaderIsDefault ?? false);
         setEnabled(loaderEnabled !== false);
-        setShowProgressBar(
-            (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
-        );
+        setShowProgressBar(readShowProgressBarForForm(loaderFormType, loaderShowProgressBar));
         setStorefrontHeading(loaderStorefrontHeading ?? "");
         setStorefrontDescription(loaderStorefrontDescription ?? "");
         setStorefrontSubmitButtonText(loaderStorefrontSubmitButtonText ?? "");
         setCustomerTags(loaderCustomerTags ?? "");
         setThemeSettings(loaderThemeSettings);
+        const syncedTheme = normalizeThemeSettings(loaderThemeSettings);
+        setDebouncedThemeSettings(syncedTheme);
+        prevThemeNormRef.current = syncedTheme;
         setCustomCss(typeof loaderCustomCss === "string" ? loaderCustomCss : "");
         setAppearanceTemplateId(loaderAppearanceTemplateId);
         setSavedState({
@@ -1718,8 +2054,7 @@ export default function FormBuilder() {
             formType: loaderFormType ?? "wholesale",
             isDefault: loaderIsDefault ?? false,
             enabled: loaderEnabled !== false,
-            showProgressBar:
-                (loaderFormType ?? "wholesale") === "multi_step" ? loaderShowProgressBar !== false : false,
+            showProgressBar: readShowProgressBarForForm(loaderFormType, loaderShowProgressBar),
             storefrontHeading: loaderStorefrontHeading ?? "",
             storefrontDescription: loaderStorefrontDescription ?? "",
             storefrontSubmitButtonText: loaderStorefrontSubmitButtonText ?? "",
@@ -1756,19 +2091,14 @@ export default function FormBuilder() {
     const [previewStep, setPreviewStep] = useState(1);
     const [saveClicked, setSaveClicked] = useState(false);
     const [builderLeftTab, setBuilderLeftTab] = useState(0);
-    /** Show all form types; gated options are disabled on Basic with upgrade hint. */
-    const formTypeSelectOptions = useMemo(
-        () =>
-            FORM_TYPE_OPTIONS.map((o) => ({
-                label:
-                    planBasic && o.value === "multi_step"
-                        ? `${o.label} (Standard or Premium)`
-                        : o.label,
-                value: o.value,
-                disabled: planBasic && o.value === "multi_step",
-            })),
-        [planBasic],
-    );
+    const storefrontHeadingPlaceholder =
+        formType === "company"
+            ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading
+            : STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
+    const storefrontDescriptionPlaceholder =
+        formType === "company"
+            ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
+            : STOREFRONT_FORM_DEFAULTS_EN.form_description;
     const formRef = useRef<HTMLFormElement>(null);
     const handleBack = useCallback(() => {
         if (window.history.length > 1) {
@@ -1781,13 +2111,14 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
+                if (formType === "company" && normalizeFieldType(f.type) === "password") return false;
                 if (normalizeFieldType(f.type) === "password") return true;
                 return f.enabled !== false;
             }),
-        [fields]
+        [fields, formType]
     );
     const previewStepCount = useMemo(() => {
-        if (formType !== "multi_step") return 1;
+        if (!formSupportsMultiStepSettings(formType)) return 1;
         let max = 1;
         enabledPreviewFields.forEach((f: FormField) => {
             const s = typeof f.step === "number" && f.step >= 1 ? f.step : 1;
@@ -1798,7 +2129,11 @@ export default function FormBuilder() {
     const previewFieldsByStep = useMemo(() => {
         const map: Record<number, FormField[]> = {};
         enabledPreviewFields.forEach((f: FormField) => {
-            const s = formType === "multi_step" ? (typeof f.step === "number" && f.step >= 1 ? f.step : 1) : 1;
+            const s = formSupportsMultiStepSettings(formType)
+                ? typeof f.step === "number" && f.step >= 1
+                    ? f.step
+                    : 1
+                : 1;
             if (!map[s]) map[s] = [];
             map[s].push(f);
         });
@@ -1826,7 +2161,7 @@ export default function FormBuilder() {
                 formType,
                 isDefault,
                 enabled,
-                showProgressBar: formType === "multi_step" ? showProgressBar : false,
+                showProgressBar: formSupportsMultiStepSettings(formType) ? showProgressBar : false,
                 storefrontHeading,
                 storefrontDescription,
                 storefrontSubmitButtonText,
@@ -1883,6 +2218,14 @@ export default function FormBuilder() {
     const addFieldWithType = (type: string) => {
         const normalizedType = normalizeFieldType(type);
         const requestedType = ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedType) ? "address" : normalizedType;
+        if (formType !== "company" && isCompanyFormOnlyFieldType(requestedType)) {
+            setAddFieldPopoverActive(false);
+            return;
+        }
+        if (formType === "company" && isCompanyFormExcludedFieldType(requestedType)) {
+            setAddFieldPopoverActive(false);
+            return;
+        }
         if (!isCustomFieldTypeAllowedForPlanClient(requestedType, merchantPlan)) {
             setAddFieldPopoverActive(false);
             return;
@@ -1914,6 +2257,8 @@ export default function FormBuilder() {
     const addableCustomFieldTypeOptions = useMemo((): FieldTypeSelectOption[] => {
         return getSelectableCustomTypeOptions(CUSTOM_FIELD_TYPE_OPTIONS)
             .filter((opt) => {
+                if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
+                if (formType === "company" && isCompanyFormExcludedFieldType(opt.value)) return false;
                 const normalizedType = normalizeFieldType(opt.value);
                 if (!SINGLE_INSTANCE_FIELD_TYPES.has(normalizedType)) return true;
                 return !fields.some((f) => normalizeFieldType(f.type) === normalizedType);
@@ -1922,7 +2267,7 @@ export default function FormBuilder() {
                 ...opt,
                 lockedByPlan: !isCustomFieldTypeAllowedForPlanClient(opt.value, merchantPlan),
             }));
-    }, [fields, merchantPlan]);
+    }, [fields, formType, merchantPlan]);
     const groupedAddFieldOptions = useMemo(
         () => partitionPlanLockedFieldOptions(addableCustomFieldTypeOptions),
         [addableCustomFieldTypeOptions],
@@ -1960,9 +2305,19 @@ export default function FormBuilder() {
         }
     };
 
-    const updateField = (index: number, key: keyof FormField, value: string | boolean | number | string[]) => {
+    const updateField = (index: number, key: keyof FormField, value: FieldUpdateValue) => {
         const newFields = [...fields];
-        const next = { ...newFields[index], [key]: value };
+        const next = { ...newFields[index], [key]: value } as FormField;
+        if (key === "newsletterChannels") {
+            next.newsletterChannels = normalizeNewsletterChannelEnabled(value);
+        }
+        if (key === "newsletterChannelOrder") {
+            const prevOrder = normalizeNewsletterChannelOrder(newFields[index].newsletterChannelOrder);
+            const nextOrder = normalizeNewsletterChannelOrder(value);
+            const labelsByChannel = resolveNewsletterLabelsByChannel(prevOrder, newFields[index].options);
+            next.newsletterChannelOrder = nextOrder;
+            next.options = newsletterOptionsFromOrder(nextOrder, labelsByChannel);
+        }
         const currentType = normalizeFieldType(newFields[index]?.type);
 
         if (key === "required" && currentType === "email") {
@@ -2000,9 +2355,9 @@ export default function FormBuilder() {
             if (!next.label || next.label.trim() === "" || next.label === "New Field") {
                 next.label = "Subscribe to newsletter";
             }
-            // Default option text comes from backend translations where available.
-            // We still set a sensible English fallback in the config.
-            next.options = ["Yes, I want email updates"];
+            next.newsletterChannelOrder = [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
+            next.options = [...DEFAULT_NEWSLETTER_OPTION_LABELS];
+            next.newsletterChannels = { ...DEFAULT_NEWSLETTER_CHANNEL_ENABLED };
             next.minRequired = next.required ? 1 : 0;
         }
         if (key === "type" && normalizeFieldType(value) === "email") {
@@ -2034,34 +2389,56 @@ export default function FormBuilder() {
         setFormType(savedState.formType ?? "wholesale");
         setIsDefault(savedState.isDefault ?? false);
         setEnabled(savedState.enabled !== false);
-        setShowProgressBar(
-            (savedState.formType ?? "wholesale") === "multi_step" ? savedState.showProgressBar !== false : false
-        );
+        setShowProgressBar(readShowProgressBarForForm(savedState.formType, savedState.showProgressBar));
         setStorefrontHeading(savedState.storefrontHeading ?? "");
         setStorefrontDescription(savedState.storefrontDescription ?? "");
         setStorefrontSubmitButtonText(savedState.storefrontSubmitButtonText ?? "");
         setCustomerTags(savedState.customerTags ?? "");
         setThemeSettings(savedState.themeSettings);
+        const restoredTheme = normalizeThemeSettings(savedState.themeSettings);
+        setDebouncedThemeSettings(restoredTheme);
+        prevThemeNormRef.current = restoredTheme;
         setCustomCss(savedState.customCss ?? "");
         setAppearanceTemplateId(savedState.appearanceTemplateId);
         setLastSavedAtDisplay(savedState.formUpdatedAt ?? null);
         setExpandedIndex(null);
     }, [savedState]);
 
-    const hasUnsavedChanges =
-        JSON.stringify(fields) !== JSON.stringify(savedState.fields || []) ||
-        name !== (savedState.name ?? "") ||
-        formType !== (savedState.formType ?? "wholesale") ||
-        isDefault !== (savedState.isDefault ?? false) ||
-        enabled !== (savedState.enabled !== false) ||
-        (formType === "multi_step" ? showProgressBar !== (savedState.showProgressBar !== false) : false) ||
-        (storefrontHeading ?? "").trim() !== (savedState.storefrontHeading ?? "").trim() ||
-        (storefrontDescription ?? "").trim() !== (savedState.storefrontDescription ?? "").trim() ||
-        (storefrontSubmitButtonText ?? "").trim() !== (savedState.storefrontSubmitButtonText ?? "").trim() ||
-        (customerTags ?? "").trim() !== (savedState.customerTags ?? "").trim() ||
-        JSON.stringify(themeSettings) !== JSON.stringify(savedState.themeSettings) ||
-        (customCss ?? "").trim() !== (savedState.customCss ?? "").trim() ||
-        appearanceTemplateId !== savedState.appearanceTemplateId;
+    const hasUnsavedChanges = useMemo(() => {
+        const savedTheme = normalizeThemeSettings(savedState.themeSettings);
+        return (
+            JSON.stringify(fields) !== JSON.stringify(savedState.fields || []) ||
+            name !== (savedState.name ?? "") ||
+            formType !== (savedState.formType ?? "wholesale") ||
+            isDefault !== (savedState.isDefault ?? false) ||
+            enabled !== (savedState.enabled !== false) ||
+            (formSupportsMultiStepSettings(formType)
+                ? showProgressBar !== readShowProgressBarForForm(savedState.formType, savedState.showProgressBar)
+                : false) ||
+            (storefrontHeading ?? "").trim() !== (savedState.storefrontHeading ?? "").trim() ||
+            (storefrontDescription ?? "").trim() !== (savedState.storefrontDescription ?? "").trim() ||
+            (storefrontSubmitButtonText ?? "").trim() !== (savedState.storefrontSubmitButtonText ?? "").trim() ||
+            (customerTags ?? "").trim() !== (savedState.customerTags ?? "").trim() ||
+            !themeSettingsEqual(themeSettingsNorm, savedTheme) ||
+            (customCss ?? "").trim() !== (savedState.customCss ?? "").trim() ||
+            appearanceTemplateId !== savedState.appearanceTemplateId
+        );
+    }, [
+        fields,
+        savedState,
+        name,
+        formType,
+        isDefault,
+        enabled,
+        showProgressBar,
+        storefrontHeading,
+        storefrontDescription,
+        storefrontSubmitButtonText,
+        customerTags,
+        themeSettingsNorm,
+        customCss,
+        appearanceTemplateId,
+    ]);
 
     // Don't show leave/stay popup when user clicked Save (blocker would block the submit).
     const isSaving = navigation.state === "submitting";
@@ -2077,7 +2454,10 @@ export default function FormBuilder() {
             fd.set("formType", formType);
             fd.set("isDefault", isDefault ? "true" : "false");
             fd.set("enabled", enabled ? "true" : "false");
-            fd.set("showProgressBar", formType === "multi_step" && showProgressBar ? "true" : "false");
+            fd.set(
+                "showProgressBar",
+                formSupportsMultiStepSettings(formType) && showProgressBar ? "true" : "false",
+            );
             fd.set("storefrontHeading", storefrontHeading);
             fd.set("storefrontDescription", storefrontDescription);
             fd.set("storefrontSubmitButtonText", storefrontSubmitButtonText);
@@ -2161,7 +2541,7 @@ export default function FormBuilder() {
             first_name: "text", last_name: "text", text: "text",
             email: "email",
             password: "password",
-            phone: "tel", number: "number", company: "text", date: "date",
+            phone: "tel", number: "number", company: "text", company_id: "text", tax_id: "text", date: "date",
             textarea: "text", file_upload: "file",
             address: "text", zip_code: "text", city: "text", state: "text", country: "text",
         };
@@ -2286,7 +2666,7 @@ export default function FormBuilder() {
                                                                         value={storefrontHeading}
                                                                         onChange={setStorefrontHeading}
                                                                         autoComplete="off"
-                                                                        placeholder={STOREFRONT_FORM_DEFAULTS_EN.create_your_account}
+                                                                        placeholder={storefrontHeadingPlaceholder}
                                                                         maxLength={200}
                                                                     />
                                                                     <TextField
@@ -2294,7 +2674,7 @@ export default function FormBuilder() {
                                                                         value={storefrontDescription}
                                                                         onChange={setStorefrontDescription}
                                                                         autoComplete="off"
-                                                                        placeholder={STOREFRONT_FORM_DEFAULTS_EN.form_description}
+                                                                        placeholder={storefrontDescriptionPlaceholder}
                                                                         multiline={2}
                                                                         maxLength={2000}
                                                                     />
@@ -2313,28 +2693,7 @@ export default function FormBuilder() {
                                                                         autoComplete="off"
                                                                         placeholder="wholesale, B2B"
                                                                     />
-                                                                    <Select
-                                                                        label="Form type"
-                                                                        options={formTypeSelectOptions}
-                                                                        value={formType}
-                                                                        onChange={(v) => {
-                                                                            if (planBasic && v === "multi_step") {
-                                                                                return;
-                                                                            }
-                                                                            setFormType(v);
-                                                                            if (v === "multi_step") {
-                                                                                setShowProgressBar(true);
-                                                                            } else {
-                                                                                setShowProgressBar(false);
-                                                                            }
-                                                                        }}
-                                                                    />
-                                                                    {planBasic && (
-                                                                        <Text as="p" variant="bodySm" tone="subdued">
-                                                                            Multi-step forms require Standard or Premium.
-                                                                        </Text>
-                                                                    )}
-                                                                    {formType === "multi_step" && (
+                                                                    {formSupportsMultiStepSettings(formType) && (
                                                                         <Checkbox
                                                                             label="Show progress bar"
                                                                             checked={showProgressBar}
@@ -2374,7 +2733,7 @@ export default function FormBuilder() {
                                                                             onUpdate={updateField}
                                                                             onRemove={removeField}
                                                                             shopCountryCode={shopCountryCode}
-                                                                            showStepField={formType === "multi_step"}
+                                                                            showStepField={formSupportsMultiStepSettings(formType)}
                                                                         />
                                                                     ))}
                                                                 </SortableContext>
@@ -2546,30 +2905,39 @@ export default function FormBuilder() {
                                     <div className="custom-registration-container fb-preview-storefront" style={previewContainerStyle}>
                                         <div id="fb-preview-form">
                                             <h2
+                                                className="approvefy-form-title"
                                                 style={{
                                                     margin: "0 0 12px 0",
-                                                    fontSize: previewTheme.formTitleFontSize,
+                                                    padding: 0,
+                                                    fontSize: previewVisualTheme.formTitleFontSize,
+                                                    lineHeight: 1.25,
                                                     fontWeight: 700,
-                                                    color: previewTheme.headingColor,
+                                                    color: previewVisualTheme.headingColor,
                                                     letterSpacing: "-0.02em",
-                                                    textAlign: previewTheme.formTitleTextAlign,
+                                                    wordBreak: "break-word",
+                                                    overflowWrap: "break-word",
                                                 }}
                                             >
-                                                {(storefrontHeading || "").trim()}
+                                                {(storefrontHeading || "").trim() ||
+                                                    (formType === "company"
+                                                        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading
+                                                        : STOREFRONT_FORM_DEFAULTS_EN.create_your_account)}
                                             </h2>
                                             <p
                                                 className="form-description"
                                                 style={{
                                                     margin: "0 0 24px 0",
-                                                    fontSize: previewTheme.formDescriptionFontSize,
+                                                    fontSize: previewVisualTheme.formDescriptionFontSize,
                                                     lineHeight: 1.7,
-                                                    color: previewTheme.formDescriptionColor,
-                                                    textAlign: previewTheme.formDescriptionTextAlign,
+                                                    color: previewVisualTheme.formDescriptionColor,
                                                 }}
                                             >
-                                                {(storefrontDescription || "").trim()}
+                                                {(storefrontDescription || "").trim() ||
+                                                    (formType === "company"
+                                                        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
+                                                        : STOREFRONT_FORM_DEFAULTS_EN.form_description)}
                                             </p>
-                                            {formType === "multi_step" && previewStepCount > 1 && (
+                                            {formSupportsMultiStepSettings(formType) && previewStepCount > 1 && (
                                                 <>
                                                     {showProgressBar && (
                                                         <div style={{ margin: "0 0 12px 0" }}>
@@ -2586,7 +2954,7 @@ export default function FormBuilder() {
                                                                         minWidth: 0,
                                                                         height: "10px",
                                                                         borderRadius: "999px",
-                                                                        background: previewTheme.inputBorder,
+                                                                        background: previewVisualTheme.inputBorder,
                                                                         opacity: 0.45,
                                                                         overflow: "hidden",
                                                                     }}
@@ -2596,7 +2964,7 @@ export default function FormBuilder() {
                                                                             width: `${Math.min(100, Math.round((currentPreviewStep / previewStepCount) * 100))}%`,
                                                                             height: "100%",
                                                                             borderRadius: "999px",
-                                                                            background: previewTheme.accentColor,
+                                                                            background: previewVisualTheme.accentColor,
                                                                         }}
                                                                     />
                                                                 </div>
@@ -2605,7 +2973,7 @@ export default function FormBuilder() {
                                                                         flexShrink: 0,
                                                                         fontSize: "13px",
                                                                         fontWeight: 600,
-                                                                        color: previewTheme.cardText,
+                                                                        color: previewVisualTheme.cardText,
                                                                         opacity: 0.85,
                                                                     }}
                                                                 >
@@ -2614,14 +2982,14 @@ export default function FormBuilder() {
                                                             </div>
                                                         </div>
                                                     )}
-                                                    <p style={{ margin: "0 0 12px 0", fontSize: previewTheme.formDescriptionFontSize, color: previewTheme.cardText, opacity: 0.75 }}>
+                                                    <p style={{ margin: "0 0 12px 0", fontSize: previewVisualTheme.formDescriptionFontSize, color: previewVisualTheme.cardText, opacity: 0.75 }}>
                                                         Step {currentPreviewStep} of {previewStepCount}
                                                     </p>
                                                 </>
                                             )}
                                             <div className="form-fields-grid">
                                                 {previewFieldsToShow.length === 0 && (
-                                                    <p style={{ textAlign: "center", color: previewTheme.cardText, opacity: 0.7, gridColumn: "1 / -1", margin: 0 }}>No fields added yet.</p>
+                                                    <p style={{ textAlign: "center", color: previewVisualTheme.cardText, opacity: 0.7, gridColumn: "1 / -1", margin: 0 }}>No fields added yet.</p>
                                                 )}
                                                 {previewFieldsToShow.map((field: FormField, i: number) => {
                                                         const type = (field.type || "").toLowerCase();
@@ -2631,14 +2999,14 @@ export default function FormBuilder() {
                                                                 <div key={i} className={`custom-form-field custom-form-heading ${widthClass}`}>
                                                                     <div
                                                                         className={field.headingLevel === "h2" ? "custom-heading-h2" : field.headingLevel === "h4" ? "custom-heading-h4" : "custom-heading-h3"}
-                                                                        style={{ color: previewTheme.headingColor }}
+                                                                        style={{ color: previewVisualTheme.headingColor }}
                                                                     >
                                                                         {field.label || "Heading"}
                                                                     </div>
                                                                     {field.helpText && (
                                                                         <p
                                                                             className="custom-help-text"
-                                                                            style={{ color: previewTheme.formDescriptionColor }}
+                                                                            style={{ color: previewVisualTheme.formDescriptionColor }}
                                                                         >
                                                                             {field.helpText}
                                                                         </p>
@@ -2650,13 +3018,13 @@ export default function FormBuilder() {
                                                             <div key={i} className={`custom-form-field ${widthClass}`}>
                                                                 <label
                                                                     style={{
-                                                                        fontSize: previewTheme.labelFontSize,
-                                                                        color: previewTheme.cardText,
+                                                                        fontSize: previewVisualTheme.labelFontSize,
+                                                                        color: previewVisualTheme.cardText,
                                                                     }}
                                                                 >
                                                                     {field.label}
                                                                     {field.required && (
-                                                                        <span className="required" style={{ color: previewTheme.errorColor }}>
+                                                                        <span className="required" style={{ color: previewVisualTheme.errorColor }}>
                                                                             *
                                                                         </span>
                                                                     )}
@@ -2664,29 +3032,58 @@ export default function FormBuilder() {
                                                                 {field.helpText && (
                                                                     <p
                                                                         className="custom-help-text"
-                                                                        style={{ color: previewTheme.formDescriptionColor }}
+                                                                        style={{ color: previewVisualTheme.formDescriptionColor }}
                                                                     >
                                                                         {field.helpText}
                                                                     </p>
                                                                 )}
                                                                 {type === "phone" ? (
-                                                                    <div className="custom-phone-wrapper">
-                                                                        <select
-                                                                            disabled
-                                                                            className="phone-country-select"
-                                                                            value={COUNTRY_TO_DIAL[field.phoneCountryCode || shopCountryCode] ?? "+1"}
-                                                                        >
-                                                                            {Object.entries(COUNTRY_TO_DIAL).map(([cc, dial]) => (
-                                                                                <option key={cc} value={dial}>{dial} {cc}</option>
-                                                                            ))}
-                                                                        </select>
-                                                                        <input
-                                                                            type="tel"
-                                                                            placeholder={field.placeholder || "Phone number"}
-                                                                            disabled
-                                                                            style={previewFieldInputStyle}
-                                                                        />
-                                                                    </div>
+                                                                    (() => {
+                                                                        const { code, dial } = resolvePhonePreviewCountry(
+                                                                            field.phoneCountryCode,
+                                                                            shopCountryCode,
+                                                                        );
+                                                                        return (
+                                                                            <div
+                                                                                className="custom-phone-wrapper"
+                                                                                style={previewPhoneWrapperStyle}
+                                                                            >
+                                                                                <div className="custom-phone-country-dropdown">
+                                                                                    <div
+                                                                                        className="custom-phone-country-trigger"
+                                                                                        aria-hidden="true"
+                                                                                    >
+                                                                                        <span className="custom-phone-country-trigger-flag">
+                                                                                            <img
+                                                                                                src={`${PHONE_FLAG_CDN}${code.toLowerCase()}.png`}
+                                                                                                alt=""
+                                                                                                role="presentation"
+                                                                                            />
+                                                                                        </span>
+                                                                                        <span className="custom-phone-country-trigger-text">
+                                                                                            {dial} {code}
+                                                                                        </span>
+                                                                                        <svg
+                                                                                            className="custom-dropdown-chevron"
+                                                                                            viewBox="0 0 20 20"
+                                                                                            aria-hidden="true"
+                                                                                        >
+                                                                                            <path
+                                                                                                fill="currentColor"
+                                                                                                d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"
+                                                                                            />
+                                                                                        </svg>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <input
+                                                                                    type="tel"
+                                                                                    placeholder={field.placeholder || "Phone number"}
+                                                                                    disabled
+                                                                                    style={previewPhoneInputStyle}
+                                                                                />
+                                                                            </div>
+                                                                        );
+                                                                    })()
                                                                 ) : type === "file_upload" ? (
                                                                     <div className="custom-file-upload-zone">
                                                                         <IconFileUpload />
@@ -2737,12 +3134,29 @@ export default function FormBuilder() {
                                                                     </div>
                                                                 ) : type === "newsletter" ? (
                                                                     <div className="custom-options-group">
-                                                                        <label className="custom-checkbox-item">
-                                                                            <input type="checkbox" disabled />
-                                                                            <span className="custom-option-label-text">
-                                                                                {(field.options && field.options[0]) || "Yes, I want email updates"}
-                                                                            </span>
-                                                                        </label>
+                                                                        {normalizeNewsletterChannelOrder(
+                                                                            field.newsletterChannelOrder,
+                                                                        ).map((channel) => {
+                                                                            const channels = normalizeNewsletterChannelEnabled(
+                                                                                field.newsletterChannels,
+                                                                            );
+                                                                            if (!channels[channel]) return null;
+                                                                            const labelsByChannel =
+                                                                                resolveNewsletterLabelsByChannel(
+                                                                                    normalizeNewsletterChannelOrder(
+                                                                                        field.newsletterChannelOrder,
+                                                                                    ),
+                                                                                    field.options,
+                                                                                );
+                                                                            return (
+                                                                                <label key={channel} className="custom-checkbox-item">
+                                                                                    <input type="checkbox" disabled />
+                                                                                    <span className="custom-option-label-text">
+                                                                                        {labelsByChannel[channel]}
+                                                                                    </span>
+                                                                                </label>
+                                                                            );
+                                                                        })}
                                                                     </div>
                                                                 ) : type === "textarea" ? (
                                                                     <textarea
@@ -2782,7 +3196,7 @@ export default function FormBuilder() {
                                                         );
                                                     })}
                                             </div>
-                                            {formType === "multi_step" && previewStepCount > 1 ? (
+                                            {formSupportsMultiStepSettings(formType) && previewStepCount > 1 ? (
                                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "20px", flexWrap: "wrap", gap: "12px" }}>
                                                     <button
                                                         type="button"

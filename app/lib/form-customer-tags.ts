@@ -1,11 +1,38 @@
+import { ADMIN_NEWSLETTER_CUSTOM_DATA_KEY } from "./marketing-consent";
+
 /** Internal customData key — tags to apply when the registration is approved or linked to Shopify. */
 export const FORM_CUSTOMER_TAGS_CUSTOM_DATA_KEY = "_approvefyFormCustomerTags";
 
-const INTERNAL_REGISTRATION_CUSTOM_DATA_KEYS = new Set<string>([FORM_CUSTOMER_TAGS_CUSTOM_DATA_KEY]);
+/** Internal customData key — form type used when the shopper submitted (e.g. company). */
+export const FORM_TYPE_CUSTOM_DATA_KEY = "_approvefyFormType";
+
+const INTERNAL_REGISTRATION_CUSTOM_DATA_KEYS = new Set<string>([
+    FORM_CUSTOMER_TAGS_CUSTOM_DATA_KEY,
+    FORM_TYPE_CUSTOM_DATA_KEY,
+    ADMIN_NEWSLETTER_CUSTOM_DATA_KEY,
+    "_approvefyMarketingEmail",
+    "_approvefyMarketingSms",
+    "_approvefyMarketingWhatsapp",
+]);
 
 /** Hidden from merchant admin UI; still used when approving / syncing customers. */
 export function isInternalRegistrationCustomDataKey(key: string): boolean {
-    return INTERNAL_REGISTRATION_CUSTOM_DATA_KEYS.has(key);
+    if (INTERNAL_REGISTRATION_CUSTOM_DATA_KEYS.has(key)) return true;
+    if (key.startsWith("_approvefyMarketing")) return true;
+    // Lazy import pattern avoided — duplicate check via key prefix / known B2B keys inline
+    return (
+        key === "b2bPaymentTermsTemplateId" ||
+        key === "b2bEditableShippingAddress" ||
+        key === "b2bCheckoutToDraft" ||
+        key === "b2bTaxSetting" ||
+        key === "b2bTaxExempt" ||
+        key === "_shopifyCompanyId" ||
+        key === "_shopifyCompanyLocationId" ||
+        key === "_shopifyCompanyContactId" ||
+        key === "shopifyCompanyId" ||
+        key === "shopifyCompanyLocationId" ||
+        key === "shopifyCompanyContactId"
+    );
 }
 
 /** Skip internal keys in Shopify customer notes (raw or humanized label). */
@@ -62,6 +89,22 @@ export function stashFormCustomerTagsInCustomData(
     if (normalized.length > 0) {
         customData[FORM_CUSTOMER_TAGS_CUSTOM_DATA_KEY] = JSON.stringify(normalized);
     }
+}
+
+export function stashFormTypeInCustomData(customData: Record<string, string>, formType: string): void {
+    const normalized = String(formType || "").trim().toLowerCase();
+    if (normalized) {
+        customData[FORM_TYPE_CUSTOM_DATA_KEY] = normalized;
+    }
+}
+
+export function extractFormTypeFromCustomData(customData: unknown): string | null {
+    if (!customData || typeof customData !== "object" || Array.isArray(customData)) {
+        return null;
+    }
+    const raw = (customData as Record<string, unknown>)[FORM_TYPE_CUSTOM_DATA_KEY];
+    const normalized = String(raw ?? "").trim().toLowerCase();
+    return normalized || null;
 }
 
 export function extractFormCustomerTagsFromCustomData(customData: unknown): string[] {

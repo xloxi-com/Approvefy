@@ -9,6 +9,7 @@ import {
   buildRegistrationPagePreviewThemeEditorUrl,
   ensureRegistrationStorefrontPage,
   findRegistrationPage,
+  invalidateRegistrationPageCache,
   registrationStorefrontUrl,
   runAddRegistrationFormSetup,
   runCreateRegistrationTemplateSetup,
@@ -18,10 +19,9 @@ import { cleanRegistrationFormOffDefaultPageTemplate } from "./theme-registratio
 import {
   isRegistrationPageStorefrontReady,
 } from "./registration-page-storefront.server";
-import { getThemeSetupStatus } from "./theme-setup-status.server";
+import { getThemeSetupStatus, invalidateThemeSetupStatusCache } from "./theme-setup-status.server";
 import { buildAppEmbedThemeEditorUrl, ensureAppEmbedEnabled } from "./theme-app-embed.server";
 import {
-  ensureOnboardingFormReviewedWhenFormsExist,
   isOnboardingFormReviewed,
   isOnboardingSettingsSaved,
 } from "./onboarding-status.server";
@@ -83,11 +83,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const [formCount, settingsRow] = dbBundle.value;
     formsCount = formCount;
     appSettingsRow = settingsRow;
-    if (formCount > 0) {
-      void ensureOnboardingFormReviewedWhenFormsExist(shop).catch((err) => {
-        console.warn("[Home] ensureOnboardingFormReviewedWhenFormsExist failed:", err);
-      });
-    }
   } else {
     dbUnavailable = true;
     console.error("[Home] Database query failed:", dbBundle.reason);
@@ -107,7 +102,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   if (!dbUnavailable) {
     const approvalSettings = parseCustomerApprovalSettings(appSettingsRow?.customerApprovalSettings);
-    formReviewed = isOnboardingFormReviewed(approvalSettings) || formsCount > 0;
+    formReviewed = isOnboardingFormReviewed(approvalSettings);
     settingsSaved = isOnboardingSettingsSaved(approvalSettings);
 
     const pageExists = !!existingPage;
@@ -222,8 +217,37 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = formData.get("intent");
   const shop = session.shop;
 
+  if (intent === "refresh-setup") {
+    invalidateRegistrationPageCache(shop);
+    const [themeSetup, existingPage] = await Promise.all([
+      getThemeSetupStatus(admin, shop),
+      findRegistrationPage(admin, shop),
+    ]);
+    const pageExists = !!existingPage;
+    const pagePublished = existingPage?.isPublished === true;
+    const templateFileExists = themeSetup.registrationPageTemplateExists;
+    const blockOnTemplate = themeSetup.registrationFormBlockOnPage;
+    return data({
+      ok: true as const,
+      intent: "refresh-setup" as const,
+      appEmbedEnabled: themeSetup.appEmbedEnabled,
+      registrationFormBlockOnPage: blockOnTemplate,
+      registrationFormOnDefaultPage: themeSetup.registrationFormOnDefaultPage,
+      themeSetupCheckAvailable: themeSetup.themeCheckAvailable,
+      registrationPagePublished: pagePublished,
+      registrationPageThemeEditorUrl: buildRegistrationPageThemeEditorUrl(shop, {
+        pageExists,
+        templateExists: templateFileExists,
+        blockOnTemplate,
+        themeGid: themeSetup.mainThemeId,
+      }),
+      registrationPageStorefrontUrl: registrationStorefrontUrl(shop),
+    });
+  }
+
   if (intent === "enable-app-embed") {
     const embed = await ensureAppEmbedEnabled(admin);
+    invalidateThemeSetupStatusCache(shop);
     return data({
       ok: true as const,
       intent: "enable-app-embed" as const,

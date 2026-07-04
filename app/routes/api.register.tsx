@@ -27,9 +27,11 @@ import { sanitizeRegistrationRedirectForResponse } from "../lib/safe-registratio
 import { normalizeRegistrationPhone, validateStoredRegistrationPhone } from "../lib/registration-phone";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import { getCachedFormConfig } from "../lib/cached-settings.server";
 import {
     normalizeFormCustomerTagsFromDb,
     stashFormCustomerTagsInCustomData,
+    stashFormTypeInCustomData,
     mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags.server";
 import {
@@ -37,12 +39,21 @@ import {
     getTextFormatErrorMessage,
     validateTextFormatValue,
 } from "../lib/text-format";
+import { filterFieldsForFormType } from "../lib/default-form-config";
+import { buildRegistrationStoredNoteJson } from "../lib/form-config-labels.server";
+import {
+    getMarketingOptIns,
+    stashMarketingOptInsInCustomData,
+} from "../lib/marketing-consent";
 
 type CoreFieldRequirements = {
     firstName: boolean;
     lastName: boolean;
     email: boolean;
     phone: boolean;
+    company: boolean;
+    companyId: boolean;
+    taxId: boolean;
     /** True when a storefront-enabled password field is required. */
     password: boolean;
 };
@@ -66,6 +77,9 @@ function getCoreFieldRequirementsFromConfig(fields: unknown): CoreFieldRequireme
         lastName: true,
         email: true,
         phone: false,
+        company: false,
+        companyId: false,
+        taxId: false,
         password: false,
     };
     if (!Array.isArray(fields) || fields.length === 0) return req;
@@ -96,6 +110,9 @@ function getCoreFieldRequirementsFromConfig(fields: unknown): CoreFieldRequireme
     req.lastName = resolveRequired(["last_name", "lastname"], true);
     req.email = resolveRequired(["email"], true);
     req.phone = resolveRequired(["phone"], false);
+    req.company = resolveRequired(["company"], false);
+    req.companyId = resolveRequired(["company_id"], false);
+    req.taxId = resolveRequired(["tax_id"], false);
     req.password = resolveRequired(["password"], false);
     return req;
 }
@@ -168,8 +185,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
         }
 
-        const merchantPlan = shop ? await getMerchantPlanForShop(shop) : "standard";
         const formData = await request.formData();
+        const formIdRawEarly = formData.get("formId");
+        const formIdEarly = typeof formIdRawEarly === "string" ? formIdRawEarly.trim() : "";
+
+        const [merchantPlan, formConfigRow] = await Promise.all([
+            shop ? getMerchantPlanForShop(shop) : Promise.resolve("standard" as const),
+            shop
+                ? getCachedFormConfig(shop, formIdEarly ? { formId: formIdEarly } : {})
+                : Promise.resolve(null),
+        ]);
 
         // Extract customer data
         const emailRaw = formData.get("email");
@@ -182,6 +207,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const password = typeof passwordRaw === "string" ? passwordRaw.trim() : "";
         const phone = normalizeRegistrationPhone((formData.get("phone") as string) || "");
         const company = formData.get("company") as string || "";
+        const companyIdRaw = formData.get("companyId");
+        const companyId = typeof companyIdRaw === "string" ? companyIdRaw.trim() : "";
+        const taxIdRaw = formData.get("taxId");
+        const taxId = typeof taxIdRaw === "string" ? taxIdRaw.trim() : "";
         const address = (formData.get("address") as string) || "";
         const city = (formData.get("city") as string) || "";
         const state = (formData.get("state") as string) || "";
@@ -190,6 +219,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const language = (formData.get("language") as string) || "";
         const formIdRaw = formData.get("formId");
         const formId = typeof formIdRaw === "string" ? formIdRaw.trim() : "";
+
+        const formConfig = formConfigRow
+            ? {
+                  fields: formConfigRow.fields,
+                  customerTags: formConfigRow.customerTags,
+                  formType: formConfigRow.formType,
+              }
+            : null;
+        const resolvedFormType = (formConfig?.formType ?? "wholesale").trim().toLowerCase();
+        const isCompanyRegistrationForm = resolvedFormType === "company";
+        const registrationPassword = isCompanyRegistrationForm ? "" : password;
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
@@ -318,41 +358,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
-        const hasAddress = address || city || state || zipCode || country || language;
-        const customFieldsNote =
-            Object.keys(customFields).length > 0 || hasAddress || language
-                ? JSON.stringify({
-                    company: company || undefined,
-                    address: address || undefined,
-                    city: city || undefined,
-                    state: state || undefined,
-                    zipCode: zipCode || undefined,
-                    country: country || undefined,
-                    language: language || undefined,
-                    ...customFields,
-                })
-                : company
-                  ? `Company: ${company}`
-                  : undefined;
-
-        // Resolve the submitted form (or shop default) for validation + per-form customer tags.
-        const formConfig = formId
-            ? await prisma.formConfig.findFirst({
-                  where: { id: formId, shop },
-                  select: { fields: true, customerTags: true },
-              })
-            : await prisma.formConfig.findFirst({
-                  where: { shop },
-                  orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-                  select: { fields: true, customerTags: true },
-              } as never);
+        const formFields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
+        const storefrontFields = filterFieldsForFormType(formFields, resolvedFormType);
+        const customFieldsNote = buildRegistrationStoredNoteJson(
+            storefrontFields as Parameters<typeof buildRegistrationStoredNoteJson>[0],
+            customFields,
+            isCompanyRegistrationForm
+                ? { companyId: companyId || undefined, taxId: taxId || undefined }
+                : undefined,
+        );
         const formCustomerTags = normalizeFormCustomerTagsFromDb(formConfig?.customerTags);
-        const coreReq = getCoreFieldRequirementsFromConfig(formConfig?.fields);
+        const coreReq = getCoreFieldRequirementsFromConfig(storefrontFields);
         const missingRequired: string[] = [];
         if (coreReq.email && !email) missingRequired.push("email");
         if (coreReq.firstName && !firstName) missingRequired.push("firstName");
         if (coreReq.lastName && !lastName) missingRequired.push("lastName");
         if (coreReq.phone && !phone) missingRequired.push("phone");
+        if (coreReq.company && !company.trim()) missingRequired.push("company");
+        if (coreReq.companyId && !companyId) missingRequired.push("companyId");
+        if (coreReq.taxId && !taxId) missingRequired.push("taxId");
         if (coreReq.password && !password) missingRequired.push("password");
 
         if (coreReq.password && password.length > 0 && password.length < 8) {
@@ -376,7 +400,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             });
         }
 
-        const textFormatByKey = buildTextFormatByFieldKey(formConfig?.fields);
+        const textFormatByKey = buildTextFormatByFieldKey(storefrontFields);
         for (const [fieldKey, formatKey] of textFormatByKey) {
             const rawValue = customFields[fieldKey];
             if (typeof rawValue !== "string") continue;
@@ -587,7 +611,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (zipCode) mergedCustomData.zipCode = zipCode;
         if (country) mergedCustomData.country = country;
         if (language) mergedCustomData.language = language;
+        if (resolvedFormType === "company") {
+            if (companyId) mergedCustomData.companyId = companyId;
+            if (taxId) mergedCustomData.taxId = taxId;
+        }
         stashFormCustomerTagsInCustomData(mergedCustomData, formCustomerTags);
+        stashFormTypeInCustomData(mergedCustomData, resolvedFormType);
+        // Stable flags for approve-time Shopify email / SMS / WhatsApp marketing sync.
+        stashMarketingOptInsInCustomData(mergedCustomData, getMarketingOptIns(mergedCustomData));
 
         const companyTrimmed = typeof company === "string" ? company.trim() : "";
 
@@ -636,7 +667,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(password ? { passwordHash: encryptPassword(password) } : {}),
+                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -674,7 +705,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(password ? { passwordHash: encryptPassword(password) } : {}),
+                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -707,7 +738,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(password ? { passwordHash: encryptPassword(password) } : {}),
+                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -730,7 +761,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 phone: phone || undefined,
                 note: customFieldsNote,
                 company: companyTrimmed || undefined,
-                passwordHash: password ? encryptPassword(password) : undefined,
+                passwordHash: registrationPassword ? encryptPassword(registrationPassword) : undefined,
                 customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
                 customerId: ownerForWrite || undefined,
             });
@@ -824,6 +855,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             success: true,
                             message: msg,
                             registrationId: registration.id,
+                            approved: false,
+                            approvalMode: "manual",
                             afterSubmit: safeRedirect.afterSubmit,
                             redirectUrl:
                                 safeRedirect.afterSubmit === "redirect"
@@ -901,10 +934,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         afterSubmit = safeRedirect.afterSubmit;
         redirectUrl = safeRedirect.redirectUrl;
 
+        const wasAutoApproved = approvalMode === "auto";
         return new Response(JSON.stringify({
             success: true,
             message: successMessage,
             registrationId: registration.id,
+            approved: wasAutoApproved,
+            approvalMode: wasAutoApproved ? "auto" : "manual",
             afterSubmit,
             redirectUrl: afterSubmit === "redirect" ? redirectUrl : undefined,
             successMessage: afterSubmit === "message" ? successMessage : undefined,

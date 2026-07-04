@@ -4,7 +4,6 @@ import {
   ensureRegistrationStorefrontPage,
   invalidateRegistrationPageCache,
 } from "./registration-page.server";
-import { ensureOnboardingFormReviewedWhenFormsExist } from "./onboarding-status.server";
 import { sessionHasWriteThemesScope } from "./app-scopes.server";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
 
@@ -68,7 +67,6 @@ async function runAppInstallSetupOnce(
   try {
     await ensureDefaultCustomerB2BForm(shop);
     await ensureDefaultStorefrontRedirectSettings(shop);
-    await ensureOnboardingFormReviewedWhenFormsExist(shop);
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
       accessToken,
       installSetup: true,

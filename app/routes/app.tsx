@@ -3,6 +3,7 @@ import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
 import {
   Outlet,
   useLoaderData,
+  useLocation,
   useRouteError,
   useSearchParams,
 } from "react-router";
@@ -81,14 +82,46 @@ export function shouldRevalidate({
   return defaultShouldRevalidate;
 }
 
+/** Normalize pathname for nav active matching (no trailing slash). */
+function navPathname(pathname: string): string {
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+/**
+ * Shopify `s-app-nav` highlights the link whose `href` best matches the current URL.
+ * Home at `/app` is a prefix of every app route, so it must use `rel="home"` (hidden;
+ * the app name links home). Sibling routes (form list vs editor) need the active
+ * section's current path in `href` so the correct item stays selected.
+ */
+function sectionNavHref(
+  pathname: string,
+  sectionRoot: string,
+  aliases: string[] = [],
+): string {
+  const path = navPathname(pathname);
+  const roots = [sectionRoot, ...aliases];
+  for (const root of roots) {
+    if (path === root || path.startsWith(`${root}/`)) {
+      return path;
+    }
+  }
+  return sectionRoot;
+}
+
 export default function App() {
   const { apiKey, crispWebsiteId, hasActiveSubscription } = useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
 
   /** Keep Shopify `shop` / `host` on nav URLs so Pricing + billing stay enabled inside admin. */
   const nav = useCallback(
     (path: string) => mergeEmbedParamsForAppPath(path, searchParams),
     [searchParams],
+  );
+
+  /** List is `/app/form-config`; create/edit is `/app/form-builder` — keep Form Builder active on both. */
+  const formBuilderHref = nav(
+    sectionNavHref(location.pathname, "/app/form-config", ["/app/form-builder"]),
   );
 
   return (
@@ -98,9 +131,12 @@ export default function App() {
         <s-app-nav>
           {hasActiveSubscription ? (
             <>
-              <s-link href={nav("/app")}>Home</s-link>
+              {/* rel="home": designates /app as home and hides this item (app name = Home). */}
+              <s-link href={nav("/app")} rel="home">
+                Home
+              </s-link>
               <s-link href={nav("/app/customers")}>Customers</s-link>
-              <s-link href={nav("/app/form-config")}>Form Builder</s-link>
+              <s-link href={formBuilderHref}>Form Builder</s-link>
               <s-link href={nav("/app/pricing")}>Pricing</s-link>
               <s-link href={nav("/app/settings")}>Settings</s-link>
             </>
