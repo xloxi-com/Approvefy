@@ -1412,23 +1412,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 }
                 : f
         );
-        if (!config.fields.some((f) => String(f.type).toLowerCase() === "phone")) {
-            const emailIdx = config.fields.findIndex((f) => String(f.type).toLowerCase() === "email");
-            const phoneField: FormField = {
-                label: "Phone",
-                type: "phone",
-                required: true,
-                enabled: true,
-                step: 1,
-                isDefault: false,
-                sortKey: newFieldSortKey(),
-            };
-            if (emailIdx >= 0) {
-                config.fields = [...config.fields.slice(0, emailIdx + 1), phoneField, ...config.fields.slice(emailIdx + 1)];
-            } else {
-                config.fields = [...config.fields, phoneField];
-            }
-        }
     }
 
     config.fields = sanitizeFormFieldsJsonForPlan(config.fields as unknown[], merchantPlan) as FormField[];
