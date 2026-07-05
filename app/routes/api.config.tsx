@@ -150,7 +150,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         if (
             !themeEditorPreview &&
             !guardOnly &&
-            (!admin || !(await shopHasActiveAppSubscription(admin, shop)))
+            admin &&
+            !(await shopHasActiveAppSubscription(admin, shop))
         ) {
             return new Response(
                 JSON.stringify({
@@ -158,7 +159,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     subscriptionRequired: true,
                     error: "Choose a subscription plan in Approvefy admin (Pricing) to activate the registration form.",
                 }),
-                { status: 403, headers: CONFIG_JSON_NO_CACHE },
+                { status: 200, headers: CONFIG_JSON_NO_CACHE },
             );
         }
 

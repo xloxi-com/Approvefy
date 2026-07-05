@@ -45,6 +45,13 @@
         </p>
       </div>
     {% else %}
+      {% liquid
+        assign approvefy_is_register_template = false
+        if template.directory == 'customers' and template.name == 'register'
+          assign approvefy_is_register_template = true
+        endif
+      %}
+      {% unless approvefy_is_register_template %}
       <style>
         @keyframes approvefyMountSpin { to { transform: rotate(360deg); } }
       </style>
@@ -54,11 +61,37 @@
           <span>Loading form…</span>
         </div>
       </div>
+      {% endunless %}
     {% endif %}
   </div>
 </div>
 <script>
 (function () {
+  function pathWithoutLocale(pathname) {
+    var p = pathname || '/';
+    var m = p.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
+    if (m && m[1] && m[1].length <= 6) {
+      return m[2] && m[2].length > 0 ? m[2] : '/';
+    }
+    return p;
+  }
+
+  function isAccountRegisterPagePath() {
+    return pathWithoutLocale(String(window.location.pathname || '/')).toLowerCase().indexOf('/account/register') !== -1;
+  }
+
+  function hideRegistrationBlockOnRegisterPage() {
+    if (!isAccountRegisterPagePath()) return;
+    document.querySelectorAll('[data-approvefy-registration-block]').forEach(function (block) {
+      var section = block.closest('.shopify-section');
+      var target = section || block;
+      target.style.setProperty('display', 'none', 'important');
+      target.setAttribute('data-approvefy-hidden-on-register', '1');
+    });
+  }
+
+  hideRegistrationBlockOnRegisterPage();
+
   function stripApprovefyPageState() {
     document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
       el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');

@@ -2237,6 +2237,26 @@
     return stripped.toLowerCase();
   }
 
+  function isAccountRegisterPagePath() {
+    return normalizeComparePathForRegistration(window.location.pathname).indexOf('/account/register') !== -1;
+  }
+
+  /** App embed injects the form on /account/register — hide duplicate section-block loaders. */
+  function reconcileRegisterPageSectionBlocks() {
+    if (!isAccountRegisterPagePath()) return;
+    document.querySelectorAll('[data-approvefy-registration-block]').forEach(function (block) {
+      var section = block.closest('.shopify-section');
+      var target = section || block;
+      target.style.setProperty('display', 'none', 'important');
+      target.setAttribute('data-approvefy-hidden-on-register', '1');
+      var mount = block.querySelector('.approvefy-registration-mount');
+      if (mount) {
+        var loading = mount.querySelector('.approvefy-form-loading');
+        if (loading && loading.parentNode) loading.parentNode.removeChild(loading);
+      }
+    });
+  }
+
   function isDedicatedRegistrationPagePath(cas) {
     var current = normalizeComparePathForRegistration(window.location.pathname);
     if (/\/pages\/customer-registration\/?$/i.test(current)) {
@@ -2297,7 +2317,7 @@
         return;
       }
     }
-    var isRegisterPage = window.location.pathname.indexOf('/account/register') !== -1;
+    var isRegisterPage = isAccountRegisterPagePath();
     var isInline = !!(inlineRoot && !isRegisterPage);
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
     var floatingLoaderId = 'approvefy-inline-floating-loader';
@@ -2470,6 +2490,7 @@
     } finally {
       clearFloatingInlineLoader();
       clearRegisterSpinnerLoader();
+      reconcileRegisterPageSectionBlocks();
     }
 
     if (initSeq !== approvefyInitSeq) return;
@@ -2545,6 +2566,9 @@
     // If there is no active configuration, leave the native Shopify form as-is (register page), or show a message in the section block.
     if (!hasConfig) {
       setApprovefyFormActiveState(false, inlineRoot);
+      if (isRegisterPage) {
+        reconcileRegisterPageSectionBlocks();
+      }
       if (isInline && inlineRoot) {
         var mountEmpty = inlineRoot.querySelector('.approvefy-registration-mount');
         if (mountEmpty) {
@@ -3084,6 +3108,9 @@
       container.outerHTML = formHTML;
     }
     setApprovefyFormActiveState(true, isInline ? inlineRoot : null);
+    if (isRegisterPage) {
+      reconcileRegisterPageSectionBlocks();
+    }
     window.__approvefyRegistrationFormMounted = true;
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
