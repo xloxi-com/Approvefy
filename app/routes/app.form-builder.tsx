@@ -55,8 +55,7 @@ import {
     sanitizeFormTypeForPlan,
     type MerchantPlanId,
 } from "../lib/merchant-plan";
-import { planAllowsFormAppearance } from "../lib/plan-limits";
-import { planAllowsMultipleForms } from "../lib/plan-limits";
+import { planAllowsFormAppearance, planAllowsMultipleForms } from "../lib/plan-limits";
 import {
     enforceFormPlanLimitsForShop,
     isFormIdAllowedForPlan,
@@ -76,8 +75,6 @@ import {
     STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
     readStorefrontCopyFromDb,
     readStorefrontSubmitButtonFromDb,
-    resolveStorefrontHeadingForFormType,
-    resolveStorefrontDescriptionForFormType,
 } from "../lib/storefront-form-defaults";
 import {
     formatFormCustomerTagsForInput,
@@ -702,7 +699,7 @@ function NewsletterChannelsEditor({
                                         setDraggingChannel(null);
                                         setDropTargetChannel(null);
                                     }}
-                                    onClick={(e) => e.stopPropagation()}
+                                    onMouseDown={(e) => e.stopPropagation()}
                                     style={{
                                         cursor: isDragging ? "grabbing" : "grab",
                                         flex: "0 0 auto",
