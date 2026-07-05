@@ -167,8 +167,8 @@ export default function PricingPage() {
               <BlockStack gap="300">
                 {subscribedPlan == null && !billingReturned ? (
                   <Banner tone="info" title="Choose a plan to get started">
-                    Select Basic, Standard, or Premium below to unlock Customers, Form Builder, Settings, and your
-                    storefront registration form.
+                    Pick Basic, Standard, or Premium to unlock Customers, Form Builder, Settings, and your storefront
+                    form.
                   </Banner>
                 ) : null}
                 {billingReturned && subscribedPlan == null ? (
@@ -308,7 +308,7 @@ export default function PricingPage() {
                       {PRICING_COMPARE_TITLE}
                     </Text>
                     <Text as="p" variant="bodySm" tone="subdued">
-                      See which features are included with Basic, Standard, and Premium.
+                      What&apos;s included in each plan.
                     </Text>
                     <InlineStack gap="400" wrap>
                       <InlineStack gap="150" blockAlign="center" wrap={false}>
