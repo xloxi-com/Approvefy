@@ -71,21 +71,6 @@
     }
   }
 
-  function isThemeEditorDesignPreview() {
-    return isShopifyDesignMode() && !!document.querySelector('[data-approvefy-design-preview]');
-  }
-
-  function markDesignPreviewReady() {
-    var previewRoot = document.querySelector('[data-approvefy-design-preview]');
-    if (previewRoot) {
-      previewRoot.setAttribute('data-approvefy-preview-ready', '1');
-    }
-    var block = document.querySelector('[data-approvefy-registration-block]');
-    if (block) {
-      markInlineRegistrationMounted(block);
-    }
-  }
-
   // Detect locale: from html lang attribute or URL path (e.g. /fr/, /de/, /es/)
   var locale = (document.documentElement.lang || '').toLowerCase().split('-')[0];
   if (!locale) {
@@ -151,47 +136,6 @@
         }, ms);
       }),
     ]);
-  }
-
-  function renderDesignPreviewFormList(forms, activeFormName) {
-    var listEl = document.querySelector('[data-approvefy-form-list]');
-    var previewRoot = document.querySelector('[data-approvefy-design-preview]');
-    if (!listEl) return;
-    listEl.innerHTML = '';
-    if (!Array.isArray(forms) || forms.length === 0) {
-      var emptyLi = document.createElement('li');
-      emptyLi.textContent = 'No forms yet — open Approvefy → Form Builder to create one.';
-      listEl.appendChild(emptyLi);
-      if (previewRoot) {
-        var hint = previewRoot.querySelector('[data-approvefy-form-list-hint]');
-        if (!hint) {
-          hint = document.createElement('p');
-          hint.setAttribute('data-approvefy-form-list-hint', '1');
-          hint.style.margin = '8px 0 0';
-          hint.style.color = '#6b7280';
-          previewRoot.appendChild(hint);
-        }
-        hint.textContent = 'Save the theme after adding this block to your registration page.';
-      }
-      return;
-    }
-    forms.forEach(function (form) {
-      if (!form || typeof form !== 'object') return;
-      var li = document.createElement('li');
-      var label = typeof form.name === 'string' && form.name.trim() ? form.name.trim() : 'Registration form';
-      if (form.isDefault) label += ' (default)';
-      if (activeFormName && label.indexOf(activeFormName) === 0) {
-        li.style.fontWeight = '600';
-      }
-      li.textContent = label;
-      listEl.appendChild(li);
-    });
-    if (previewRoot) {
-      var sub = previewRoot.querySelector('p');
-      if (sub) {
-        sub.textContent = forms.length === 1 ? '1 form available:' : forms.length + ' forms available:';
-      }
-    }
   }
 
   // Backend translations (from Settings) - set after config fetch. When set, these override fallbacks.
@@ -2645,9 +2589,6 @@
     var cfgHeading = typeof headingFromApi === 'string' ? String(headingFromApi).trim() : '';
     var cfgDesc = typeof descFromApi === 'string' ? String(descFromApi).trim() : '';
     var cfgSubmitBtn = typeof submitFromApi === 'string' ? String(submitFromApi).trim() : '';
-    var headingUnset = headingFromApi == null;
-    var descUnset = descFromApi == null;
-    var submitUnset = submitFromApi == null;
     var blockHeading =
       isInline && inlineRoot && inlineRoot.getAttribute('data-heading')
         ? String(inlineRoot.getAttribute('data-heading') || '').trim()

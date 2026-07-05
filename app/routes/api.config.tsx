@@ -10,9 +10,9 @@ import { REGISTRATION_PAGE_PATH } from "../lib/registration-page.constants";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import {
     filterStorefrontFieldsForPlan,
+    getMerchantPlanForShop,
     sanitizeFormTypeForPlan,
 } from "../lib/merchant-plan.server";
-import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
     buildPlanLimitsPayload,
     planAllowsCustomManualLanguages,
