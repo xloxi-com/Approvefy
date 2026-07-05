@@ -45,6 +45,7 @@ import {
     type MerchantPlanId,
 } from "../lib/merchant-plan";
 import {
+    planAllowsCustomManualLanguages,
     planAllowsManualApproval,
     planAllowsMultipleStorefrontLanguages,
     planAllowsSmtpAndEmailCustomization,
@@ -56,7 +57,13 @@ import {
     upsertApprovalTemplate,
     type EmailTemplateRecord,
 } from "../models/email-template.server";
-import { CORE_LANGUAGES, normalizeLangCode, coreLanguageName, type LanguageOption as CoreLanguageOption } from "../lib/languages";
+import {
+    CORE_LANGUAGES,
+    filterLanguageOptionsToCoreOnly,
+    normalizeLangCode,
+    coreLanguageName,
+    type LanguageOption as CoreLanguageOption,
+} from "../lib/languages";
 import { normalizeThemeSettings, THEME_DEFAULTS, type ThemeSettings } from "../lib/theme-settings";
 import { getAppearanceTemplateId } from "../lib/appearance-templates";
 import type { RichTextEditorProps } from "../components/RichTextEditor";
@@ -184,6 +191,47 @@ function ensureCoreLanguagesEnabled(options: LanguageOption[]): LanguageOption[]
         if (!byCode.has(core.code)) byCode.set(core.code, core);
     }
     return Array.from(byCode.values());
+}
+
+function applyPlanLanguageLimits(
+    merchantPlan: MerchantPlanId,
+    input: {
+        defaultLanguage: string;
+        languageOptions: LanguageOption[];
+        formTranslations: Record<string, Record<string, string>>;
+    },
+): {
+    defaultLanguage: string;
+    languageOptions: LanguageOption[];
+    formTranslations: Record<string, Record<string, string>>;
+} {
+    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
+        const enBlock =
+            input.formTranslations.en && typeof input.formTranslations.en === "object"
+                ? input.formTranslations.en
+                : {};
+        return {
+            defaultLanguage: "en",
+            languageOptions: [{ code: "en", name: "English" }],
+            formTranslations: sanitizeFormTranslations({ en: enBlock }),
+        };
+    }
+    if (!planAllowsCustomManualLanguages(merchantPlan)) {
+        const coreOptions = filterLanguageOptionsToCoreOnly(input.languageOptions);
+        const allowed = new Set(coreOptions.map((l) => normalizeLangCode(l.code)));
+        const defaultNorm = normalizeLangCode(input.defaultLanguage);
+        const formTranslations: Record<string, Record<string, string>> = {};
+        for (const [k, v] of Object.entries(input.formTranslations)) {
+            const c = normalizeLangCode(k);
+            if (allowed.has(c)) formTranslations[c] = v;
+        }
+        return {
+            defaultLanguage: allowed.has(defaultNorm) ? defaultNorm : "en",
+            languageOptions: ensureCoreLanguagesEnabled(sanitizeLanguageOptions(coreOptions)),
+            formTranslations: sanitizeFormTranslations(formTranslations),
+        };
+    }
+    return input;
 }
 
 function sanitizeFormTranslations(input: unknown): Record<string, Record<string, string>> {
@@ -740,10 +788,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         };
     }
 
-    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-        defaultLanguage = "en";
-        languageOptions = [{ code: "en", name: "English" }];
-    }
+    const limitedLanguageSettings = applyPlanLanguageLimits(merchantPlan, {
+        defaultLanguage,
+        languageOptions,
+        formTranslations,
+    });
+    defaultLanguage = limitedLanguageSettings.defaultLanguage;
+    languageOptions = limitedLanguageSettings.languageOptions;
+    formTranslations = limitedLanguageSettings.formTranslations;
 
     customerApprovalSettings = {
         ...customerApprovalSettings,
@@ -787,12 +839,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         try {
             const parsed = translationsJson ? (JSON.parse(translationsJson) as Record<string, Record<string, string>>) : {};
             let formTranslations = sanitizeFormTranslations(parsed);
-            if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-                const enBlock = formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {};
-                formTranslations = sanitizeFormTranslations({ en: enBlock });
-            }
             const existing = await prisma.appSettings.findUnique({ where: { shop } });
             const base = existing || { defaultLanguage: "en", languageOptions: [] };
+            const existingLanguageOptions = sanitizeLanguageOptions(
+                Array.isArray((base as { languageOptions?: unknown }).languageOptions)
+                    ? ((base as { languageOptions: Array<{ code?: string; name?: string }> }).languageOptions)
+                    : [],
+            );
+            const limited = applyPlanLanguageLimits(merchantPlan, {
+                defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
+                languageOptions: existingLanguageOptions,
+                formTranslations,
+            });
+            formTranslations = limited.formTranslations;
             await prisma.appSettings.upsert({
                 where: { shop },
                 update: { formTranslations, updatedAt: new Date() },
@@ -877,21 +936,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         })
         .filter((l): l is LanguageOption => !!l);
     languageOptions = ensureCoreLanguagesEnabled(sanitizeLanguageOptions(languageOptions));
-    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-        languageOptions = [{ code: "en", name: "English" }];
-    }
-
-    const safeDefaultLanguage = !planAllowsMultipleStorefrontLanguages(merchantPlan)
-        ? "en"
-        : normalizeLangCode(defaultLanguage) || "en";
-
-    if (formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)) {
-        formTranslations = sanitizeFormTranslations(formTranslations);
-        if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-            const en = formTranslations.en;
-            formTranslations = sanitizeFormTranslations(en && typeof en === "object" ? { en } : {});
-        }
-    }
+    const limitedLanguageSettings = applyPlanLanguageLimits(merchantPlan, {
+        defaultLanguage: normalizeLangCode(defaultLanguage) || "en",
+        languageOptions,
+        formTranslations:
+            formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)
+                ? sanitizeFormTranslations(formTranslations)
+                : {},
+    });
+    languageOptions = limitedLanguageSettings.languageOptions;
+    const safeDefaultLanguage = limitedLanguageSettings.defaultLanguage;
+    formTranslations = limitedLanguageSettings.formTranslations;
 
     let customerApprovalSettings: CustomerApprovalSettings | undefined;
     const rawCas = formData.get("customerApprovalSettings") as string | null;
@@ -1295,6 +1350,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     } = data;
     const planBasic = merchantPlan === "basic";
     const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
+    const planCustomLanguageLocked = !planAllowsCustomManualLanguages(merchantPlan);
     const planManualApprovalLocked = !planAllowsManualApproval(merchantPlan);
     const planSmtpLocked = !planAllowsSmtpAndEmailCustomization(merchantPlan);
     const actionData = useActionData<typeof action>();
@@ -1459,6 +1515,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     }, [actionData]);
 
     const handleAddCustomLanguage = () => {
+        if (planCustomLanguageLocked) return;
         const code = newLangCode.trim().toLowerCase();
         const name = newLangName.trim() || code;
         if (!code) return;
@@ -1919,7 +1976,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Box paddingBlockEnd="400">
                         <PlanUpgradeBanner
                             requiredPlan="Standard"
-                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, SMTP, and editable email templates unlock on Standard. Multiple languages unlock on Premium."
+                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, SMTP, and editable email templates unlock on Standard. Multiple languages unlock on Standard; custom manual languages unlock on Premium."
                         />
                     </Box>
                 )}
@@ -2036,8 +2093,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 {planLanguageLocked && (
                                     <Box paddingBlockEnd="400">
                                         <PlanUpgradeBanner
-                                            requiredPlan="Premium"
-                                            message="Multiple storefront languages and per-language form translations are included on Premium. Basic and Standard use English only."
+                                            requiredPlan="Standard"
+                                            message="Multiple storefront languages and per-language form translations are included on Standard. Basic uses English only."
                                         />
                                     </Box>
                                 )}
@@ -2153,6 +2210,12 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 <Text as="h3" variant="headingSm">
                                                     Add custom language
                                                 </Text>
+                                                {planCustomLanguageLocked && !planLanguageLocked && (
+                                                    <PlanUpgradeBanner
+                                                        requiredPlan="Premium"
+                                                        message="Add manual language codes (not in the list above) on Premium."
+                                                    />
+                                                )}
                                                 <Text as="p" tone="subdued" variant="bodySm">
                                                     Add a manual language code and name if it is not listed above.
                                                 </Text>
@@ -2164,7 +2227,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                             onChange={setNewLangCode}
                                                             placeholder="fr"
                                                             autoComplete="off"
-                                                            disabled={planLanguageLocked}
+                                                            disabled={planCustomLanguageLocked}
                                                         />
                                                     </Box>
                                                     <Box minWidth="220px">
@@ -2174,10 +2237,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                             onChange={setNewLangName}
                                                             placeholder="French"
                                                             autoComplete="off"
-                                                            disabled={planLanguageLocked}
+                                                            disabled={planCustomLanguageLocked}
                                                         />
                                                     </Box>
-                                                    <Button variant="primary" onClick={handleAddCustomLanguage} disabled={planLanguageLocked}>
+                                                    <Button variant="primary" onClick={handleAddCustomLanguage} disabled={planCustomLanguageLocked}>
                                                         Add language
                                                     </Button>
                                                 </InlineStack>
@@ -2203,6 +2266,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                                             variant="plain"
                                                                             tone="critical"
                                                                             onClick={() => handleRemoveCustomLanguage(l.code)}
+                                                                            disabled={planCustomLanguageLocked}
                                                                         >
                                                                             Remove
                                                                         </Button>

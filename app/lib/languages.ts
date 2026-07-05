@@ -21,7 +21,11 @@ export function normalizeLangCode(code: unknown): string {
 }
 
 export function isCoreLanguageCode(code: string): boolean {
-    return CORE_LANGUAGE_CODES.includes(code);
+    return CORE_LANGUAGE_CODES.includes(normalizeLangCode(code));
+}
+
+export function filterLanguageOptionsToCoreOnly(options: LanguageOption[]): LanguageOption[] {
+    return options.filter((l) => isCoreLanguageCode(l.code));
 }
 
 export function coreLanguageName(code: string): string | null {

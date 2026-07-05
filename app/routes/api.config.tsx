@@ -2,7 +2,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG } from "../lib/translations.server";
-import { CORE_LANGUAGES, normalizeLangCode } from "../lib/languages";
+import { CORE_LANGUAGES, isCoreLanguageCode, normalizeLangCode } from "../lib/languages";
 import { buildThemeCss, getGoogleFontName, normalizeThemeSettings } from "../lib/theme-settings";
 import { appendAppearanceTemplateCss, getAppearanceTemplateId } from "../lib/appearance-templates";
 import { BUILTIN_EN_LOGGED_IN_BLOCKED_MESSAGE } from "../lib/settings-ui-i18n";
@@ -15,6 +15,7 @@ import {
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
     buildPlanLimitsPayload,
+    planAllowsCustomManualLanguages,
     planAllowsMultipleStorefrontLanguages,
 } from "../lib/plan-limits.server";
 import { planAllowsMultipleForms } from "../lib/plan-limits";
@@ -484,6 +485,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                             return true;
                         });
                     }
+                    if (!planAllowsCustomManualLanguages(merchantPlan)) {
+                        availableLocales = availableLocales.filter((c) => isCoreLanguageCode(c));
+                    }
                     if (!availableLocales.includes("en")) availableLocales.unshift("en");
 
                     const savedCss = (settings as { customCss?: string | null }).customCss;
@@ -647,6 +651,24 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 enOnly.en = ftAll.en;
             }
             translations = getLangTranslations(enOnly, "en", DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG);
+        } else if (!planAllowsCustomManualLanguages(merchantPlan)) {
+            effectiveAvailableLocales = effectiveAvailableLocales.filter((c) => isCoreLanguageCode(c));
+            if (!effectiveAvailableLocales.includes("en")) effectiveAvailableLocales.unshift("en");
+            if (!isCoreLanguageCode(effectiveLocale)) effectiveLocale = "en";
+            const ftAll =
+                shop && settings
+                    ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
+                    : {};
+            const coreOnly: Record<string, Record<string, string>> = {};
+            for (const [k, v] of Object.entries(ftAll)) {
+                if (isCoreLanguageCode(k)) coreOnly[normalizeLangCode(k)] = v;
+            }
+            translations = getLangTranslations(
+                coreOnly,
+                effectiveLocale,
+                DEFAULT_TRANSLATIONS_EN,
+                DEFAULT_TRANSLATIONS_BY_LANG,
+            );
         }
         if (merchantPlan === "basic") {
             if (customerApprovalSettings) {
