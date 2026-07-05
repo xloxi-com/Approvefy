@@ -31,40 +31,35 @@
   {% endif %}
 >
   <div class="approvefy-registration-mount">
-    {% if request.design_mode %}
-      <div
-        class="approvefy-form-design-preview"
-        data-approvefy-design-preview
-        style="padding:24px 16px;border:1px dashed #c4cdd5;border-radius:8px;background:#f9fafb;color:#374151;font-size:14px;line-height:1.5;"
-      >
-        <p style="margin:0 0 12px;font-weight:600;">Approvefy registration form</p>
-        <p style="margin:0 0 8px;color:#6b7280;">Loading your forms…</p>
-        <ul data-approvefy-form-list style="margin:0;padding-left:20px;color:#4b5563;"></ul>
-        <p style="margin:12px 0 0;color:#6b7280;font-size:13px;">
-          Turn on the Approvefy app embed under <strong>App embeds</strong> for checkout guard and registration scripts to run on your store.
-        </p>
+    <style>
+      @keyframes approvefyMountSpin { to { transform: rotate(360deg); } }
+    </style>
+    <div class="approvefy-form-loading" style="padding:16px 16px;text-align:center;color:#6b7280;font-size:15px;line-height:1.5;">
+      <div style="display:inline-flex;align-items:center;justify-content:center;gap:12px;">
+        <span style="width:22px;height:22px;border:2px solid #e5e7eb;border-top-color:#111827;border-radius:50%;display:inline-block;animation:approvefyMountSpin .75s linear infinite;flex-shrink:0;" aria-hidden="true"></span>
+        <span>Loading form…</span>
       </div>
-    {% else %}
-      {% liquid
-        assign approvefy_is_register_template = false
-        if template.directory == 'customers' and template.name == 'register'
-          assign approvefy_is_register_template = true
-        endif
-      %}
-      {% unless approvefy_is_register_template %}
-      <style>
-        @keyframes approvefyMountSpin { to { transform: rotate(360deg); } }
-      </style>
-      <div class="approvefy-form-loading" style="padding:16px 16px;text-align:center;color:#6b7280;font-size:15px;line-height:1.5;">
-        <div style="display:inline-flex;align-items:center;justify-content:center;gap:12px;">
-          <span style="width:22px;height:22px;border:2px solid #e5e7eb;border-top-color:#111827;border-radius:50%;display:inline-block;animation:approvefyMountSpin .75s linear infinite;flex-shrink:0;" aria-hidden="true"></span>
-          <span>Loading form…</span>
-        </div>
-      </div>
-      {% endunless %}
-    {% endif %}
+    </div>
   </div>
 </div>
+<script>
+(function () {
+  var prev = window.__REGISTRATION_FORM_CONFIG__ || {};
+  var blockFormId = {{ block.settings.form_id | default: '' | json }};
+  var trimId = typeof blockFormId === 'string' ? blockFormId.trim() : '';
+  var next = Object.assign({}, prev);
+  if (trimId) next.embedFormId = trimId;
+  var pendingEn = {{ block.settings.pending_message | default: '' | json }};
+  var pendingFr = {{ block.settings.pending_message_fr | default: '' | json }};
+  if (typeof pendingEn === 'string' && pendingEn.trim()) {
+    next.pendingMessage = Object.assign({}, next.pendingMessage || {}, { en: pendingEn.trim() });
+  }
+  if (typeof pendingFr === 'string' && pendingFr.trim()) {
+    next.pendingMessage = Object.assign({}, next.pendingMessage || {}, { fr: pendingFr.trim() });
+  }
+  window.__REGISTRATION_FORM_CONFIG__ = next;
+})();
+</script>
 <script>
 (function () {
   function pathWithoutLocale(pathname) {

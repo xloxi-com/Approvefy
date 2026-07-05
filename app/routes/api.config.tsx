@@ -30,8 +30,9 @@ import {
 } from "../lib/storefront-redirect-settings";
 import { fetchStorefrontCustomerTags } from "../lib/storefront-customer-tags.server";
 import {
-    resolveStorefrontDescriptionForFormType,
-    resolveStorefrontHeadingForFormType,
+    resolveLocalizedStorefrontDescription,
+    resolveLocalizedStorefrontHeading,
+    resolveLocalizedStorefrontSubmitButton,
 } from "../lib/storefront-form-defaults";
 import { filterFieldsForFormType } from "../lib/default-form-config";
 import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
@@ -696,13 +697,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             filterStorefrontFieldsForPlan(fieldsForStorefront, merchantPlan),
             resolvedFormType,
         );
-        const resolvedStorefrontHeading = resolveStorefrontHeadingForFormType(
+        const resolvedStorefrontHeading = resolveLocalizedStorefrontHeading(
             resolvedFormType,
             config.storefrontHeading,
+            translations,
         );
-        const resolvedStorefrontDescription = resolveStorefrontDescriptionForFormType(
+        const resolvedStorefrontDescription = resolveLocalizedStorefrontDescription(
             resolvedFormType,
             config.storefrontDescription,
+            translations,
+        );
+        const resolvedStorefrontSubmitButtonText = resolveLocalizedStorefrontSubmitButton(
+            config.storefrontSubmitButtonText,
+            translations,
         );
 
         const availableForms =
@@ -729,6 +736,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             formType: resolvedFormType,
             storefrontHeading: resolvedStorefrontHeading,
             storefrontDescription: resolvedStorefrontDescription,
+            storefrontSubmitButtonText: resolvedStorefrontSubmitButtonText,
             fields: tierFilteredFields,
             shopCountryCode,
             ...(marketCountryCodes ? { marketCountryCodes } : {}),

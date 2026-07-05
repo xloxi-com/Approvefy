@@ -75,6 +75,8 @@ import {
     STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
     readStorefrontCopyFromDb,
     readStorefrontSubmitButtonFromDb,
+    normalizeStorefrontCopyForDb,
+    normalizeStorefrontSubmitButtonForDb,
 } from "../lib/storefront-form-defaults";
 import {
     formatFormCustomerTagsForInput,
@@ -1297,7 +1299,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
             storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
         }
-        storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
+        storefrontSubmitButtonText = "";
         const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
@@ -1361,7 +1363,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             name = DEFAULT_CUSTOMER_B2B_FORM_NAME;
             storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
             storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
-            storefrontSubmitButtonText = STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
+            storefrontSubmitButtonText = "";
         }
         const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
@@ -1636,9 +1638,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const isDefault = formData.get("isDefault") === "true" || formData.get("isDefault") === "1";
     const enabled = formData.get("enabled") !== "false" && formData.get("enabled") !== "0";
     const showProgressBarRaw = formData.get("showProgressBar");
-    const storefrontHeading = trimStorefrontCopy(formData.get("storefrontHeading"), 200);
-    const storefrontDescription = trimStorefrontCopy(formData.get("storefrontDescription"), 2000);
-    const storefrontSubmitButtonText = trimStorefrontCopy(formData.get("storefrontSubmitButtonText"), 100);
+    const storefrontHeadingRaw = trimStorefrontCopy(formData.get("storefrontHeading"), 200);
+    const storefrontDescriptionRaw = trimStorefrontCopy(formData.get("storefrontDescription"), 2000);
+    const storefrontSubmitButtonText = normalizeStorefrontSubmitButtonForDb(
+        trimStorefrontCopy(formData.get("storefrontSubmitButtonText"), 100),
+    );
     const customerTagsJson = normalizeFormCustomerTagsFromDb(
         parseFormCustomerTagsInput(String(formData.get("customerTags") || "")),
     );
@@ -1671,6 +1675,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         formSupportsMultiStepSettings(safeFormType) &&
         showProgressBarRaw !== "false" &&
         showProgressBarRaw !== "0";
+    const storefrontHeading = normalizeStorefrontCopyForDb(
+        storefrontHeadingRaw,
+        safeFormType,
+        "heading",
+    );
+    const storefrontDescription = normalizeStorefrontCopyForDb(
+        storefrontDescriptionRaw,
+        safeFormType,
+        "description",
+    );
 
     let appearancePayload: { themeSettings: ThemeSettings; customCss: string; appearanceTemplateId: string } | null = null;
     const shopAppearanceRaw = formData.get("shopAppearance") as string | null;

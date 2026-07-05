@@ -374,6 +374,9 @@
       of: 'sur',
       createYourAccount: 'Cr\u00e9ez votre compte',
       formDescription: 'Veuillez remplir les informations ci-dessous. Votre inscription sera examin\u00e9e par notre \u00e9quipe.',
+      b2bCompanyHeading: 'Entreprise B2B',
+      b2bCompanyDescription:
+        'Veuillez remplir les informations ci-dessous pour enregistrer votre entreprise. Votre demande sera examin\u00e9e par notre \u00e9quipe.',
       formNotConfigured: "Le formulaire d'inscription n'est pas encore configur\u00e9. Veuillez contacter le propri\u00e9taire de la boutique.",
       enterPrefix: 'Saisir ',
       selectPlaceholder: 'S\u00e9lectionner...',
@@ -443,6 +446,9 @@
     'Password': 'Mot de passe',
     'Phone': 'T\u00e9l\u00e9phone',
     'Company': 'Entreprise',
+    'Company Name': 'Nom de l\'entreprise',
+    'Company ID': 'ID entreprise',
+    'Tax ID': 'Num\u00e9ro de TVA',
     'Address': 'Adresse',
     'City': 'Ville',
     'State': '\u00c9tat / R\u00e9gion',
@@ -459,6 +465,8 @@
     'Phone Number': 'Telefonnummer',
     'Company': 'Firma',
     'Company Name': 'Firmenname',
+    'Company ID': 'Firmen-ID',
+    'Tax ID': 'Steuer-ID',
     'Address': 'Adresse',
     'City': 'Stadt',
     'State': 'Bundesland / Region',
@@ -477,6 +485,8 @@
     'Phone Number': 'Número de teléfono',
     'Company': 'Empresa',
     'Company Name': 'Nombre de la empresa',
+    'Company ID': 'ID de empresa',
+    'Tax ID': 'NIF / CIF',
     'Address': 'Dirección',
     'City': 'Ciudad',
     'State': 'Estado / Provincia',
@@ -495,6 +505,8 @@
     'Phone Number': 'Numero di telefono',
     'Company': 'Azienda',
     'Company Name': 'Nome azienda',
+    'Company ID': 'ID azienda',
+    'Tax ID': 'Partita IVA / Codice fiscale',
     'Address': 'Indirizzo',
     'City': 'Città',
     'State': 'Stato / Provincia',
@@ -513,6 +525,8 @@
     'Phone Number': 'Telefoonnummer',
     'Company': 'Bedrijf',
     'Company Name': 'Bedrijfsnaam',
+    'Company ID': 'Bedrijfs-ID',
+    'Tax ID': 'BTW-nummer',
     'Address': 'Adres',
     'City': 'Plaats',
     'State': 'Provincie / Regio',
@@ -531,6 +545,8 @@
     'Phone Number': 'Numer telefonu',
     'Company': 'Firma',
     'Company Name': 'Nazwa firmy',
+    'Company ID': 'ID firmy',
+    'Tax ID': 'NIP / REGON',
     'Address': 'Adres',
     'City': 'Miasto',
     'State': 'Województwo / Region',
@@ -549,6 +565,8 @@
     'Phone Number': 'Número de telefone',
     'Company': 'Empresa',
     'Company Name': 'Nome da empresa',
+    'Company ID': 'ID da empresa',
+    'Tax ID': 'NIF',
     'Address': 'Endereço',
     'City': 'Cidade',
     'State': 'Estado / Província',
@@ -658,7 +676,7 @@
 
   // Config caching: short TTL so Appearance / form saves show on storefront soon; tab focus still forces refresh.
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
-  var CACHE_SCHEMA_VERSION = 'v16';
+  var CACHE_SCHEMA_VERSION = 'v18';
   var CONFIG_CACHE_KEY = function () {
     return (
       'customer_approval_config_' +
@@ -2309,14 +2327,6 @@
   async function init(shopDomain) {
     var initSeq = ++approvefyInitSeq;
     var inlineRoot = document.querySelector('[data-approvefy-registration-block]');
-    if (isThemeEditorDesignPreview()) {
-      var previewReady =
-        inlineRoot &&
-        inlineRoot.querySelector('[data-approvefy-design-preview][data-approvefy-preview-ready="1"]');
-      if (previewReady) {
-        return;
-      }
-    }
     var isRegisterPage = isAccountRegisterPagePath();
     var isInline = !!(inlineRoot && !isRegisterPage);
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
@@ -2392,7 +2402,7 @@
       }
     }
 
-    if (onDedicatedRegistrationPage) {
+    if (onDedicatedRegistrationPage && !isShopifyDesignMode()) {
       var gateCfgCached = readCachedConfig();
       if (
         gateCfgCached &&
@@ -2470,7 +2480,7 @@
         backendCustomCss = String(config.customCss);
       }
       if (config.fields && Array.isArray(config.fields) && config.fields.length > 0) {
-        if (!isThemeEditorDesignPreview() && !(config.formPlanLocked || (config.formNotFound && embedFormId))) {
+        if (!(config.formPlanLocked || (config.formNotFound && embedFormId))) {
           var formType = (config.formType || '').toLowerCase();
           const formResult = buildFormFieldsHTML(config.fields);
           formFieldsHTML = formResult.html;
@@ -2479,14 +2489,8 @@
           window.__registrationFormType = formType;
         }
       }
-      if (isShopifyDesignMode() && config && Array.isArray(config.availableForms)) {
-        renderDesignPreviewFormList(config.availableForms, config.name || '');
-      }
     } catch (e) {
       console.warn('[Approvefy] Could not load form config:', e);
-      if (isShopifyDesignMode()) {
-        renderDesignPreviewFormList([], '');
-      }
     } finally {
       clearFloatingInlineLoader();
       clearRegisterSpinnerLoader();
@@ -2494,17 +2498,6 @@
     }
 
     if (initSeq !== approvefyInitSeq) return;
-
-    if (isThemeEditorDesignPreview()) {
-      setApprovefyFormActiveState(false, inlineRoot);
-      if (config && Array.isArray(config.availableForms)) {
-        renderDesignPreviewFormList(config.availableForms, config.name || '');
-      } else if (isShopifyDesignMode()) {
-        renderDesignPreviewFormList([], '');
-      }
-      markDesignPreviewReady();
-      return;
-    }
 
     if (config && typeof config === 'object') {
       var cas0 = config.customerApprovalSettings;
@@ -2551,6 +2544,7 @@
     }
 
     if (
+      !isShopifyDesignMode() &&
       config &&
       config.customerApprovalSettings &&
       isDedicatedRegistrationPagePath(config.customerApprovalSettings) &&
@@ -2575,26 +2569,12 @@
           var planLockedMsg =
             window.__approvefyFormPlanLockedMessage ||
             (config && typeof config.formPlanLockedMessage === 'string' ? config.formPlanLockedMessage : '');
-          if (isShopifyDesignMode()) {
-            var previewOnly = mountEmpty.querySelector('[data-approvefy-design-preview]');
-            if (!previewOnly) {
-              mountEmpty.innerHTML =
-                '<div class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
-                escapeHtml(
-                  planLockedMsg && readEmbedFormId()
-                    ? planLockedMsg
-                    : t('formNotConfigured')
-                ) +
-                '</div>';
-            }
-          } else {
-            mountEmpty.innerHTML =
-              '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
-              escapeHtml(
-                planLockedMsg && readEmbedFormId() ? planLockedMsg : t('formNotConfigured')
-              ) +
-              '</p>';
-          }
+          mountEmpty.innerHTML =
+            '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
+            escapeHtml(
+              planLockedMsg && readEmbedFormId() ? planLockedMsg : t('formNotConfigured')
+            ) +
+            '</p>';
         }
       }
       return;
@@ -2695,20 +2675,38 @@
     var skipFormHeader =
       isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
     var isCompanyForm = (config && config.formType || window.__registrationFormType || '').toLowerCase() === 'company';
-    var h2Text = cfgHeading
+    var BUILTIN_EN_COMPANY_HEADING = 'B2B Company';
+    var BUILTIN_EN_COMPANY_DESC =
+      'Please fill out the information below to register your company. Your application will be reviewed by our team.';
+    var BUILTIN_EN_ACCOUNT_HEADING = 'Create Your Account';
+    var BUILTIN_EN_FORM_DESC =
+      'Please fill out the information below to create your account. Your registration will be reviewed by our team.';
+    function isBuiltinStorefrontHeading(text) {
+      var v = (text || '').trim();
+      if (!v) return true;
+      return isCompanyForm ? v === BUILTIN_EN_COMPANY_HEADING : v === BUILTIN_EN_ACCOUNT_HEADING;
+    }
+    function isBuiltinStorefrontDescription(text) {
+      var v = (text || '').trim();
+      if (!v) return true;
+      return isCompanyForm ? v === BUILTIN_EN_COMPANY_DESC : v === BUILTIN_EN_FORM_DESC;
+    }
+    var h2Text = cfgHeading && !isBuiltinStorefrontHeading(cfgHeading)
       ? escapeHtml(cfgHeading)
       : blockHeading
         ? escapeHtml(blockHeading)
-        : headingUnset
-          ? escapeHtml(isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount'))
-          : '';
-    var descText = cfgDesc
+        : escapeHtml(isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount'));
+    var descText = cfgDesc && !isBuiltinStorefrontDescription(cfgDesc)
       ? escapeHtml(cfgDesc)
       : blockDescription
         ? escapeHtml(blockDescription)
-        : descUnset
-          ? escapeHtml(isCompanyForm ? t('b2bCompanyDescription') : t('formDescription'))
-          : '';
+        : escapeHtml(isCompanyForm ? t('b2bCompanyDescription') : t('formDescription'));
+    var BUILTIN_EN_SUBMIT = 'Submit';
+    function isBuiltinSubmitButton(text) {
+      var v = (text || '').trim();
+      return !v || v === BUILTIN_EN_SUBMIT;
+    }
+    var submitLabel = isBuiltinSubmitButton(cfgSubmitBtn) ? (t('submit') || 'Submit') : cfgSubmitBtn;
     var formHeaderHtml = '';
     if (!skipFormHeader && (h2Text || descText)) {
       formHeaderHtml =
@@ -3038,7 +3036,7 @@
           ${formFieldsHTML}
           ${stepNavHTML}
           <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ${stepCount > 1 ? 'style="display:none"' : ''}>
-            <span id="btn-text">${escapeHtml(cfgSubmitBtn || (submitUnset ? (t('submit') || 'Submit') : ''))}</span>
+            <span id="btn-text">${escapeHtml(submitLabel)}</span>
             <span id="btn-loading" class="custom-btn-loading" style="display:none;">
               <span class="custom-btn-spinner" aria-hidden="true"></span>
               <span>${escapeHtml(t('processing'))}</span>
@@ -4231,6 +4229,14 @@
     
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+
+      if (isShopifyDesignMode()) {
+        showMessage(
+          'Theme editor preview only. Save the theme, then test registration on your live storefront.',
+          'warning'
+        );
+        return;
+      }
 
       if (config && config.registrationClosed) {
         var limitMsg =
