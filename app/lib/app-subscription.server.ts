@@ -50,6 +50,8 @@ export function warmBillingCaches(shop: string, plan: MerchantPlanId | null): vo
   setCache(billingCacheKey(key), plan != null, SUBSCRIPTION_CACHE_TTL_MS);
   if (plan) {
     setCache(shopKey(key, "merchantPlan"), plan, CACHE_TTL.merchantPlan);
+  } else {
+    invalidateCache(shopKey(key, "merchantPlan"));
   }
 }
 

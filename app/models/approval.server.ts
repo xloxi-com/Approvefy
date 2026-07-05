@@ -23,6 +23,7 @@ import {
 } from "../lib/customer-approval-settings.server";
 import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "../lib/cache.server";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
+import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
   extractFormCustomerTagsFromCustomData,
   extractFormTypeFromCustomData,
@@ -1641,7 +1642,8 @@ export async function getCustomerApprovalModeForShop(shop: string): Promise<"aut
   try {
     const settings = await getCachedAppSettings(shop);
     const parsed = parseCustomerApprovalSettings(settings?.customerApprovalSettings);
-    mode = readApprovalModeFromParsedSettings(parsed, settings?.merchantPlan);
+    const merchantPlan = await getMerchantPlanForShop(shop);
+    mode = readApprovalModeFromParsedSettings(parsed, merchantPlan);
   } catch {
     /* ignore */
   }

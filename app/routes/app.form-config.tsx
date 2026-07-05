@@ -26,7 +26,7 @@ import { SectionCard } from "../components/SectionCard";
 import { EditIcon, DeleteIcon, PlusIcon, ClipboardIcon, DuplicateIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { getMerchantPlanForShop, type MerchantPlanId } from "../lib/merchant-plan.server";
+import { resolveMerchantPlanForAdmin, type MerchantPlanId } from "../lib/merchant-plan.server";
 import { planAllowsMultipleForms } from "../lib/plan-limits";
 import { enforceFormPlanLimitsForShop } from "../lib/enforce-plan-limits.server";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
@@ -124,13 +124,13 @@ export type FormConfigLoaderData = {
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfigLoaderData> => {
-    const { session } = await authenticate.admin(request);
+    const { session, admin } = await authenticate.admin(request);
     const shop = session.shop;
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
     const themeEditorUrl = `https://admin.shopify.com/store/${storeHandle}/themes/current/editor?template=customers/register&context=apps`;
     const [merchantPlan, formCount] = await Promise.all([
-        getMerchantPlanForShop(shop),
+        resolveMerchantPlanForAdmin(admin, shop),
         prisma.formConfig.count({ where: { shop } }),
     ]);
     const allowedFormId = planAllowsMultipleForms(merchantPlan)
@@ -169,7 +169,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const formId = formData.get("formId") as string | null;
         if (!formId) return { success: false, error: "Missing form ID" };
         try {
-            const plan = await getMerchantPlanForShop(shop);
+            const plan = await resolveMerchantPlanForAdmin(admin, shop);
             const existingCount = await prisma.formConfig.count({ where: { shop } });
             if (!planAllowsMultipleForms(plan) && existingCount >= 1) {
                 return {

@@ -38,10 +38,9 @@ import {
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
-import { getMerchantPlanForShop, invalidateMerchantPlanCache } from "../lib/merchant-plan.server";
+import { resolveMerchantPlanForAdmin } from "../lib/merchant-plan.server";
 import {
     mergeIncomingApprovalSettingsForBasicSave,
-    resolveMerchantPlan,
     type MerchantPlanId,
 } from "../lib/merchant-plan";
 import {
@@ -50,6 +49,7 @@ import {
     planAllowsMultipleStorefrontLanguages,
     planAllowsSmtpAndEmailCustomization,
 } from "../lib/plan-limits";
+import { applyPlanLanguageLimitsForShop } from "../lib/plan-language-limits.server";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
 import {
     getEmailTemplatesBySlugs,
@@ -59,7 +59,6 @@ import {
 } from "../models/email-template.server";
 import {
     CORE_LANGUAGES,
-    filterLanguageOptionsToCoreOnly,
     normalizeLangCode,
     coreLanguageName,
     type LanguageOption as CoreLanguageOption,
@@ -191,47 +190,6 @@ function ensureCoreLanguagesEnabled(options: LanguageOption[]): LanguageOption[]
         if (!byCode.has(core.code)) byCode.set(core.code, core);
     }
     return Array.from(byCode.values());
-}
-
-function applyPlanLanguageLimits(
-    merchantPlan: MerchantPlanId,
-    input: {
-        defaultLanguage: string;
-        languageOptions: LanguageOption[];
-        formTranslations: Record<string, Record<string, string>>;
-    },
-): {
-    defaultLanguage: string;
-    languageOptions: LanguageOption[];
-    formTranslations: Record<string, Record<string, string>>;
-} {
-    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-        const enBlock =
-            input.formTranslations.en && typeof input.formTranslations.en === "object"
-                ? input.formTranslations.en
-                : {};
-        return {
-            defaultLanguage: "en",
-            languageOptions: [{ code: "en", name: "English" }],
-            formTranslations: sanitizeFormTranslations({ en: enBlock }),
-        };
-    }
-    if (!planAllowsCustomManualLanguages(merchantPlan)) {
-        const coreOptions = filterLanguageOptionsToCoreOnly(input.languageOptions);
-        const allowed = new Set(coreOptions.map((l) => normalizeLangCode(l.code)));
-        const defaultNorm = normalizeLangCode(input.defaultLanguage);
-        const formTranslations: Record<string, Record<string, string>> = {};
-        for (const [k, v] of Object.entries(input.formTranslations)) {
-            const c = normalizeLangCode(k);
-            if (allowed.has(c)) formTranslations[c] = v;
-        }
-        return {
-            defaultLanguage: allowed.has(defaultNorm) ? defaultNorm : "en",
-            languageOptions: ensureCoreLanguagesEnabled(sanitizeLanguageOptions(coreOptions)),
-            formTranslations: sanitizeFormTranslations(formTranslations),
-        };
-    }
-    return input;
 }
 
 function sanitizeFormTranslations(input: unknown): Record<string, Record<string, string>> {
@@ -465,6 +423,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ]);
     const shop = session?.shop || "";
     let merchantPlan: MerchantPlanId = "standard";
+    if (shop) {
+        merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
+    }
 
     const shopMetaDefault: ShopMetaForClient = { storeName: "Store", storeEmail: "", storeLogoUrl: null };
     let shopMetaPromise: Promise<ShopMetaForClient> = Promise.resolve(shopMetaDefault);
@@ -503,7 +464,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             smtp = smtpResult;
             rejectionTemplate = emailTemplatesBySlug.get("rejection") ?? null;
             approvalTemplate = emailTemplatesBySlug.get("approval") ?? null;
-            merchantPlan = resolveMerchantPlan(settingsResult?.merchantPlan ?? undefined);
             smtpSettings = smtp;
             void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
                 console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
@@ -788,7 +748,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         };
     }
 
-    const limitedLanguageSettings = applyPlanLanguageLimits(merchantPlan, {
+    const limitedLanguageSettings = applyPlanLanguageLimitsForShop(merchantPlan, {
         defaultLanguage,
         languageOptions,
         formTranslations,
@@ -830,7 +790,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return { error: "No shop" };
     }
 
-    const merchantPlan = await getMerchantPlanForShop(shop);
+    const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
 
     const formData = await request.formData();
     const intent = formData.get("intent") as string;
@@ -846,7 +806,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     ? ((base as { languageOptions: Array<{ code?: string; name?: string }> }).languageOptions)
                     : [],
             );
-            const limited = applyPlanLanguageLimits(merchantPlan, {
+            const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
                 defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
                 languageOptions: existingLanguageOptions,
                 formTranslations,
@@ -936,7 +896,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         })
         .filter((l): l is LanguageOption => !!l);
     languageOptions = ensureCoreLanguagesEnabled(sanitizeLanguageOptions(languageOptions));
-    const limitedLanguageSettings = applyPlanLanguageLimits(merchantPlan, {
+    const limitedLanguageSettings = applyPlanLanguageLimitsForShop(merchantPlan, {
         defaultLanguage: normalizeLangCode(defaultLanguage) || "en",
         languageOptions,
         formTranslations:
@@ -1155,8 +1115,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         invalidateCache(shopKey(shop, "registrationAfterSubmit"));
         invalidateCache(shopKey(shop, "approvalMode"));
         invalidateCache(shopKey(shop, "approvedTags"));
-        invalidateCache(shopKey(shop, "merchantPlan"));
-        invalidateMerchantPlanCache(shop);
         try {
             if (settingsToPersist.redirectSignInLinksToFormPage === true) {
                 await ensureRegistrationStorefrontPage(admin, shop);

@@ -66,6 +66,7 @@ export const PRICING_TIERS: PricingTier[] = [
       "Multi-step & B2B forms",
       "Form templates & custom design",
       "Auto or manual approval",
+      "Multiple storefront languages",
       "Shopify customer tags",
       "Custom approval & rejection emails",
       "Resend approval email",
@@ -80,7 +81,7 @@ export const PRICING_TIERS: PricingTier[] = [
     tagline: "For bigger stores — languages, uploads & priority help.",
     features: [
       "Everything in Standard",
-      "Multiple storefront languages",
+      "Custom manual language codes",
       "File upload on forms",
       "Download customer uploads",
       "Webhooks & GDPR requests",
@@ -105,7 +106,7 @@ export type PricingCompareRow = {
 /** Mirrors APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table. */
 export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
   { feature: "7-day free trial", basic: true, standard: true, premium: true },
-  { feature: "30 customers/month (Basic only)", basic: true, standard: true, premium: true },
+  { feature: "30 customers/month (Basic only)", basic: true, standard: false, premium: false },
   { feature: "Storefront registration widget", basic: true, standard: true, premium: true },
   { feature: "Registration forms (1 on Basic)", basic: true, standard: true, premium: true },
   { feature: "Wholesale form", basic: true, standard: true, premium: true },

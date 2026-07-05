@@ -48,7 +48,7 @@ import { FormAppearancePanel } from "../components/FormAppearancePanel";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
 import { getAppearanceTemplateId, type AppearanceTemplateId } from "../lib/appearance-templates";
-import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import { resolveMerchantPlanForAdmin } from "../lib/merchant-plan.server";
 import {
     isCustomFieldTypeAllowedForPlan,
     sanitizeFormFieldsJsonForPlan,
@@ -1238,7 +1238,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
     const [settingsRow, merchantPlan] = await Promise.all([
         getCachedAppSettings(shop),
-        getMerchantPlanForShop(shop),
+        resolveMerchantPlanForAdmin(admin, shop),
     ]);
     const allowedFormId = planAllowsMultipleForms(merchantPlan)
         ? null
@@ -1613,7 +1613,7 @@ async function persistShopAppearance(
 export const action = async ({ request }: ActionFunctionArgs) => {
     const { admin, session } = await authenticate.admin(request);
     const shop = session.shop;
-    const merchantPlan = await getMerchantPlanForShop(shop);
+    const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
     const allowedFormId = planAllowsMultipleForms(merchantPlan)
         ? null
         : await enforceFormPlanLimitsForShop(shop, merchantPlan);

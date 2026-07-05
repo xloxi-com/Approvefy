@@ -3,33 +3,74 @@ export * from "./merchant-plan";
 import type { MerchantPlanId } from "./merchant-plan";
 import { resolveMerchantPlan } from "./merchant-plan";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
-import { getCachedAppSettings } from "./cached-settings.server";
+import {
+  syncMerchantPlanFromActiveSubscription,
+  type AdminGraphql,
+} from "./sync-merchant-plan-from-billing.server";
+import prisma from "../db.server";
 
-/** Override entire DB plan for local QA — optional env MERCHANT_PLAN_OVERRIDE=basic|standard|premium */
+export function setMerchantPlanCache(shop: string, plan: MerchantPlanId): void {
+  const key = (shop || "").trim().toLowerCase();
+  if (!key) return;
+  setCache(shopKey(key, "merchantPlan"), plan, CACHE_TTL.merchantPlan);
+}
+
+export function invalidateMerchantPlanCache(shop: string): void {
+  const key = (shop || "").trim().toLowerCase();
+  if (key) invalidateCache(shopKey(key, "merchantPlan"));
+}
+
+/** Clear caches derived from AppSettings that embed plan-gated values. */
+export function invalidatePlanDerivedCaches(shop: string): void {
+  const key = (shop || "").trim().toLowerCase();
+  if (!key) return;
+  invalidateCache(shopKey(key, "merchantPlan"));
+  invalidateCache(shopKey(key, "appSettings"));
+  invalidateCache(shopKey(key, "approvalMode"));
+  invalidateCache(shopKey(key, "registrationAfterSubmit"));
+  invalidateCache(shopKey(key, "approvedTags"));
+}
+
+/**
+ * Read persisted tier for storefront / background jobs.
+ * Uses dedicated plan cache, then reads merchantPlan column directly (not the full AppSettings row cache).
+ */
 export async function getMerchantPlanForShop(shop: string): Promise<MerchantPlanId> {
   const override = process.env.MERCHANT_PLAN_OVERRIDE?.trim().toLowerCase();
   if (override === "basic" || override === "standard" || override === "premium") return override;
 
   const key = (shop || "").trim().toLowerCase();
-  if (!key) return "standard";
+  if (!key) return "basic";
 
   const cacheKey = shopKey(key, "merchantPlan");
   const cached = getCache<MerchantPlanId>(cacheKey);
   if (cached) return cached;
 
   try {
-    const row = await getCachedAppSettings(key);
+    const row = await prisma.appSettings.findUnique({
+      where: { shop: key },
+      select: { merchantPlan: true },
+    });
     const plan = resolveMerchantPlan(row?.merchantPlan ?? undefined);
-    setCache(cacheKey, plan, CACHE_TTL.merchantPlan);
+    setMerchantPlanCache(key, plan);
     return plan;
   } catch {
-    return "standard";
+    return "basic";
   }
 }
 
-export function invalidateMerchantPlanCache(shop: string): void {
-  const key = (shop || "").trim().toLowerCase();
-  if (key) invalidateCache(shopKey(key, "merchantPlan"));
+/** Admin routes: Shopify active subscription is the source of truth; DB is fallback. */
+export async function resolveMerchantPlanForAdmin(
+  admin: { graphql: AdminGraphql },
+  shop: string,
+): Promise<MerchantPlanId> {
+  const override = process.env.MERCHANT_PLAN_OVERRIDE?.trim().toLowerCase();
+  if (override === "basic" || override === "standard" || override === "premium") return override;
+
+  const synced = await syncMerchantPlanFromActiveSubscription(admin, shop);
+  if (synced) return synced;
+
+  return getMerchantPlanForShop(shop);
 }
 
 export function allowMerchantPlanDevSelector(): boolean {

@@ -7,7 +7,7 @@ import {
   shopHasActiveAppSubscription,
   type AdminGraphql,
 } from "./app-subscription.server";
-import { invalidateMerchantPlanCache } from "./merchant-plan.server";
+import { invalidatePlanDerivedCaches } from "./merchant-plan.server";
 import {
   syncMerchantPlanAfterBillingApproval,
   syncMerchantPlanFromActiveSubscription,
@@ -41,11 +41,14 @@ export async function resolveHasActiveAppSubscription(
   /** Fresh Shopify read on install open or Pricing — avoids stale cached subscription. */
   if (onPricingPage || appColdOpen) {
     invalidateAppSubscriptionCache(shop);
-    invalidateMerchantPlanCache(shop);
+    invalidatePlanDerivedCaches(shop);
     const plan = await syncMerchantPlanFromActiveSubscription(admin, shop);
     if (plan != null) return true;
     return false;
   }
+
+  const syncedPlan = await syncMerchantPlanFromActiveSubscription(admin, shop);
+  if (syncedPlan != null) return true;
 
   return shopHasActiveAppSubscription(admin, shop);
 }

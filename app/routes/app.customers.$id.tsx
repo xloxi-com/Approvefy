@@ -29,7 +29,7 @@ import {
   validateRegistrationFormFields,
   validateStoredRegistrationPhone,
 } from "../lib/registration-phone";
-import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import { resolveMerchantPlanForAdmin } from "../lib/merchant-plan.server";
 import type { MerchantPlanId } from "../lib/merchant-plan";
 import { planAllowsResendApprovalEmail } from "../lib/plan-limits";
 import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags";
@@ -404,7 +404,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   try {
     const [details, merchantPlan] = await Promise.all([
       getRegistrationDetails(id, shop),
-      getMerchantPlanForShop(shop),
+      resolveMerchantPlanForAdmin(admin, shop),
     ]);
     if (!details) {
       return { error: "Customer not found" };
@@ -488,7 +488,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     }
 
     if (intent === "resendApproval") {
-      const merchantPlan = await getMerchantPlanForShop(shop);
+      const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
       if (!planAllowsResendApprovalEmail(merchantPlan)) {
         return {
           success: false,

@@ -5,9 +5,15 @@ import {
   warmBillingCaches,
   type AdminGraphql,
 } from "./app-subscription.server";
-import { invalidateMerchantPlanCache } from "./merchant-plan.server";
+import {
+  invalidatePlanDerivedCaches,
+  setMerchantPlanCache,
+} from "./merchant-plan.server";
 import type { MerchantPlanId } from "./merchant-plan";
+import { normalizeMerchantPlan } from "./merchant-plan";
 import { enforceFormPlanLimitsForShop } from "./enforce-plan-limits.server";
+import { enforceSettingsPlanLimitsForShop } from "./enforce-settings-plan-limits.server";
+import { invalidateCache, shopKey } from "./cache.server";
 
 export type { AdminGraphql };
 export { planFromRecurringUsd } from "./app-subscription.server";
@@ -22,20 +28,47 @@ export async function syncMerchantPlanFromActiveSubscription(
 ): Promise<MerchantPlanId | null> {
   if (!shop?.trim()) return null;
 
+  const shopKeyNorm = shop.trim().toLowerCase();
   const detected = await queryActiveAppSubscriptionPlan(admin, shop);
   warmBillingCaches(shop, detected);
   if (!detected) return null;
 
+  let previousPlan: MerchantPlanId | null = null;
+  try {
+    const existing = await prisma.appSettings.findUnique({
+      where: { shop: shopKeyNorm },
+      select: { merchantPlan: true },
+    });
+    previousPlan = existing?.merchantPlan
+      ? normalizeMerchantPlan(existing.merchantPlan)
+      : null;
+  } catch {
+    previousPlan = null;
+  }
+
+  setMerchantPlanCache(shop, detected);
+
+  if (previousPlan === detected) {
+    return detected;
+  }
+
   try {
     await prisma.appSettings.upsert({
-      where: { shop },
-      create: { shop, merchantPlan: detected },
+      where: { shop: shopKeyNorm },
+      create: { shop: shopKeyNorm, merchantPlan: detected },
       update: { merchantPlan: detected },
     });
-    invalidateMerchantPlanCache(shop);
-    await enforceFormPlanLimitsForShop(shop, detected);
+    invalidateCache(shopKey(shopKeyNorm, "appSettings"));
+
+    const planChanged = previousPlan !== detected;
+    if (planChanged) {
+      invalidatePlanDerivedCaches(shop);
+      await enforceSettingsPlanLimitsForShop(shopKeyNorm, detected);
+    }
+
+    await enforceFormPlanLimitsForShop(shopKeyNorm, detected);
   } catch {
-    /* ignore — still return detected so Pricing can show “Current” */
+    /* Still return detected — dedicated plan cache was set above. */
   }
 
   return detected;
@@ -49,7 +82,7 @@ export async function syncMerchantPlanAfterBillingApproval(
   if (!shop?.trim()) return null;
 
   invalidateAppSubscriptionCache(shop);
-  invalidateMerchantPlanCache(shop);
+  invalidatePlanDerivedCaches(shop);
 
   const retryDelaysMs = [0, 750, 1500];
   for (let i = 0; i < retryDelaysMs.length; i++) {
