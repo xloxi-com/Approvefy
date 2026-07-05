@@ -42,7 +42,14 @@
 {% endschema %}
 
 {% comment %}
-  Storefront guard (header account icon redirect, checkout blocking) must load whenever
-  the app embed is enabled — not only when the custom registration form is on.
+  Storefront scripts load only while this app embed is enabled in Theme settings → App embeds.
 {% endcomment %}
-{% render 'registration-form-embed', block: block, load_registration_form: block.settings.enable_custom_registration %}
+<script>
+  window.__APPROVEFY_APP_EMBED_ENABLED = true;
+  window.__APPROVEFY_REGISTRATION_FORM_ENABLED = {{ block.settings.enable_custom_registration | default: true | json }};
+</script>
+{% render 'registration-form-embed',
+  block: block,
+  load_registration_form: block.settings.enable_custom_registration,
+  from_app_embed: true
+%}

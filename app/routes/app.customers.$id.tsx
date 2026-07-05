@@ -29,7 +29,9 @@ import {
   validateRegistrationFormFields,
   validateStoredRegistrationPhone,
 } from "../lib/registration-phone";
-import { getMerchantPlanForShop, type MerchantPlanId } from "../lib/merchant-plan.server";
+import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import type { MerchantPlanId } from "../lib/merchant-plan";
+import { planAllowsResendApprovalEmail } from "../lib/plan-limits";
 import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags";
 import {
   B2B_TAX_SETTING_OPTIONS,
@@ -42,6 +44,7 @@ import {
 import {
   fetchPaymentTermsTemplates,
   ensureCompanyLocationIdOnCustomData,
+  ensureCompanyContactOrderingRole,
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
   syncCompanyB2bSettingsForRegistration,
@@ -486,7 +489,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
     if (intent === "resendApproval") {
       const merchantPlan = await getMerchantPlanForShop(shop);
-      if (merchantPlan === "basic") {
+      if (!planAllowsResendApprovalEmail(merchantPlan)) {
         return {
           success: false,
           error:
@@ -709,6 +712,37 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       } catch (syncErr) {
         const message =
           syncErr instanceof Error ? syncErr.message : "Failed to sync B2B company settings to Shopify.";
+        return { success: false, error: message };
+      }
+    } else if (isCompanyForm && newStatus === "approved" && isAlreadyApproved) {
+      try {
+        const shopifyCustomerIdForRoleSync = await resolveShopifyCustomerIdForRegistration(admin, {
+          customerId: id.startsWith("db-") ? currentRegistration.customerId : id,
+          email: currentRegistration.email,
+        });
+        await ensureCompanyLocationIdOnCustomData(admin, mergedCustomData, {
+          shopifyCustomerId: shopifyCustomerIdForRoleSync,
+        });
+        const b2bSettings = readB2bCompanyAdminSettings(mergedCustomData);
+        if (
+          b2bSettings.shopifyCompanyContactId &&
+          b2bSettings.shopifyCompanyLocationId &&
+          b2bSettings.shopifyCompanyId
+        ) {
+          await ensureCompanyContactOrderingRole(admin, {
+            companyContactId: b2bSettings.shopifyCompanyContactId,
+            companyLocationId: b2bSettings.shopifyCompanyLocationId,
+            companyId: b2bSettings.shopifyCompanyId,
+          });
+          await updateRegistrationDetails(id, shop, {
+            customData: mergedCustomData as Record<string, string>,
+          });
+        }
+      } catch (syncErr) {
+        const message =
+          syncErr instanceof Error
+            ? syncErr.message
+            : "Failed to approve company ordering in Shopify.";
         return { success: false, error: message };
       }
     }
@@ -1296,7 +1330,7 @@ export default function CustomerDetailPage() {
     );
   }
 
-  const planBasic = data.merchantPlan === "basic";
+  const planAllowsResend = planAllowsResendApprovalEmail(data.merchantPlan);
 
   return (
     <Page
@@ -1726,12 +1760,12 @@ export default function CustomerDetailPage() {
                         size="slim"
                         variant="secondary"
                         onClick={() => fetcher.submit({ intent: "resendApproval" }, { method: "post" })}
-                        disabled={planBasic || fetcher.state !== "idle"}
+                        disabled={!planAllowsResend || fetcher.state !== "idle"}
                         loading={isResendingApproval}
                       >
                         Resend approval email
                       </Button>
-                      {planBasic ? (
+                      {!planAllowsResend ? (
                         <Text as="p" variant="bodySm" tone="subdued">
                           <Text as="span" fontWeight="semibold">
                             Standard or Premium:

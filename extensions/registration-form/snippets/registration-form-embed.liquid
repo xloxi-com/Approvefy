@@ -1,4 +1,7 @@
 {% # theme-check-disable OrphanedSnippet, UndefinedObject, MissingAsset, ParserBlockingScript %}
+{% unless from_app_embed %}
+  {% comment %}Storefront scripts are injected only from the Approvefy app embed block.{% endcomment %}
+{% else %}
 {% liquid
   assign approvefy_load_form = load_registration_form
   if approvefy_load_form == nil
@@ -26,6 +29,11 @@
     },
     shop: {{ shop.permanent_domain | json }},
     shopCountryCode: {{ shop.address.country_code | default: localization.country.iso_code | default: "US" | json }},
+    marketCountryCodes: [
+      {%- for country in localization.available_countries -%}
+        {{ country.iso_code | json }}{% unless forloop.last %},{% endunless %}
+      {%- endfor -%}
+    ],
     customerLoggedIn: {% if customer %}true{% else %}false{% endif %},
     customerTags: {% if customer %}{{ customer.tags | json }}{% else %}[]{% endif %},
     customerEmail: {% if customer %}{{ customer.email | default: '' | json }}{% else %}""{% endif %},
@@ -33,6 +41,9 @@
     customerLastName: {% if customer %}{{ customer.last_name | default: '' | json }}{% else %}""{% endif %},
     shopifyLoggedInCustomerId: {% if customer %}{{ customer.id | json }}{% else %}null{% endif %},
     contactPageUrl: {% if pages.contact != blank and pages.contact.url != blank %}{{ pages.contact.url | json }}{% else %}{{ routes.root_url | append: 'pages/contact' | json }}{% endif %},
+    accountUrl: {{ routes.account_url | json }},
+    accountLoginUrl: {{ routes.account_login_url | json }},
+    storefrontLoginUrl: {{ routes.storefront_login_url | json }},
     registrationPagePath: {% assign approvefy_reg_page = pages['customer-registration'] %}{% if approvefy_reg_page != blank and approvefy_reg_page.url != blank %}{{ approvefy_reg_page.url | json }}{% else %}{{ '/pages/customer-registration' | json }}{% endif %}
   };
 })();
@@ -216,18 +227,36 @@ window.__approvefySignInRedirectEnabled = true;
     }
   }
 
+  function scopeThemeCssToForm(cssText) {
+    if (typeof cssText !== 'string' || !cssText.trim()) return '';
+    var trimmed = cssText.trim();
+    if (
+      trimmed.indexOf('#custom-registration-container') !== -1 ||
+      trimmed.indexOf('[data-approvefy-registration-block]') !== -1
+    ) {
+      return trimmed;
+    }
+    return (
+      '#custom-registration-container,\n' +
+      '[data-approvefy-registration-block] #custom-registration-container {\n' +
+      trimmed +
+      '\n}'
+    );
+  }
+
   function applyThemeCss(cssText) {
     if (typeof cssText !== 'string' || !cssText.trim()) return;
+    var scopedCss = scopeThemeCssToForm(cssText);
     var existing = document.getElementById('customer-approval-theme-style');
     if (existing) {
       while (existing.firstChild) existing.removeChild(existing.firstChild);
-      existing.appendChild(document.createTextNode(cssText));
+      existing.appendChild(document.createTextNode(scopedCss));
       return;
     }
     var styleEl = document.createElement('style');
     styleEl.id = 'customer-approval-theme-style';
     styleEl.type = 'text/css';
-    styleEl.appendChild(document.createTextNode(cssText));
+    styleEl.appendChild(document.createTextNode(scopedCss));
     document.head.appendChild(styleEl);
   }
 
@@ -275,6 +304,22 @@ window.__approvefySignInRedirectEnabled = true;
     cache: 'no-store',
   });
 
+  {% if request.design_mode %}
+  function approvefyDesignModeNeedsConfig() {
+    var path = String(window.location.pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+    var localeMatch = path.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
+    if (localeMatch && localeMatch[1] && localeMatch[1].length <= 6) {
+      path = localeMatch[2] && localeMatch[2].length > 0 ? localeMatch[2] : '/';
+    }
+    if (/\/pages\/customer-registration\/?$/i.test(path)) return true;
+    return !!document.querySelector('[data-approvefy-registration-block]');
+  }
+  if (!approvefyDesignModeNeedsConfig()) {
+    window.__approvefyConfigPromise = Promise.resolve(null);
+  } else {
+    window.__approvefyConfigPromise = initialConfigFetch;
+  }
+  {% else %}
   if (cachedConfig) {
     var refreshPromise;
     if (knownLoggedIn && !syncCustomerId && !cfg.shopifyLoggedInCustomerId) {
@@ -320,13 +365,17 @@ window.__approvefySignInRedirectEnabled = true;
   } else {
     window.__approvefyConfigPromise = initialConfigFetch;
   }
+  {% endif %}
 
   {% if approvefy_load_form %}
-  (function paintCachedFormHtmlEarly() {
+  (  function paintCachedFormHtmlEarly() {
+    if (!window.__APPROVEFY_APP_EMBED_ENABLED || window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return;
     var mount = document.querySelector(
       '[data-approvefy-registration-block] .approvefy-registration-mount'
     );
     if (!mount || mount.getAttribute('data-approvefy-prepainted') === '1') return;
+    if (mount.getAttribute('data-approvefy-embed-checked') === '1') return;
+    if (!mount.closest('[data-approvefy-registration-block]')) return;
     try {
       if (!window.sessionStorage) return;
       var htmlKey =
@@ -346,7 +395,12 @@ window.__approvefySignInRedirectEnabled = true;
       if (parsed.ts && Date.now() - parsed.ts > 30 * 60 * 1000) return;
       mount.innerHTML = parsed.html;
       mount.setAttribute('data-approvefy-prepainted', '1');
-      document.body.classList.add('custom-registration-enabled');
+      var blockRoot = mount.closest('[data-approvefy-registration-block]');
+      if (blockRoot) {
+        blockRoot.classList.add('approvefy-form-active');
+        var paintedContainer = blockRoot.querySelector('#custom-registration-container');
+        if (paintedContainer) paintedContainer.classList.add('approvefy-form-active');
+      }
     } catch (ePaint) {
       void ePaint;
     }
@@ -406,6 +460,10 @@ window.__approvefySignInRedirectEnabled = true;
 
   if (!isRegistrationPage()) return;
 
+  {% if request.design_mode %}
+  return;
+  {% endif %}
+
   function leaveIfDisabled(cas) {
     if (cas && cas.redirectSignInLinksToFormPage === true) return;
     var home = homeHref();
@@ -422,9 +480,14 @@ window.__approvefySignInRedirectEnabled = true;
   }
 })();
 </script>
+{% unless request.design_mode %}
 {{ 'guest-checkout-guard.js' | asset_url | preload_tag: as: 'script' }}
+{% endunless %}
 {% if approvefy_load_form %}
   {{ 'registration-form.js' | asset_url | preload_tag: as: 'script' }}
   <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high"></script>
 {% endif %}
+{% unless request.design_mode %}
 <script src="{{ 'guest-checkout-guard.js' | asset_url }}" defer></script>
+{% endunless %}
+{% endunless %}

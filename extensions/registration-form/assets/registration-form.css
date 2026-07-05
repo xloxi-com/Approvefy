@@ -1,14 +1,17 @@
-/* Hide default Shopify registration form on register page
-     Only when our app has an active configured form (body class is added by JS). */
-  body.template-customers-register.custom-registration-enabled #MainContent form[action*="/account"] {
+/* Approvefy registration form — theme-safe styles.
+   Scoped to #custom-registration-container and [data-approvefy-registration-block] only.
+   Never targets header, nav, or other theme layout outside the form. */
+
+  /* Hide default Shopify registration form on /account/register when our form is active */
+  body.template-customers-register #MainContent:has(#custom-registration-container.approvefy-form-active) form[action*="/account"] {
     display: none !important;
   }
-  /* Keep theme header/description visible; do not hide global headings */
   
-  /* Custom registration form container - max-width set from theme (backend Appearance -> Form max width) */
-  #custom-registration-container {
+  /* Form root — shared by section block and /account/register */
+  #custom-registration-container,
+  [data-approvefy-registration-block] #custom-registration-container {
     position: relative;
-    z-index: 1;
+    z-index: auto;
     margin: 40px auto;
     width: min(100%, 760px);
     max-width: 760px;
@@ -18,46 +21,61 @@
     border-radius: 16px;
     overflow: visible;
     box-shadow: none;
-    /* Font is set by theme (Settings -> Appearance); fallback only before theme CSS loads */
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     color: #111827;
     box-sizing: border-box;
+    isolation: isolate;
+  }
+
+  [data-approvefy-registration-block].approvefy-form-active {
+    position: relative;
+    z-index: auto;
+    isolation: isolate;
   }
 
   /*
-   * Dropdown stacking: theme footer/newsletter (often z-index ~9999) sits in a sibling
-   * .shopify-section. Lift our section + form above it while a list is open (:has).
+   * Dropdown stacking: lift only the form's section above footer/newsletter.
+   * No body :has() — avoids theme header/layout side effects across all themes.
    */
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) .shopify-section:has(#custom-registration-container),
-  body.custom-registration-enabled:has(.custom-country-select-list.open) .shopify-section:has(#custom-registration-container),
-  body.custom-registration-enabled:has(.custom-select-list.open) .shopify-section:has(#custom-registration-container),
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) .shopify-section:has(.approvefy-registration-mount),
-  body.custom-registration-enabled:has(.custom-country-select-list.open) .shopify-section:has(.approvefy-registration-mount),
-  body.custom-registration-enabled:has(.custom-select-list.open) .shopify-section:has(.approvefy-registration-mount),
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) #MainContent > *:has(#custom-registration-container),
-  body.custom-registration-enabled:has(.custom-country-select-list.open) #MainContent > *:has(#custom-registration-container),
-  body.custom-registration-enabled:has(.custom-select-list.open) #MainContent > *:has(#custom-registration-container) {
+  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-phone-country-list.open),
+  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-country-select-list.open),
+  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-select-list.open),
+  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-phone-country-list.open),
+  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-country-select-list.open),
+  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-select-list.open) {
     position: relative !important;
     z-index: 100001 !important;
   }
 
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) #custom-registration-container,
-  body.custom-registration-enabled:has(.custom-country-select-list.open) #custom-registration-container,
-  body.custom-registration-enabled:has(.custom-select-list.open) #custom-registration-container {
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-container,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-container,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-select-list.open) #custom-registration-container,
+  #custom-registration-container.approvefy-form-active:has(.custom-phone-country-list.open),
+  #custom-registration-container.approvefy-form-active:has(.custom-country-select-list.open),
+  #custom-registration-container.approvefy-form-active:has(.custom-select-list.open) {
     position: relative !important;
     z-index: 100001 !important;
     isolation: isolate;
   }
 
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) #custom-registration-form,
-  body.custom-registration-enabled:has(.custom-country-select-list.open) #custom-registration-form,
-  body.custom-registration-enabled:has(.custom-select-list.open) #custom-registration-form,
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) #custom-registration-form .form-step,
-  body.custom-registration-enabled:has(.custom-country-select-list.open) #custom-registration-form .form-step,
-  body.custom-registration-enabled:has(.custom-select-list.open) #custom-registration-form .form-step,
-  body.custom-registration-enabled:has(.custom-phone-country-list.open) #custom-registration-form .form-fields-grid,
-  body.custom-registration-enabled:has(.custom-country-select-list.open) #custom-registration-form .form-fields-grid,
-  body.custom-registration-enabled:has(.custom-select-list.open) #custom-registration-form .form-fields-grid {
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-select-list.open) #custom-registration-form,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form .form-step,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form .form-step,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-select-list.open) #custom-registration-form .form-step,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form .form-fields-grid,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form .form-fields-grid,
+  [data-approvefy-registration-block].approvefy-form-active:has(.custom-select-list.open) #custom-registration-form .form-fields-grid,
+  #custom-registration-container.approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form,
+  #custom-registration-container.approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form,
+  #custom-registration-container.approvefy-form-active:has(.custom-select-list.open) #custom-registration-form,
+  #custom-registration-container.approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form .form-step,
+  #custom-registration-container.approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form .form-step,
+  #custom-registration-container.approvefy-form-active:has(.custom-select-list.open) #custom-registration-form .form-step,
+  #custom-registration-container.approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form .form-fields-grid,
+  #custom-registration-container.approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-form .form-fields-grid,
+  #custom-registration-container.approvefy-form-active:has(.custom-select-list.open) #custom-registration-form .form-fields-grid {
     overflow: visible !important;
   }
   
@@ -99,47 +117,38 @@
   }
 
   /* Tighter layout on /pages/customer-registration (theme title + inline form block) */
-  body.approvefy-registration-page [data-approvefy-registration-block] #custom-registration-container {
+  .shopify-section:has([data-approvefy-registration-block] #custom-registration-container) #custom-registration-container {
     margin-top: 0;
     margin-bottom: 24px;
     padding: 24px 28px 28px;
   }
 
-  /* After submit: hide theme page title/description above the success card */
-  body.approvefy-post-submit-success .shopify-section[data-approvefy-hidden-for-success="1"],
-  body.approvefy-post-submit-success [data-approvefy-hidden-for-success="1"] {
+  /* After submit: hide theme page title/description above the success card (block-scoped) */
+  .shopify-section[data-approvefy-hidden-for-success="1"],
+  [data-approvefy-hidden-for-success="1"] {
     display: none !important;
   }
 
-  /* Also hide main-page intro whenever a post-submit card is present (incl. cached paint) */
-  #MainContent:has(.approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
-  #MainContent:has(.approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
-  #MainContent:has(.approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])),
-  main:has(.approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
-  main:has(.approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
-  main:has(.approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])) {
+  /* Also hide main-page intro when post-submit card is inside main (never header sections) */
+  #MainContent:has([data-approvefy-registration-block] .approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  #MainContent:has([data-approvefy-registration-block] .approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  #MainContent:has([data-approvefy-registration-block] .approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  #MainContent:has(#custom-registration-container .approvefy-success-screen) > .shopify-section:not(:has(#custom-registration-container)),
+  #MainContent:has(#custom-registration-container .approvefy-approved-screen) > .shopify-section:not(:has(#custom-registration-container)),
+  #MainContent:has(#custom-registration-container .approvefy-pending-notice) > .shopify-section:not(:has(#custom-registration-container)),
+  main:has([data-approvefy-registration-block] .approvefy-success-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has([data-approvefy-registration-block] .approvefy-approved-screen) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has([data-approvefy-registration-block] .approvefy-pending-notice) > .shopify-section:not(:has([data-approvefy-registration-block])),
+  main:has(#custom-registration-container .approvefy-success-screen) > .shopify-section:not(:has(#custom-registration-container)),
+  main:has(#custom-registration-container .approvefy-approved-screen) > .shopify-section:not(:has(#custom-registration-container)),
+  main:has(#custom-registration-container .approvefy-pending-notice) > .shopify-section:not(:has(#custom-registration-container)) {
     display: none !important;
   }
 
-  body.approvefy-registration-page .shopify-section:has([data-approvefy-registration-block]) {
+  .shopify-section:has([data-approvefy-registration-block] #custom-registration-container) {
     margin-top: 0;
   }
 
-  /* Keep theme header/logo clickable above the registration form stacking context */
-  body.approvefy-registration-page sticky-header,
-  body.approvefy-registration-page header,
-  body.approvefy-registration-page .header-wrapper,
-  body.approvefy-registration-page .shopify-section-group-header-group {
-    position: relative;
-    z-index: 100010 !important;
-  }
-
-  body.approvefy-registration-page .header__heading-link,
-  body.approvefy-registration-page .header__heading-link .header__heading,
-  body.approvefy-registration-page .header__menu-item {
-    pointer-events: auto !important;
-    cursor: pointer;
-  }
   #custom-registration-container .approvefy-auth-tab {
     flex: 1;
     margin: 0;
@@ -618,7 +627,7 @@
     color: #e53e3e;
   }
   
-  .custom-form-field input:not([type="radio"]):not([type="checkbox"]),
+  .custom-form-field input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search),
   .custom-form-field select {
     width: 100%;
     padding: 11px 14px;
@@ -833,15 +842,20 @@
     border-bottom: 1px solid #ebebeb;
   }
 
+  .custom-form-field .custom-dropdown-search,
   .custom-dropdown-search {
     width: 100%;
-    padding: 8px 10px 8px 32px;
+    padding: 8px 10px 8px 36px;
     border: 1px solid #c9cccf;
     border-radius: 8px;
     font-size: 14px;
     line-height: 1.4;
     outline: none;
-    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20' fill='none'%3E%3Cpath fill='%238c9196' fill-rule='evenodd' d='M8.5 3a5.5 5.5 0 1 0 3.47 9.8l3.53 3.53a1 1 0 1 0 1.42-1.42l-3.53-3.53A5.5 5.5 0 0 0 8.5 3m-3.5 5.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0' clip-rule='evenodd'/%3E%3C/svg%3E") no-repeat 10px center;
+    background-color: #fff;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20' fill='none'%3E%3Cpath fill='%238c9196' fill-rule='evenodd' d='M8.5 3a5.5 5.5 0 1 0 3.47 9.8l3.53 3.53a1 1 0 1 0 1.42-1.42l-3.53-3.53A5.5 5.5 0 0 0 8.5 3m-3.5 5.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0' clip-rule='evenodd'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 12px center;
+    background-size: 16px 16px;
     color: #303030;
     box-sizing: border-box;
     transition: border-color 0.15s, box-shadow 0.15s;

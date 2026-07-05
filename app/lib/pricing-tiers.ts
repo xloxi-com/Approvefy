@@ -1,6 +1,6 @@
 /**
  * Fixed copy for the in-app Pricing page (Basic · Standard · Premium).
- * Keep feature lines short — UI lists them under each tier in app.pricing.tsx.
+ * Keep in sync with APPROVEFY-FEATURES-AND-PRICING.txt (feature comparison table).
  */
 
 /** Page title (Polaris Page heading) */
@@ -18,7 +18,7 @@ export type PricingTierId = "basic" | "standard" | "premium";
 export type PricingTier = {
   id: PricingTierId;
   name: string;
-  /** e.g. "$19" — shown above period note */
+  /** e.g. "$4.99" — shown above period note */
   priceDisplay: string;
   /** Shown beside price, e.g. "per month" */
   periodNote: string;
@@ -37,17 +37,18 @@ export const PRICING_TIERS: PricingTier[] = [
     name: "Basic",
     priceDisplay: "$4.99",
     periodNote: "per month",
-    tagline: "Good for starting out: limited field types and unlimited customers.",
+    tagline: "Good for starting out — 30 customers & requests, one form, auto approval.",
     features: [
-      "Custom form fields (starter field types)",
-      "Unlimited customers",
-      "Wholesale registration form",
+      "1 registration form (wholesale)",
+      "Starter field types (name, email, phone, company, address, text)",
+      "30 customers & registration requests per month",
+      "Shopify B2B company form (within monthly cap)",
       "Theme app embed & storefront registration",
-      "Setup guide, live counts & Home analytics",
-      "Search, filters, and bulk actions",
-      "Customer exports CSV",
-      "Auto approval only",
-      "Customer support included",
+      "Auto approval only · English-only storefront",
+      "Home setup guide & registration analytics",
+      "Customers: search, filters, bulk actions & CSV export",
+      "Guest checkout guard",
+      "Customer support",
     ],
     ctaLabel: "Subscribe — Basic",
   },
@@ -56,22 +57,22 @@ export const PRICING_TIERS: PricingTier[] = [
     name: "Standard",
     priceDisplay: "$14.99",
     periodNote: "per month",
-    tagline: "Unlimited customers, templates, languages, and full email control.",
+    tagline: "Unlimited customers, full form builder, templates, and email control.",
     badge: "Most popular",
     highlight: true,
     features: [
-      "Unlimited form fields",
-      "Unlimited customers",
-      "Wholesale form and multi-step form",
-      "Multiple registration forms",
+      "Unlimited registration forms",
+      "Unlimited customers & registration requests",
+      "All field types except file upload",
+      "Wholesale, multi-step & B2B company forms",
       "Registration form templates",
-      "Form appearance, templates & custom CSS",
-      "Email alerts, SMTP, and editable email designs",
+      "Form appearance & custom CSS",
+      "Manual + automatic approval",
       "Approved customer tag (Shopify)",
-      "Auto approval and manual approval",
-      "Multiple languages on the form",
-      "Customer exports CSV",
-      "Customer support included",
+      "SMTP & custom approval/rejection emails",
+      "Resend approval email from customer detail",
+      "English storefront (multi-language on Premium)",
+      "Customer support",
     ],
     ctaLabel: "Subscribe — Standard",
   },
@@ -80,15 +81,17 @@ export const PRICING_TIERS: PricingTier[] = [
     name: "Premium",
     priceDisplay: "$24.99",
     periodNote: "per month",
-    tagline: "For busy stores: unlimited uploads, heavier traffic, and priority help.",
+    tagline: "For busy stores — multilingual forms, file uploads, webhooks, priority help.",
     features: [
       "Everything in Standard",
+      "Multiple storefront languages & translations",
       "File upload field (unlimited storage)",
-      "Customer exports CSV",
-      "Built for large customer lists and big CSV exports",
-      "Webhooks and store privacy (data) requests",
-      "Priority support and onboarding help",
-      "New app features before others",
+      "View & download customer uploads",
+      "Webhooks & Shopify privacy (GDPR) requests",
+      "Built for high-volume stores & large exports",
+      "Priority support & onboarding",
+      "Early access to new features",
+      "Customer support",
     ],
     ctaLabel: "Subscribe — Premium",
   },
@@ -97,7 +100,7 @@ export const PRICING_TIERS: PricingTier[] = [
 /** Section heading above the comparison table */
 export const PRICING_COMPARE_TITLE = "Compare plans";
 
-/** Rows: feature label + included on each tier (true = included) */
+/** Rows: feature label + included on each tier (true = included at that plan level) */
 export type PricingCompareRow = {
   feature: string;
   basic: boolean;
@@ -105,33 +108,42 @@ export type PricingCompareRow = {
   premium: boolean;
 };
 
+/** Mirrors APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table. */
 export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
-  { feature: "Unlimited form fields (all types)", basic: false, standard: true, premium: true },
-  { feature: "Unlimited customers", basic: true, standard: true, premium: true },
-  { feature: "Theme app embed & storefront registration", basic: true, standard: true, premium: true },
-  { feature: "Wholesale registration form", basic: true, standard: true, premium: true },
-  { feature: "Multi-step registration form", basic: false, standard: true, premium: true },
-  { feature: "Multiple registration forms", basic: false, standard: true, premium: true },
-  { feature: "Registration form templates", basic: false, standard: true, premium: true },
+  { feature: "7-day free trial", basic: true, standard: true, premium: true },
   {
-    feature: "Form appearance, theme templates & custom CSS",
-    basic: false,
+    feature: "Customers & registration requests/month (30 on Basic)",
+    basic: true,
     standard: true,
     premium: true,
   },
-  { feature: "Email alerts, SMTP, and editable email designs", basic: false, standard: true, premium: true },
+  { feature: "Theme app embed & storefront registration", basic: true, standard: true, premium: true },
+  {
+    feature: "Registration forms (1 on Basic; unlimited on Standard & Premium)",
+    basic: true,
+    standard: true,
+    premium: true,
+  },
+  { feature: "Wholesale registration form", basic: true, standard: true, premium: true },
+  { feature: "Multi-step registration form", basic: false, standard: true, premium: true },
+  { feature: "Shopify B2B company form type", basic: true, standard: true, premium: true },
+  { feature: "Starter field types (names, address, text)", basic: true, standard: true, premium: true },
+  { feature: "All field types (number, date, dropdown…)", basic: false, standard: true, premium: true },
+  { feature: "File upload field", basic: false, standard: false, premium: true },
+  { feature: "Form appearance & custom CSS", basic: false, standard: true, premium: true },
+  { feature: "Registration form templates", basic: false, standard: true, premium: true },
   { feature: "Auto approval", basic: true, standard: true, premium: true },
   { feature: "Manual approval", basic: false, standard: true, premium: true },
-  { feature: "Multiple languages on the form", basic: false, standard: true, premium: true },
   { feature: "Approved customer tag (Shopify)", basic: false, standard: true, premium: true },
-  { feature: "Home setup guide & live registration counts", basic: true, standard: true, premium: true },
-  { feature: "Registration analytics on Home", basic: true, standard: true, premium: true },
-  { feature: "Customer queue: search, filters, and bulk actions", basic: true, standard: true, premium: true },
-  { feature: "Customer exports CSV", basic: true, standard: true, premium: true },
-  { feature: "File upload field", basic: false, standard: false, premium: true },
-  { feature: "Large customer lists and big CSV exports", basic: false, standard: true, premium: true },
-  { feature: "Webhooks and store privacy (data requests)", basic: false, standard: false, premium: true },
-  { feature: "Priority support and onboarding", basic: false, standard: false, premium: true },
-  { feature: "New app features before others", basic: false, standard: false, premium: true },
-  { feature: "Customer support", basic: true, standard: true, premium: true },
+  { feature: "Multiple storefront languages", basic: false, standard: false, premium: true },
+  { feature: "SMTP & custom email designs", basic: false, standard: true, premium: true },
+  { feature: "Resend approval email", basic: false, standard: true, premium: true },
+  { feature: "Home setup guide & analytics", basic: true, standard: true, premium: true },
+  { feature: "Customers: search, filters, bulk actions", basic: true, standard: true, premium: true },
+  { feature: "CSV export", basic: true, standard: true, premium: true },
+  { feature: "Guest checkout guard", basic: true, standard: true, premium: true },
+  { feature: "Webhooks & privacy (data) requests", basic: false, standard: false, premium: true },
+  { feature: "Priority support & onboarding", basic: false, standard: false, premium: true },
+  { feature: "Early access to new features", basic: false, standard: false, premium: true },
+  { feature: "Customer support (all plans)", basic: true, standard: true, premium: true },
 ];

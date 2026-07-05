@@ -19,6 +19,7 @@ import {
     Banner,
     InlineStack,
     Toast,
+    Tooltip,
 } from "@shopify/polaris";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionCard } from "../components/SectionCard";
@@ -26,8 +27,9 @@ import { EditIcon, DeleteIcon, PlusIcon, ClipboardIcon, DuplicateIcon } from "@s
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getMerchantPlanForShop, type MerchantPlanId } from "../lib/merchant-plan.server";
+import { planAllowsMultipleForms } from "../lib/plan-limits";
+import { enforceFormPlanLimitsForShop } from "../lib/enforce-plan-limits.server";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
-import { ensureDefaultCustomerB2BForm } from "../lib/default-form-config.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
 import { DEFAULT_COMPANY_B2B_FORM_NAME, readShowProgressBarForForm } from "../lib/default-form-config";
 import { normalizeFormCustomerTagsFromDb } from "../lib/form-customer-tags.server";
@@ -55,6 +57,7 @@ interface FormConfigItem {
     fieldsCount: number;
     isDefault: boolean;
     createdAt: string;
+    lockedByPlan: boolean;
     [key: string]: unknown;
 }
 
@@ -70,7 +73,7 @@ type FormConfigListRow = {
 };
 
 /** List query only — avoids loading large `fields` JSON into Node (big win for heavy forms). */
-async function fetchFormsForShop(shop: string): Promise<FormConfigItem[]> {
+async function fetchFormsForShop(shop: string, allowedFormId: string | null): Promise<FormConfigItem[]> {
     try {
         const rows = await prisma.$queryRaw<FormConfigListRow[]>`
             SELECT
@@ -89,16 +92,21 @@ async function fetchFormsForShop(shop: string): Promise<FormConfigItem[]> {
             WHERE fc."shop" = ${shop}
             ORDER BY fc."createdAt" ASC
         `;
-        return rows.map((row) => ({
-            id: row.id,
-            shop: row.shop,
-            name: (row.name ?? "").trim() || DEFAULT_COMPANY_B2B_FORM_NAME,
-            formType: row.formType ?? "wholesale",
-            status: row.enabled !== false ? "enabled" : "disabled",
-            fieldsCount: Number(row.fieldsCount),
-            isDefault: row.isDefault ?? false,
-            createdAt: row.createdAt.toISOString(),
-        }));
+        return rows.map((row) => {
+            const enabled = row.enabled !== false;
+            const lockedByPlan = !!allowedFormId && row.id !== allowedFormId;
+            return {
+                id: row.id,
+                shop: row.shop,
+                name: (row.name ?? "").trim() || DEFAULT_COMPANY_B2B_FORM_NAME,
+                formType: row.formType ?? "wholesale",
+                status: lockedByPlan ? "disabled" : enabled ? "enabled" : "disabled",
+                fieldsCount: Number(row.fieldsCount),
+                isDefault: row.isDefault ?? false,
+                createdAt: row.createdAt.toISOString(),
+                lockedByPlan,
+            };
+        });
     } catch (e) {
         console.warn("Form config fetch failed:", e);
         return [];
@@ -108,6 +116,7 @@ async function fetchFormsForShop(shop: string): Promise<FormConfigItem[]> {
 export type FormConfigLoaderData = {
     themeEditorUrl: string;
     merchantPlan: MerchantPlanId;
+    allowedFormId: string | null;
     /** Used to disable Create before the full form list resolves. */
     formCount: number;
     /** Resolved progressively — wrap in `<Await>` + `<Suspense>` with a skeleton fallback. */
@@ -120,17 +129,20 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
     const themeEditorUrl = `https://admin.shopify.com/store/${storeHandle}/themes/current/editor?template=customers/register&context=apps`;
-    const [merchantPlan] = await Promise.all([
+    const [merchantPlan, formCount] = await Promise.all([
         getMerchantPlanForShop(shop),
-        ensureDefaultCustomerB2BForm(shop),
+        prisma.formConfig.count({ where: { shop } }),
     ]);
-    const formCount = await prisma.formConfig.count({ where: { shop } });
+    const allowedFormId = planAllowsMultipleForms(merchantPlan)
+        ? null
+        : await enforceFormPlanLimitsForShop(shop, merchantPlan);
 
     return {
         themeEditorUrl,
         merchantPlan,
+        allowedFormId,
         formCount,
-        forms: fetchFormsForShop(shop),
+        forms: fetchFormsForShop(shop, allowedFormId),
     };
 };
 
@@ -143,8 +155,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const formId = formData.get("formId") as string | null;
         if (!formId) return { success: false, error: "Missing form ID" };
         try {
-            await prisma.formConfig.deleteMany({ where: { id: formId, shop } });
-            return { success: true };
+            const result = await prisma.formConfig.deleteMany({ where: { id: formId, shop } });
+            if (result.count === 0) {
+                return { success: false, error: "Form not found" };
+            }
+            return { success: true, deleted: true };
         } catch (e) {
             console.error("Form delete failed:", e);
             return { success: false, error: "Failed to delete form" };
@@ -156,7 +171,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         try {
             const plan = await getMerchantPlanForShop(shop);
             const existingCount = await prisma.formConfig.count({ where: { shop } });
-            if (plan === "basic" && existingCount >= 1) {
+            if (!planAllowsMultipleForms(plan) && existingCount >= 1) {
                 return {
                     success: false,
                     error: "Basic includes one registration form. Upgrade on Pricing to duplicate or add more.",
@@ -312,25 +327,61 @@ function FormConfigDataView({
                 </InlineStack>
             </IndexTable.Cell>
             <IndexTable.Cell>
-                <Link to={`/app/form-builder?formId=${encodeURIComponent(form.id)}`} className="form-config-name-link">
-                    {form.name}
-                </Link>
+                {form.lockedByPlan ? (
+                    <Text as="span" variant="bodyMd" tone="subdued">
+                        {form.name}
+                    </Text>
+                ) : (
+                    <Link to={`/app/form-builder?formId=${encodeURIComponent(form.id)}`} className="form-config-name-link">
+                        {form.name}
+                    </Link>
+                )}
             </IndexTable.Cell>
             <IndexTable.Cell>
                 <Badge tone="info">{formTypeLabel(form.formType)}</Badge>
             </IndexTable.Cell>
             <IndexTable.Cell>
-                <Badge tone="success">{form.status === "enabled" ? "Enabled" : "Disabled"}</Badge>
+                {form.lockedByPlan ? (
+                    <Badge tone="warning">Locked (Basic)</Badge>
+                ) : (
+                    <Badge tone="success">{form.status === "enabled" ? "Enabled" : "Disabled"}</Badge>
+                )}
             </IndexTable.Cell>
             <IndexTable.Cell>
                 <InlineStack gap="100" blockAlign="center" wrap={false}>
-                    <Button
-                        variant="plain"
-                        icon={EditIcon}
-                        accessibilityLabel="Edit form"
-                        onClick={() => navigate(`/app/form-builder?formId=${encodeURIComponent(form.id)}`)}
-                    />
-                    <Button variant="plain" icon={DuplicateIcon} accessibilityLabel="Clone form" disabled={basicBlocksNewForm} onClick={() => onCloneForm(form)} />
+                    {form.lockedByPlan ? (
+                        <Tooltip content="Basic includes one form. Upgrade to Standard+ to use this form on your storefront.">
+                            <span className="form-config-disabled-action-wrap">
+                                <Button variant="plain" icon={EditIcon} accessibilityLabel="Edit form (upgrade required)" disabled />
+                            </span>
+                        </Tooltip>
+                    ) : (
+                        <Button
+                            variant="plain"
+                            icon={EditIcon}
+                            accessibilityLabel="Edit form"
+                            onClick={() => navigate(`/app/form-builder?formId=${encodeURIComponent(form.id)}`)}
+                        />
+                    )}
+                    {basicBlocksNewForm ? (
+                        <Tooltip content="Basic includes one form. Upgrade to Standard+ to clone.">
+                            <span className="form-config-disabled-action-wrap">
+                                <Button
+                                    variant="plain"
+                                    icon={DuplicateIcon}
+                                    accessibilityLabel="Clone form (upgrade required)"
+                                    disabled
+                                />
+                            </span>
+                        </Tooltip>
+                    ) : (
+                        <Button
+                            variant="plain"
+                            icon={DuplicateIcon}
+                            accessibilityLabel="Clone form"
+                            onClick={() => onCloneForm(form)}
+                        />
+                    )}
                     <Button variant="plain" icon={DeleteIcon} accessibilityLabel="Delete form" tone="critical" onClick={() => onDeleteClick(form)} />
                 </InlineStack>
             </IndexTable.Cell>
@@ -388,7 +439,7 @@ function FormConfigDataView({
 
 export default function FormConfig() {
     const { forms, themeEditorUrl, merchantPlan, formCount } = useLoaderData<FormConfigLoaderData>();
-    const actionData = useActionData<{ success?: boolean; clonedFormId?: string; error?: string }>();
+    const actionData = useActionData<{ success?: boolean; clonedFormId?: string; deleted?: boolean; error?: string }>();
     const navigate = useNavigate();
     const submit = useSubmit();
     const revalidator = useRevalidator();
@@ -397,6 +448,7 @@ export default function FormConfig() {
     const [formToDelete, setFormToDelete] = useState<FormConfigItem | null>(null);
     const [copyToast, setCopyToast] = useState(false);
     const [cloneToast, setCloneToast] = useState(false);
+    const [deleteToast, setDeleteToast] = useState(false);
 
     const handleBack = useCallback(() => {
         if (window.history.length > 1) {
@@ -441,8 +493,11 @@ export default function FormConfig() {
         if (actionData?.success && actionData?.clonedFormId) {
             revalidator.revalidate();
             setCloneToast(true);
+        } else if (actionData?.success && actionData?.deleted) {
+            revalidator.revalidate();
+            setDeleteToast(true);
         }
-    }, [actionData?.success, actionData?.clonedFormId, revalidator]);
+    }, [actionData?.success, actionData?.clonedFormId, actionData?.deleted, revalidator]);
 
     const [errorToast, setErrorToast] = useState(false);
     useEffect(() => {
@@ -468,7 +523,13 @@ export default function FormConfig() {
         navigate("/app/form-builder?new=1&formType=company");
     }, [navigate]);
 
-    const createFormAction = (
+    const createFormAction = basicBlocksNewForm ? (
+        <Tooltip content="Basic includes one registration form. Upgrade to Standard+ to add more.">
+            <Button variant="primary" icon={PlusIcon} disabled>
+                Create form
+            </Button>
+        </Tooltip>
+    ) : (
         <Button variant="primary" icon={PlusIcon} onClick={handleOpenCreate}>
             Create form
         </Button>
@@ -507,6 +568,12 @@ export default function FormConfig() {
             <Modal open={createModalOpen} onClose={() => setCreateModalOpen(false)} title="Create form" size="large">
                 <Modal.Section>
                     <BlockStack gap="400">
+                        {basicBlocksNewForm && (
+                            <PlanUpgradeBanner
+                                requiredPlan="Standard"
+                                message="Basic includes one registration form. Upgrade to add more forms."
+                            />
+                        )}
                         <Text as="p" tone="subdued">
                             Choose how you want to collect B2B customers — build a registration form or create a company
                             directly in Shopify Admin.
@@ -569,6 +636,9 @@ export default function FormConfig() {
             )}
             {cloneToast && (
                 <Toast content="Form cloned successfully. The new form appears in the list." onDismiss={() => setCloneToast(false)} />
+            )}
+            {deleteToast && (
+                <Toast content="Form deleted." onDismiss={() => setDeleteToast(false)} />
             )}
             {errorToast && (
                 <Toast content={actionData?.error ?? "Something went wrong"} error onDismiss={() => setErrorToast(false)} />

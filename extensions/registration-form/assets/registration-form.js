@@ -27,6 +27,8 @@
 
   function bootApprovefyRegistrationRuntime() {
     if (window.__approvefyRegistrationScriptLoaded) return;
+    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return;
+    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return;
     if (!hasApprovefyMountOrRegisterPage()) return;
     window.__approvefyRegistrationScriptLoaded = true;
 
@@ -60,6 +62,30 @@
     }
   }
 
+  function isShopifyDesignMode() {
+    try {
+      return !!(typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode);
+    } catch (eDesign) {
+      void eDesign;
+      return false;
+    }
+  }
+
+  function isThemeEditorDesignPreview() {
+    return isShopifyDesignMode() && !!document.querySelector('[data-approvefy-design-preview]');
+  }
+
+  function markDesignPreviewReady() {
+    var previewRoot = document.querySelector('[data-approvefy-design-preview]');
+    if (previewRoot) {
+      previewRoot.setAttribute('data-approvefy-preview-ready', '1');
+    }
+    var block = document.querySelector('[data-approvefy-registration-block]');
+    if (block) {
+      markInlineRegistrationMounted(block);
+    }
+  }
+
   // Detect locale: from html lang attribute or URL path (e.g. /fr/, /de/, /es/)
   var locale = (document.documentElement.lang || '').toLowerCase().split('-')[0];
   if (!locale) {
@@ -83,15 +109,6 @@
   var themeEditorPreviewParam =
     (typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode) ? '&themeEditorPreview=1' : '';
   var CONFIG_FETCH_TIMEOUT_MS = 12000;
-
-  function isShopifyDesignMode() {
-    try {
-      return !!(typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode);
-    } catch (eDesign) {
-      void eDesign;
-      return false;
-    }
-  }
 
   function fetchConfigWithTimeout(url, fetchOpts, timeoutMs) {
     var ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : CONFIG_FETCH_TIMEOUT_MS;
@@ -1047,12 +1064,60 @@
     });
   }
 
-  function syncRegistrationPageBodyClass(onPage) {
-    if (onPage) {
-      document.body.classList.add('approvefy-registration-page');
-    } else {
-      document.body.classList.remove('approvefy-registration-page');
+  function scopeThemeCssToForm(cssText) {
+    if (typeof cssText !== 'string' || !cssText.trim()) return '';
+    var trimmed = cssText.trim();
+    if (
+      trimmed.indexOf('#custom-registration-container') !== -1 ||
+      trimmed.indexOf('[data-approvefy-registration-block]') !== -1
+    ) {
+      return trimmed;
     }
+    return (
+      '#custom-registration-container,\n' +
+      '[data-approvefy-registration-block] #custom-registration-container {\n' +
+      trimmed +
+      '\n}'
+    );
+  }
+
+  function setApprovefyFormActiveState(active, inlineRoot) {
+    if (active) {
+      if (inlineRoot) {
+        inlineRoot.classList.add('approvefy-form-active');
+        var inlineContainer = inlineRoot.querySelector('#custom-registration-container');
+        if (inlineContainer) inlineContainer.classList.add('approvefy-form-active');
+        return;
+      }
+      var registerContainer = document.getElementById('custom-registration-container');
+      if (registerContainer) registerContainer.classList.add('approvefy-form-active');
+      return;
+    }
+    if (inlineRoot) {
+      inlineRoot.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
+      var inlineContainerOff = inlineRoot.querySelector('#custom-registration-container');
+      if (inlineContainerOff) inlineContainerOff.classList.remove('approvefy-form-active');
+      return;
+    }
+    document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
+      el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
+    });
+  }
+
+  function clearAllApprovefyFormActiveState() {
+    document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
+      el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
+    });
+    document.body.classList.remove('approvefy-post-submit-success');
+  }
+
+  function isApprovefyHeaderSection(section) {
+    if (!section || !section.classList) return false;
+    if (section.classList.contains('shopify-section-group-header-group')) return true;
+    var sectionId = String(section.id || '').toLowerCase();
+    if (sectionId.indexOf('header') !== -1 || sectionId.indexOf('announcement') !== -1) return true;
+    if (section.querySelector('header, sticky-header, .header-wrapper, .shopify-section-header')) return true;
+    return false;
   }
 
   function configStructureFingerprint(cfg) {
@@ -1116,6 +1181,46 @@
   ];
 
   var FLAG_CDN = 'https://flagcdn.com/24x18/';
+
+  /** ISO codes from Shopify Markets (`localization.available_countries` / config API). */
+  var marketCountryCodes = null;
+
+  function normalizeMarketCountryCodes(raw) {
+    if (!raw || !Array.isArray(raw) || raw.length === 0) return null;
+    var seen = {};
+    var out = [];
+    raw.forEach(function(code) {
+      var c = String(code || '').trim().toUpperCase();
+      if (c.length === 2 && !seen[c]) {
+        seen[c] = true;
+        out.push(c);
+      }
+    });
+    return out.length > 0 ? out : null;
+  }
+
+  function getCountryOptionsForAddressField(field) {
+    if (field && field.showAllCountries === true) return COUNTRY_PHONES;
+    if (!marketCountryCodes || !marketCountryCodes.length) return COUNTRY_PHONES;
+    var allowed = {};
+    marketCountryCodes.forEach(function(c) { allowed[c] = true; });
+    var filtered = COUNTRY_PHONES.filter(function(cp) { return allowed[cp.c]; });
+    return filtered.length > 0 ? filtered : COUNTRY_PHONES;
+  }
+
+  function pickDefaultCountryForField(field) {
+    var options = getCountryOptionsForAddressField(field);
+    var preferred = (field.phoneCountryCode && String(field.phoneCountryCode).trim())
+      ? field.phoneCountryCode
+      : shopCountryCode;
+    var dc = String(preferred || 'US').toUpperCase();
+    for (var ci = 0; ci < options.length; ci++) {
+      if (options[ci].c === dc) return options[ci];
+    }
+    return options[0] || COUNTRY_PHONES[0];
+  }
+
+  marketCountryCodes = normalizeMarketCountryCodes(cfg.marketCountryCodes);
 
   /**
    * National significant number (NSN) length by ISO country code.
@@ -1808,18 +1913,13 @@
     }
 
     if (field.type === 'country') {
-      var defaultCountry = (field.phoneCountryCode && String(field.phoneCountryCode).trim()) ? field.phoneCountryCode : shopCountryCode;
-      var dc = (defaultCountry || 'US').toUpperCase();
-      var selectedCountry = null;
-      for (var ci = 0; ci < COUNTRY_PHONES.length; ci++) {
-        if (COUNTRY_PHONES[ci].c === dc) { selectedCountry = COUNTRY_PHONES[ci]; break; }
-      }
-      selectedCountry = selectedCountry || COUNTRY_PHONES[0];
+      var countryOptions = getCountryOptionsForAddressField(field);
+      var selectedCountry = pickDefaultCountryForField(field);
       var selectCountryLabel = t('selectCountry');
       var triggerText = selectedCountry ? selectedCountry.n : selectCountryLabel;
       var triggerPlaceholder = !selectedCountry;
       var listItemsHtml = '';
-      COUNTRY_PHONES.forEach(function(cp) {
+      countryOptions.forEach(function(cp) {
         var activeClass = cp.c === (selectedCountry && selectedCountry.c) ? ' active' : '';
         var searchText = (cp.c + ' ' + cp.n).toLowerCase();
         var codeLower = cp.c.toLowerCase();
@@ -2060,7 +2160,9 @@
     if (!formEl || !cfg.customerLoggedIn) {
       return;
     }
-    var emailInput = formEl.querySelector('input[name="email"]');
+    var emailInput = formEl.querySelector(
+      'input[name="email"]:not([type="hidden"]), input[name="email"][type="email"]'
+    );
     if (!emailInput) {
       return;
     }
@@ -2187,10 +2289,17 @@
   async function init(shopDomain) {
     var initSeq = ++approvefyInitSeq;
     var inlineRoot = document.querySelector('[data-approvefy-registration-block]');
+    if (isThemeEditorDesignPreview()) {
+      var previewReady =
+        inlineRoot &&
+        inlineRoot.querySelector('[data-approvefy-design-preview][data-approvefy-preview-ready="1"]');
+      if (previewReady) {
+        return;
+      }
+    }
     var isRegisterPage = window.location.pathname.indexOf('/account/register') !== -1;
     var isInline = !!(inlineRoot && !isRegisterPage);
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
-    syncRegistrationPageBodyClass(onDedicatedRegistrationPage);
     var floatingLoaderId = 'approvefy-inline-floating-loader';
     var clearFloatingInlineLoader = function () {
       var floating = document.getElementById(floatingLoaderId);
@@ -2229,13 +2338,21 @@
       if (staleInjected && staleInjected.parentNode) {
         staleInjected.parentNode.removeChild(staleInjected);
       }
-      document.body.classList.remove('custom-registration-enabled');
+      clearAllApprovefyFormActiveState();
       return;
     }
 
     // Find the main content area and the existing Shopify registration form
-    const mainContent = document.querySelector('#MainContent') || document.querySelector('main') || document.body;
-    const existingRegisterForm = mainContent.querySelector('form[action*="/account"]');
+    const mainContent =
+      document.querySelector('#MainContent') ||
+      document.querySelector('main') ||
+      (isInline ? null : document.body);
+    if (!mainContent && !isInline) {
+      return;
+    }
+    const existingRegisterForm = mainContent
+      ? mainContent.querySelector('form[action*="/account"]')
+      : null;
 
     // Optional existing container if we've already rendered once
     let container = document.getElementById('custom-registration-container');
@@ -2244,13 +2361,13 @@
     let hasConfig = false;
     var config = null;
 
-    if (isInline && inlineRoot) {
+    if (isInline && inlineRoot && !readEmbedFormId()) {
       var cachedFormHtml = readCachedRenderedFormHtml();
       if (cachedFormHtml) {
         var mountCached = inlineRoot.querySelector('.approvefy-registration-mount');
         if (mountCached) {
           mountCached.innerHTML = cachedFormHtml;
-          document.body.classList.add('custom-registration-enabled');
+          setApprovefyFormActiveState(true, inlineRoot);
         }
       }
     }
@@ -2297,12 +2414,15 @@
     }
 
     try {
-      // Fast path: render immediately from cache on reload.
-      var cachedConfig = readCachedConfig();
+      // Fast path: render immediately from cache on reload (skip when theme embed pins a specific form ID).
+      var embedFormIdForCache = readEmbedFormId();
+      var cachedConfig = embedFormIdForCache ? null : readCachedConfig();
       if (cachedConfig && typeof cachedConfig === 'object') {
         config = cachedConfig;
-        // Background sync: compare cache against a fresh network response (not the prefetch promise, which may already be resolved to the same stale cache).
-        reconcileCachedConfigWithNetwork(cachedConfig, initSeq);
+        // Background sync: skip in theme editor — section reloads are frequent and heavy.
+        if (!isShopifyDesignMode()) {
+          reconcileCachedConfigWithNetwork(cachedConfig, initSeq);
+        }
       } else {
         config = await configPromise;
       }
@@ -2310,7 +2430,16 @@
       if (config.error) {
         console.warn('[Approvefy] Config API error:', config.error);
       }
+      var embedFormId = readEmbedFormId();
+      if (config.formPlanLocked || (config.formNotFound && embedFormId)) {
+        window.__approvefyFormPlanLockedMessage =
+          (typeof config.formPlanLockedMessage === 'string' && config.formPlanLockedMessage.trim()) ||
+          'This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.';
+      }
       if (config.shopCountryCode) shopCountryCode = config.shopCountryCode;
+      if (config.marketCountryCodes) {
+        marketCountryCodes = normalizeMarketCountryCodes(config.marketCountryCodes);
+      }
       if (config.translations && typeof config.translations === 'object') {
         backendTranslations = config.translations;
       }
@@ -2321,12 +2450,14 @@
         backendCustomCss = String(config.customCss);
       }
       if (config.fields && Array.isArray(config.fields) && config.fields.length > 0) {
-        var formType = (config.formType || '').toLowerCase();
-        const formResult = buildFormFieldsHTML(config.fields);
-        formFieldsHTML = formResult.html;
-        hasConfig = formFieldsHTML.length > 0;
-        window.__registrationFormSteps = formResult.steps;
-        window.__registrationFormType = formType;
+        if (!isThemeEditorDesignPreview() && !(config.formPlanLocked || (config.formNotFound && embedFormId))) {
+          var formType = (config.formType || '').toLowerCase();
+          const formResult = buildFormFieldsHTML(config.fields);
+          formFieldsHTML = formResult.html;
+          hasConfig = formFieldsHTML.length > 0;
+          window.__registrationFormSteps = formResult.steps;
+          window.__registrationFormType = formType;
+        }
       }
       if (isShopifyDesignMode() && config && Array.isArray(config.availableForms)) {
         renderDesignPreviewFormList(config.availableForms, config.name || '');
@@ -2342,6 +2473,17 @@
     }
 
     if (initSeq !== approvefyInitSeq) return;
+
+    if (isThemeEditorDesignPreview()) {
+      setApprovefyFormActiveState(false, inlineRoot);
+      if (config && Array.isArray(config.availableForms)) {
+        renderDesignPreviewFormList(config.availableForms, config.name || '');
+      } else if (isShopifyDesignMode()) {
+        renderDesignPreviewFormList([], '');
+      }
+      markDesignPreviewReady();
+      return;
+    }
 
     if (config && typeof config === 'object') {
       var cas0 = config.customerApprovalSettings;
@@ -2402,27 +2544,39 @@
 
     // If there is no active configuration, leave the native Shopify form as-is (register page), or show a message in the section block.
     if (!hasConfig) {
+      setApprovefyFormActiveState(false, inlineRoot);
       if (isInline && inlineRoot) {
         var mountEmpty = inlineRoot.querySelector('.approvefy-registration-mount');
         if (mountEmpty) {
+          var planLockedMsg =
+            window.__approvefyFormPlanLockedMessage ||
+            (config && typeof config.formPlanLockedMessage === 'string' ? config.formPlanLockedMessage : '');
           if (isShopifyDesignMode()) {
             var previewOnly = mountEmpty.querySelector('[data-approvefy-design-preview]');
             if (!previewOnly) {
               mountEmpty.innerHTML =
                 '<div class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
-                escapeHtml(t('formNotConfigured')) +
+                escapeHtml(
+                  planLockedMsg && readEmbedFormId()
+                    ? planLockedMsg
+                    : t('formNotConfigured')
+                ) +
                 '</div>';
             }
           } else {
-            mountEmpty.innerHTML = '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' + escapeHtml(t('formNotConfigured')) + '</p>';
+            mountEmpty.innerHTML =
+              '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
+              escapeHtml(
+                planLockedMsg && readEmbedFormId() ? planLockedMsg : t('formNotConfigured')
+              ) +
+              '</p>';
           }
         }
       }
       return;
     }
 
-    // We have a configured form: enable our custom experience.
-    document.body.classList.add('custom-registration-enabled');
+    // We have a configured form: build markup, then activate scoped form state after mount.
 
     function getLoggedInPendingSessionKey() {
       var id = cfg.shopifyLoggedInCustomerId;
@@ -2676,8 +2830,9 @@
     /** Hide theme page title/description (e.g. main-page "Customer Registration") after submit. */
     function hideThemePageIntroForPostSubmit() {
       try {
-        document.body.classList.add('approvefy-post-submit-success');
         var regBlock = document.querySelector('[data-approvefy-registration-block]');
+        if (regBlock) regBlock.classList.add('approvefy-post-submit-success');
+        else document.body.classList.add('approvefy-post-submit-success');
         var regSection = regBlock && regBlock.closest ? regBlock.closest('.shopify-section') : null;
         if (regSection) {
           var prev = regSection.previousElementSibling;
@@ -2695,8 +2850,9 @@
           document.querySelector('main') ||
           document.querySelector('[role="main"]');
         var scope = mainEl || document;
-        scope.querySelectorAll('.main-page-title, h1.main-page-title, .page-title, .page-header, .main-page-content').forEach(function(el) {
+        scope.querySelectorAll('.main-page-title, h1.main-page-title, .page-title, .main-page-content').forEach(function(el) {
           var section = el.closest ? el.closest('.shopify-section') : null;
+          if (section && isApprovefyHeaderSection(section)) return;
           if (section && section.querySelector('[data-approvefy-registration-block], #custom-registration-container')) {
             return;
           }
@@ -2877,7 +3033,7 @@
         var styleEl = document.createElement('style');
         styleEl.id = 'customer-approval-theme-style';
         styleEl.type = 'text/css';
-        styleEl.appendChild(document.createTextNode(backendCustomCss));
+        styleEl.appendChild(document.createTextNode(scopeThemeCssToForm(backendCustomCss)));
         document.head.appendChild(styleEl);
       } catch (e) {
         console.warn('[Approvefy] Failed to apply custom CSS from settings:', e);
@@ -2927,6 +3083,7 @@
 
       container.outerHTML = formHTML;
     }
+    setApprovefyFormActiveState(true, isInline ? inlineRoot : null);
     window.__approvefyRegistrationFormMounted = true;
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
@@ -4048,6 +4205,14 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
 
+      if (config && config.registrationClosed) {
+        var limitMsg =
+          (typeof config.registrationClosedMessage === 'string' && config.registrationClosedMessage.trim()) ||
+          'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+        showMessage(limitMsg, 'warning');
+        return;
+      }
+
       hideGlobalFormMessage();
       clearAllInlineFieldErrors(form);
 
@@ -4223,6 +4388,19 @@
       try {
         const formData = new FormData(form);
 
+        // Disabled fields are omitted from FormData; always send locked logged-in account email.
+        var hiddenLockedEmail = form.querySelector(
+          'input[type="hidden"][name="email"][data-email-locked-hidden="true"]'
+        );
+        var lockedEmailDisplay = form.querySelector('input[data-email-locked="true"]');
+        var emailForSubmit =
+          (hiddenLockedEmail && String(hiddenLockedEmail.value || '').trim()) ||
+          (lockedEmailDisplay && String(lockedEmailDisplay.value || '').trim()) ||
+          (typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '');
+        if (emailForSubmit) {
+          formData.set('email', emailForSubmit);
+        }
+
         var dateFormatInputs = form.querySelectorAll('input[data-date-format]');
         dateFormatInputs.forEach(function(inp) {
           var formatKey = inp.getAttribute('data-date-format');
@@ -4335,6 +4513,7 @@
           var isRejectedRegistration = rawTrim === 'email_registration_rejected';
           var isApprovalRemovedContactSupport =
             rawTrim === 'email_approval_removed_contact_support';
+          var isPlanLimitReached = rawTrim === 'plan_limit_reached';
           var errMsg = '';
           var useHtmlMessage = false;
           if (rawTrim) {
@@ -4350,6 +4529,10 @@
             } else if (isApprovalRemovedContactSupport) {
               errMsg = buildApprovalRemovedSupportMessageHtml();
               useHtmlMessage = true;
+            } else if (isPlanLimitReached) {
+              errMsg =
+                (typeof data.message === 'string' && data.message.trim()) ||
+                'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
             } else {
               errMsg = translateError(rawTrim);
             }
@@ -4404,20 +4587,38 @@
       el.className = 'custom-message ' + (type || 'error');
       el.style.display = 'block';
     }
+
+    if (config && config.registrationClosed) {
+      var planClosedMsg =
+        (typeof config.registrationClosedMessage === 'string' && config.registrationClosedMessage.trim()) ||
+        'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+      showMessage(planClosedMsg, 'warning');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.setAttribute('aria-disabled', 'true');
+      }
+    }
   }
 
-  if (isShopifyDesignMode()) {
-    document.addEventListener('shopify:section:load', function () {
-      var block = document.querySelector('[data-approvefy-registration-block]');
-      if (block) init(shop);
-    });
-    var approvefyDesignMountObserver = new MutationObserver(function () {
+  var approvefyDesignMountTimer = null;
+  function scheduleDesignPreviewInit() {
+    clearTimeout(approvefyDesignMountTimer);
+    approvefyDesignMountTimer = setTimeout(function () {
       var pendingMount = document.querySelector(
         '[data-approvefy-registration-block]:not([data-approvefy-mounted="1"])'
       );
       if (pendingMount) init(shop);
-    });
-    var observeRoot = document.body || document.documentElement;
+    }, 250);
+  }
+
+  if (isShopifyDesignMode()) {
+    document.addEventListener('shopify:section:load', scheduleDesignPreviewInit);
+    var approvefyDesignMountObserver = new MutationObserver(scheduleDesignPreviewInit);
+    var observeRoot =
+      document.querySelector('[data-approvefy-registration-block]') ||
+      document.getElementById('MainContent') ||
+      document.body ||
+      document.documentElement;
     if (observeRoot) {
       approvefyDesignMountObserver.observe(observeRoot, { childList: true, subtree: true });
     }

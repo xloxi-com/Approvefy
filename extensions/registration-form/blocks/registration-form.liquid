@@ -1,9 +1,24 @@
 {% comment %}
   Registration Form (section block) — same backend form as the Approvefy app embed.
-  Renders the live form on the storefront inside this block. Also enable the
-  "Approvefy" app embed (Theme settings → App embeds) so scripts load globally,
-  or this block loads assets itself via the embed snippet.
+  Enable the "Approvefy" app embed (Theme settings → App embeds) so scripts load on your store.
 {% endcomment %}
+
+<style>
+  .custom-registration-form[data-approvefy-registration-block] {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    box-sizing: border-box;
+    position: relative;
+    z-index: 0;
+    isolation: isolate;
+  }
+  .custom-registration-form[data-approvefy-registration-block] .approvefy-registration-mount {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+</style>
 
 <div
   class="custom-registration-form"
@@ -25,6 +40,9 @@
         <p style="margin:0 0 12px;font-weight:600;">Approvefy registration form</p>
         <p style="margin:0 0 8px;color:#6b7280;">Loading your forms…</p>
         <ul data-approvefy-form-list style="margin:0;padding-left:20px;color:#4b5563;"></ul>
+        <p style="margin:12px 0 0;color:#6b7280;font-size:13px;">
+          Turn on the Approvefy app embed under <strong>App embeds</strong> for checkout guard and registration scripts to run on your store.
+        </p>
       </div>
     {% else %}
       <style>
@@ -39,8 +57,103 @@
     {% endif %}
   </div>
 </div>
+<script>
+(function () {
+  function stripApprovefyPageState() {
+    document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
+      el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
+    });
+    document.body.classList.remove('approvefy-post-submit-success');
+    var themeStyle = document.getElementById('customer-approval-theme-style');
+    if (themeStyle && themeStyle.parentNode) {
+      themeStyle.parentNode.removeChild(themeStyle);
+    }
+  }
 
-{% render 'registration-form-embed', block: block %}
+  if (!window.__APPROVEFY_APP_EMBED_ENABLED || window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) {
+    stripApprovefyPageState();
+  }
+
+  function clearApprovefyStaleFormCache() {
+    try {
+      var storage = window.sessionStorage;
+      if (!storage) return;
+      var keysToRemove = [];
+      var i;
+      for (i = 0; i < storage.length; i++) {
+        var key = storage.key(i);
+        if (
+          key &&
+          (key.indexOf('customer_approval_rendered_form_v') === 0 ||
+            key.indexOf('customer_approval_config_v') === 0)
+        ) {
+          keysToRemove.push(key);
+        }
+      }
+      for (i = 0; i < keysToRemove.length; i++) {
+        storage.removeItem(keysToRemove[i]);
+      }
+    } catch (eCache) {
+      void eCache;
+    }
+    stripApprovefyPageState();
+  }
+
+  function registrationFormRuntimeReady() {
+    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return false;
+    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return false;
+    return true;
+  }
+
+  function showBlockedNotice(messageHtml) {
+    var block = document.querySelector('[data-approvefy-registration-block]');
+    var mount = block && block.querySelector('.approvefy-registration-mount');
+    if (!mount || mount.getAttribute('data-approvefy-embed-checked') === '1') return;
+    mount.setAttribute('data-approvefy-embed-checked', '1');
+    clearApprovefyStaleFormCache();
+    mount.innerHTML =
+      '<div class="approvefy-embed-required-notice" style="padding:16px;border-radius:8px;background:#f3f4f6;color:#374151;font-size:14px;line-height:1.5;" role="status">' +
+      messageHtml +
+      '</div>';
+  }
+
+  function showEmbedRequiredNotice() {
+    showBlockedNotice(
+      'Enable the <strong>Approvefy</strong> app embed under Theme settings → <strong>App embeds</strong> to display this registration form on your store.'
+    );
+  }
+
+  function showRegistrationDisabledNotice() {
+    showBlockedNotice(
+      'Turn on <strong>Enable Custom Registration Form</strong> in Theme settings → <strong>App embeds</strong> → <strong>Approvefy</strong> to display this registration form.'
+    );
+  }
+
+  function scheduleEmbedNoticeCheck() {
+    if (registrationFormRuntimeReady()) return;
+    var tries = 0;
+    (function poll() {
+      if (registrationFormRuntimeReady()) return;
+      tries += 1;
+      if (tries < 40) {
+        setTimeout(poll, 50);
+        return;
+      }
+      if (!window.__APPROVEFY_APP_EMBED_ENABLED) {
+        showEmbedRequiredNotice();
+        return;
+      }
+      showRegistrationDisabledNotice();
+    })();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scheduleEmbedNoticeCheck, { once: true });
+  } else {
+    scheduleEmbedNoticeCheck();
+  }
+})();
+</script>
 
 {% schema %}
 {

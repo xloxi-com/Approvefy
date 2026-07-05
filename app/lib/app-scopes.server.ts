@@ -3,6 +3,7 @@ export const APP_OAUTH_SCOPES = [
   "read_customers",
   "read_companies",
   "read_locales",
+  "read_markets",
   "read_online_store_pages",
   "read_themes",
   "write_app_proxy",

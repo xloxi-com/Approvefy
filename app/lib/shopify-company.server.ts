@@ -230,6 +230,166 @@ function throwGraphqlUserErrors(
     throw new Error(msg || fallback);
 }
 
+const ORDERING_ROLE_NAME_HINTS = ["ordering only", "location admin", "admin", "buyer"];
+
+function pickOrderingCompanyContactRoleId(
+    defaultRole: { id?: string; name?: string } | null | undefined,
+    contactRoles: Array<{ id?: string; name?: string }>,
+): string | null {
+    const defaultId = defaultRole?.id?.trim();
+    if (defaultId) return defaultId;
+
+    const normalized = contactRoles
+        .map((role) => ({
+            id: role.id?.trim() ?? "",
+            name: (role.name ?? "").trim().toLowerCase(),
+        }))
+        .filter((role) => role.id);
+
+    for (const hint of ORDERING_ROLE_NAME_HINTS) {
+        const match = normalized.find((role) => role.name.includes(hint));
+        if (match) return match.id;
+    }
+
+    return normalized[0]?.id ?? null;
+}
+
+async function resolveCompanyContactRoleIdForOrdering(
+    admin: AdminGraphQL,
+    companyId: string,
+): Promise<string | null> {
+    const gid = companyId.trim();
+    if (!gid) return null;
+
+    const res = await admin.graphql(
+        `#graphql
+        query CompanyDefaultRole($id: ID!) {
+            company(id: $id) {
+                defaultRole {
+                    id
+                    name
+                }
+                contactRoles(first: 10) {
+                    nodes {
+                        id
+                        name
+                    }
+                }
+            }
+        }`,
+        { variables: { id: gid } },
+    );
+    const data = await res.json();
+    const company = data.data?.company as
+        | {
+              defaultRole?: { id?: string; name?: string };
+              contactRoles?: { nodes?: Array<{ id?: string; name?: string }> };
+          }
+        | undefined;
+    return pickOrderingCompanyContactRoleId(
+        company?.defaultRole,
+        company?.contactRoles?.nodes ?? [],
+    );
+}
+
+async function companyContactHasRoleAtLocation(
+    admin: AdminGraphQL,
+    companyContactId: string,
+    companyLocationId: string,
+): Promise<boolean> {
+    const contactId = companyContactId.trim();
+    const locationId = companyLocationId.trim();
+    if (!contactId || !locationId) return false;
+
+    const res = await admin.graphql(
+        `#graphql
+        query CompanyContactRoleAssignments($id: ID!) {
+            companyContact(id: $id) {
+                roleAssignments(first: 10) {
+                    nodes {
+                        companyLocation {
+                            id
+                        }
+                    }
+                }
+            }
+        }`,
+        { variables: { id: contactId } },
+    );
+    const data = await res.json();
+    const nodes = data.data?.companyContact?.roleAssignments?.nodes as
+        | Array<{ companyLocation?: { id?: string } }>
+        | undefined;
+    return (nodes ?? []).some((node) => node.companyLocation?.id?.trim() === locationId);
+}
+
+/** Shopify shows "Not approved" until a contact has a role at a company location. */
+export async function ensureCompanyContactOrderingRole(
+    admin: AdminGraphQL,
+    options: {
+        companyContactId: string;
+        companyLocationId: string;
+        companyId: string;
+    },
+): Promise<void> {
+    const companyContactId = options.companyContactId.trim();
+    const companyLocationId = options.companyLocationId.trim();
+    const companyId = options.companyId.trim();
+    if (!companyContactId || !companyLocationId || !companyId) return;
+
+    if (await companyContactHasRoleAtLocation(admin, companyContactId, companyLocationId)) {
+        return;
+    }
+
+    const companyContactRoleId = await resolveCompanyContactRoleIdForOrdering(admin, companyId);
+    if (!companyContactRoleId) {
+        throw new Error(
+            "Could not find a Shopify company role to approve ordering. Check B2B roles in Shopify Admin.",
+        );
+    }
+
+    const res = await admin.graphql(
+        `#graphql
+        mutation CompanyContactAssignRoles(
+            $companyContactId: ID!
+            $rolesToAssign: [CompanyContactRoleAssign!]!
+        ) {
+            companyContactAssignRoles(
+                companyContactId: $companyContactId
+                rolesToAssign: $rolesToAssign
+            ) {
+                roleAssignments {
+                    id
+                }
+                userErrors {
+                    field
+                    message
+                }
+            }
+        }`,
+        {
+            variables: {
+                companyContactId,
+                rolesToAssign: [
+                    {
+                        companyContactRoleId,
+                        companyLocationId,
+                    },
+                ],
+            },
+        },
+    );
+    const data = await res.json();
+    if (data.errors?.length) {
+        const msg = data.errors.map((e: { message?: string }) => e.message).filter(Boolean).join(", ");
+        throw new Error(msg || "Could not approve company ordering in Shopify.");
+    }
+    throwGraphqlUserErrors(
+        data.data?.companyContactAssignRoles?.userErrors,
+        "Could not approve company ordering in Shopify.",
+    );
+}
+
 async function syncCompanyProfileToShopify(
     admin: AdminGraphQL,
     customData: Record<string, unknown>,
@@ -843,6 +1003,21 @@ export async function approveCompanyRegistration(
         },
     });
 
+    if (companyContactGid && locationGid && companyGid) {
+        try {
+            await ensureCompanyContactOrderingRole(admin, {
+                companyContactId: companyContactGid,
+                companyLocationId: locationGid,
+                companyId: companyGid,
+            });
+        } catch (roleErr) {
+            console.warn("[Approvefy] Company approve: ordering role assignment warning:", roleErr);
+            throw roleErr instanceof Error
+                ? roleErr
+                : new Error("Could not approve company ordering in Shopify.");
+        }
+    }
+
     return { companyGid, locationGid, customerGid, companyContactGid };
 }
 
@@ -943,4 +1118,16 @@ export async function syncCompanyB2bSettingsForRegistration(
         customDataObject,
         options,
     );
+
+    if (
+        settings.shopifyCompanyContactId &&
+        settings.shopifyCompanyLocationId &&
+        settings.shopifyCompanyId
+    ) {
+        await ensureCompanyContactOrderingRole(admin, {
+            companyContactId: settings.shopifyCompanyContactId,
+            companyLocationId: settings.shopifyCompanyLocationId,
+            companyId: settings.shopifyCompanyId,
+        });
+    }
 }

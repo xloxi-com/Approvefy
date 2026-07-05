@@ -6,7 +6,8 @@ import {
   type AdminGraphql,
 } from "./app-subscription.server";
 import { invalidateMerchantPlanCache } from "./merchant-plan.server";
-import type { MerchantPlanId } from "./merchant-plan.server";
+import type { MerchantPlanId } from "./merchant-plan";
+import { enforceFormPlanLimitsForShop } from "./enforce-plan-limits.server";
 
 export type { AdminGraphql };
 export { planFromRecurringUsd } from "./app-subscription.server";
@@ -31,6 +32,8 @@ export async function syncMerchantPlanFromActiveSubscription(
       create: { shop, merchantPlan: detected },
       update: { merchantPlan: detected },
     });
+    invalidateMerchantPlanCache(shop);
+    await enforceFormPlanLimitsForShop(shop, detected);
   } catch {
     /* ignore — still return detected so Pricing can show “Current” */
   }

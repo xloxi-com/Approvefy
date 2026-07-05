@@ -278,16 +278,17 @@ export default function Index() {
   const effectiveRegistrationPageStorefrontUrl =
     liveSetup?.registrationPageStorefrontUrl || registrationPageStorefrontUrl;
 
-  const appEmbedDone = effectiveThemeSetupCheckAvailable
-    ? effectiveAppEmbedEnabled
-    : extensionSetup.loaded
-      ? extensionSetup.appEmbedEnabled
-      : effectiveAppEmbedEnabled;
-  const registrationPageFormDone = effectiveThemeSetupCheckAvailable
-    ? effectiveRegistrationFormBlockOnPage
-    : extensionSetup.loaded
-      ? extensionSetup.registrationFormBlockOnPage
-      : effectiveRegistrationFormBlockOnPage;
+  const serverAppEmbedDone =
+    effectiveThemeSetupCheckAvailable && effectiveAppEmbedEnabled;
+  const clientAppEmbedDone =
+    extensionSetup.loaded && extensionSetup.appEmbedEnabled;
+  const appEmbedDone = serverAppEmbedDone || clientAppEmbedDone;
+
+  const serverRegistrationFormDone =
+    effectiveThemeSetupCheckAvailable && effectiveRegistrationFormBlockOnPage;
+  const clientRegistrationFormDone =
+    extensionSetup.loaded && extensionSetup.registrationFormBlockOnPage;
+  const registrationPageFormDone = serverRegistrationFormDone || clientRegistrationFormDone;
   const formDone = formReviewed;
   const settingsDone = settingsSaved;
 
@@ -307,10 +308,13 @@ export default function Index() {
     void refreshExtensionSetup();
   }, [refreshExtensionSetup]);
 
+  const lastSetupReloadAtRef = useRef(0);
+
   const reloadSetupStatus = useCallback(() => {
     void refreshExtensionSetup();
     setupRefreshFetcher.submit({ intent: "refresh-setup" }, { method: "post" });
-  }, [setupRefreshFetcher, refreshExtensionSetup]);
+    revalidator.revalidate();
+  }, [setupRefreshFetcher, refreshExtensionSetup, revalidator]);
 
   useEffect(() => {
     if (setupRefreshFetcher.state !== "idle") return;
@@ -344,9 +348,11 @@ export default function Index() {
 
   useEffect(() => {
     const onFocus = () => {
-      if (document.visibilityState === "visible") {
-        void refreshExtensionSetup();
-      }
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastSetupReloadAtRef.current < 3000) return;
+      lastSetupReloadAtRef.current = now;
+      reloadSetupStatus();
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -354,7 +360,7 @@ export default function Index() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [refreshExtensionSetup]);
+  }, [reloadSetupStatus]);
 
   const enableAppEmbed = useCallback(() => {
     setAppEmbedNotice(null);
@@ -374,6 +380,7 @@ export default function Index() {
     }
 
     revalidator.revalidate();
+    reloadSetupStatus();
 
     const openUrl = appEmbedFetcher.data.openUrl;
     if (openUrl) {
@@ -381,14 +388,28 @@ export default function Index() {
     }
 
     if (appEmbedFetcher.data.savedViaApi) {
-      setAppEmbedNotice("App embed enabled. Click Save in the theme editor.");
+      setLiveSetup((prev) => ({
+        appEmbedEnabled: true,
+        registrationFormBlockOnPage:
+          prev?.registrationFormBlockOnPage ?? effectiveRegistrationFormBlockOnPage,
+        registrationFormOnDefaultPage:
+          prev?.registrationFormOnDefaultPage ?? effectiveRegistrationFormOnDefaultPage,
+        themeSetupCheckAvailable: true,
+        registrationPagePublished:
+          prev?.registrationPagePublished ?? effectiveRegistrationPagePublished,
+        registrationPageThemeEditorUrl:
+          prev?.registrationPageThemeEditorUrl || effectiveRegistrationPageThemeEditorUrl,
+        registrationPageStorefrontUrl:
+          prev?.registrationPageStorefrontUrl || effectiveRegistrationPageStorefrontUrl,
+      }));
+      setAppEmbedNotice("App embed enabled.");
       return;
     }
 
     setAppEmbedNotice(
       "Theme editor opened. Turn on Approvefy under App embeds and click Save.",
     );
-  }, [appEmbedFetcher.state, appEmbedFetcher.data, revalidator]);
+  }, [appEmbedFetcher.state, appEmbedFetcher.data, revalidator, reloadSetupStatus, effectiveRegistrationFormBlockOnPage, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
 
   const submitCreateRegistrationTemplate = useCallback(() => {
     setRegistrationNotice(null);
@@ -418,7 +439,33 @@ export default function Index() {
 
     if (!("intent" in result)) return;
 
-    if (result.ok && result.intent === "create-registration-template" && "blockOnTemplate" in result) {
+    if (
+      result.ok &&
+      (result.intent === "create-registration-template" || result.intent === "add-registration-form") &&
+      "blockOnTemplate" in result &&
+      result.blockOnTemplate
+    ) {
+      setExtensionSetup((prev) => ({
+        ...prev,
+        registrationFormBlockOnPage: true,
+        loaded: true,
+      }));
+      setLiveSetup((prev) => ({
+        appEmbedEnabled: prev?.appEmbedEnabled ?? effectiveAppEmbedEnabled,
+        registrationFormBlockOnPage: true,
+        registrationFormOnDefaultPage:
+          prev?.registrationFormOnDefaultPage ?? effectiveRegistrationFormOnDefaultPage,
+        themeSetupCheckAvailable: true,
+        registrationPagePublished:
+          ("pagePublished" in result && result.pagePublished) ||
+          prev?.registrationPagePublished ||
+          effectiveRegistrationPagePublished,
+        registrationPageThemeEditorUrl:
+          prev?.registrationPageThemeEditorUrl || effectiveRegistrationPageThemeEditorUrl,
+        registrationPageStorefrontUrl:
+          prev?.registrationPageStorefrontUrl || effectiveRegistrationPageStorefrontUrl,
+      }));
+    } else if (result.ok && result.intent === "create-registration-template" && "blockOnTemplate" in result) {
       setExtensionSetup((prev) => ({
         ...prev,
         registrationFormBlockOnPage: prev.registrationFormBlockOnPage || result.blockOnTemplate === true,
@@ -427,7 +474,7 @@ export default function Index() {
     }
 
     queueMicrotask(() => {
-      revalidator.revalidate();
+      reloadSetupStatus();
     });
 
     if (!result.ok) {
@@ -498,7 +545,7 @@ export default function Index() {
       }
       setRegistrationNotice("Theme editor opened.");
     }
-  }, [registrationFetcher.state, registrationFetcher.data, revalidator]);
+  }, [registrationFetcher.state, registrationFetcher.data, reloadSetupStatus, effectiveAppEmbedEnabled, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
 
   return (
     <Page

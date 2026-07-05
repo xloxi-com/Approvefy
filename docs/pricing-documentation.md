@@ -1,104 +1,133 @@
 # Approvefy — Pricing documentation
 
-**Last updated:** May 9, 2026  
+**Last updated:** July 5, 2026  
 **Support:** approvefy@xloxi.com  
 **Website:** https://approvefy.xloxi.com/
 
-This document describes how Approvefy **plans**, **pricing**, and **included features** are presented in the product. Charges are billed through **Shopify** according to what you approve at subscription time in the Shopify admin or App Store flow.
+This document describes Approvefy **plans**, **pricing**, and **included features**.  
+Charges are billed through **Shopify** when you approve a subscription in admin.
+
+For the full application feature list, see **`APPROVEFY-FEATURES-AND-PRICING.txt`** in the project root.
 
 ---
 
-## Overview
+## Plans at a glance
 
-Approvefy offers three subscription tiers:
+| Plan | Monthly price (USD) | Trial | Best for |
+|------|---------------------|-------|----------|
+| **Basic** | $4.99 | 7 days | One form, 30 requests/month, auto approval |
+| **Standard** | $14.99 | 7 days | Full builder, manual approval & email |
+| **Premium** | $24.99 | 7 days | File uploads, webhooks, priority support |
 
-| Plan | Monthly price (USD) | Typical use |
-|------|---------------------|-------------|
-| **Basic** | $4.99 / month | Getting started with registration and approvals (auto-only), starter field types |
-| **Standard** | $14.99 / month | Full registration builder, manual + auto approval, languages, SMTP, email templates |
-| **Premium** | $24.99 / month | Everything in Standard plus file uploads, webhooks/privacy tooling, priority support roadmap |
-
-Pricing is shown on the **Pricing** screen inside the embedded app (**`/app/pricing`**) and may also appear on your **Shopify App Store** listing—if anything differs between this document and your live storefront or checkout, treat the **in-checkout or listing price** as the one that applies to your subscription.
+Pricing is shown in-app at **`/app/pricing`**. If the App Store listing differs, the **Shopify checkout price** applies.
 
 ---
 
-## Trials and billing
+## Basic — $4.99 / month
 
-- **Free trial:** New subscriptions may include a **7-day free trial** (as displayed at subscribe time). Exact trial length follows what Shopify shows when you approve the charge.
-- **Billing:** Shopify bills the subscription to your Shopify account (recurring application charge).
-- **Plan changes:** You can move between plans when offered in your billing flow—feature limits in the app follow the plan stored for your shop after Shopify confirms the new charge.
-- **Taxes:** Any taxes depend on Shopify’s billing and your store’s location—see your Shopify invoices.
+- **1** wholesale registration form
+- **Starter field types:** name, email, password, phone, company, tax ID, address fields, text, textarea, heading
+- **30 customers & registration requests per month** (all form types)
+- Theme app embed & storefront registration
+- **Shopify B2B company form** (counts toward the 30/month cap)
+- **Auto approval only**
+- English-only storefront form
+- Home setup guide & analytics
+- Customers: search, filters, bulk actions, **CSV export**
+- Guest checkout guard
+- Customer support
 
-Questions about an invoice line item: contact **approvefy@xloxi.com** and include your **store domain**.
-
----
-
-## Plan summaries (marketing copy aligned with product)
-
-### Basic — $4.99 / month
-
-- Good for stores starting with B2B-style registration **with auto approval**.
-- Includes **starter** custom field types (not every advanced field type), **wholesale** registration form, theme app embed, Home setup/analytics/search/filters/bulk actions, CSV export, and customer support.
-
-### Standard — $14.99 / month (“Most popular” in-app)
-
-- **Unlimited form field types** (except items reserved for Premium, e.g. file upload).
-- **Wholesale + multi-step** forms, multiple forms and templates, appearance/theme templates/CSS.
-- **Email alerts, SMTP**, and editable approval/rejection email designs.
-- **Manual and automatic** approval, multiple storefront languages, **approved customer tag** sync with Shopify, large lists and sizeable CSV exports, customer support.
-
-### Premium — $24.99 / month
-
-- **Everything in Standard**, plus **file upload** fields (unlimited storage as implemented in-product).
-- **Webhooks** and **store privacy / data-related** tooling as implemented for Premium merchants.
-- **Priority support**, onboarding assistance, early access to new features as offered.
+**Not included:** unlimited customers/requests, multiple forms, multi-step forms, advanced fields, manual approval, multiple languages, SMTP/email templates, file uploads, custom CSS.
 
 ---
 
-## Feature comparison (by plan)
+## Standard — $14.99 / month (Most popular)
 
-Included (✓) / not included (—) at a glance:
+Everything in **Basic**, plus:
+
+- **Unlimited** customers & registration requests
+- **Unlimited** registration forms
+- **All field types** except file upload (number, date, dropdown, checkbox, newsletter, radio…)
+- Wholesale, **multi-step**, and **Shopify B2B company** form types
+- **Registration form templates**
+- Form **appearance & custom CSS**
+- **Manual + automatic** approval
+- Custom **approved customer tag** (Shopify sync)
+- English-only storefront form (multi-language is Premium)
+- **SMTP** + editable approval/rejection email designs
+- **Resend approval email** from customer detail
+- Customer support
+
+---
+
+## Premium — $24.99 / month
+
+Everything in **Standard**, plus:
+
+- **Multiple storefront languages** & per-language form translations
+- **File upload** field (unlimited storage)
+- View & download customer uploads in admin
+- **Webhooks** & Shopify **privacy/GDPR** compliance endpoints
+- High-volume store support
+- **Priority support** & onboarding
+- Early access to new features (when offered)
+- Customer support
+
+---
+
+## Feature comparison
 
 | Feature | Basic | Standard | Premium |
 |---------|:-----:|:--------:|:-------:|
-| Unlimited form fields (all eligible types) | — | ✓ | ✓ |
-| Unlimited customers | ✓ | ✓ | ✓ |
-| Theme app embed & storefront registration | ✓ | ✓ | ✓ |
+| 7-day free trial | ✓ | ✓ | ✓ |
+| Customers & requests / month | 30 | Unlimited | Unlimited |
+| Theme embed & storefront registration | ✓ | ✓ | ✓ |
+| Registration forms | 1 | Unlimited | Unlimited |
 | Wholesale registration form | ✓ | ✓ | ✓ |
 | Multi-step registration form | — | ✓ | ✓ |
-| Multiple registration forms | — | ✓ | ✓ |
+| Shopify B2B company form type | ✓ | ✓ | ✓ |
+| Starter field types (names, address, text) | ✓ | ✓ | ✓ |
+| All field types (number, date, dropdown…) | — | ✓ | ✓ |
+| File upload field | — | — | ✓ |
+| Form appearance & custom CSS | — | ✓ | ✓ |
 | Registration form templates | — | ✓ | ✓ |
-| Form appearance, theme templates & custom CSS | — | ✓ | ✓ |
-| Email alerts, SMTP, editable email designs | — | ✓ | ✓ |
 | Auto approval | ✓ | ✓ | ✓ |
 | Manual approval | — | ✓ | ✓ |
-| Multiple languages on the form | — | ✓ | ✓ |
 | Approved customer tag (Shopify) | — | ✓ | ✓ |
-| Home setup guide & live registration counts | ✓ | ✓ | ✓ |
-| Registration analytics on Home | ✓ | ✓ | ✓ |
-| Customer queue: search, filters, bulk actions | ✓ | ✓ | ✓ |
-| Customer exports (CSV) | ✓ | ✓ | ✓ |
-| File upload field | — | — | ✓ |
-| Large customer lists & heavy CSV exports | — | ✓ | ✓ |
-| Webhooks & store privacy (data requests) | — | — | ✓ |
+| Multiple storefront languages | — | — | ✓ |
+| SMTP & custom email designs | — | ✓ | ✓ |
+| Resend approval email | — | ✓ | ✓ |
+| Home setup guide & analytics | ✓ | ✓ | ✓ |
+| Customers: search, filters, bulk actions | ✓ | ✓ | ✓ |
+| CSV export | ✓ | ✓ | ✓ |
+| Guest checkout guard | ✓ | ✓ | ✓ |
+| Webhooks & privacy (data) requests | — | — | ✓ |
 | Priority support & onboarding | — | — | ✓ |
-| New features before wider release (when offered) | — | — | ✓ |
+| Early access to new features | — | — | ✓ |
 | Customer support (all plans) | ✓ | ✓ | ✓ |
 
 ---
 
-## Basic plan — field types (technical note)
+## Billing
 
-On **Basic**, the form builder only allows **starter** field categories (names, email/password, phone, company, core address-style fields, text/textarea/small structural fields). Advanced types (examples: dropdowns, dates, uploads, richer blocks) unlock on **Standard and Premium** unless the product UI states otherwise—always follow what the picker shows for your store’s active plan.
+- **Trial:** 7-day free trial (confirm at Shopify subscribe screen).
+- **Billing:** Recurring charge on your Shopify account.
+- **Plan changes:** Use in-app Pricing; features follow the active Shopify subscription.
+- **Taxes:** Per Shopify billing rules and your store location.
 
-**File uploads** unlock only on **Premium**.
-
----
-
-## Contact
-
-**Email:** approvefy@xloxi.com  
+**Contact:** approvefy@xloxi.com (include your `.myshopify.com` domain).
 
 ---
 
-*This documentation reflects the intended product and pricing copy in Approvefy. Subscription terms on Shopify checkout, Partner Dashboard, App Store listing, and your eventual Terms of Service control legal billing rights. Maintain this file when prices or entitlement tables change.*
+## Plan enforcement (in-app)
+
+- **Basic:** 30 registration submissions per UTC month (`POST /api/register` returns 403 when exceeded).
+- **Languages:** Only **Premium** can enable multiple storefront languages; Basic and Standard are English-only.
+- **File uploads:** Premium only.
+- **Manual approval, SMTP, email templates, resend approval:** Standard and Premium (Basic is auto-approval only).
+- **Form appearance, templates, advanced fields, multiple forms:** Standard and Premium.
+- **CSV export & guest checkout guard:** All plans.
+
+---
+
+*Keep this file and `APPROVEFY-FEATURES-AND-PRICING.txt` in sync when prices or plan limits change.*

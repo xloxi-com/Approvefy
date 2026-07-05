@@ -1,4 +1,4 @@
-import type { ActionFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
@@ -27,6 +27,16 @@ import { sanitizeRegistrationRedirectForResponse } from "../lib/safe-registratio
 import { normalizeRegistrationPhone, validateStoredRegistrationPhone } from "../lib/registration-phone";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import {
+    basicPlanRegistrationLimitMessage,
+    basicPlanRegistrationQuotaExceeded,
+    planAllowsFileUpload,
+} from "../lib/plan-limits.server";
+import { planAllowsMultipleForms } from "../lib/plan-limits";
+import {
+    enforceFormPlanLimitsForShop,
+    isFormIdAllowedForPlan,
+} from "../lib/enforce-plan-limits.server";
 import { getCachedFormConfig } from "../lib/cached-settings.server";
 import {
     normalizeFormCustomerTagsFromDb,
@@ -149,6 +159,34 @@ function encryptPassword(password: string): string {
     return `enc:${iv.toString("hex")}:${encrypted}`;
 }
 
+const registerJsonHeaders = {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+} as const;
+
+/** App proxy may receive GET when the URL is opened directly; registration is POST-only. */
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+    if (request.method === "OPTIONS") {
+        return new Response(null, {
+            status: 204,
+            headers: {
+                ...registerJsonHeaders,
+                Allow: "POST, OPTIONS",
+            },
+        });
+    }
+    return new Response(
+        JSON.stringify({ error: "Method not allowed. Submit the registration form with POST." }),
+        {
+            status: 405,
+            headers: {
+                ...registerJsonHeaders,
+                Allow: "POST, OPTIONS",
+            },
+        },
+    );
+};
+
 export const action = async ({ request }: ActionFunctionArgs) => {
     try {
         // Use appProxy auth - validates request came from Shopify proxy
@@ -195,6 +233,49 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 ? getCachedFormConfig(shop, formIdEarly ? { formId: formIdEarly } : {})
                 : Promise.resolve(null),
         ]);
+
+        const allowedFormId =
+            shop && !planAllowsMultipleForms(merchantPlan)
+                ? await enforceFormPlanLimitsForShop(shop, merchantPlan)
+                : null;
+        const submittedFormId =
+            formIdEarly || (typeof formConfigRow?.id === "string" ? formConfigRow.id.trim() : "");
+        if (
+            allowedFormId &&
+            submittedFormId &&
+            !isFormIdAllowedForPlan(merchantPlan, submittedFormId, allowedFormId)
+        ) {
+            return new Response(
+                JSON.stringify({
+                    error: "plan_limit_reached",
+                    message:
+                        "This registration form is not available on your current plan. Upgrade on Pricing to use multiple forms.",
+                }),
+                {
+                    status: 403,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Access-Control-Allow-Origin": "*",
+                    },
+                },
+            );
+        }
+
+        if (merchantPlan === "basic" && shop && (await basicPlanRegistrationQuotaExceeded(shop))) {
+            return new Response(
+                JSON.stringify({
+                    error: "plan_limit_reached",
+                    message: basicPlanRegistrationLimitMessage(),
+                }),
+                {
+                    status: 403,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Access-Control-Allow-Origin": "*",
+                    },
+                },
+            );
+        }
 
         // Extract customer data
         const emailRaw = formData.get("email");
@@ -301,7 +382,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
-        if (fileFieldsToUpload.length > 0 && merchantPlan !== "premium") {
+        if (fileFieldsToUpload.length > 0 && !planAllowsFileUpload(merchantPlan)) {
             return new Response(
                 JSON.stringify({
                     error:

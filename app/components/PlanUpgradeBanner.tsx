@@ -1,7 +1,6 @@
-import { memo, useCallback } from "react";
-import { useNavigate, useSearchParams } from "react-router";
-import { Banner, Button, InlineStack } from "@shopify/polaris";
-import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
+import { memo } from "react";
+import { Banner, InlineStack } from "@shopify/polaris";
+import { PlanUpgradeLink } from "./PlanUpgradeLink";
 
 export type PlanUpgradeBannerProps = {
   /** Short headline shown inside the banner */
@@ -18,24 +17,11 @@ export const PlanUpgradeBanner = memo(function PlanUpgradeBanner({
   message,
   requiredPlan = "Standard",
 }: PlanUpgradeBannerProps) {
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-
-  const openPricing = useCallback(() => {
-    navigate(mergeEmbedParamsForAppPath("/app/pricing", searchParams));
-  }, [navigate, searchParams]);
-
   return (
     <Banner tone="info" title={title}>
       <InlineStack gap="300" blockAlign="center" wrap>
         <span>{message}</span>
-        <Button
-          variant="plain"
-          accessibilityLabel={`Open Pricing to upgrade to ${requiredPlan} or higher`}
-          onClick={openPricing}
-        >
-          {`Upgrade — ${requiredPlan}+`}
-        </Button>
+        <PlanUpgradeLink requiredPlan={requiredPlan} />
       </InlineStack>
     </Banner>
   );

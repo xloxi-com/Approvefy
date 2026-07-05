@@ -1,0 +1,377 @@
+================================================================================
+APPROVEFY — FULL FEATURES & PRICING PLANS
+================================================================================
+Product:     Approvefy (Shopify embedded B2B customer registration & approval app)
+Last updated: July 5, 2026
+Support:     approvefy@xloxi.com
+Website:     https://approvefy.xloxi.com/
+In-app:      Shopify Admin → Apps → Approvefy
+
+================================================================================
+WHAT IS APPROVEFY?
+================================================================================
+Approvefy helps Shopify merchants collect B2B / wholesale customer registrations
+on the storefront, review applications in admin, and approve or reject customers
+before they get full store access. It includes:
+
+  • Custom registration forms (drag-and-drop Form Builder)
+  • Storefront app embed + registration page
+  • Pending → Approved / Rejected workflow
+  • Auto or manual approval modes
+  • Shopify customer tagging
+  • Email notifications (approval & rejection)
+  • CSV export and customer management tools
+
+Billing is handled through Shopify recurring app subscriptions.
+All plans include a 7-day free trial (shown at subscribe time in Shopify admin).
+
+
+================================================================================
+PRICING PLANS (USD / MONTH)
+================================================================================
+
+┌─────────────┬──────────────┬─────────────────────────────────────────────────┐
+│ Plan        │ Price        │ Best for                                        │
+├─────────────┼──────────────┼─────────────────────────────────────────────────┤
+│ Basic       │ $4.99 / mo   │ Getting started — 30 customers/requests, 1 form  │
+│ Standard    │ $14.99 / mo  │ Full builder, manual approval & email           │
+│ Premium     │ $24.99 / mo  │ File uploads, webhooks, priority support        │
+└─────────────┴──────────────┴─────────────────────────────────────────────────┘
+
+Shopify billing names: Approvefy Basic · Approvefy Standard · Approvefy Premium
+Change plans anytime from the in-app Pricing page (/app/pricing).
+
+
+--------------------------------------------------------------------------------
+BASIC — $4.99 / month
+--------------------------------------------------------------------------------
+Tagline: Good for starting out — 30 customers & requests, one form, auto approval.
+
+INCLUDED:
+  ✓ 1 registration form (wholesale type)
+  ✓ Starter custom field types:
+      First name, Last name, Email, Password, Phone
+      Company, Company ID, Tax ID
+      Address, City, State/Province, Zip/Postal code, Country
+      Text, Text area, Heading
+  ✓ 30 customers & registration requests per month (all form types)
+  ✓ Shopify B2B company form type (included in the 30/month cap)
+  ✓ Theme app embed & storefront registration page
+  ✓ Auto approval only (manual review locked)
+  ✓ English-only storefront form (multi-language locked)
+  ✓ Home setup guide & live registration counts
+  ✓ Registration analytics on Home dashboard
+  ✓ Customers list: search, filters, date range, pagination
+  ✓ Bulk approve / reject / delete
+  ✓ Customizable table columns (saved in browser)
+  ✓ CSV export (filtered, selected, or all)
+  ✓ Customer detail view & edit registration data
+  ✓ Guest checkout guard (block unapproved logged-in customers)
+  ✓ Customer support
+
+NOT INCLUDED (upgrade to Standard or Premium):
+  ✗ Unlimited customers & registration requests
+  ✗ Multiple registration forms
+  ✗ Multi-step registration form
+  ✗ Unlimited B2B company registrations (Basic capped at 30/month total)
+  ✗ Advanced field types: Number, Date, Dropdown, Checkbox, Newsletter, Radio
+  ✗ File upload fields (Premium only)
+  ✗ Form appearance templates & custom CSS (view-only preview on Basic)
+  ✗ Manual approval mode
+  ✗ Custom approved customer tag editing
+  ✗ SMTP & custom approval/rejection email designs
+  ✗ Resend approval email from customer detail
+  ✗ Multiple storefront languages (Premium only)
+
+
+--------------------------------------------------------------------------------
+STANDARD — $14.99 / month  ★ MOST POPULAR
+--------------------------------------------------------------------------------
+Tagline: Unlimited customers, full form builder, templates, and email control.
+
+EVERYTHING IN BASIC, PLUS:
+  ✓ Unlimited customers & registration requests
+  ✓ Unlimited registration forms (create, duplicate, delete)
+  ✓ All form field types except File Upload
+      Number, Date, Dropdown, Multiple checkbox, Newsletter, Radio, etc.
+  ✓ Wholesale registration form
+  ✓ Multi-step registration form
+  ✓ Shopify B2B company registration form type — unlimited requests
+  ✓ Registration form templates
+  ✓ Form appearance: theme templates, colors, fonts, custom CSS
+  ✓ Manual approval AND automatic approval
+  ✓ Custom approved customer tag (Shopify sync)
+  ✓ English storefront form (multi-language is Premium only)
+  ✓ SMTP settings (send from your mail server)
+  ✓ Editable approval & rejection email templates
+      Presets, HTML body, logo, header, CTA button styling
+  ✓ Resend approval email from customer detail page
+  ✓ Email on approve / email on reject toggles
+  ✓ Large customer lists & heavy CSV exports
+  ✓ Customer support
+
+NOT INCLUDED (upgrade to Premium):
+  ✗ Multiple storefront languages & per-language translations
+
+
+--------------------------------------------------------------------------------
+PREMIUM — $24.99 / month
+--------------------------------------------------------------------------------
+Tagline: For busy stores — multilingual forms, file uploads, webhooks, priority help.
+
+EVERYTHING IN STANDARD, PLUS:
+  ✓ Multiple storefront languages + per-language form translations
+  ✓ File upload field on registration forms (unlimited storage via Supabase)
+  ✓ View & download uploaded files in customer detail
+  ✓ Shopify B2B company registrations — unlimited (same as Standard)
+  ✓ Webhooks (customers/create auto-tagging, app lifecycle)
+  ✓ Shopify compliance webhooks (GDPR data request / redact flows)
+  ✓ Built for high-volume stores and large CSV exports
+  ✓ Priority support & onboarding assistance
+  ✓ Early access to new app features (when offered)
+  ✓ Customer support
+
+
+================================================================================
+FEATURE COMPARISON TABLE
+================================================================================
+
+Feature                                      Basic  Standard  Premium
+─────────────────────────────────────────────────────────────────────────
+Monthly price (USD)                          $4.99  $14.99    $24.99
+7-day free trial                              ✓      ✓         ✓
+Customers & registration requests/month       30     Unlimited Unlimited
+Theme app embed & storefront registration     ✓      ✓         ✓
+Registration forms                            1      Unlimited Unlimited
+Wholesale registration form                   ✓      ✓         ✓
+Multi-step registration form                  —      ✓         ✓
+Shopify B2B company form type                 ✓      ✓         ✓
+Starter field types (names, address, text)    ✓      ✓         ✓
+All field types (number, date, dropdown…)     —      ✓         ✓
+File upload field                             —      —         ✓
+Form appearance & custom CSS                  —      ✓         ✓
+Registration form templates                   —      ✓         ✓
+Auto approval                                 ✓      ✓         ✓
+Manual approval                               —      ✓         ✓
+Approved customer tag (Shopify)               —      ✓         ✓
+Multiple storefront languages                 —      —         ✓
+SMTP & custom email designs                   —      ✓         ✓
+Resend approval email                         —      ✓         ✓
+Home setup guide & analytics                  ✓      ✓         ✓
+Customers: search, filters, bulk actions      ✓      ✓         ✓
+CSV export                                    ✓      ✓         ✓
+Guest checkout guard                          ✓      ✓         ✓
+Webhooks & privacy (data) requests            —      —         ✓
+Priority support & onboarding                 —      —         ✓
+Early access to new features                  —      —         ✓
+Customer support (all plans)                  ✓      ✓         ✓
+
+
+================================================================================
+FULL APPLICATION FEATURES (ALL AREAS)
+================================================================================
+
+ADMIN NAVIGATION
+────────────────
+  • Home (setup guide & dashboard)
+  • Customers
+  • Form Builder (form list + visual editor)
+  • Pricing (subscribe / change plan)
+  • Settings (Store, Language, Approval, Email)
+
+
+HOME / SETUP GUIDE (/app)
+─────────────────────────
+  • Step-by-step go-live checklist with progress bar
+  • Step 1 — Enable app embed in theme (deep link to theme editor)
+  • Step 2 — Add registration form to storefront page
+  • Step 3 — Review form in Form Builder
+  • Step 4 — Configure Settings
+  • Live metrics: Registrations, Pending, Approved, Rejected, Forms count
+  • Registration analytics (streamed from /app/api/analytics)
+  • Quick links: Customers, Form Builder, Settings, Support, Docs
+
+
+CUSTOMERS (/app/customers)
+──────────────────────────
+  • Tabs: All, Pending, Approved, Rejected
+  • Full-text search across registration data
+  • Date range filter
+  • Pagination for large lists
+  • Customizable index table columns (localStorage persistence)
+  • Row actions: view detail, approve, reject, delete
+  • Bulk selection: bulk approve, bulk reject, bulk delete
+  • Delete modes: Shopify only, app database only, or both
+  • CSV export modal: current filter, all matching, or selected rows only
+  • Dynamic CSV columns for custom form fields
+  • Header analytics summary
+  • Auto-approval reconciliation for configured shops
+
+
+CUSTOMER DETAIL (/app/customers/:id)
+────────────────────────────────────
+  • View & edit core + custom registration fields
+  • Field layout follows Form Builder order and labels
+  • Approve / reject with optional email notification
+  • Resend approval email (Standard & Premium)
+  • File upload display & download (Premium; Supabase or inline storage)
+  • Shopify customer profile sync via Admin API
+  • Phone validation consistent with registration API
+
+
+FORM CONFIGURATION LIST (/app/form-config)
+──────────────────────────────────────────
+  • List all forms: ID, name, type, enabled/disabled status
+  • Form types: Wholesale, Multi-step, Shopify B2B Company
+  • Create, edit, duplicate, delete, set default form
+  • Copy form ID for theme embed configuration
+  • Deep link to Shopify theme editor
+  • Plan limits:
+      Basic    — 1 form; 30 customers & registration requests/month (all types)
+      Standard — unlimited forms, customers & requests
+      Premium  — unlimited forms, customers & requests
+
+
+FORM BUILDER (/app/form-builder)
+────────────────────────────────
+  • Drag-and-drop field reordering
+  • Field types (plan-gated — see pricing above)
+  • Per-field: label, required, help text, placeholder, width, step index
+  • Date field display format presets
+  • Form settings: name, enable/disable, default form, form type
+  • Storefront heading, description, submit button text
+  • Customer tags on registration
+  • Progress bar toggle (multi-step & company forms)
+  • Appearance tab: templates, colors, typography, custom CSS (Standard+)
+  • Unsaved-change guard before navigation
+  • Plan upgrade banners when features are locked
+
+
+SETTINGS (/app/settings)
+────────────────────────
+Store
+  • Storefront UI strings and checkout-block messages
+  • Pending-registration screen copy
+  • Registration auth tabs toggle
+
+Language (Premium only)
+  • Enable/disable languages on registration form
+  • Default language selection
+  • Per-language translation tabs for form labels & strings
+  • Curated core language list + extended language picker
+  • Standard plan: English only (same as Basic)
+
+Approval
+  • Approval mode: manual vs automatic (Standard+ for manual)
+  • Approved customer tag for Shopify (Standard+ to customize)
+  • After-submit: redirect URL or inline success message
+  • Pending-registration title & message
+  • Registration appearance template (when not overridden by CSS)
+  • Email-on-reject toggle
+
+Email — SMTP (Standard & Premium)
+  • Custom SMTP host, port, TLS, credentials
+  • From name and from address
+
+Email — Templates (Standard & Premium)
+  • Approval email: subject, HTML body, presets, branding
+  • Rejection email: subject, HTML body, presets, branding
+  • Logo, header title, colors, alignment, CTA button
+  • Liquid-style placeholders (shop name, customer name, etc.)
+
+Global
+  • Shopify UI Save Bar (Save / Discard)
+  • Success toasts on save
+
+
+PRICING PAGE (/app/pricing)
+───────────────────────────
+  • Three plan cards: Basic, Standard, Premium
+  • Feature bullet lists per tier
+  • Compare plans table
+  • Subscribe buttons → Shopify billing confirmation
+  • 7-day free trial on all plans
+  • Current plan badge for active subscribers
+
+
+STOREFRONT & APP PROXY (PUBLIC)
+───────────────────────────────
+App proxy path: /apps/customer-approval/… (configured in shopify.app.toml)
+
+  GET  /api/config
+       Returns merged form config, approval settings, translations,
+       theme CSS, locale data, pending-registration status.
+
+  POST /api/register
+       Accepts registration submissions; validates fields; creates Shopify
+       customer; stores registration; handles file uploads (Premium);
+       applies tags; sends emails; supports auto-approval.
+       B2B company form submissions: Basic plan limited to 30 customers &
+       registration requests per calendar month (shared cap across all forms);
+       Standard and Premium unlimited.
+
+  GET  /api/check-phone
+       Checks if phone number is already registered.
+
+Theme extensions:
+  • App embed block (guest checkout guard + registration)
+  • Registration form block / snippet
+  • Custom registration fields liquid snippet
+
+
+ADMIN API ROUTES (SESSION-AUTHENTICATED)
+────────────────────────────────────────
+  /app/api/analytics          Registration count snapshot
+  /app/api/smtp               SMTP settings GET/POST
+  /app/api/email-templates    Email template CRUD
+  /app/api/template-selection Approval/rejection preset selection
+
+
+FILE & EXPORT ROUTES
+────────────────────
+  /app/download-file          Supabase file proxy (admin auth)
+  /app/customer-file/:id      Inline base64 file serve
+  /app/export-customers       CSV download with filters
+
+
+WEBHOOKS (SHOPIFY)
+──────────────────
+  customers/create            Auto-add status:pending tag
+  app/uninstalled             Clean up session data
+  app/scopes_update           Persist updated OAuth scopes
+  Compliance (Premium tier):
+    customers/data_request
+    customers/redact
+    shop/redact
+
+
+INFRASTRUCTURE
+──────────────
+  • Embedded Shopify admin app (Polaris + App Bridge)
+  • React Router 7 + Shopify app template
+  • Prisma + PostgreSQL (registrations, forms, settings, sessions)
+  • Optional Supabase file storage for uploads
+  • LRU caching for analytics, merchant plan, form config
+  • Crisp live chat widget in admin
+  • OAuth via Shopify standard app auth flow
+
+
+================================================================================
+BILLING NOTES
+================================================================================
+  • Subscriptions are created via Shopify appSubscriptionCreate GraphQL API.
+  • Trial length: 7 days (parsed from in-app copy; confirm at Shopify checkout).
+  • Plan stored in AppSettings.merchantPlan after Shopify confirms charge.
+  • Unsubscribed shops are redirected to Pricing until a plan is active.
+  • Basic plan monthly quota: 30 customers & registration requests (all form
+    types, including B2B company). Enforced on POST /api/register.
+  • Standard & Premium = unlimited registrations.
+  • Multiple storefront languages: Premium only (Basic & Standard = English).
+  • Quota resets each calendar month (UTC).
+  • Taxes depend on Shopify billing and store location.
+  • Questions: approvefy@xloxi.com (include your .myshopify.com domain).
+
+
+================================================================================
+END OF DOCUMENT
+================================================================================

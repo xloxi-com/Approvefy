@@ -52,37 +52,6 @@ export function isEmbeddedShopifyAdminEntry(request: Request, url: URL): boolean
     return false;
 }
 
-/**
- * True when the merchant opened the app from Shopify admin (sidebar Approvefy click,
- * fresh load, legacy `application_url`), not via in-app nav (e.g. Home → Pricing).
- */
-export function isLegacyPricingColdOpen(request: Request, url: URL): boolean {
-    if (url.searchParams.has("appLoadId")) return true;
-
-    const referer = request.headers.get("Referer")?.trim() ?? "";
-    if (!referer) return true;
-
-    try {
-        const refUrl = new URL(referer);
-        if (
-            refUrl.hostname === "admin.shopify.com" ||
-            refUrl.hostname.endsWith(".admin.shopify.com")
-        ) {
-            return true;
-        }
-        if (refUrl.origin !== url.origin) return true;
-
-        const fromPath = refUrl.pathname.replace(/\/+$/, "") || "/";
-        const toPath = url.pathname.replace(/\/+$/, "") || "/";
-        // Sidebar re-open while already on Pricing (same-origin referer).
-        if (fromPath === toPath) return true;
-
-        return false;
-    } catch {
-        return false;
-    }
-}
-
 /** Query string for `/app` entry — drops Shopify-only load correlation params. */
 export function redirectSearchParamsForAppEntry(searchParams: URLSearchParams): string {
     const params = new URLSearchParams(searchParams);

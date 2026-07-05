@@ -48,12 +48,19 @@ import { FormAppearancePanel } from "../components/FormAppearancePanel";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
 import { getAppearanceTemplateId, type AppearanceTemplateId } from "../lib/appearance-templates";
+import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
-    getMerchantPlanForShop,
+    isCustomFieldTypeAllowedForPlan,
     sanitizeFormFieldsJsonForPlan,
     sanitizeFormTypeForPlan,
     type MerchantPlanId,
-} from "../lib/merchant-plan.server";
+} from "../lib/merchant-plan";
+import { planAllowsFormAppearance } from "../lib/plan-limits";
+import { planAllowsMultipleForms } from "../lib/plan-limits";
+import {
+    enforceFormPlanLimitsForShop,
+    isFormIdAllowedForPlan,
+} from "../lib/enforce-plan-limits.server";
 import {
     buildThemeCss,
     choiceControlSizeFromInputFontSize,
@@ -201,24 +208,6 @@ const FIELD_TYPE_OPTIONS: { label: string; value: string }[] = [
 
 const DEFAULT_SYSTEM_FIELD_TYPES = new Set(["first_name", "last_name", "email"]);
 const CUSTOM_FIELD_TYPE_OPTIONS = FIELD_TYPE_OPTIONS.filter((opt) => !DEFAULT_SYSTEM_FIELD_TYPES.has(opt.value));
-const BASIC_ALLOWED_FIELD_TYPES = new Set([
-    "first_name",
-    "last_name",
-    "email",
-    "password",
-    "phone",
-    "company",
-    "company_id",
-    "tax_id",
-    "address",
-    "city",
-    "state",
-    "zip_code",
-    "country",
-    "text",
-    "textarea",
-    "heading",
-]);
 const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "password",
     "phone",
@@ -268,16 +257,10 @@ function normalizeFieldTypeLoose(raw: unknown): string {
         .toLowerCase()
         .replace(/\s+/g, "_");
 }
-function isCustomFieldTypeAllowedForPlanClient(fieldType: string, plan: MerchantPlanId): boolean {
-    const t = normalizeFieldTypeLoose(fieldType);
-    if (t === "file_upload") return plan === "premium";
-    if (plan === "basic") return BASIC_ALLOWED_FIELD_TYPES.has(t);
-    return true;
-}
 
 type FieldTypeSelectOption = { label: string; value: string; lockedByPlan?: boolean };
 
-/** Group plan-locked picker options so each tier shows once (not repeated per row). Sync with `isCustomFieldTypeAllowedForPlanClient`. */
+/** Group plan-locked picker options so each tier shows once (not repeated per row). Sync with `isCustomFieldTypeAllowedForPlan`. */
 function partitionPlanLockedFieldOptions(options: FieldTypeSelectOption[]): {
     available: FieldTypeSelectOption[];
     standardTierLocked: FieldTypeSelectOption[];
@@ -433,6 +416,8 @@ interface FormField {
     placeholder?: string;
     width?: "30" | "50" | "100";
     phoneCountryCode?: string;
+    /** Country field only: when true, list every country; when false/omitted, limit to Shopify Markets. */
+    showAllCountries?: boolean;
     options?: string[];
     headingLevel?: "h2" | "h3" | "h4";
     /** Date display/input format for type "date" (e.g. dd_slash_mm_yyyy). */
@@ -1028,6 +1013,18 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             </FormLayout.Group>
                         )}
 
+                        {(field.type || "").toLowerCase() === "country" && (
+                            <FormLayout.Group>
+                                <Checkbox
+                                    label="Show all countries"
+                                    checked={field.showAllCountries === true}
+                                    onChange={(val) => onUpdate(index, "showAllCountries", val)}
+                                    helpText="Off: only countries in your Shopify Markets. On: full worldwide list."
+                                />
+                                <div aria-hidden="true" />
+                            </FormLayout.Group>
+                        )}
+
                         {(field.type || "").toLowerCase() === "date" && (
                             <FormLayout.Group>
                                 <Select
@@ -1246,10 +1243,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         getCachedAppSettings(shop),
         getMerchantPlanForShop(shop),
     ]);
+    const allowedFormId = planAllowsMultipleForms(merchantPlan)
+        ? null
+        : await enforceFormPlanLimitsForShop(shop, merchantPlan);
 
     if (isNew && merchantPlan === "basic") {
         const n = await prisma.formConfig.count({ where: { shop } });
         if (n >= 1) throw redirect("/app/form-config");
+        if (formTypeParam === "multi_step") {
+            throw redirect("/app/form-builder?new=1&formType=wholesale");
+        }
     }
 
     let shopCountryCode = "US";
@@ -1313,6 +1316,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 return new Response(null, { status: 302, headers: { Location: "/app/form-config" } });
             }
             formId = dbForm.id;
+            if (allowedFormId && !isFormIdAllowedForPlan(merchantPlan, formId, allowedFormId)) {
+                throw redirect("/app/form-config");
+            }
             formUpdatedAt = dbForm.updatedAt.toISOString();
             name = dbForm.name ?? name;
             formType = dbForm.formType ?? "wholesale";
@@ -1490,6 +1496,8 @@ function validateField(raw: unknown): FormField | null {
         options = parseOptionsFromText(o.options);
     }
     const phoneCountryCode = typeof o.phoneCountryCode === "string" ? o.phoneCountryCode : undefined;
+    const showAllCountries =
+        normalizedType === "country" ? o.showAllCountries === true : undefined;
     const ALLOWED_FILE_SIZE_MB = [2, 5, 10, 15, 20, 25] as const;
     let maxFileCount: number | undefined;
     let maxFileSizeMb: number | undefined;
@@ -1552,6 +1560,7 @@ function validateField(raw: unknown): FormField | null {
         headingLevel: type === "heading" ? (headingLevel as "h2" | "h3" | "h4") : undefined,
         options: options?.length ? options : undefined,
         phoneCountryCode: phoneCountryCode || undefined,
+        showAllCountries: showAllCountries || undefined,
         dateFormat: dateFormat ?? undefined,
         textFormat: textFormat ?? undefined,
         maxFileCount: maxFileCount ?? undefined,
@@ -1625,9 +1634,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const { admin, session } = await authenticate.admin(request);
     const shop = session.shop;
     const merchantPlan = await getMerchantPlanForShop(shop);
+    const allowedFormId = planAllowsMultipleForms(merchantPlan)
+        ? null
+        : await enforceFormPlanLimitsForShop(shop, merchantPlan);
     const formData = await request.formData();
     const configStr = formData.get("config") as string | null;
     const formIdParam = (formData.get("formId") as string)?.trim() || null;
+    if (
+        formIdParam &&
+        allowedFormId &&
+        !isFormIdAllowedForPlan(merchantPlan, formIdParam, allowedFormId)
+    ) {
+        return {
+            success: false,
+            error:
+                "This form is locked on Basic (one form). Upgrade on Pricing or delete extra forms in Form configuration.",
+        };
+    }
     const name = ((formData.get("name") as string)?.trim() || DEFAULT_CUSTOMER_B2B_FORM_NAME);
     const formType = (formData.get("formType") as string)?.trim() || "wholesale";
     const isDefault = formData.get("isDefault") === "true" || formData.get("isDefault") === "1";
@@ -1880,6 +1903,7 @@ export default function FormBuilder() {
     } = useLoaderData<typeof loader>();
     const merchantPlan: MerchantPlanId = loaderMerchantPlan ?? "standard";
     const planBasic = merchantPlan === "basic";
+    const planAllowsAppearance = planAllowsFormAppearance(merchantPlan);
     const actionData = useActionData<typeof action>();
     const submit = useSubmit();
     const navigation = useNavigation();
@@ -2226,7 +2250,7 @@ export default function FormBuilder() {
             setAddFieldPopoverActive(false);
             return;
         }
-        if (!isCustomFieldTypeAllowedForPlanClient(requestedType, merchantPlan)) {
+        if (!isCustomFieldTypeAllowedForPlan(requestedType, merchantPlan)) {
             setAddFieldPopoverActive(false);
             return;
         }
@@ -2265,7 +2289,7 @@ export default function FormBuilder() {
             })
             .map((opt) => ({
                 ...opt,
-                lockedByPlan: !isCustomFieldTypeAllowedForPlanClient(opt.value, merchantPlan),
+                lockedByPlan: !isCustomFieldTypeAllowedForPlan(opt.value, merchantPlan),
             }));
     }, [fields, formType, merchantPlan]);
     const groupedAddFieldOptions = useMemo(
@@ -2337,7 +2361,7 @@ export default function FormBuilder() {
         }
         if (key === "type") {
             const nextType = normalizeFieldType(value);
-            if (!isCustomFieldTypeAllowedForPlanClient(nextType, merchantPlan)) {
+            if (!isCustomFieldTypeAllowedForPlan(nextType, merchantPlan)) {
                 return;
             }
             if (
@@ -2629,7 +2653,7 @@ export default function FormBuilder() {
                                                 {planBasic && (
                                                     <PlanUpgradeBanner
                                                         requiredPlan="Standard"
-                                                        message="Basic includes one wholesale form and starter field types. Upgrade for multi-step forms, full appearance controls, more field types, and multiple forms."
+                                                        message="Basic includes one form and starter field types. Upgrade for unlimited forms, multi-step layouts, advanced fields, appearance, and templates (Standard+)."
                                                     />
                                                 )}
                                                 {builderLeftTab === 0 && (
@@ -2881,7 +2905,7 @@ export default function FormBuilder() {
                                                         setCustomCss={setCustomCss}
                                                         appearanceTemplateId={appearanceTemplateId}
                                                         setAppearanceTemplateId={setAppearanceTemplateId}
-                                                        disabled={planBasic || isSaving}
+                                                        disabled={!planAllowsAppearance || isSaving}
                                                         saveActionLabel="Save"
                                                     />
                                                     </>

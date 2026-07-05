@@ -10,9 +10,18 @@ import { REGISTRATION_PAGE_PATH } from "../lib/registration-page.constants";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import {
     filterStorefrontFieldsForPlan,
-    resolveMerchantPlan,
     sanitizeFormTypeForPlan,
 } from "../lib/merchant-plan.server";
+import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
+import {
+    buildPlanLimitsPayload,
+    planAllowsMultipleStorefrontLanguages,
+} from "../lib/plan-limits.server";
+import { planAllowsMultipleForms } from "../lib/plan-limits";
+import {
+    enforceFormPlanLimitsForShop,
+    isFormIdAllowedForPlan,
+} from "../lib/enforce-plan-limits.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
 import {
     readStorefrontRedirectBooleanSetting,
@@ -24,6 +33,7 @@ import {
     resolveStorefrontHeadingForFormType,
 } from "../lib/storefront-form-defaults";
 import { filterFieldsForFormType } from "../lib/default-form-config";
+import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
 /** App proxy JSON — no cache when response includes per-customer pending state. */
 const CONFIG_JSON_NO_CACHE: Record<string, string> = {
     "Content-Type": "application/json",
@@ -265,10 +275,91 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             pendingRegistrationPromise,
             storefrontCustomerTagsPromise,
         ]);
-        const merchantPlan = resolveMerchantPlan(settings?.merchantPlan ?? undefined);
-        if (formConfigResult.fields.length > 0) {
-            config = formConfigResult;
+        const merchantPlan = shop
+            ? await getMerchantPlanForShop(shop)
+            : "standard";
+        const allowedFormId =
+            shop && !planAllowsMultipleForms(merchantPlan)
+                ? await enforceFormPlanLimitsForShop(shop, merchantPlan)
+                : null;
+
+        const FORM_PLAN_LOCKED_MESSAGE =
+            "This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.";
+
+        type ResolvedFormConfig = {
+            id?: string;
+            fields: unknown[];
+            formType?: string;
+            name?: string;
+            showProgressBar?: boolean;
+            storefrontHeading?: string | null;
+            storefrontDescription?: string | null;
+            storefrontSubmitButtonText?: string | null;
+            formNotFound?: boolean;
+            formPlanLocked?: boolean;
+            formPlanLockedMessage?: string;
+            requestedFormId?: string;
+        };
+
+        const toLockedFormConfig = (rid: string): ResolvedFormConfig => ({
+            fields: [],
+            formNotFound: true,
+            formPlanLocked: true,
+            requestedFormId: rid,
+            formPlanLockedMessage: FORM_PLAN_LOCKED_MESSAGE,
+        });
+
+        let resolvedConfig: ResolvedFormConfig = { fields: [] };
+        const fetched = formConfigResult as ResolvedFormConfig;
+        if (fetched.fields.length > 0 || fetched.id) {
+            resolvedConfig = fetched;
+        } else if (fetched.formNotFound) {
+            resolvedConfig = fetched;
         }
+
+        if (allowedFormId) {
+            const resolvedId = resolvedConfig.id ?? requestedFormId;
+            if (resolvedId && !isFormIdAllowedForPlan(merchantPlan, resolvedId, allowedFormId)) {
+                if (requestedFormId) {
+                    resolvedConfig = toLockedFormConfig(requestedFormId);
+                } else {
+                    const allowedConfig = await getCachedFormConfig(shop!, { formId: allowedFormId });
+                    if (allowedConfig) {
+                        formConfigUpdatedAt = allowedConfig.updatedAt.toISOString();
+                        resolvedConfig = {
+                            id: allowedConfig.id,
+                            fields: (allowedConfig.fields ?? []) as unknown[],
+                            formType: allowedConfig.formType ?? "wholesale",
+                            name: allowedConfig.name ?? "Registration Form",
+                            showProgressBar: allowedConfig.showProgressBar !== false,
+                            storefrontHeading:
+                                typeof allowedConfig.storefrontHeading === "string"
+                                    ? allowedConfig.storefrontHeading.trim()
+                                    : null,
+                            storefrontDescription:
+                                typeof allowedConfig.storefrontDescription === "string"
+                                    ? allowedConfig.storefrontDescription.trim()
+                                    : null,
+                            storefrontSubmitButtonText:
+                                typeof allowedConfig.storefrontSubmitButtonText === "string"
+                                    ? allowedConfig.storefrontSubmitButtonText.trim()
+                                    : null,
+                        };
+                    } else {
+                        resolvedConfig = { fields: [] };
+                    }
+                }
+            } else if (
+                requestedFormId &&
+                !resolvedId &&
+                !isFormIdAllowedForPlan(merchantPlan, requestedFormId, allowedFormId)
+            ) {
+                resolvedConfig = toLockedFormConfig(requestedFormId);
+            }
+        }
+
+        config = resolvedConfig;
+        const planLimits = shop ? await buildPlanLimitsPayload(shop, merchantPlan) : null;
 
         let shopCountryCode = "US";
         try {
@@ -319,8 +410,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             }
         } catch { /* ignore */ }
 
-        // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested.
-        if (admin && config.fields.length === 0 && !requestedFormId) {
+        let marketCountryCodes: string[] | null = null;
+        if (admin && shop) {
+            marketCountryCodes = await fetchActiveMarketCountryCodes(admin, shop);
+        }
+
+        // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested or plan-locked.
+        if (
+            admin &&
+            config.fields.length === 0 &&
+            !requestedFormId &&
+            !(config as { formPlanLocked?: boolean }).formPlanLocked
+        ) {
             const response = await admin.graphql(
                 `#graphql
                 query getAppConfig {
@@ -533,7 +634,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         let effectiveLocale = locale;
         let effectiveAvailableLocales = availableLocales;
-        if (merchantPlan === "basic") {
+        if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
             effectiveLocale = "en";
             effectiveAvailableLocales = ["en"];
             const ftAll =
@@ -545,6 +646,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 enOnly.en = ftAll.en;
             }
             translations = getLangTranslations(enOnly, "en", DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG);
+        }
+        if (merchantPlan === "basic") {
             if (customerApprovalSettings) {
                 customerApprovalSettings = {
                     ...customerApprovalSettings,
@@ -587,6 +690,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                           orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
                           select: { id: true, name: true, isDefault: true, enabled: true },
                       })
+                      .then((rows) =>
+                          allowedFormId ? rows.filter((row) => row.id === allowedFormId) : rows,
+                      )
                       .catch(() => [])
                 : undefined;
 
@@ -602,6 +708,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             storefrontDescription: resolvedStorefrontDescription,
             fields: tierFilteredFields,
             shopCountryCode,
+            ...(marketCountryCodes ? { marketCountryCodes } : {}),
             translations,
             availableLocales: effectiveAvailableLocales,
             locale: effectiveLocale,
@@ -610,6 +717,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             customerApprovalSettings,
             settingsUpdatedAt,
             formConfigUpdatedAt,
+            merchantPlan,
+            planLimits,
+            registrationClosed: planLimits?.registrationClosed === true,
+            registrationClosedMessage: planLimits?.registrationClosedMessage ?? null,
             ...(availableForms ? { availableForms } : {}),
             ...(doPendingRegistrationLookup ? { loggedInCustomerHasPendingRegistration } : {}),
             ...(storefrontCustomerTags !== null ? { storefrontCustomerTags } : {}),

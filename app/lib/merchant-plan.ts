@@ -1,0 +1,159 @@
+import type { PricingTierId } from "./pricing-tiers";
+
+export type MerchantPlanId = PricingTierId;
+
+export const PLAN_RANK: Record<MerchantPlanId, number> = {
+  basic: 0,
+  standard: 1,
+  premium: 2,
+};
+
+export function normalizeMerchantPlan(raw: string | null | undefined): MerchantPlanId {
+  const v = (raw ?? "").toLowerCase().trim();
+  if (v === "basic" || v === "standard" || v === "premium") return v;
+  return "standard";
+}
+
+/** Env override + DB value — no extra query when the row is already loaded. */
+export function resolveMerchantPlan(raw: string | null | undefined): MerchantPlanId {
+  const o = process.env.MERCHANT_PLAN_OVERRIDE?.trim().toLowerCase();
+  if (o === "basic" || o === "standard" || o === "premium") return o;
+  return normalizeMerchantPlan(raw);
+}
+
+export function planIsAtLeast(plan: MerchantPlanId, required: MerchantPlanId): boolean {
+  return PLAN_RANK[plan] >= PLAN_RANK[required];
+}
+
+/** Field types allowed on Basic (starter types — all plans include these; Standard+ adds more). */
+export const BASIC_ALLOWED_FIELD_TYPES = new Set([
+  "first_name",
+  "last_name",
+  "email",
+  "password",
+  "phone",
+  "company",
+  "company_id",
+  "tax_id",
+  "address",
+  "city",
+  "state",
+  "zip_code",
+  "country",
+  "text",
+  "textarea",
+  "heading",
+]);
+
+/** Used by the form builder UI to hide disallowed field types in the picker and row type dropdown. */
+export function isCustomFieldTypeAllowedForPlan(fieldType: string, plan: MerchantPlanId): boolean {
+  const t = normalizeFieldTypeLoose(fieldType);
+  if (t === "file_upload") return plan === "premium";
+  if (plan === "basic") return BASIC_ALLOWED_FIELD_TYPES.has(t);
+  return true;
+}
+
+function normalizeFieldTypeLoose(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+}
+
+/** Normalize persisted JSON fields for the merchant's tier (server-side enforcement). */
+export function sanitizeFormFieldsJsonForPlan(fields: unknown[], plan: MerchantPlanId): unknown[] {
+  if (!Array.isArray(fields)) return [];
+  return fields.map((raw) => {
+    if (!raw || typeof raw !== "object") return raw;
+    const f = raw as Record<string, unknown>;
+    const t = normalizeFieldTypeLoose(f.type);
+
+    if (t === "file_upload") {
+      if (plan !== "premium") {
+        const next: Record<string, unknown> = { ...f, type: "text", required: false };
+        delete next.maxFileCount;
+        delete next.maxFileSizeMb;
+        return next;
+      }
+      return raw;
+    }
+
+    if (plan === "basic" && !BASIC_ALLOWED_FIELD_TYPES.has(t)) {
+      const next: Record<string, unknown> = { ...f, type: "text", required: false };
+      delete next.options;
+      delete next.dateFormat;
+      delete next.minRequired;
+      delete next.maxFileCount;
+      delete next.maxFileSizeMb;
+      return next;
+    }
+    return raw;
+  });
+}
+
+export function sanitizeFormTypeForPlan(
+  formType: string,
+  plan: MerchantPlanId,
+): "wholesale" | "multi_step" | "company" {
+  if (formType === "company") return "company";
+  const ft = formType === "multi_step" ? "multi_step" : "wholesale";
+  if (ft === "multi_step" && !planIsAtLeast(plan, "standard")) return "wholesale";
+  return ft;
+}
+
+type ApprovalLike = Record<string, unknown>;
+
+/** On Basic, storefront-facing messaging stays editable; email branding/templates/SMTP stay at last saved values. */
+export function mergeIncomingApprovalSettingsForBasicSave<T extends ApprovalLike>(
+  incoming: T,
+  previousFull: T | null,
+): T {
+  const p = previousFull ?? incoming;
+  return {
+    ...incoming,
+    approvalMode: "auto",
+    approvedTag: "status:approved",
+    showAuthTabsOnRegistration: true,
+    emailOnReject: p.emailOnReject,
+    rejectionEmailPresetId: p.rejectionEmailPresetId,
+    rejectEmailSubject: p.rejectEmailSubject,
+    rejectEmailBody: p.rejectEmailBody,
+    rejectEmailLogoUrl: p.rejectEmailLogoUrl,
+    rejectEmailLogoSize: p.rejectEmailLogoSize,
+    rejectEmailHeaderTitle: p.rejectEmailHeaderTitle,
+    rejectEmailHeaderTitleSize: p.rejectEmailHeaderTitleSize,
+    rejectEmailHeaderTitleColor: p.rejectEmailHeaderTitleColor,
+    rejectEmailHeaderBgColor: p.rejectEmailHeaderBgColor,
+    rejectEmailLogoAlign: p.rejectEmailLogoAlign,
+    rejectEmailButtonText: p.rejectEmailButtonText,
+    rejectEmailButtonUrl: p.rejectEmailButtonUrl,
+    rejectEmailButtonColor: p.rejectEmailButtonColor,
+    rejectEmailButtonTextColor: p.rejectEmailButtonTextColor,
+    rejectEmailButtonAlign: p.rejectEmailButtonAlign,
+    rejectEmailFooterText: p.rejectEmailFooterText,
+    rejectEmailShowPoweredBy: p.rejectEmailShowPoweredBy,
+    emailOnApprove: p.emailOnApprove,
+    approveEmailSubject: p.approveEmailSubject,
+    approveEmailBody: p.approveEmailBody,
+    approveEmailLogoUrl: p.approveEmailLogoUrl,
+    approveEmailLogoSize: p.approveEmailLogoSize,
+    approveEmailHeaderTitle: p.approveEmailHeaderTitle,
+    approveEmailHeaderTitleSize: p.approveEmailHeaderTitleSize,
+    approveEmailHeaderTitleColor: p.approveEmailHeaderTitleColor,
+    approveEmailHeaderBgColor: p.approveEmailHeaderBgColor,
+    approveEmailLogoAlign: p.approveEmailLogoAlign,
+    approveEmailButtonText: p.approveEmailButtonText,
+    approveEmailButtonUrl: p.approveEmailButtonUrl,
+    approveEmailButtonColor: p.approveEmailButtonColor,
+    approveEmailButtonTextColor: p.approveEmailButtonTextColor,
+    approveEmailButtonAlign: p.approveEmailButtonAlign,
+    approveEmailFooterText: p.approveEmailFooterText,
+    approveEmailShowPoweredBy: p.approveEmailShowPoweredBy,
+    approvalEmailPresetId: p.approvalEmailPresetId,
+  } as T;
+}
+
+/** Strip unsupported storefront fields from proxy JSON (defense in depth). */
+export function filterStorefrontFieldsForPlan(fields: unknown[], plan: MerchantPlanId): unknown[] {
+  return sanitizeFormFieldsJsonForPlan(fields, plan);
+}

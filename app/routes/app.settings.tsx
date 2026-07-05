@@ -38,13 +38,17 @@ import {
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
+import { getMerchantPlanForShop, invalidateMerchantPlanCache } from "../lib/merchant-plan.server";
 import {
-    getMerchantPlanForShop,
-    invalidateMerchantPlanCache,
     mergeIncomingApprovalSettingsForBasicSave,
     resolveMerchantPlan,
     type MerchantPlanId,
-} from "../lib/merchant-plan.server";
+} from "../lib/merchant-plan";
+import {
+    planAllowsManualApproval,
+    planAllowsMultipleStorefrontLanguages,
+    planAllowsSmtpAndEmailCustomization,
+} from "../lib/plan-limits";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
 import {
     getEmailTemplatesBySlugs,
@@ -728,14 +732,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
 
     if (merchantPlan === "basic") {
-        defaultLanguage = "en";
-        languageOptions = [{ code: "en", name: "English" }];
         customerApprovalSettings = {
             ...customerApprovalSettings,
             approvalMode: "auto",
             approvedTag: "status:approved",
             showAuthTabsOnRegistration: true,
         };
+    }
+
+    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
+        defaultLanguage = "en";
+        languageOptions = [{ code: "en", name: "English" }];
     }
 
     customerApprovalSettings = {
@@ -780,7 +787,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         try {
             const parsed = translationsJson ? (JSON.parse(translationsJson) as Record<string, Record<string, string>>) : {};
             let formTranslations = sanitizeFormTranslations(parsed);
-            if (merchantPlan === "basic") {
+            if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
                 const enBlock = formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {};
                 formTranslations = sanitizeFormTranslations({ en: enBlock });
             }
@@ -870,16 +877,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         })
         .filter((l): l is LanguageOption => !!l);
     languageOptions = ensureCoreLanguagesEnabled(sanitizeLanguageOptions(languageOptions));
-    if (merchantPlan === "basic") {
+    if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
         languageOptions = [{ code: "en", name: "English" }];
     }
 
-    const safeDefaultLanguage =
-        merchantPlan === "basic" ? "en" : normalizeLangCode(defaultLanguage) || "en";
+    const safeDefaultLanguage = !planAllowsMultipleStorefrontLanguages(merchantPlan)
+        ? "en"
+        : normalizeLangCode(defaultLanguage) || "en";
 
     if (formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)) {
         formTranslations = sanitizeFormTranslations(formTranslations);
-        if (merchantPlan === "basic") {
+        if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
             const en = formTranslations.en;
             formTranslations = sanitizeFormTranslations(en && typeof en === "object" ? { en } : {});
         }
@@ -1286,6 +1294,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         merchantPlan,
     } = data;
     const planBasic = merchantPlan === "basic";
+    const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
+    const planManualApprovalLocked = !planAllowsManualApproval(merchantPlan);
+    const planSmtpLocked = !planAllowsSmtpAndEmailCustomization(merchantPlan);
     const actionData = useActionData<typeof action>();
     const submit = useSubmit();
     const navigation = useNavigation();
@@ -1908,7 +1919,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Box paddingBlockEnd="400">
                         <PlanUpgradeBanner
                             requiredPlan="Standard"
-                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, multiple languages, SMTP, and editable email templates unlock on Standard or Premium."
+                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, SMTP, and editable email templates unlock on Standard. Multiple languages unlock on Premium."
                         />
                     </Box>
                 )}
@@ -2022,6 +2033,14 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <div className="settings-content-container">
                         {activeMainSectionId === "language" && (
                             <>
+                                {planLanguageLocked && (
+                                    <Box paddingBlockEnd="400">
+                                        <PlanUpgradeBanner
+                                            requiredPlan="Premium"
+                                            message="Multiple storefront languages and per-language form translations are included on Premium. Basic and Standard use English only."
+                                        />
+                                    </Box>
+                                )}
                                 <SectionCard title="Language Options">
                                     <BlockStack gap="400">
                                         <Text as="p" tone="subdued">
@@ -2039,7 +2058,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                         options={enabledDefaultOptions.length > 0 ? enabledDefaultOptions : [{ label: "English", value: "en" }]}
                                                         value={effectiveDefault}
                                                         onChange={setSelectedDefault}
-                                                        disabled={planBasic}
+                                                        disabled={planLanguageLocked}
                                                     />
                                                     <Text as="p" tone="subdued" variant="bodySm">
                                                         Selected:{" "}
@@ -2069,7 +2088,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                         <Button
                                                             onClick={() => setLangDropdownActive(!langDropdownActive)}
                                                             disclosure={langDropdownActive ? "up" : "down"}
-                                                            disabled={planBasic}
+                                                            disabled={planLanguageLocked}
                                                         >
                                                             Manage languages
                                                         </Button>
@@ -2145,6 +2164,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                             onChange={setNewLangCode}
                                                             placeholder="fr"
                                                             autoComplete="off"
+                                                            disabled={planLanguageLocked}
                                                         />
                                                     </Box>
                                                     <Box minWidth="220px">
@@ -2154,9 +2174,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                             onChange={setNewLangName}
                                                             placeholder="French"
                                                             autoComplete="off"
+                                                            disabled={planLanguageLocked}
                                                         />
                                                     </Box>
-                                                    <Button variant="primary" onClick={handleAddCustomLanguage}>
+                                                    <Button variant="primary" onClick={handleAddCustomLanguage} disabled={planLanguageLocked}>
                                                         Add language
                                                     </Button>
                                                 </InlineStack>
@@ -2257,7 +2278,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         <button
                                             type="button"
                                             onClick={handleSaveTranslations}
-                                            disabled={isSaving || planBasic}
+                                            disabled={isSaving || planLanguageLocked}
                                             style={{
                                                 padding: "10px 20px",
                                                 background: "#008060",
@@ -2280,7 +2301,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 <p style={{ marginBottom: 16, color: "#6d7175" }}>
                                     Configure how new registrations are approved and what happens after form submit.
                                 </p>
-                                {planBasic ? (
+                                {planManualApprovalLocked ? (
                                     <Box paddingBlockEnd="400">
                                         <Text as="p" variant="bodySm" tone="subdued">
                                             <Text as="span" fontWeight="semibold">
@@ -2304,7 +2325,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                             { label: "Auto approval", value: "auto" },
                                         ]}
                                         selected={[customerApprovalSettings.approvalMode]}
-                                        disabled={planBasic}
+                                        disabled={planManualApprovalLocked}
                                         onChange={(selected) =>
                                             setCustomerApprovalSettings((prev) => ({
                                                 ...prev,
@@ -2315,14 +2336,14 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                     <TextField
                                         label="Approved customer tag"
                                         value={customerApprovalSettings.approvedTag}
-                                        disabled={planBasic}
+                                        disabled={planManualApprovalLocked}
                                         onChange={(val) =>
                                             setCustomerApprovalSettings((prev) => ({ ...prev, approvedTag: val }))
                                         }
                                         placeholder="status:approved"
                                         autoComplete="off"
                                         helpText={
-                                            planBasic
+                                            planManualApprovalLocked
                                                 ? "Standard or Premium: set the Shopify tag used to treat customers as approved. Upgrade to edit this value."
                                                 : "Customers with this Shopify customer tag are treated as approved. The storefront uses this to hide the registration form and allow approved-customer flows."
                                         }
@@ -2400,7 +2421,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                             <div className="settings-email-subcard">
                             <SectionCard title={emailSettingSubIndex === 0 ? "SMTP" : "Email templates"}>
                                         {emailSettingSubIndex === 0 ? (
-                                <fieldset disabled={planBasic} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
+                                <fieldset disabled={planSmtpLocked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
                                 <BlockStack gap="400">
                                     <Text as="p" variant="bodyMd" tone="subdued">
                                         Connect your email server to send approval and rejection emails.
@@ -2503,7 +2524,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 </fieldset>
                                         ) : (
                                 <EmailTemplatesPanel
-                                    disabled={planBasic}
+                                    disabled={planSmtpLocked}
                                     settings={customerApprovalSettings}
                                     setSettings={setCustomerApprovalSettings}
                                     selectedApprovalPresetId={selectedApprovalPresetId}
@@ -2563,7 +2584,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                             <Checkbox
                                                 label={storeUi.redirectSignInLinksLabel}
                                                 checked={customerApprovalSettings.redirectSignInLinksToFormPage}
-                                                disabled={planBasic}
                                                 onChange={(checked) =>
                                                     setCustomerApprovalSettings((prev) => ({
                                                         ...prev,
@@ -2572,22 +2592,19 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 }
                                                 helpText={storeUi.redirectSignInLinksHelp}
                                             />
-                                            {(customerApprovalSettings.redirectSignInLinksToFormPage ||
-                                                customerApprovalSettings.redirectGuestsFromCheckout) && (
-                                                <TextField
-                                                    label={storeUi.redirectUrlLabel}
-                                                    value={customerApprovalSettings.guestCheckoutRedirectUrl}
-                                                    onChange={(val) =>
-                                                        setCustomerApprovalSettings((prev) => ({
-                                                            ...prev,
-                                                            guestCheckoutRedirectUrl: val,
-                                                        }))
-                                                    }
-                                                    placeholder={storeUi.redirectUrlPlaceholder}
-                                                    autoComplete="off"
-                                                    helpText={storeUi.redirectUrlHelp}
-                                                />
-                                            )}
+                                            <TextField
+                                                label={storeUi.redirectUrlLabel}
+                                                value={customerApprovalSettings.guestCheckoutRedirectUrl}
+                                                onChange={(val) =>
+                                                    setCustomerApprovalSettings((prev) => ({
+                                                        ...prev,
+                                                        guestCheckoutRedirectUrl: val,
+                                                    }))
+                                                }
+                                                placeholder={storeUi.redirectUrlPlaceholder}
+                                                autoComplete="off"
+                                                helpText={storeUi.redirectUrlHelp}
+                                            />
                                         </BlockStack>
                                     </Card>
 

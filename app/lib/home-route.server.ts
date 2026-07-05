@@ -219,6 +219,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   if (intent === "refresh-setup") {
     invalidateRegistrationPageCache(shop);
+    invalidateThemeSetupStatusCache(shop);
     const [themeSetup, existingPage] = await Promise.all([
       getThemeSetupStatus(admin, shop),
       findRegistrationPage(admin, shop),
@@ -261,6 +262,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     try {
       const token = await resolveThemeWriteAccessToken(shop, session.accessToken);
       const setup = await runCreateRegistrationTemplateSetup(admin, shop, token);
+      invalidateThemeSetupStatusCache(shop);
       return data({
         ok: true as const,
         intent: "create-registration-template" as const,
@@ -289,6 +291,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     try {
       const token = await resolveThemeWriteAccessToken(shop, session.accessToken);
       const setup = await runAddRegistrationFormSetup(admin, shop, token);
+      invalidateThemeSetupStatusCache(shop);
       return data({
         ok: true as const,
         intent: "add-registration-form" as const,

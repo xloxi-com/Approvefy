@@ -33,13 +33,11 @@ import {
 import {
   APP_EMBED_ENTRY_PATH,
   clearBillingReturnPending,
-  isLegacyPricingColdOpen,
   markBillingReturnPending,
   mergeEmbedParamsForAppPath,
   mergeEmbedParamsForServerPath,
   readBillingReturnPending,
   readStoredEmbedHost,
-  redirectSearchParamsForAppEntry,
   SHOPIFY_EMBED_HOST_STORAGE_KEY,
 } from "../lib/shopify-embed-navigation";
 import { billingSubscribeAction } from "../lib/billing-subscribe.server";
@@ -64,15 +62,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   /** Billing return (including legacy /app/pricing URLs) — go straight to Home when active. */
   if (billingReturned && subscribedPlan != null) {
     throw redirect(mergeEmbedParamsForServerPath(APP_EMBED_ENTRY_PATH, url.searchParams));
-  }
-
-  /**
-   * Legacy `application_url` pointed at Pricing — subscribed merchants cold-opening
-   * the app from Shopify admin should land on Home instead.
-   */
-  if (subscribedPlan != null && !billingReturned && isLegacyPricingColdOpen(request, url)) {
-    const qs = redirectSearchParamsForAppEntry(url.searchParams);
-    throw redirect(qs ? `${APP_EMBED_ENTRY_PATH}?${qs}` : APP_EMBED_ENTRY_PATH);
   }
 
   /** Required for billing return URL; client also persists this when URL params survive navigation. */
