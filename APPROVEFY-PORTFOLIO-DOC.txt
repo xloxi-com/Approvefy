@@ -1,0 +1,175 @@
+APPROVEFY - PORTFOLIO DOCUMENT
+Version: Portfolio Draft
+Product Type: Shopify Embedded App (B2B Customer Validation and Approval)
+
+==================================================
+1. PRODUCT OVERVIEW
+==================================================
+Approvefy is a Shopify app built for B2B and wholesale merchants who need controlled customer onboarding.
+Instead of allowing every registration instantly, Approvefy introduces an approval workflow so merchants can review applicants before granting customer account access.
+
+Primary goals:
+- Collect rich B2B registration data from storefront visitors
+- Let merchants approve or reject applications from Shopify admin
+- Control account access and checkout behavior for unapproved customers
+- Improve wholesale onboarding quality and reduce fake/spam registrations
+
+Target audience:
+- Shopify merchants selling to wholesale/B2B buyers
+- Brands that need customer verification before account activation
+- Teams that want customizable registration forms and branded communications
+
+==================================================
+2. CORE FEATURES
+==================================================
+
+2.1 Merchant Admin Features
+- Embedded Shopify admin app experience
+- Dashboard with onboarding steps and registration metrics
+- Customer review queue with status segmentation:
+  - Pending
+  - Approved
+  - Rejected
+- Search, filter, date range filtering, and pagination
+- Bulk actions:
+  - Bulk approve
+  - Bulk reject
+  - Bulk delete
+- CSV export of registration records
+- Detailed customer record view and edit capabilities
+
+2.2 Form Builder and Registration Configuration
+- Configurable B2B registration forms
+- Support for different form styles/types (including multi-step/company-oriented flows)
+- Drag-and-drop field arrangement
+- Field-level validation and required rules
+- Appearance customization (templates and custom CSS)
+- Configurable submission behavior:
+  - Show success message
+  - Redirect after submit
+  - Show pending approval message
+
+2.3 Approval Workflow and Access Control
+- Manual approval workflow (plan-gated)
+- Auto-approval mode (configurable, plan-gated)
+- Automatic customer tagging on approval
+- Guard behavior for guest checkout/account access (based on settings and approval state)
+- Pending-state messaging to inform applicants during review period
+
+2.4 Communication and Branding
+- SMTP configuration support
+- Branded email templates for:
+  - Approval emails
+  - Rejection emails
+- Preset and customizable notification template options
+
+2.5 Storefront and Theme Integration
+- Shopify theme app extension support
+- App embed integration for storefront registration UI
+- App proxy endpoint support for secure storefront-to-app communication
+- Optional file upload support in registration flow (plan-gated)
+
+2.6 Localization and Translation
+- Language-aware storefront configuration
+- Translation pipeline support for multilingual user-facing text
+
+==================================================
+3. PRICING AND BILLING
+==================================================
+
+Billing model:
+- Monthly recurring subscription via Shopify billing
+- 7-day free trial
+
+Plans:
+
+Basic Plan
+- Price: $4.99/month
+- Designed for small stores and early-stage B2B onboarding
+- Includes core registration and approval functionality
+- Registration limit: 30 registrations/month
+
+Standard Plan
+- Price: $14.99/month
+- Designed for growing wholesale operations
+- Unlocks more advanced workflows and expanded controls
+- Unlimited registrations
+
+Premium Plan
+- Price: $24.99/month
+- Designed for scaling B2B businesses needing full capabilities
+- Includes advanced features such as premium-gated controls (including file upload support)
+- Unlimited registrations
+
+Plan highlights (as implemented in product logic):
+- Multi-form support: plan-gated
+- Advanced approval and communication controls: plan-gated
+- Certain compliance/integration features: premium-oriented gating in current plan matrix
+
+==================================================
+4. TERMS OF SERVICE (PORTFOLIO SUMMARY)
+==================================================
+Note: This section is a product/portfolio summary and not legal advice.
+
+Approvefy Terms typically define:
+- Service scope (B2B registration management, approval workflow, integrations)
+- Merchant responsibilities (lawful usage, account security, truthful data handling)
+- Billing terms (subscription charges through Shopify, renewals, cancellation handling)
+- Acceptable use restrictions (misuse, abuse, unlawful activity)
+- Availability and support disclaimers
+- Limitation of liability and indemnification clauses
+- Suspension/termination conditions for policy violations
+
+For production launch:
+- Fill all legal placeholders (entity name, address, governing law, jurisdiction, effective date)
+- Get legal review before publishing final Terms
+
+==================================================
+5. PRIVACY POLICY (PORTFOLIO SUMMARY)
+==================================================
+Note: This section is a product/portfolio summary and not legal advice.
+
+Approvefy Privacy policy scope typically covers:
+- Data collected from merchants and storefront applicants
+  - Contact and registration details
+  - Submitted form fields
+  - Optional uploaded documents/files
+- Data usage purposes
+  - Registration processing
+  - Approval/rejection workflow
+  - Merchant-side management and communication
+  - Product improvement and operational analytics
+- Data sharing and processors
+  - Shopify platform APIs
+  - Email providers (SMTP)
+  - Infrastructure/storage providers (e.g., hosted database and optional file storage)
+- Data retention and deletion practices
+- Merchant/user rights and contact methods
+- Security and webhook/compliance handling for data requests/redaction workflows
+
+For production launch:
+- Fill all placeholders (legal entity/contact details/effective date)
+- Confirm exact subprocessors and retention windows
+- Validate region-specific compliance requirements (GDPR/CCPA/other applicable laws)
+
+==================================================
+6. TECH STACK AND INTEGRATIONS
+==================================================
+- Shopify Admin and embedded app architecture
+- Shopify GraphQL APIs for app operations and billing
+- Shopify App Proxy and Theme App Extension
+- Prisma ORM with PostgreSQL data layer
+- React + Polaris + App Bridge admin interface
+- SMTP-based transactional email workflow
+- Optional Supabase-based file storage path
+- Translation service integration for multilingual experiences
+
+==================================================
+7. PORTFOLIO VALUE PROPOSITION (READY COPY)
+==================================================
+Approvefy helps Shopify B2B merchants replace open registration with a structured approval-first onboarding pipeline. It combines customizable storefront forms, merchant-side review tools, status-based access control, and subscription-ready plan architecture to deliver a complete wholesale customer verification system.
+
+==================================================
+8. SHORT PORTFOLIO BLURB (OPTIONAL)
+==================================================
+"Approvefy is a Shopify embedded B2B onboarding app that enables merchants to collect wholesale applications, review and approve customers, control account access, and manage branded communication workflows through a plan-based SaaS model."
