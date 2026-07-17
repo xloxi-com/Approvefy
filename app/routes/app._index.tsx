@@ -52,7 +52,7 @@ type HomeAnalytics = {
   denied?: number;
 } | null;
 
-const SETUP_TUTORIAL_URL = "https://www.youtube.com/watch?v=hOv5IXuW3uU";
+const SETUP_TUTORIAL_URL = "https://youtu.be/HH3PXhFb0Iw";
 
 function countsFromAnalytics(analytics: HomeAnalytics): {
   pending: number;
