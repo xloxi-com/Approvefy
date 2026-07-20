@@ -670,9 +670,9 @@
     window.__REGISTRATION_FORM_CONFIG__ = cfg;
   }
 
-  // Config caching: short TTL so Appearance / form saves show on storefront soon; tab focus still forces refresh.
+  // Config caching: short TTL so Appearance / form saves show on storefront immediately after refresh.
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
-  var CACHE_SCHEMA_VERSION = 'v20';
+  var CACHE_SCHEMA_VERSION = 'v21';
   var CONFIG_CACHE_KEY = function () {
     return (
       'customer_approval_config_' +
@@ -687,7 +687,7 @@
       loggedInCustIdForCache
     );
   };
-  var CONFIG_CACHE_TTL_MS = 5 * 60 * 1000; // 5 min — fast repeat loads; tab-switch refresh only after long absence (below)
+  var CONFIG_CACHE_TTL_MS = 15 * 1000; // 15s — instant paint, then network reconcile picks up admin saves
   var FORM_HTML_CACHE_KEY = function () {
     return (
       'customer_approval_rendered_form_' +
@@ -924,9 +924,10 @@
     window.__approvefyConfigPrefetchUrl = configUrl;
     window.__approvefyConfigPromise = configPromise;
     if (!canReusePrefetch) {
+      // Always revalidate against origin so admin Appearance saves aren't stuck behind CDN/browser cache.
       fetchConfigWithTimeout(
-        configUrl,
-        { credentials: 'same-origin' },
+        configUrl + '&_t=' + Date.now(),
+        { cache: 'no-store', credentials: 'same-origin' },
         CONFIG_FETCH_TIMEOUT_MS
       )
         .then(function (fresh) {
@@ -1146,6 +1147,7 @@
       storefrontDescription: cfg.storefrontDescription || '',
       storefrontSubmitButtonText: cfg.storefrontSubmitButtonText || '',
       formConfigUpdatedAt: cfg.formConfigUpdatedAt || '',
+      settingsUpdatedAt: cfg.settingsUpdatedAt || '',
       showProgressBar: cfg.showProgressBar !== false
     });
   }
@@ -1160,10 +1162,9 @@
       init(shop);
     });
   }
-  // Avoid refetch + full remount on every tab return (felt like slow “refresh” for guests).
-  // Still pick up admin changes after the tab was in background for a while or bfcache restore.
+  // When merchant saves in admin then returns to the storefront tab, refresh promptly.
   var lastTabHiddenAt = 0;
-  var VISIBILITY_REFRESH_MIN_HIDDEN_MS = 5 * 60 * 1000;
+  var VISIBILITY_REFRESH_MIN_HIDDEN_MS = 2 * 1000;
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') {
       lastTabHiddenAt = Date.now();
@@ -1699,6 +1700,7 @@
     const name = getFieldName(field, index);
     const requiredAttr = field.required ? ' required' : '';
     const requiredStar = field.required ? ' <span class="required">*</span>' : '';
+    const isPassword = String(field.type || '').toLowerCase() === 'password';
 
     var translatedHelp = translateFieldHelpText(field);
     var helpHtml = translatedHelp ? '<p class="custom-help-text">' + escapeHtml(translatedHelp) + '</p>' : '';
@@ -1982,10 +1984,11 @@
     }
 
     var inputPlaceholder = resolveTextFieldPlaceholder(field, displayLabel);
+    const minLength = isPassword ? ' minlength="8"' : '';
     return '<div class="custom-form-field ' + widthClass + '">' +
       '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
       helpHtml +
-      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
+      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + minLength + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
       '<div class="custom-field-error" style="display:none;"></div>' +
     '</div>';
   }
@@ -3456,15 +3459,85 @@
       }
     }
 
+    /**
+     * Move open dropdown panels to document.body so they paint above later
+     * theme sections (newsletter/footer) without raising the form section
+     * z-index (which would cover sticky headers).
+     */
+    function approvefyPortDropdown(list, trigger, opts) {
+      if (!list || !trigger) return;
+      if (!list._approvefyHome) {
+        list._approvefyHome = { parent: list.parentNode, next: list.nextSibling };
+      }
+      if (list.parentNode !== document.body) {
+        document.body.appendChild(list);
+      }
+      list.classList.add('approvefy-dropdown-ported', 'open');
+      approvefyPositionPortedDropdown(list, trigger, opts);
+    }
+
+    function approvefyPositionPortedDropdown(list, trigger, opts) {
+      if (!list || !trigger) return;
+      var rect = trigger.getBoundingClientRect();
+      var gap = 6;
+      var width = (opts && opts.matchTrigger)
+        ? rect.width
+        : Math.max(rect.width, (opts && opts.minWidth) || 300);
+      list.style.position = 'fixed';
+      list.style.left = Math.round(rect.left) + 'px';
+      list.style.width = Math.round(width) + 'px';
+      list.style.minWidth = Math.round(width) + 'px';
+      list.style.right = 'auto';
+      list.style.zIndex = '10050';
+      list.style.top = Math.round(rect.bottom + gap) + 'px';
+      var listHeight = list.offsetHeight || 320;
+      if (rect.bottom + gap + listHeight > window.innerHeight && rect.top > listHeight + gap) {
+        list.style.top = Math.round(rect.top - gap - listHeight) + 'px';
+      }
+    }
+
+    function approvefyUnportDropdown(list) {
+      if (!list) return;
+      list.classList.remove('open', 'approvefy-dropdown-ported');
+      list.style.position = '';
+      list.style.top = '';
+      list.style.left = '';
+      list.style.width = '';
+      list.style.minWidth = '';
+      list.style.right = '';
+      list.style.zIndex = '';
+      var home = list._approvefyHome;
+      if (home && home.parent) {
+        if (home.next && home.next.parentNode === home.parent) {
+          home.parent.insertBefore(list, home.next);
+        } else {
+          home.parent.appendChild(list);
+        }
+      }
+    }
+
     function initPhoneCountryDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-phone-country-dropdown');
       function closeAll() {
-        form.querySelectorAll('.custom-phone-country-list.open').forEach(function(l) { l.classList.remove('open'); });
-        form.querySelectorAll('.custom-phone-country-trigger.open').forEach(function(t) { t.classList.remove('open'); t.setAttribute('aria-expanded', 'false'); });
+        document.querySelectorAll('.custom-phone-country-list.open').forEach(function(l) {
+          approvefyUnportDropdown(l);
+        });
+        form.querySelectorAll('.custom-phone-country-trigger.open').forEach(function(t) {
+          t.classList.remove('open');
+          t.setAttribute('aria-expanded', 'false');
+        });
       }
       document.addEventListener('click', function(e) {
-        if (!e.target.closest('.custom-phone-country-dropdown')) closeAll();
+        if (!e.target.closest('.custom-phone-country-dropdown') &&
+            !e.target.closest('.custom-phone-country-list')) {
+          closeAll();
+        }
       });
+      window.addEventListener('resize', closeAll);
+      window.addEventListener('scroll', function(e) {
+        if (e.target && e.target.closest && e.target.closest('.custom-phone-country-list')) return;
+        closeAll();
+      }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-phone-country-trigger');
         var list = dd.querySelector('.custom-phone-country-list');
@@ -3489,17 +3562,18 @@
 
         function close() {
           trigger.classList.remove('open');
-          list.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
+          approvefyUnportDropdown(list);
           if (searchInput) { searchInput.value = ''; filterList(''); }
         }
 
         function open() {
           closeAll();
           trigger.classList.add('open');
-          list.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
-          if (searchInput) { searchInput.value = ''; filterList(''); searchInput.focus(); }
+          if (searchInput) { searchInput.value = ''; filterList(''); }
+          approvefyPortDropdown(list, trigger, { minWidth: 300 });
+          if (searchInput) searchInput.focus();
         }
 
         trigger.addEventListener('click', function(e) {
@@ -3585,7 +3659,8 @@
           var dd = wrapper && wrapper.querySelector('.custom-phone-country-dropdown');
           var hidden = dd && dd.querySelector('input[name="phoneCountryCode"]');
           var trigger = dd && dd.querySelector('.custom-phone-country-trigger');
-          var list = dd && dd.querySelector('.custom-phone-country-list');
+          var list = (dd && dd.querySelector('.custom-phone-country-list')) ||
+            document.querySelector('.custom-phone-country-list.approvefy-dropdown-ported');
           var cp = parsed.country;
           if (hidden) hidden.value = cp.d;
           var triggerText = trigger && trigger.querySelector('.custom-phone-country-trigger-text');
@@ -3942,12 +4017,25 @@
     function initCustomSelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-select-dropdown');
       function closeAllSelect() {
-        form.querySelectorAll('.custom-select-list.open').forEach(function(l) { l.classList.remove('open'); });
-        form.querySelectorAll('.custom-select-trigger.open').forEach(function(t) { t.classList.remove('open'); t.setAttribute('aria-expanded', 'false'); });
+        document.querySelectorAll('.custom-select-list.open').forEach(function(l) {
+          approvefyUnportDropdown(l);
+        });
+        form.querySelectorAll('.custom-select-trigger.open').forEach(function(t) {
+          t.classList.remove('open');
+          t.setAttribute('aria-expanded', 'false');
+        });
       }
       document.addEventListener('click', function(e) {
-        if (!e.target.closest('.custom-select-dropdown')) closeAllSelect();
+        if (!e.target.closest('.custom-select-dropdown') &&
+            !e.target.closest('.custom-select-list')) {
+          closeAllSelect();
+        }
       });
+      window.addEventListener('resize', closeAllSelect);
+      window.addEventListener('scroll', function(e) {
+        if (e.target && e.target.closest && e.target.closest('.custom-select-list')) return;
+        closeAllSelect();
+      }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-select-trigger');
         var list = dd.querySelector('.custom-select-list');
@@ -3957,15 +4045,15 @@
 
         function close() {
           trigger.classList.remove('open');
-          list.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
+          approvefyUnportDropdown(list);
         }
 
         function open() {
           closeAllSelect();
           trigger.classList.add('open');
-          list.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
+          approvefyPortDropdown(list, trigger, { matchTrigger: true });
         }
 
         trigger.addEventListener('click', function(e) {
@@ -4001,12 +4089,25 @@
     function initCountrySelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-country-select-dropdown');
       function closeAll() {
-        form.querySelectorAll('.custom-country-select-list.open').forEach(function(l) { l.classList.remove('open'); });
-        form.querySelectorAll('.custom-country-select-trigger.open').forEach(function(t) { t.classList.remove('open'); t.setAttribute('aria-expanded', 'false'); });
+        document.querySelectorAll('.custom-country-select-list.open').forEach(function(l) {
+          approvefyUnportDropdown(l);
+        });
+        form.querySelectorAll('.custom-country-select-trigger.open').forEach(function(t) {
+          t.classList.remove('open');
+          t.setAttribute('aria-expanded', 'false');
+        });
       }
       document.addEventListener('click', function(e) {
-        if (!e.target.closest('.custom-country-select-dropdown')) closeAll();
+        if (!e.target.closest('.custom-country-select-dropdown') &&
+            !e.target.closest('.custom-country-select-list')) {
+          closeAll();
+        }
       });
+      window.addEventListener('resize', closeAll);
+      window.addEventListener('scroll', function(e) {
+        if (e.target && e.target.closest && e.target.closest('.custom-country-select-list')) return;
+        closeAll();
+      }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-country-select-trigger');
         var list = dd.querySelector('.custom-country-select-list');
@@ -4031,17 +4132,18 @@
 
         function close() {
           trigger.classList.remove('open');
-          list.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
+          approvefyUnportDropdown(list);
           if (searchInput) { searchInput.value = ''; filterList(''); }
         }
 
         function open() {
           closeAll();
           trigger.classList.add('open');
-          list.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
-          if (searchInput) { searchInput.value = ''; filterList(''); searchInput.focus(); }
+          if (searchInput) { searchInput.value = ''; filterList(''); }
+          approvefyPortDropdown(list, trigger, { matchTrigger: true });
+          if (searchInput) searchInput.focus();
         }
 
         trigger.addEventListener('click', function(e) {

@@ -461,6 +461,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.taxId && !taxId) missingRequired.push("taxId");
         if (coreReq.password && !password) missingRequired.push("password");
 
+        if (coreReq.password && password.length > 0 && password.length < 8) {
+            return new Response(JSON.stringify({ error: "Password must be at least 8 characters." }), {
+                status: 400,
+                headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+            });
+        }
+
         // Validate required core fields from storefront form config.
         if (missingRequired.length > 0) {
             return new Response(JSON.stringify({

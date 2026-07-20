@@ -7,14 +7,13 @@
     display: none !important;
   }
   
-  /* Form root — shared by section block and /account/register */
+  /* Form root — shared by section block and /account/register.
+     Width uses --approvefy-form-max-width (set by theme CSS / Form max width).
+     Keep width on the ID-only selector so injected theme CSS can override it. */
   #custom-registration-container,
   [data-approvefy-registration-block] #custom-registration-container {
     position: relative;
-    z-index: auto;
     margin: 40px auto;
-    width: min(100%, 760px);
-    max-width: 760px;
     padding: 40px;
     background: #ffffff;
     border: none !important;
@@ -24,38 +23,15 @@
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     color: #111827;
     box-sizing: border-box;
-    isolation: isolate;
+  }
+
+  #custom-registration-container {
+    width: min(100%, var(--approvefy-form-max-width, 700px));
+    max-width: min(100%, var(--approvefy-form-max-width, 700px));
   }
 
   [data-approvefy-registration-block].approvefy-form-active {
     position: relative;
-    z-index: auto;
-    isolation: isolate;
-  }
-
-  /*
-   * Dropdown stacking: lift only the form's section above footer/newsletter.
-   * No body :has() — avoids theme header/layout side effects across all themes.
-   */
-  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-phone-country-list.open),
-  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-country-select-list.open),
-  .shopify-section:has([data-approvefy-registration-block].approvefy-form-active .custom-select-list.open),
-  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-phone-country-list.open),
-  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-country-select-list.open),
-  body.template-customers-register .shopify-section:has(#custom-registration-container.approvefy-form-active .custom-select-list.open) {
-    position: relative !important;
-    z-index: 100001 !important;
-  }
-
-  [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-container,
-  [data-approvefy-registration-block].approvefy-form-active:has(.custom-country-select-list.open) #custom-registration-container,
-  [data-approvefy-registration-block].approvefy-form-active:has(.custom-select-list.open) #custom-registration-container,
-  #custom-registration-container.approvefy-form-active:has(.custom-phone-country-list.open),
-  #custom-registration-container.approvefy-form-active:has(.custom-country-select-list.open),
-  #custom-registration-container.approvefy-form-active:has(.custom-select-list.open) {
-    position: relative !important;
-    z-index: 100001 !important;
-    isolation: isolate;
   }
 
   [data-approvefy-registration-block].approvefy-form-active:has(.custom-phone-country-list.open) #custom-registration-form,
@@ -824,7 +800,6 @@
     border: 1px solid #e3e3e3;
     border-radius: 12px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 0 1px rgba(0, 0, 0, 0.08);
-    z-index: 100003;
     display: none;
     flex-direction: column;
     overflow: hidden;
@@ -833,6 +808,16 @@
 
   .custom-dropdown-panel.open {
     display: flex;
+  }
+
+  /* Ported to body (JS) — escapes theme section stacking without lifting the form over the header */
+  .custom-dropdown-panel.approvefy-dropdown-ported,
+  .custom-select-list.approvefy-dropdown-ported {
+    position: fixed !important;
+    top: auto;
+    left: auto;
+    margin: 0;
+    z-index: 10050;
   }
 
   .custom-dropdown-search-wrap {
@@ -992,7 +977,6 @@
     border: 1px solid #e3e3e3;
     border-radius: 12px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 0 1px rgba(0, 0, 0, 0.08);
-    z-index: 100003;
     display: none;
     padding: 4px 0;
     box-sizing: border-box;
@@ -1032,7 +1016,6 @@
   .custom-country-select-dropdown:has(.custom-country-select-list.open),
   .custom-select-dropdown:has(.custom-select-list.open) {
     position: relative;
-    z-index: 100002;
     overflow: visible;
   }
 
@@ -1343,24 +1326,17 @@
     display: flex;
     align-self: stretch;
     overflow: visible;
-    z-index: 1;
-  }
-
-  .custom-phone-country-dropdown:has(.custom-phone-country-list.open) {
-    z-index: 100002;
   }
 
   .custom-form-field:has(.custom-phone-country-list.open),
   .custom-form-field:has(.custom-country-select-list.open),
   .custom-form-field:has(.custom-select-list.open) {
     position: relative;
-    z-index: 100002;
     overflow: visible;
   }
 
   .custom-phone-wrapper:has(.custom-phone-country-list.open) {
     position: relative;
-    z-index: 100002;
     overflow: visible;
   }
 
