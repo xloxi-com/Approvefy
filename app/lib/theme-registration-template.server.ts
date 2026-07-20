@@ -887,9 +887,11 @@ async function persistRegistrationPageTemplate(
   const themeNumericId = themeNumericIdFromGid(themeId);
 
   const tryCli = async (): Promise<boolean> => {
+    // Merchant-click (quick): never block on Shopify CLI — deep link is the fast path.
+    if (quick) return false;
     if (!shop || !themeNumericId || !canUseThemeCliPush()) return false;
     const cli = await pushRegistrationTemplateViaCli(shop, themeNumericId, {
-      timeoutMs: resolveThemeCliPushTimeoutMs(quick),
+      timeoutMs: resolveThemeCliPushTimeoutMs(false),
       templateBody,
     });
     if (cli.ok) {
@@ -903,7 +905,6 @@ async function persistRegistrationPageTemplate(
   };
 
   if (isThemeFileWriteKnownDenied()) {
-    // GraphQL already denied — CLI may still work in local `shopify app dev`.
     if (await tryCli()) return { ok: true, accessDenied: false };
     return { ok: false, accessDenied: true };
   }
@@ -911,12 +912,18 @@ async function persistRegistrationPageTemplate(
   const upsert = await upsertThemeTemplateFile(admin, themeId, templateBody, { skipJobWait: quick });
   if (upsert.ok) return { ok: true, accessDenied: false };
 
-  // Prefer CLI when GraphQL is blocked (common without theme-file exemption).
-  if (await tryCli()) return { ok: true, accessDenied: false };
-
+  // GraphQL denied — stop immediately on merchant click (no CLI / REST storm).
   if (upsert.accessDenied) {
+    if (await tryCli()) return { ok: true, accessDenied: false };
     return { ok: false, accessDenied: true };
   }
+
+  // Merchant click: don't chain REST/CLI after a failed upsert.
+  if (quick) {
+    return { ok: false, accessDenied: false };
+  }
+
+  if (await tryCli()) return { ok: true, accessDenied: false };
 
   if (shop && accessToken) {
     const rest = await putThemeAssetViaRest(
@@ -936,12 +943,10 @@ async function persistRegistrationPageTemplate(
     }
   }
 
-  if (!quick) {
-    const retry = await upsertThemeTemplateFile(admin, themeId, templateBody);
-    if (retry.ok) return { ok: true, accessDenied: false };
-    if (retry.accessDenied) return { ok: false, accessDenied: true };
-    if (await tryCli()) return { ok: true, accessDenied: false };
-  }
+  const retry = await upsertThemeTemplateFile(admin, themeId, templateBody);
+  if (retry.ok) return { ok: true, accessDenied: false };
+  if (retry.accessDenied) return { ok: false, accessDenied: true };
+  if (await tryCli()) return { ok: true, accessDenied: false };
 
   return { ok: false, accessDenied: upsert.accessDenied };
 }
@@ -1369,20 +1374,8 @@ export async function createCustomerRegistrationPageTemplate(
     const themeId = await getMainThemeId(admin);
     if (!themeId) return empty;
 
-    // Already know writes are blocked — skip further GraphQL upsert attempts.
+    // Already know writes are blocked — skip reads/upserts (merchant click stays fast).
     if (isThemeFileWriteKnownDenied()) {
-      const existingDenied = await readThemeFile(admin, themeId, REGISTRATION_PAGE_TEMPLATE_FILE);
-      if (existingDenied?.trim()) {
-        const hasBlock = registrationFormBlockPlacement(existingDenied) === "apps";
-        return {
-          templateExists: true,
-          themeId,
-          savedViaApi: false,
-          savedViaCli: false,
-          themeFileWriteAccessDenied: true,
-          blockOnTemplate: hasBlock,
-        };
-      }
       return { ...empty, themeId, themeFileWriteAccessDenied: true };
     }
 
@@ -1508,13 +1501,6 @@ export async function createCustomerRegistrationPageTemplate(
     }
 
     if (quick) {
-      // Last chance: CLI may succeed even when GraphQL/REST are blocked.
-      if (await tryCliPushRegistrationTemplate(templateBody)) {
-        console.info(
-          "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI (quick)",
-        );
-        return templateCreateSuccess(themeId, false, true, blockOnTemplate);
-      }
       return {
         ...empty,
         themeId,

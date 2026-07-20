@@ -4,9 +4,9 @@ import { parseCustomerApprovalSettings } from "./customer-approval-settings.serv
 import { STOREFRONT_REDIRECT_DEFAULTS } from "./storefront-redirect-settings";
 import { getOfflineAccessTokenForShop } from "../models/approval.server";
 import {
-  clearThemeFileWriteAccessDeniedCache,
   createCustomerRegistrationPageTemplate,
   ensureRegistrationPageThemeTemplate,
+  isThemeFileWriteCurrentlyDenied,
   readRegistrationPageTemplateOnMainTheme,
   REGISTRATION_APPS_SECTION_ID,
   REGISTRATION_PAGE_TEMPLATE,
@@ -662,16 +662,18 @@ async function ensureRegistrationPageAndTemplateForSetup(
   shop: string,
   opts?: { accessToken?: string },
 ): Promise<RegistrationPageTemplateSetup> {
-  // Fresh GraphQL attempt each merchant click (don't stick on a prior denial forever).
-  clearThemeFileWriteAccessDeniedCache();
+  // Parallel cheap reads (do not clear write-denied cache — keeps repeat clicks fast).
+  const [, shouldPublish, verified, pageInitial] = await Promise.all([
+    syncRegistrationPageRedirectSettings(shop),
+    isRegistrationPageRedirectEnabled(shop),
+    readRegistrationPageTemplateOnMainTheme(admin),
+    findRegistrationPage(admin, shop),
+  ]);
 
-  await syncRegistrationPageRedirectSettings(shop);
-  const shouldPublish = await isRegistrationPageRedirectEnabled(shop);
-
-  // --- 1) Page (always works with write_online_store_pages) ---
-  let page = await findRegistrationPage(admin, shop);
+  let page = pageInitial;
   let pageCreated = false;
 
+  // --- 1) Page ---
   if (!page) {
     const createResult = await createCustomerRegistrationPageViaAdminApi(admin, {
       isPublished: shouldPublish,
@@ -696,14 +698,13 @@ async function ensureRegistrationPageAndTemplateForSetup(
     }
   }
 
-  // --- 2) Template + Registration Form block ---
-  let verified = await readRegistrationPageTemplateOnMainTheme(admin);
+  // --- 2) Template + Registration Form block (skip when theme writes already denied) ---
   let templateExists = !!verified.raw?.trim();
   let blockOnTemplate = verified.blockOnTemplate;
   let templateCreated = false;
-  let themeFileWriteAccessDenied = false;
+  let themeFileWriteAccessDenied = isThemeFileWriteCurrentlyDenied();
 
-  if (!templateExists || !blockOnTemplate) {
+  if ((!templateExists || !blockOnTemplate) && !themeFileWriteAccessDenied) {
     const write = await createCustomerRegistrationPageTemplate(admin, shop, {
       accessToken: opts?.accessToken,
       quick: true,
@@ -712,30 +713,16 @@ async function ensureRegistrationPageAndTemplateForSetup(
     blockOnTemplate = write.blockOnTemplate || blockOnTemplate;
     templateCreated = write.savedViaApi || write.savedViaCli;
     themeFileWriteAccessDenied = write.themeFileWriteAccessDenied;
-
-    // One more ensure pass when template exists but block missing (and writes not denied).
-    if (templateExists && !blockOnTemplate && !themeFileWriteAccessDenied) {
-      const ensured = await ensureRegistrationPageThemeTemplate(admin, {
-        quick: true,
-        shop,
-        accessToken: opts?.accessToken,
-      });
-      templateExists = ensured.templateExists || templateExists;
-      blockOnTemplate = ensured.blockOnTemplate;
-      templateCreated = templateCreated || ensured.created;
-      themeFileWriteAccessDenied =
-        themeFileWriteAccessDenied || ensured.themeFileWriteAccessDenied;
-    }
   }
 
-  // --- 3) Point the page at the dedicated template + publish ---
+  // --- 3) Suffix / publish in background (don't block the button) ---
   if (page && templateExists) {
-    await syncRegistrationPageTemplateSuffix(admin).catch((err) => {
+    void syncRegistrationPageTemplateSuffix(admin).catch((err) => {
       console.warn("[RegistrationPage] syncRegistrationPageTemplateSuffix failed:", err);
     });
   }
   if (page && shouldPublish && !page.isPublished) {
-    await syncRegistrationPageStorefrontVisibility(admin, shop, true).catch((err) => {
+    void syncRegistrationPageStorefrontVisibility(admin, shop, true).catch((err) => {
       console.warn("[RegistrationPage] syncRegistrationPageStorefrontVisibility failed:", err);
     });
     page = { ...page, isPublished: true };
@@ -1031,14 +1018,13 @@ export async function runCreateRegistrationTemplateSetup(
   };
 
   try {
-    // Fresh theme-write attempt for this merchant click (public app + local).
-    clearThemeFileWriteAccessDeniedCache();
-
-    // App embed in parallel with page/template setup (same merchant click).
-    const embedPromise = ensureAppEmbedEnabled(admin).catch((err) => {
-      console.warn("[RegistrationPage] ensureAppEmbedEnabled on setup failed:", err);
-      return { enabled: false, writeFailed: true as const };
-    });
+    // Skip embed write when theme files already denied (avoids another slow GraphQL round-trip).
+    const embedPromise = isThemeFileWriteCurrentlyDenied()
+      ? Promise.resolve({ enabled: false, writeFailed: true as const })
+      : ensureAppEmbedEnabled(admin).catch((err) => {
+          console.warn("[RegistrationPage] ensureAppEmbedEnabled on setup failed:", err);
+          return { enabled: false, writeFailed: true as const };
+        });
 
     const setup = await ensureRegistrationPageAndTemplateForSetup(admin, shop, {
       accessToken,
@@ -1054,18 +1040,8 @@ export async function runCreateRegistrationTemplateSetup(
     const blockOnTemplate = setup.blockOnTemplate;
     const savedViaApi = setup.templateCreated;
     const needsManualTemplate = !templateExists;
+    const appsSectionId = REGISTRATION_APPS_SECTION_ID;
 
-    // Fresh snap for Apps section id (deep-link target=sectionId:…).
-    const themeSnap = await readRegistrationPageTemplateOnMainTheme(admin);
-    const appsSectionId =
-      findAppsSectionIdInTemplateJson(themeSnap.raw) || REGISTRATION_APPS_SECTION_ID;
-
-    /**
-     * Public-app deep link:
-     * - Always open customer-registration template when it exists
-     * - Always request Registration Form insert when block isn't confirmed
-     * Merchant action left: click Save
-     */
     const themeEditorUrl = templateExists
       ? buildEditorUrl({
           templateExists: true,

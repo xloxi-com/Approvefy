@@ -16,6 +16,7 @@ import {
   Badge,
   InlineGrid,
   Divider,
+  Toast,
 } from "@shopify/polaris";
 import {
   CheckCircleIcon,
@@ -25,8 +26,10 @@ import {
   FormsIcon,
   SettingsIcon,
   RefreshIcon,
+  ClipboardIcon,
 } from "@shopify/polaris-icons";
 import { APP_DISPLAY_NAME, APP_URL } from "../lib/app-constants";
+import { REGISTRATION_PAGE_HANDLE } from "../lib/registration-page.constants";
 import { parseThemeExtensionSetupStatus } from "../lib/theme-extension-setup-status";
 import { openThemeEditorUrl } from "../lib/open-theme-editor.client";
 
@@ -232,7 +235,27 @@ export default function Index() {
   const lastSetupRefreshDataRef = useRef<unknown>(null);
   const [appEmbedNotice, setAppEmbedNotice] = useState<string | null>(null);
   const [registrationNotice, setRegistrationNotice] = useState<string | null>(null);
+  const [copiedTemplateNameToast, setCopiedTemplateNameToast] = useState(false);
   const progressLabelId = useId();
+
+  const copyTemplateName = useCallback(() => {
+    void navigator.clipboard.writeText(REGISTRATION_PAGE_HANDLE).then(
+      () => setCopiedTemplateNameToast(true),
+      () => {
+        try {
+          const el = document.createElement("textarea");
+          el.value = REGISTRATION_PAGE_HANDLE;
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand("copy");
+          document.body.removeChild(el);
+          setCopiedTemplateNameToast(true);
+        } catch {
+          /* ignore */
+        }
+      },
+    );
+  }, []);
 
   type LiveSetupStatus = {
     appEmbedEnabled: boolean;
@@ -505,7 +528,7 @@ export default function Index() {
 
       if (result.needsManualTemplate) {
         setRegistrationNotice(
-          `Page ready at ${registrationPagePath}. Theme editor opened — create template "customer-registration", add Registration Form under Apps, then click Save.`,
+          `Page ready at ${registrationPagePath}. Theme editor opened — create a new template and name it exactly "customer-registration", then add Registration Form under Apps, then click Save.`,
         );
         return;
       }
@@ -738,23 +761,55 @@ export default function Index() {
               icon={PageIcon}
               title="Add form to page"
               description={
-                <BlockStack gap="200">
+                <BlockStack gap="300">
                   <Text as="p" variant="bodyMd" tone="subdued">
-                    One click runs all steps. Then click Save in the theme editor:
+                    Click <Text as="span" fontWeight="semibold">Set up registration page</Text>, then{" "}
+                    <Text as="span" fontWeight="semibold">Save</Text> in the theme editor.
                   </Text>
-                  <BlockStack gap="100">
-                    <Text as="p" variant="bodyMd" tone="subdued">
-                      1. Create page {registrationPagePath}
-                    </Text>
-                    <Text as="p" variant="bodyMd" tone="subdued">
-                      2. Create Customer Registration template
-                    </Text>
-                    <Text as="p" variant="bodyMd" tone="subdued">
-                      3. Insert Registration Form block
-                    </Text>
-                    <Text as="p" variant="bodyMd" tone="subdued">
-                      4. Open theme editor — click Save
-                    </Text>
+                  <BlockStack gap="200">
+                    <InlineStack gap="200" blockAlign="start" wrap={false}>
+                      <Text as="span" variant="bodyMd" fontWeight="semibold">
+                        1.
+                      </Text>
+                      <Text as="span" variant="bodyMd" tone="subdued">
+                        Create page <Text as="span" fontWeight="semibold">{registrationPagePath}</Text>
+                      </Text>
+                    </InlineStack>
+                    <InlineStack gap="200" blockAlign="center" wrap>
+                      <Text as="span" variant="bodyMd" fontWeight="semibold">
+                        2.
+                      </Text>
+                      <Text as="span" variant="bodyMd" tone="subdued">
+                        Create template
+                      </Text>
+                      <InlineStack gap="100" blockAlign="center" wrap={false}>
+                        <Text as="span" variant="bodyMd" fontWeight="semibold">
+                          {REGISTRATION_PAGE_HANDLE}
+                        </Text>
+                        <Button
+                          variant="plain"
+                          icon={ClipboardIcon}
+                          accessibilityLabel={`Copy template name ${REGISTRATION_PAGE_HANDLE}`}
+                          onClick={copyTemplateName}
+                        />
+                      </InlineStack>
+                    </InlineStack>
+                    <InlineStack gap="200" blockAlign="start" wrap={false}>
+                      <Text as="span" variant="bodyMd" fontWeight="semibold">
+                        3.
+                      </Text>
+                      <Text as="span" variant="bodyMd" tone="subdued">
+                        Add <Text as="span" fontWeight="semibold">Registration Form</Text> under Apps
+                      </Text>
+                    </InlineStack>
+                    <InlineStack gap="200" blockAlign="start" wrap={false}>
+                      <Text as="span" variant="bodyMd" fontWeight="semibold">
+                        4.
+                      </Text>
+                      <Text as="span" variant="bodyMd" tone="subdued">
+                        Click <Text as="span" fontWeight="semibold">Save</Text> in the theme editor
+                      </Text>
+                    </InlineStack>
                   </BlockStack>
                 </BlockStack>
               }
@@ -847,6 +902,12 @@ export default function Index() {
           </Card>
         </Layout.Section>
       </Layout>
+      {copiedTemplateNameToast ? (
+        <Toast
+          content={`Copied "${REGISTRATION_PAGE_HANDLE}"`}
+          onDismiss={() => setCopiedTemplateNameToast(false)}
+        />
+      ) : null}
     </Page>
   );
 }

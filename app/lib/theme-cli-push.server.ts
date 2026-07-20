@@ -115,10 +115,10 @@ export function canAttemptThemeCliPush(): boolean {
 
 export function resolveThemeCliPushTimeoutMs(quick?: boolean): number {
   if (isServerlessRuntime()) {
-    return quick ? CLI_PUSH_SERVERLESS_TIMEOUT_MS : CLI_PUSH_SERVERLESS_TIMEOUT_MS;
+    return CLI_PUSH_SERVERLESS_TIMEOUT_MS;
   }
-  // Merchant click: allow enough time for a single-file theme push.
-  return quick ? 25_000 : CLI_PUSH_TIMEOUT_MS;
+  // Keep CLI short — merchant clicks must not hang on a stuck theme push.
+  return quick ? 8_000 : CLI_PUSH_TIMEOUT_MS;
 }
 
 export async function pushRegistrationTemplateViaCli(
