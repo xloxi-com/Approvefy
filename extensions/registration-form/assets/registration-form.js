@@ -32,6 +32,15 @@
     if (!hasApprovefyMountOrRegisterPage()) return;
     window.__approvefyRegistrationScriptLoaded = true;
 
+    /* Stabilize layout before form paint (locale change / refresh scrollbar jump). */
+    try {
+      if (document.documentElement && document.documentElement.style) {
+        document.documentElement.style.scrollbarGutter = 'stable';
+      }
+    } catch (eGutter) {
+      void eGutter;
+    }
+
   /** Same rules as app/lib/safe-registration-redirect.ts */
   function isAllowedStorefrontAccountRedirectPath(pathLower) {
     var p = pathLower.indexOf('/') === 0 ? pathLower : '/' + pathLower;

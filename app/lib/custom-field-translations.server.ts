@@ -18,6 +18,10 @@ import {
   STOREFRONT_FORM_DEFAULTS_EN,
 } from "./storefront-form-defaults";
 import { translateBatch } from "./translate.server";
+import {
+  DEFAULT_TRANSLATIONS_BY_LANG,
+  DEFAULT_TRANSLATIONS_EN,
+} from "./translations.server";
 
 export {
   BUILTIN_TRANSLATION_FIELD_TYPES,
@@ -154,7 +158,6 @@ async function autoFillOtherLanguages(
   sourceDefaults: Record<string, string>,
   sourceLang: string,
   otherLangs: string[],
-  keysChanged: Set<string>,
 ): Promise<boolean> {
   let changed = false;
   for (const lang of otherLangs) {
@@ -192,8 +195,93 @@ async function autoFillOtherLanguages(
 }
 
 /**
+ * When Form Builder source language is not English, keep `formTranslations.en` as real English:
+ * - never copy non-English labels into `.en`
+ * - restore builtins polluted with source-language text
+ * - translate custom / changed source labels into English when EN is missing or polluted
+ */
+async function syncEnglishFromNonEnglishSource(
+  formTranslations: Record<string, Record<string, string>>,
+  sourceDefaults: Record<string, string>,
+  sourceLang: string,
+): Promise<{ changed: boolean; keysChanged: Set<string> }> {
+  if (!formTranslations.en) formTranslations.en = {};
+  const enBlock = formTranslations.en;
+  const sourcePack = DEFAULT_TRANSLATIONS_BY_LANG[sourceLang] || {};
+  let changed = false;
+  const keysChanged = new Set<string>();
+  const toTranslate: Record<string, string> = {};
+
+  for (const [key, srcVal] of Object.entries(sourceDefaults)) {
+    const currentEn = String(enBlock[key] ?? "").trim();
+    const builtinEn = String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim();
+    const builtinSrc = String(sourcePack[key] ?? "").trim();
+    const polluted =
+      !!currentEn &&
+      (currentEn === srcVal ||
+        (!!builtinSrc && currentEn === builtinSrc && !!builtinEn && currentEn !== builtinEn));
+
+    if (currentEn && !polluted) continue;
+
+    // Source matches that language's built-in → use English built-in.
+    if (builtinEn && (!builtinSrc || srcVal === builtinSrc)) {
+      if (enBlock[key] !== builtinEn) {
+        enBlock[key] = builtinEn;
+        changed = true;
+        keysChanged.add(key);
+      }
+      continue;
+    }
+
+    // Source already English (unlikely but safe).
+    if (builtinEn && srcVal === builtinEn) {
+      if (enBlock[key] !== builtinEn) {
+        enBlock[key] = builtinEn;
+        changed = true;
+        keysChanged.add(key);
+      }
+      continue;
+    }
+
+    // Custom / renamed label in source language → translate into English.
+    toTranslate[key] = srcVal;
+  }
+
+  if (Object.keys(toTranslate).length === 0) {
+    return { changed, keysChanged };
+  }
+
+  try {
+    const translated = await translateBatch(toTranslate, "en", sourceLang);
+    for (const [key, val] of Object.entries(translated)) {
+      const text = String(val ?? "").trim() || toTranslate[key];
+      if (enBlock[key] !== text) {
+        enBlock[key] = text;
+        changed = true;
+        keysChanged.add(key);
+      }
+    }
+  } catch (err) {
+    console.warn(
+      "[Approvefy] Auto-translate form builder copy to en failed; seeding English builtins:",
+      err instanceof Error ? err.message : err,
+    );
+    for (const [key, srcVal] of Object.entries(toTranslate)) {
+      const fallback = String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim() || srcVal;
+      if (enBlock[key] !== fallback) {
+        enBlock[key] = fallback;
+        changed = true;
+        keysChanged.add(key);
+      }
+    }
+  }
+
+  return { changed, keysChanged };
+}
+
+/**
  * After form save: write Form Builder labels + form details into
- * formTranslations[defaultLanguage] (and English), then fill other langs if empty/changed.
+ * formTranslations[defaultLanguage], keep English as English, then fill other langs if empty.
  */
 export async function syncFormBuilderTranslationsAfterFormSave(
   shop: string,
@@ -246,29 +334,43 @@ export async function syncFormBuilderTranslationsAfterFormSave(
 
   if (Object.keys(sourceDefaults).length === 0) return;
 
-  // Primary: shop default language. Also keep English in sync (Settings EN + auto-translate source).
-  const { changed: defChanged, keysChanged } = applySourceDefaultsToLang(
+  // Primary: shop default language (Form Builder working language).
+  const { changed: defChanged } = applySourceDefaultsToLang(
     formTranslations,
     defaultLang,
     sourceDefaults,
   );
   let changed = defChanged;
-  if (defaultLang !== "en") {
-    const enResult = applySourceDefaultsToLang(formTranslations, "en", sourceDefaults);
+
+  if (defaultLang === "en") {
+    // English is the source — already applied above.
+  } else {
+    // Do NOT copy French/etc. labels into `.en` — keep / repair real English.
+    const enResult = await syncEnglishFromNonEnglishSource(
+      formTranslations,
+      sourceDefaults,
+      defaultLang,
+    );
     changed = changed || enResult.changed;
-    for (const k of enResult.keysChanged) keysChanged.add(k);
   }
 
   const fillLangs = enabledLanguageCodes(settings?.languageOptions).filter(
     (c) => c !== defaultLang && c !== "en",
   );
 
+  // Prefer English as auto-translate source when available; fall back to default language.
+  const englishSource: Record<string, string> = {};
+  const enBlock = formTranslations.en || {};
+  for (const key of Object.keys(sourceDefaults)) {
+    const enVal = String(enBlock[key] ?? "").trim();
+    englishSource[key] = enVal || sourceDefaults[key];
+  }
+
   const filled = await autoFillOtherLanguages(
     formTranslations,
-    sourceDefaults,
-    defaultLang === "en" ? "en" : defaultLang,
+    englishSource,
+    "en",
     fillLangs,
-    keysChanged,
   );
   changed = changed || filled;
 

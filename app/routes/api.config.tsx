@@ -89,7 +89,13 @@ function getLangTranslations(
     defaultByLang: Record<string, Record<string, string>>
 ): Record<string, string> {
     const defaults = defaultByLang[lang] ?? defaultEn;
-    return { ...defaults, ...(formTranslations[lang] || {}) };
+    const out: Record<string, string> = { ...defaults };
+    const override = formTranslations[lang] || {};
+    // Empty strings must not wipe built-in defaults.
+    for (const [key, val] of Object.entries(override)) {
+        if (typeof val === "string" && val.trim()) out[key] = val;
+    }
+    return out;
 }
 
 /** When merchants never customized copy, DB still has English defaults — use resolved `translations` for `locale`. */

@@ -43,6 +43,14 @@ import {
     isCustomTranslatableFieldType,
 } from "../lib/custom-field-translations";
 import { syncFormBuilderTranslationsAfterFormSave } from "../lib/custom-field-translations.server";
+import {
+    buildBuiltinFieldLabelsMap,
+    getBuiltinFieldLabelForLang,
+    localizeFormFieldsForDefaultLanguage,
+    localizeStorefrontCopyForDefaultLanguage,
+    resolveFormBuilderLabelOverrides,
+} from "../lib/form-builder-labels.server";
+import { normalizeLangCode } from "../lib/languages";
 import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
@@ -300,13 +308,20 @@ function lockedFieldOptionsToActionListItems(options: FieldTypeSelectOption[]) {
     }));
 }
 
-function getDefaultLabelForType(type: string): string {
+function getDefaultLabelForType(type: string, labelsByType?: Record<string, string> | null): string {
+    const normalized = normalizeFieldType(type);
+    const fromMap = labelsByType?.[normalized];
+    if (typeof fromMap === "string" && fromMap.trim()) return fromMap.trim();
     return FIELD_TYPE_OPTIONS.find((option) => option.value === type)?.label ?? "New Field";
 }
-function createFieldFromType(type: string, step = 1): FormField {
+function createFieldFromType(
+    type: string,
+    step = 1,
+    labelsByType?: Record<string, string> | null,
+): FormField {
     const normalizedType = normalizeFieldType(type) || "text";
     const field: FormField = {
-        label: getDefaultLabelForType(normalizedType),
+        label: getDefaultLabelForType(normalizedType, labelsByType),
         type: normalizedType,
         required: DEFAULT_REQUIRED_FIELD_TYPES.has(normalizedType),
         enabled: true,
@@ -320,14 +335,14 @@ function createFieldFromType(type: string, step = 1): FormField {
         field.translationKey = ensureFieldTranslationKey({ type: normalizedType }).translationKey;
     }
     if (normalizedType === "heading") {
-        field.label = "Heading";
+        field.label = getDefaultLabelForType("heading", labelsByType);
         field.headingLevel = "h3";
     }
     if (["dropdown", "checkbox", "radio"].includes(normalizedType)) {
         field.options = ["Option 1", "Option 2"];
     }
     if (normalizedType === "newsletter") {
-        field.label = "Subscribe to newsletter";
+        field.label = getDefaultLabelForType("newsletter", labelsByType);
         field.newsletterChannelOrder = [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
         field.options = [...DEFAULT_NEWSLETTER_OPTION_LABELS];
         field.newsletterChannels = { ...DEFAULT_NEWSLETTER_CHANNEL_ENABLED };
@@ -1272,6 +1287,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         getCachedAppSettings(shop),
         resolveMerchantPlanForAdmin(admin, shop),
     ]);
+    const shopDefaultLanguage =
+        normalizeLangCode((settingsRow as { defaultLanguage?: string } | null)?.defaultLanguage) ||
+        "en";
+    const labelOverrides = resolveFormBuilderLabelOverrides(
+        (settingsRow as { formTranslations?: unknown } | null)?.formTranslations,
+        shopDefaultLanguage,
+    );
+    const builtinFieldLabels = buildBuiltinFieldLabelsMap(shopDefaultLanguage, labelOverrides);
     const allowedFormId = planAllowsMultipleForms(merchantPlan)
         ? null
         : await enforceFormPlanLimitsForShop(shop, merchantPlan);
@@ -1311,12 +1334,22 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         ]);
         shopCountryCode = resolvedShopCountryCode;
         if (formTypeParam === "company") {
-            config = { fields: DEFAULT_COMPANY_B2B_FORM_FIELDS.map((f) => ({ ...f })) };
+            config = {
+                fields: DEFAULT_COMPANY_B2B_FORM_FIELDS.map((f) => ({
+                    ...f,
+                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+                })),
+            };
             formType = "company";
             name = DEFAULT_COMPANY_B2B_FORM_NAME;
             showProgressBar = readShowProgressBarForForm("company", true);
         } else {
-            config = { fields: [...DEFAULT_FIELDS] };
+            config = {
+                fields: DEFAULT_CUSTOMER_B2B_FORM_FIELDS.map((f) => ({
+                    ...f,
+                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+                })),
+            };
             formType = ["wholesale", "multi_step", "company"].includes(formTypeParam) ? formTypeParam : "wholesale";
             showProgressBar = readShowProgressBarForForm(formType, true);
         }
@@ -1330,6 +1363,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
         }
         storefrontSubmitButtonText = "";
+        const localizedCopy = localizeStorefrontCopyForDefaultLanguage(
+            {
+                formType,
+                heading: storefrontHeading,
+                description: storefrontDescription,
+                submitButtonText: storefrontSubmitButtonText,
+            },
+            shopDefaultLanguage,
+            labelOverrides,
+        );
+        storefrontHeading = localizedCopy.heading;
+        storefrontDescription = localizedCopy.description;
+        storefrontSubmitButtonText = localizedCopy.submitButtonText;
         const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
         customCss = a.customCss;
@@ -1387,13 +1433,31 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             customerTags = formatFormCustomerTagsForInput(dbForm.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
         } else {
-            config = { fields: [...DEFAULT_FIELDS] };
+            config = {
+                fields: DEFAULT_CUSTOMER_B2B_FORM_FIELDS.map((f) => ({
+                    ...f,
+                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+                })),
+            };
             isDefault = true;
             enabled = true;
             name = DEFAULT_CUSTOMER_B2B_FORM_NAME;
             storefrontHeading = STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
             storefrontDescription = STOREFRONT_FORM_DEFAULTS_EN.form_description;
             storefrontSubmitButtonText = "";
+            const localizedFallbackCopy = localizeStorefrontCopyForDefaultLanguage(
+                {
+                    formType: "wholesale",
+                    heading: storefrontHeading,
+                    description: storefrontDescription,
+                    submitButtonText: storefrontSubmitButtonText,
+                },
+                shopDefaultLanguage,
+                labelOverrides,
+            );
+            storefrontHeading = localizedFallbackCopy.heading;
+            storefrontDescription = localizedFallbackCopy.description;
+            storefrontSubmitButtonText = localizedFallbackCopy.submitButtonText;
         }
         const a = shopAppearanceFromRow(settingsRow);
         themeSettings = a.themeSettings;
@@ -1438,7 +1502,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const hasAllDefaults = defaultTypes.every((t) => config.fields.some((f) => f.type === t));
     if (!hasAllDefaults) {
         const customFields = config.fields.filter((f) => !defaultTypes.includes(f.type) && (f.type || "").toLowerCase() !== "heading");
-        config.fields = [...DEFAULT_FIELDS, ...customFields];
+        const localizedDefaults = DEFAULT_CUSTOMER_B2B_FORM_FIELDS.map((f) => ({
+            ...f,
+            label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+        }));
+        config.fields = [...localizedDefaults, ...customFields];
     } else {
         config.fields = config.fields.map((f) =>
             defaultTypes.includes(f.type)
@@ -1451,6 +1519,30 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         );
     }
 
+    const localizedFieldsResult = localizeFormFieldsForDefaultLanguage(
+        config.fields as FormField[],
+        shopDefaultLanguage,
+        labelOverrides,
+    );
+    config.fields = localizedFieldsResult.fields;
+    const hadLocalizedBuiltinLabels = localizedFieldsResult.changed;
+
+    const localizedStorefront = localizeStorefrontCopyForDefaultLanguage(
+        {
+            formType,
+            heading: storefrontHeading,
+            description: storefrontDescription,
+            submitButtonText: storefrontSubmitButtonText,
+        },
+        shopDefaultLanguage,
+        labelOverrides,
+    );
+    if (localizedStorefront.changed) {
+        storefrontHeading = localizedStorefront.heading;
+        storefrontDescription = localizedStorefront.description;
+        storefrontSubmitButtonText = localizedStorefront.submitButtonText;
+    }
+
     config.fields = sanitizeFormFieldsJsonForPlan(config.fields as unknown[], merchantPlan) as FormField[];
     formType = sanitizeFormTypeForPlan(formType, merchantPlan);
 
@@ -1459,14 +1551,30 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const hadDuplicateSingleInstanceFields = config.fields.length !== fieldCountBeforeDedup;
 
     /** Drop retired fields (e.g. VAT Number) from the saved form so they stay gone. */
-    if (formId && (hadRemovedFields || hadDuplicateSingleInstanceFields || hadMissingTranslationKeys)) {
+    if (
+        formId &&
+        (hadRemovedFields ||
+            hadDuplicateSingleInstanceFields ||
+            hadMissingTranslationKeys ||
+            hadLocalizedBuiltinLabels ||
+            localizedStorefront.changed)
+    ) {
         try {
             await prisma.formConfig.update({
                 where: { id: formId },
-                data: { fields: config.fields as never },
+                data: {
+                    fields: config.fields as never,
+                    ...(localizedStorefront.changed
+                        ? {
+                              storefrontHeading: storefrontHeading || null,
+                              storefrontDescription: storefrontDescription || null,
+                              storefrontSubmitButtonText: storefrontSubmitButtonText || null,
+                          }
+                        : {}),
+                },
             });
             formUpdatedAt = new Date().toISOString();
-            if (hadMissingTranslationKeys) {
+            if (hadMissingTranslationKeys || hadLocalizedBuiltinLabels || localizedStorefront.changed) {
                 void syncFormBuilderTranslationsAfterFormSave(shop, {
                     fields: config.fields,
                     formType,
@@ -1507,6 +1615,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         customerTags,
         isNew,
         merchantPlan,
+        defaultLanguage: shopDefaultLanguage,
+        builtinFieldLabels,
     };
 };
 
@@ -2017,7 +2127,9 @@ export default function FormBuilder() {
         appearanceTemplateId: loaderAppearanceTemplateId,
         formUpdatedAt: loaderFormUpdatedAt,
         merchantPlan: loaderMerchantPlan,
+        builtinFieldLabels: loaderBuiltinFieldLabels = {},
     } = useLoaderData<typeof loader>();
+    const builtinFieldLabels = loaderBuiltinFieldLabels || {};
     const merchantPlan: MerchantPlanId = loaderMerchantPlan ?? "standard";
     const planBasic = merchantPlan === "basic";
     const planAllowsAppearance = planAllowsFormAppearance(merchantPlan);
@@ -2453,7 +2565,7 @@ export default function FormBuilder() {
             return;
         }
 
-        const newField = createFieldFromType(requestedType, 1);
+        const newField = createFieldFromType(requestedType, 1, builtinFieldLabels);
 
         const nextIndex = fields.length;
         const newFields = [...fields, newField];
@@ -2461,7 +2573,7 @@ export default function FormBuilder() {
             const existingTypes = new Set(newFields.map((f) => normalizeFieldType(f.type)));
             ADDRESS_BUNDLE_TYPES.forEach((bundleType) => {
                 if (existingTypes.has(bundleType)) return;
-                newFields.push(createFieldFromType(bundleType, 1));
+                newFields.push(createFieldFromType(bundleType, 1, builtinFieldLabels));
                 existingTypes.add(bundleType);
             });
         }
@@ -2480,9 +2592,10 @@ export default function FormBuilder() {
             })
             .map((opt) => ({
                 ...opt,
+                label: builtinFieldLabels[opt.value] || opt.label,
                 lockedByPlan: !isCustomFieldTypeAllowedForPlan(opt.value, merchantPlan),
             }));
-    }, [fields, formType, merchantPlan]);
+    }, [fields, formType, merchantPlan, builtinFieldLabels]);
     const groupedAddFieldOptions = useMemo(
         () => partitionPlanLockedFieldOptions(addableCustomFieldTypeOptions),
         [addableCustomFieldTypeOptions],
@@ -2568,7 +2681,7 @@ export default function FormBuilder() {
         }
         if (key === "type" && normalizeFieldType(value) === "newsletter") {
             if (!next.label || next.label.trim() === "" || next.label === "New Field") {
-                next.label = "Subscribe to newsletter";
+                next.label = getDefaultLabelForType("newsletter", builtinFieldLabels);
             }
             next.newsletterChannelOrder = [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
             next.options = [...DEFAULT_NEWSLETTER_OPTION_LABELS];
@@ -2587,7 +2700,7 @@ export default function FormBuilder() {
             const inheritedStep = typeof next.step === "number" && next.step > 0 ? next.step : 1;
             ADDRESS_BUNDLE_TYPES.forEach((type) => {
                 if (existingTypes.has(type)) return;
-                newFields.push(createFieldFromType(type, inheritedStep));
+                newFields.push(createFieldFromType(type, inheritedStep, builtinFieldLabels));
                 existingTypes.add(type);
             });
         }

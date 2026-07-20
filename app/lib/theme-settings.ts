@@ -361,11 +361,12 @@ export function buildThemeCss(theme: ThemeSettings): string {
   --approvefy-form-max-width: ${containerMaxWidth};
   background: ${cardBg};
   color: ${cardText};
-  width: min(100%, ${containerMaxWidth});
-  max-width: min(100%, ${containerMaxWidth});
+  width: 100%;
+  max-width: ${containerMaxWidth};
   border-radius: 16px;
-  overflow: hidden;
+  overflow: visible;
   box-sizing: border-box;
+  contain: layout;
   --approvefy-input-font-size: ${inputFontSize};
   --approvefy-choice-control-size: ${choiceControlSizeFromInputFontSize(inputFontSize)};
   --approvefy-choice-gap: ${choiceGapFromInputFontSize(inputFontSize)};

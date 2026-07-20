@@ -26,6 +26,7 @@ import {
     Link,
     Badge,
     Divider,
+    Modal,
 } from "@shopify/polaris";
 import { SectionCard } from "../components/SectionCard";
 import {
@@ -770,20 +771,60 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
     const customFieldEntries = await loadShopCustomFieldTranslationEntries(shop);
     const customFieldDefaults = customFieldEntriesToEnglishDefaults(customFieldEntries);
-    // Form Builder edits are stored in formTranslations[defaultLanguage] / .en — use them as
-    // the English/source strings so Settings → Form Translations shows updated labels.
+    // English tab labels / auto-translate source must stay English.
+    // Form Builder edits for a non-English default language live in formTranslations[defaultLanguage]
+    // — never merge those over English labels (that showed "Prénom" on the English tab).
     const sourceLang = normalizeLangCode(defaultLanguage) || "en";
-    const formSourceStrings = {
-        ...(formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {}),
-        ...(sourceLang !== "en" &&
+    const sourceLangBlock =
+        sourceLang !== "en" &&
         formTranslations[sourceLang] &&
         typeof formTranslations[sourceLang] === "object"
             ? formTranslations[sourceLang]
-            : {}),
-    };
+            : null;
+    const enBlockRaw =
+        formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {};
     const trimmedFormSource: Record<string, string> = {};
-    for (const [k, v] of Object.entries(formSourceStrings)) {
-        if (typeof v === "string" && v.trim()) trimmedFormSource[k] = v.trim();
+    const repairedEn: Record<string, string> = { ...enBlockRaw };
+    let enRepaired = false;
+    for (const [k, v] of Object.entries(enBlockRaw)) {
+        if (typeof v !== "string") continue;
+        const val = v.trim();
+        if (!val) {
+            if (repairedEn[k] !== undefined) {
+                delete repairedEn[k];
+                enRepaired = true;
+            }
+            continue;
+        }
+        const srcVal =
+            sourceLangBlock && typeof sourceLangBlock[k] === "string"
+                ? sourceLangBlock[k].trim()
+                : "";
+        const builtinEn = String(DEFAULT_TRANSLATIONS_EN[k] ?? "").trim();
+        // Polluted EN: same text as default-language Form Builder copy (e.g. French labels).
+        if (srcVal && val === srcVal && builtinEn && builtinEn !== val) {
+            repairedEn[k] = builtinEn;
+            trimmedFormSource[k] = builtinEn;
+            enRepaired = true;
+            continue;
+        }
+        trimmedFormSource[k] = val;
+    }
+    if (enRepaired) {
+        formTranslations = { ...formTranslations, en: repairedEn };
+        // Persist repair so storefront English + next Settings load stay correct.
+        try {
+            await prisma.appSettings.update({
+                where: { shop },
+                data: { formTranslations: formTranslations as never, updatedAt: new Date() },
+            });
+            invalidateCache(shopKey(shop, "appSettings"));
+        } catch (err) {
+            console.warn(
+                "[Settings] Failed to persist repaired English formTranslations:",
+                err instanceof Error ? err.message : err,
+            );
+        }
     }
     const defaultTranslationsEnMerged = {
         ...DEFAULT_TRANSLATIONS_EN,
@@ -831,51 +872,92 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const intent = formData.get("intent") as string;
     if (intent === "autoTranslate") {
         const targetLang = normalizeLangCode(String(formData.get("targetLang") || ""));
-        if (!targetLang || targetLang === "en") {
-            return { error: "Select a non-English language tab to auto-translate." };
+        if (!targetLang) {
+            return { error: "Select a language tab to auto-translate." };
         }
         try {
-            const [{ DEFAULT_TRANSLATIONS_EN, TRANSLATION_KEYS }, { translateBatch }] =
-                await Promise.all([
-                    import("../lib/translations.server"),
-                    import("../lib/translate.server"),
-                ]);
+            const [
+                { DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG, TRANSLATION_KEYS },
+                { translateBatch },
+            ] = await Promise.all([
+                import("../lib/translations.server"),
+                import("../lib/translate.server"),
+            ]);
 
             const existing = await prisma.appSettings.findUnique({ where: { shop } });
             let formTranslations = sanitizeFormTranslations(existing?.formTranslations);
             if (!formTranslations.en) formTranslations.en = {};
             if (!formTranslations[targetLang]) formTranslations[targetLang] = {};
 
+            const shopDefaultLang =
+                normalizeLangCode(
+                    (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                ) || "en";
+
+            // English tab: translate from shop default language → English (when default isn't EN).
+            // Other tabs: translate from English → target (existing behavior).
+            const translatingToEnglish = targetLang === "en";
+            if (translatingToEnglish && shopDefaultLang === "en") {
+                return {
+                    error: "English is the source language. Open another language tab to auto-translate.",
+                };
+            }
+
+            const sourceLang = translatingToEnglish ? shopDefaultLang : "en";
             const customDefaults = customFieldEntriesToEnglishDefaults(
                 await loadShopCustomFieldTranslationEntries(shop),
             );
-            const englishSource: Record<string, string> = {};
+            const sourcePack = DEFAULT_TRANSLATIONS_BY_LANG[sourceLang] || {};
+            const sourceBlock = formTranslations[sourceLang] || {};
+            const sourceStrings: Record<string, string> = {};
             const allKeys = new Set<string>([
                 ...TRANSLATION_KEYS,
                 ...Object.keys(customDefaults),
                 ...Object.keys(formTranslations.en),
+                ...Object.keys(sourceBlock),
+                ...(translatingToEnglish ? [] : Object.keys(formTranslations[targetLang] || {})),
             ]);
             for (const key of allKeys) {
-                const enVal = (
-                    formTranslations.en[key] ||
-                    customDefaults[key] ||
-                    DEFAULT_TRANSLATIONS_EN[key] ||
+                const fromSaved = String(sourceBlock[key] ?? "").trim();
+                const fromPack = String(sourcePack[key] ?? "").trim();
+                const fromCustom = translatingToEnglish
+                    ? ""
+                    : String(customDefaults[key] ?? "").trim();
+                const fromEnBuiltin = translatingToEnglish
+                    ? ""
+                    : String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim();
+                const srcVal = (
+                    fromSaved ||
+                    fromPack ||
+                    fromCustom ||
+                    fromEnBuiltin ||
                     ""
                 ).trim();
-                if (enVal) englishSource[key] = enVal;
+                if (srcVal) sourceStrings[key] = srcVal;
             }
-            if (Object.keys(englishSource).length === 0) {
-                return { error: "No English strings found to translate." };
+            if (Object.keys(sourceStrings).length === 0) {
+                return {
+                    error: translatingToEnglish
+                        ? `No ${shopDefaultLang.toUpperCase()} strings found to translate into English.`
+                        : "No English strings found to translate.",
+                };
             }
 
-            // Only translate missing keys (newly added fields). Leave existing translations alone.
+            // Only translate missing keys (newly added fields). Leave existing translations alone,
+            // except EN values that still match the non-English source (polluted copy).
             const missing: Record<string, string> = {};
             const targetBlock = formTranslations[targetLang] || {};
-            for (const [key, enVal] of Object.entries(englishSource)) {
+            const enBuiltinPack = DEFAULT_TRANSLATIONS_EN;
+            for (const [key, srcVal] of Object.entries(sourceStrings)) {
                 const current = String(targetBlock[key] ?? "").trim();
                 const isCustom = key.startsWith("custom_field_");
-                if (!current || (isCustom && current === enVal)) {
-                    missing[key] = enVal;
+                const pollutedEn =
+                    translatingToEnglish &&
+                    !!current &&
+                    current === srcVal &&
+                    String(enBuiltinPack[key] ?? "").trim() !== current;
+                if (!current || pollutedEn || (isCustom && !translatingToEnglish && current === srcVal)) {
+                    missing[key] = srcVal;
                 }
             }
 
@@ -891,14 +973,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 };
             }
 
-            const translated = await translateBatch(missing, targetLang, "en");
+            const translated = await translateBatch(missing, targetLang, sourceLang);
             formTranslations[targetLang] = {
                 ...targetBlock,
                 ...translated,
             };
 
             const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
-                defaultLanguage: (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                defaultLanguage: shopDefaultLang,
                 languageOptions: sanitizeLanguageOptions(
                     Array.isArray((existing as { languageOptions?: unknown } | null)?.languageOptions)
                         ? ((existing as { languageOptions: Array<{ code?: string; name?: string }> })
@@ -914,7 +996,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 update: { formTranslations, updatedAt: new Date() },
                 create: {
                     shop,
-                    defaultLanguage: (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                    defaultLanguage: shopDefaultLang,
                     languageOptions: (existing as { languageOptions?: unknown } | null)?.languageOptions || [],
                     formTranslations,
                 },
@@ -944,6 +1026,93 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         ? e.message
                         : "Auto-translation failed. Try again or edit translations manually.",
             };
+        }
+    }
+
+    if (intent === "resetLanguageTranslations") {
+        const targetLang = normalizeLangCode(String(formData.get("targetLang") || ""));
+        if (!targetLang) {
+            return { error: "Select a language tab to reset." };
+        }
+        try {
+            const { DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG, TRANSLATION_KEYS } =
+                await import("../lib/translations.server");
+
+            const existing = await prisma.appSettings.findUnique({ where: { shop } });
+            let formTranslations = sanitizeFormTranslations(existing?.formTranslations);
+            if (!formTranslations.en) formTranslations.en = {};
+
+            const pack = {
+                ...(DEFAULT_TRANSLATIONS_BY_LANG[targetLang] || DEFAULT_TRANSLATIONS_EN),
+            };
+            const resetBlock: Record<string, string> = {};
+            for (const key of TRANSLATION_KEYS) {
+                const val = String(pack[key] ?? DEFAULT_TRANSLATIONS_EN[key] ?? "").trim();
+                if (val) resetBlock[key] = val;
+            }
+
+            // Keep Form Builder custom keys (custom_field_*, help, placeholder) for English only.
+            // Other languages drop them so Auto-translate can refill from English.
+            if (targetLang === "en") {
+                const enPrev = formTranslations.en || {};
+                for (const [key, val] of Object.entries(enPrev)) {
+                    if (TRANSLATION_KEYS.includes(key)) continue;
+                    if (typeof val === "string" && val.trim()) resetBlock[key] = val.trim();
+                }
+                const customDefaults = customFieldEntriesToEnglishDefaults(
+                    await loadShopCustomFieldTranslationEntries(shop),
+                );
+                for (const [key, val] of Object.entries(customDefaults)) {
+                    if (typeof val === "string" && val.trim() && !resetBlock[key]) {
+                        resetBlock[key] = val.trim();
+                    }
+                }
+            }
+
+            formTranslations[targetLang] = resetBlock;
+
+            const shopDefaultLang =
+                normalizeLangCode(
+                    (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                ) || "en";
+            const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
+                defaultLanguage: shopDefaultLang,
+                languageOptions: sanitizeLanguageOptions(
+                    Array.isArray((existing as { languageOptions?: unknown } | null)?.languageOptions)
+                        ? ((existing as { languageOptions: Array<{ code?: string; name?: string }> })
+                              .languageOptions)
+                        : [],
+                ),
+                formTranslations,
+            });
+            formTranslations = limited.formTranslations;
+
+            await prisma.appSettings.upsert({
+                where: { shop },
+                update: { formTranslations, updatedAt: new Date() },
+                create: {
+                    shop,
+                    defaultLanguage: shopDefaultLang,
+                    languageOptions:
+                        (existing as { languageOptions?: unknown } | null)?.languageOptions || [],
+                    formTranslations,
+                },
+            });
+            invalidateCache(shopKey(shop, "appSettings"));
+            const fresh = await prisma.appSettings.findUnique({
+                where: { shop },
+                select: { updatedAt: true },
+            });
+            return {
+                success: true,
+                languageReset: true,
+                targetLang,
+                formTranslations,
+                settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+            };
+        } catch (e) {
+            console.error("Reset language translations failed:", e);
+            return { error: "Failed to reset language translations." };
         }
     }
 
@@ -1314,7 +1483,13 @@ function getLangTranslations(
     defaultTranslationsByLang: Record<string, Record<string, string>>
 ): Record<string, string> {
     const defaults = defaultTranslationsByLang[lang] ?? defaultTranslationsEn;
-    return { ...defaults, ...(formTranslations[lang] || {}) };
+    const out: Record<string, string> = { ...defaults };
+    const override = formTranslations[lang] || {};
+    // Empty strings must not wipe built-in defaults (English tab looked blank).
+    for (const [key, val] of Object.entries(override)) {
+        if (typeof val === "string" && val.trim()) out[key] = val;
+    }
+    return out;
 }
 
 /** Normalized JSON.stringify for comparisons — ignores object key insertion order so Save Bar stays hidden when values match. */
@@ -1470,12 +1645,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const navigate = useNavigate();
     const location = useLocation();
     const autoTranslateFetcher = useFetcher<typeof action>();
+    const resetLanguageFetcher = useFetcher<typeof action>();
     const isSaving =
         navigation.state === "submitting" &&
         navigation.formMethod != null &&
         String(navigation.formMethod).toLowerCase() === "post" &&
-        navigation.formData?.get("intent") !== "autoTranslate";
+        navigation.formData?.get("intent") !== "autoTranslate" &&
+        navigation.formData?.get("intent") !== "resetLanguageTranslations";
     const isAutoTranslating = autoTranslateFetcher.state !== "idle";
+    const isResettingLanguage = resetLanguageFetcher.state !== "idle";
 
     const [selectedDefault, setSelectedDefault] = useState(() =>
         resolveDefaultLanguageForForm(defaultLanguage, languageOptions),
@@ -1634,6 +1812,11 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [translationsSavedToast, setTranslationsSavedToast] = useState(false);
     const [autoTranslatedToast, setAutoTranslatedToast] = useState(false);
     const [alreadyTranslatedToast, setAlreadyTranslatedToast] = useState(false);
+    const [languageResetToast, setLanguageResetToast] = useState(false);
+    const [languageResetToastMessage, setLanguageResetToastMessage] = useState(
+        "Language reset to defaults.",
+    );
+    const [resetLanguageModalOpen, setResetLanguageModalOpen] = useState(false);
     const [autoTranslateToastMessage, setAutoTranslateToastMessage] = useState(
         "Auto-translation complete.",
     );
@@ -1641,6 +1824,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [autoTranslateBgLangLabel, setAutoTranslateBgLangLabel] = useState("");
     const [autoTranslateError, setAutoTranslateError] = useState<string | null>(null);
     const lastHandledAutoTranslateRef = useRef<string | null>(null);
+    const lastHandledLanguageResetRef = useRef<string | null>(null);
     const [langDropdownActive, setLangDropdownActive] = useState(false);
     const [langSearchQuery, setLangSearchQuery] = useState("");
 
@@ -1735,6 +1919,69 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         autoTranslateFetcher.state,
         defaultTranslationsEn,
         defaultTranslationsByLang,
+    ]);
+
+    // Apply reset-language results when the fetcher finishes.
+    useEffect(() => {
+        const data = resetLanguageFetcher.data as
+            | {
+                  success?: boolean;
+                  languageReset?: boolean;
+                  targetLang?: string;
+                  formTranslations?: Record<string, Record<string, string>>;
+                  settingsUpdatedAt?: string | null;
+                  error?: string;
+              }
+            | undefined;
+        if (!data) return;
+        if (resetLanguageFetcher.state !== "idle") return;
+
+        const at = data.settingsUpdatedAt ?? "";
+        const kind = data.languageReset
+            ? "reset"
+            : data.error
+              ? `err:${data.error}`
+              : null;
+        if (!kind) return;
+        const handleKey = `${at}|${kind}`;
+        if (lastHandledLanguageResetRef.current === handleKey) return;
+        lastHandledLanguageResetRef.current = handleKey;
+
+        setResetLanguageModalOpen(false);
+
+        if (data.error) {
+            setAutoTranslateError(data.error);
+            return;
+        }
+
+        if (data.formTranslations && data.languageReset) {
+            const init: Record<string, Record<string, string>> = {};
+            const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
+            langs.forEach((lang) => {
+                init[lang] = getLangTranslations(
+                    data.formTranslations!,
+                    lang,
+                    defaultTranslationsEn,
+                    defaultTranslationsByLang,
+                );
+            });
+            setTranslations(init);
+            lastSyncedTranslationsRevisionRef.current = data.settingsUpdatedAt ?? "__none__";
+            if (data.settingsUpdatedAt) setLastSavedAtDisplay(data.settingsUpdatedAt);
+            const langLabel =
+                [...allLanguages, ...customLanguages].find((l) => l.code === data.targetLang)?.name ||
+                data.targetLang ||
+                "language";
+            setLanguageResetToastMessage(`${langLabel} reset to built-in defaults.`);
+            setLanguageResetToast(true);
+        }
+    }, [
+        resetLanguageFetcher.data,
+        resetLanguageFetcher.state,
+        defaultTranslationsEn,
+        defaultTranslationsByLang,
+        allLanguages,
+        customLanguages,
     ]);
 
     const handleAddCustomLanguage = () => {
@@ -2159,9 +2406,12 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     };
 
     const handleAutoTranslate = () => {
-        if (planLanguageLocked || isAutoTranslating) return;
+        if (planLanguageLocked || isAutoTranslating || isResettingLanguage) return;
         const targetLang = normalizeLangCode(selectedLangTab);
-        if (!targetLang || targetLang === "en") return;
+        if (!targetLang) return;
+        const shopDefault = normalizeLangCode(selectedDefault) || "en";
+        // English tab only when shop default is another language (translate default → EN).
+        if (targetLang === "en" && shopDefault === "en") return;
         const langLabel =
             [...allLanguages, ...customLanguages].find((l) => l.code === targetLang)?.name ||
             targetLang;
@@ -2172,6 +2422,17 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         formData.set("intent", "autoTranslate");
         formData.set("targetLang", targetLang);
         autoTranslateFetcher.submit(formData, { method: "POST" });
+    };
+
+    const handleConfirmResetLanguage = () => {
+        if (planLanguageLocked || isResettingLanguage || isAutoTranslating) return;
+        const targetLang = normalizeLangCode(selectedLangTab);
+        if (!targetLang) return;
+        setAutoTranslateError(null);
+        const formData = new FormData();
+        formData.set("intent", "resetLanguageTranslations");
+        formData.set("targetLang", targetLang);
+        resetLanguageFetcher.submit(formData, { method: "POST" });
     };
 
     const updateTranslation = (lang: string, key: string, value: string) => {
@@ -2294,6 +2555,12 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Toast
                         content="Already translated. All fields for this language are up to date."
                         onDismiss={() => setAlreadyTranslatedToast(false)}
+                    />
+                )}
+                {languageResetToast && (
+                    <Toast
+                        content={languageResetToastMessage}
+                        onDismiss={() => setLanguageResetToast(false)}
                     />
                 )}
                 {autoTranslateBgNotice && (
@@ -2598,7 +2865,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         Translate registration form labels and messages. Custom fields you add in the
                                         form builder appear here automatically.{" "}
                                         <strong>Auto-translate</strong> runs in the background and only fills new /
-                                        missing fields.
+                                        missing fields. On English, it translates from your store default language when
+                                        that is not English.
                                     </p>
                                     <InlineStack align="space-between" blockAlign="center" wrap gap="300">
                                         <div style={{ flex: "1 1 auto", minWidth: 0 }}>
@@ -2614,17 +2882,70 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 }
                                             />
                                         </div>
-                                        {selectedLangTab !== "en" ? (
+                                        <InlineStack gap="200" wrap={false} blockAlign="center">
                                             <Button
-                                                variant="primary"
-                                                onClick={handleAutoTranslate}
-                                                loading={isAutoTranslating}
-                                                disabled={isAutoTranslating || planLanguageLocked}
+                                                onClick={() => setResetLanguageModalOpen(true)}
+                                                loading={isResettingLanguage}
+                                                disabled={
+                                                    isResettingLanguage ||
+                                                    isAutoTranslating ||
+                                                    planLanguageLocked
+                                                }
                                             >
-                                                {isAutoTranslating ? "Translating…" : "Auto-translate"}
+                                                Reset language
                                             </Button>
-                                        ) : null}
+                                            {selectedLangTab !== "en" ||
+                                            (normalizeLangCode(selectedDefault) || "en") !== "en" ? (
+                                                <Button
+                                                    variant="primary"
+                                                    onClick={handleAutoTranslate}
+                                                    loading={isAutoTranslating}
+                                                    disabled={
+                                                        isAutoTranslating ||
+                                                        isResettingLanguage ||
+                                                        planLanguageLocked
+                                                    }
+                                                >
+                                                    {isAutoTranslating ? "Translating…" : "Auto-translate"}
+                                                </Button>
+                                            ) : null}
+                                        </InlineStack>
                                     </InlineStack>
+                                    <Modal
+                                        open={resetLanguageModalOpen}
+                                        onClose={() => {
+                                            if (!isResettingLanguage) setResetLanguageModalOpen(false);
+                                        }}
+                                        title="Reset language translations?"
+                                        primaryAction={{
+                                            content: isResettingLanguage ? "Resetting…" : "Reset language",
+                                            onAction: handleConfirmResetLanguage,
+                                            destructive: true,
+                                            loading: isResettingLanguage,
+                                            disabled: isResettingLanguage || planLanguageLocked,
+                                        }}
+                                        secondaryActions={[
+                                            {
+                                                content: "Cancel",
+                                                onAction: () => setResetLanguageModalOpen(false),
+                                                disabled: isResettingLanguage,
+                                            },
+                                        ]}
+                                    >
+                                        <Modal.Section>
+                                            <Text as="p">
+                                                This replaces all{" "}
+                                                <Text as="span" fontWeight="semibold">
+                                                    {[...allLanguages, ...customLanguages].find(
+                                                        (l) => l.code === selectedLangTab,
+                                                    )?.name || selectedLangTab}
+                                                </Text>{" "}
+                                                form translations with the built-in defaults for that language
+                                                (for example French → Prénom, Mot de passe). Custom edits on this
+                                                tab will be lost. Continue?
+                                            </Text>
+                                        </Modal.Section>
+                                    </Modal>
                                     {enabledCodes.size === 0 && (
                                         <Banner tone="warning" onDismiss={() => {}}>
                                             At least one language must be enabled. English will be used if none selected.

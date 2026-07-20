@@ -4,6 +4,11 @@
 {% endcomment %}
 
 <style>
+  /* Reserve scrollbar space early (before JS) so locale/refresh doesn’t shift the page */
+  html:has([data-approvefy-registration-block]),
+  html:has(#custom-registration-container) {
+    scrollbar-gutter: stable;
+  }
   .custom-registration-form[data-approvefy-registration-block] {
     width: 100%;
     max-width: 100%;
@@ -17,6 +22,7 @@
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
+    min-height: 12rem;
   }
 </style>
 
@@ -34,7 +40,7 @@
     <style>
       @keyframes approvefyMountSpin { to { transform: rotate(360deg); } }
     </style>
-    <div class="approvefy-form-loading" style="padding:16px 16px;text-align:center;color:#6b7280;font-size:15px;line-height:1.5;">
+    <div class="approvefy-form-loading" style="min-height:12rem;padding:16px 16px;text-align:center;color:#6b7280;font-size:15px;line-height:1.5;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
       <div style="display:inline-flex;align-items:center;justify-content:center;gap:12px;">
         <span style="width:22px;height:22px;border:2px solid #e5e7eb;border-top-color:#111827;border-radius:50%;display:inline-block;animation:approvefyMountSpin .75s linear infinite;flex-shrink:0;" aria-hidden="true"></span>
         <span>Loading form…</span>
