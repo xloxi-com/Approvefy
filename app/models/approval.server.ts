@@ -1742,6 +1742,8 @@ export async function approveCustomer(
       "../lib/shopify-company.server"
     );
     if (registrationIsCompanyForm(effectiveCustomData)) {
+      // Decrypt before approve — company approve clears passwordHash after success.
+      const companyPlainPassword = reg.passwordHash ? decryptPassword(reg.passwordHash) : null;
       const companyResult = await approveCompanyRegistration(
         admin,
         registrationId,
@@ -1749,6 +1751,46 @@ export async function approveCustomer(
         tagsToApply,
         { shopDomain: shopDomain || reg.shop, accessToken },
       );
+      // Legacy customer accounts: set password on the company contact customer when provided.
+      if (
+        companyPlainPassword &&
+        companyResult.customerGid &&
+        shopDomain &&
+        accessToken
+      ) {
+        const numericId = customerNumericIdFromGid(companyResult.customerGid);
+        if (numericId) {
+          try {
+            const shop = shopDomain.replace(/^https?:\/\//, "").replace(/\/$/, "");
+            const pwdRes = await fetch(
+              `https://${shop}/admin/api/${ADMIN_REST_API_VERSION}/customers/${numericId}.json`,
+              {
+                method: "PUT",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-Shopify-Access-Token": accessToken,
+                },
+                body: JSON.stringify({
+                  customer: {
+                    id: Number(numericId),
+                    password: companyPlainPassword,
+                    password_confirmation: companyPlainPassword,
+                  },
+                }),
+              },
+            );
+            if (!pwdRes.ok) {
+              const errBody = await pwdRes.json().catch(() => null);
+              console.warn(
+                "[Approvefy] Company approve: could not set customer password (legacy accounts only):",
+                errBody?.errors ?? pwdRes.status,
+              );
+            }
+          } catch (pwdErr) {
+            console.warn("[Approvefy] Company approve: password update failed:", pwdErr);
+          }
+        }
+      }
       return {
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,

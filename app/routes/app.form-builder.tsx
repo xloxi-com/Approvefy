@@ -2129,11 +2129,11 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                if (formType === "company" && normalizeFieldType(f.type) === "password") return false;
+                // Password always shows in preview when present (same as storefront / wholesale).
                 if (normalizeFieldType(f.type) === "password") return true;
                 return f.enabled !== false;
             }),
-        [fields, formType]
+        [fields]
     );
     const previewStepCount = useMemo(() => {
         if (!formSupportsMultiStepSettings(formType)) return 1;

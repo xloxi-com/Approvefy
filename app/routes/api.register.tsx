@@ -310,7 +310,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : null;
         const resolvedFormType = (formConfig?.formType ?? "wholesale").trim().toLowerCase();
         const isCompanyRegistrationForm = resolvedFormType === "company";
-        const registrationPassword = isCompanyRegistrationForm ? "" : password;
+        // Same as wholesale: persist password when the company form includes a password field.
+        const registrationPassword = password;
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];

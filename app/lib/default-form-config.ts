@@ -52,8 +52,8 @@ export function readShowProgressBarForForm(
 /** Field types exclusive to Shopify B2B company forms — not shown on wholesale / multi-step. */
 export const COMPANY_FORM_ONLY_FIELD_TYPES = new Set(["company_id", "tax_id"]);
 
-/** Password is for wholesale / multi-step customer accounts — not Shopify B2B company forms. */
-export const COMPANY_FORM_EXCLUDED_FIELD_TYPES = new Set(["password"]);
+/** Field types previously blocked on company forms (kept empty so Password matches wholesale). */
+export const COMPANY_FORM_EXCLUDED_FIELD_TYPES = new Set<string>();
 
 /** Retired field types — strip from saved forms (load, save, storefront). */
 export const REMOVED_FORM_FIELD_TYPES = new Set(["vat_number"]);
