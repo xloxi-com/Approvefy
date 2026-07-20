@@ -2205,6 +2205,8 @@ export default function FormBuilder() {
     ]);
     const [showToast, setShowToast] = useState(false);
     const [showErrorToast, setShowErrorToast] = useState(false);
+    /** Ensures success/error toasts only fire once per action response (actionData persists across re-renders). */
+    const lastNotifiedActionDataRef = useRef<typeof actionData>(undefined);
     const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
     const [addFieldPopoverActive, setAddFieldPopoverActive] = useState(false);
     const [leaveStayModal, setLeaveStayModal] = useState<"blocker" | null>(null);
@@ -2262,9 +2264,18 @@ export default function FormBuilder() {
     const currentPreviewStep = Math.min(Math.max(1, previewStep), previewStepCount);
     const previewFieldsToShow = previewStepCount > 1 ? (previewFieldsByStep[currentPreviewStep] || []) : enabledPreviewFields;
 
-    if (actionData?.success && !showToast) {
-        setTimeout(() => setShowToast(true), 100);
-    }
+    useEffect(() => {
+        if (!actionData || actionData === lastNotifiedActionDataRef.current) return;
+        if (actionData.success) {
+            lastNotifiedActionDataRef.current = actionData;
+            setShowToast(true);
+            setShowErrorToast(false);
+        } else if (actionData.success === false && actionData.error) {
+            lastNotifiedActionDataRef.current = actionData;
+            setShowErrorToast(true);
+            setShowToast(false);
+        }
+    }, [actionData]);
     useEffect(() => {
         if (actionData?.success && actionData.formId && loaderIsNew) {
             navigate(`/app/form-builder?formId=${actionData.formId}`, { replace: true });
@@ -2366,9 +2377,6 @@ export default function FormBuilder() {
         revalidator.revalidate();
         // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only react to actionData success identity
     }, [actionData, revalidator, loaderFormId]);
-    if (actionData?.success === false && actionData?.error && !showErrorToast) {
-        setTimeout(() => setShowErrorToast(true), 100);
-    }
 
     const sensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),

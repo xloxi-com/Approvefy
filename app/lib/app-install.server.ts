@@ -6,6 +6,7 @@ import {
 } from "./registration-page.server";
 import { sessionHasWriteThemesScope } from "./app-scopes.server";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
+import { ensureDefaultLanguageFromShopifyStore } from "./shop-default-language.server";
 
 type AdminGraphqlClient = {
   graphql: (
@@ -65,6 +66,7 @@ async function runAppInstallSetupOnce(
   }
 
   try {
+    const defaultLanguage = await ensureDefaultLanguageFromShopifyStore(admin, shop);
     await ensureDefaultCustomerB2BForm(shop);
     await ensureDefaultStorefrontRedirectSettings(shop);
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
@@ -73,6 +75,7 @@ async function runAppInstallSetupOnce(
     });
     console.info("[AppInstall] Storefront setup complete", {
       shop,
+      defaultLanguage,
       registrationPageCreated: page.created,
       registrationPageExists: page.pageExists,
       registrationPagePublished: page.pagePublished,

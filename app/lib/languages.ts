@@ -34,3 +34,16 @@ export function coreLanguageName(code: string): string | null {
     return found?.name ?? null;
 }
 
+/**
+ * Map a Shopify shop locale (e.g. `fr`, `fr-CA`, `pt-BR`) to an Approvefy
+ * core language code. Unsupported locales fall back to English.
+ */
+export function mapShopLocaleToAppLanguage(locale: unknown): string {
+    const raw = normalizeLangCode(locale).replace(/_/g, "-");
+    if (!raw) return "en";
+    if (isCoreLanguageCode(raw)) return normalizeLangCode(raw);
+    const primary = raw.split("-")[0] || "";
+    if (primary && isCoreLanguageCode(primary)) return primary;
+    return "en";
+}
+

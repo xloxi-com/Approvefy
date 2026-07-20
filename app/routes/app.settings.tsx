@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation } from "react-router";
+import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation, useFetcher } from "react-router";
 import {
     Page,
     Card,
@@ -24,6 +24,8 @@ import {
     FormLayout,
     InlineGrid,
     Link,
+    Badge,
+    Divider,
 } from "@shopify/polaris";
 import { SectionCard } from "../components/SectionCard";
 import {
@@ -417,8 +419,6 @@ async function fetchShopMetaFromAdmin(
     return { storeName, storeEmail, storeLogoUrl };
 }
 
-// Removed Shopify locales fetch + auto-translate API usage. Manual translations only.
-
 /** Loader returns only the last-saved state from DB. Reset-to-defaults and other UI changes are not persisted until the user clicks Save; refresh or navigate-away shows this saved state. */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
     const [{ DEFAULT_TRANSLATIONS_EN, DEFAULT_TRANSLATIONS_BY_LANG, TRANSLATION_KEYS }, { admin, session }] = await Promise.all([
@@ -459,6 +459,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         let approvalTemplate: EmailTemplateRecord | null = null;
         const cachedShopMeta = getCachedShopMeta(shop);
         try {
+            const { ensureDefaultLanguageFromShopifyStore } = await import(
+                "../lib/shop-default-language.server"
+            );
+            // Seed default language from Shopify store locale on first visit / install.
+            await ensureDefaultLanguageFromShopifyStore(admin, shop);
+
             const [settingsResult, smtpResult, emailTemplatesBySlug] = await Promise.all([
                 getCachedAppSettings(shop),
                 getSmtpSettings(shop),
@@ -801,6 +807,124 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     const formData = await request.formData();
     const intent = formData.get("intent") as string;
+    if (intent === "autoTranslate") {
+        const targetLang = normalizeLangCode(String(formData.get("targetLang") || ""));
+        if (!targetLang || targetLang === "en") {
+            return { error: "Select a non-English language tab to auto-translate." };
+        }
+        try {
+            const [{ DEFAULT_TRANSLATIONS_EN, TRANSLATION_KEYS }, { translateBatch }] =
+                await Promise.all([
+                    import("../lib/translations.server"),
+                    import("../lib/translate.server"),
+                ]);
+
+            const existing = await prisma.appSettings.findUnique({ where: { shop } });
+            let formTranslations = sanitizeFormTranslations(existing?.formTranslations);
+            if (!formTranslations.en) formTranslations.en = {};
+            if (!formTranslations[targetLang]) formTranslations[targetLang] = {};
+
+            const customDefaults = customFieldEntriesToEnglishDefaults(
+                await loadShopCustomFieldTranslationEntries(shop),
+            );
+            const englishSource: Record<string, string> = {};
+            const allKeys = new Set<string>([
+                ...TRANSLATION_KEYS,
+                ...Object.keys(customDefaults),
+                ...Object.keys(formTranslations.en),
+            ]);
+            for (const key of allKeys) {
+                const enVal = (
+                    formTranslations.en[key] ||
+                    customDefaults[key] ||
+                    DEFAULT_TRANSLATIONS_EN[key] ||
+                    ""
+                ).trim();
+                if (enVal) englishSource[key] = enVal;
+            }
+            if (Object.keys(englishSource).length === 0) {
+                return { error: "No English strings found to translate." };
+            }
+
+            // Only translate missing keys (newly added fields). Leave existing translations alone.
+            const missing: Record<string, string> = {};
+            const targetBlock = formTranslations[targetLang] || {};
+            for (const [key, enVal] of Object.entries(englishSource)) {
+                const current = String(targetBlock[key] ?? "").trim();
+                const isCustom = key.startsWith("custom_field_");
+                if (!current || (isCustom && current === enVal)) {
+                    missing[key] = enVal;
+                }
+            }
+
+            if (Object.keys(missing).length === 0) {
+                return {
+                    success: true,
+                    alreadyTranslated: true,
+                    targetLang,
+                    formTranslations,
+                    settingsUpdatedAt:
+                        existing?.updatedAt instanceof Date ? existing.updatedAt.toISOString() : null,
+                    translatedCount: 0,
+                };
+            }
+
+            const translated = await translateBatch(missing, targetLang, "en");
+            formTranslations[targetLang] = {
+                ...targetBlock,
+                ...translated,
+            };
+
+            const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
+                defaultLanguage: (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                languageOptions: sanitizeLanguageOptions(
+                    Array.isArray((existing as { languageOptions?: unknown } | null)?.languageOptions)
+                        ? ((existing as { languageOptions: Array<{ code?: string; name?: string }> })
+                              .languageOptions)
+                        : [],
+                ),
+                formTranslations,
+            });
+            formTranslations = limited.formTranslations;
+
+            await prisma.appSettings.upsert({
+                where: { shop },
+                update: { formTranslations, updatedAt: new Date() },
+                create: {
+                    shop,
+                    defaultLanguage: (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
+                    languageOptions: (existing as { languageOptions?: unknown } | null)?.languageOptions || [],
+                    formTranslations,
+                },
+            });
+            invalidateCache(shopKey(shop, "appSettings"));
+            const fresh = await prisma.appSettings.findUnique({
+                where: { shop },
+                select: { updatedAt: true },
+            });
+            return {
+                success: true,
+                autoTranslated: true,
+                targetLang,
+                formTranslations,
+                settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+                translatedCount: Object.keys(translated).length,
+            };
+        } catch (e) {
+            console.error("Auto-translate failed:", e);
+            const { MyMemoryLimitError } = await import("../lib/translate.server");
+            if (e instanceof MyMemoryLimitError) {
+                return { error: e.message || "Translation limit reached. Try again later." };
+            }
+            return {
+                error:
+                    e instanceof Error && e.message
+                        ? e.message
+                        : "Auto-translation failed. Try again or edit translations manually.",
+            };
+        }
+    }
+
     if (intent === "saveTranslations") {
         const translationsJson = formData.get("formTranslations") as string;
         try {
@@ -1323,10 +1447,13 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const navigation = useNavigation();
     const navigate = useNavigate();
     const location = useLocation();
+    const autoTranslateFetcher = useFetcher<typeof action>();
     const isSaving =
         navigation.state === "submitting" &&
         navigation.formMethod != null &&
-        String(navigation.formMethod).toLowerCase() === "post";
+        String(navigation.formMethod).toLowerCase() === "post" &&
+        navigation.formData?.get("intent") !== "autoTranslate";
+    const isAutoTranslating = autoTranslateFetcher.state !== "idle";
 
     const [selectedDefault, setSelectedDefault] = useState(() =>
         resolveDefaultLanguageForForm(defaultLanguage, languageOptions),
@@ -1483,13 +1610,28 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
 
     const [showToast, setShowToast] = useState(false);
     const [translationsSavedToast, setTranslationsSavedToast] = useState(false);
+    const [autoTranslatedToast, setAutoTranslatedToast] = useState(false);
+    const [alreadyTranslatedToast, setAlreadyTranslatedToast] = useState(false);
+    const [autoTranslateToastMessage, setAutoTranslateToastMessage] = useState(
+        "Auto-translation complete.",
+    );
+    const [autoTranslateBgNotice, setAutoTranslateBgNotice] = useState(false);
+    const [autoTranslateBgLangLabel, setAutoTranslateBgLangLabel] = useState("");
+    const [autoTranslateError, setAutoTranslateError] = useState<string | null>(null);
+    const lastHandledAutoTranslateRef = useRef<string | null>(null);
     const [langDropdownActive, setLangDropdownActive] = useState(false);
     const [langSearchQuery, setLangSearchQuery] = useState("");
 
     const settingsFormRef = useRef<HTMLFormElement>(null);
 
     useEffect(() => {
-        if (actionData && (actionData as { success?: boolean }).success) {
+        const data = actionData as
+            | {
+                  success?: boolean;
+                  translationsSaved?: boolean;
+              }
+            | undefined;
+        if (data?.success && !data.translationsSaved) {
             setShowToast(true);
         }
     }, [actionData]);
@@ -1500,6 +1642,78 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             setTranslationsSavedToast(true);
         }
     }, [actionData]);
+
+    // Apply background auto-translate results when the fetcher finishes.
+    useEffect(() => {
+        const data = autoTranslateFetcher.data as
+            | {
+                  success?: boolean;
+                  autoTranslated?: boolean;
+                  alreadyTranslated?: boolean;
+                  formTranslations?: Record<string, Record<string, string>>;
+                  settingsUpdatedAt?: string | null;
+                  translatedCount?: number;
+                  error?: string;
+              }
+            | undefined;
+        if (!data) return;
+        if (autoTranslateFetcher.state !== "idle") return;
+
+        const at = data.settingsUpdatedAt ?? "";
+        const kind = data.autoTranslated
+            ? "auto"
+            : data.alreadyTranslated
+              ? "already"
+              : data.error
+                ? `err:${data.error}`
+                : null;
+        if (!kind) return;
+        const handleKey = `${at}|${kind}`;
+        if (lastHandledAutoTranslateRef.current === handleKey) return;
+        lastHandledAutoTranslateRef.current = handleKey;
+
+        setAutoTranslateBgNotice(false);
+
+        if (data.error) {
+            setAutoTranslateError(data.error);
+            return;
+        }
+        setAutoTranslateError(null);
+
+        if (data.formTranslations && (data.autoTranslated || data.alreadyTranslated)) {
+            const init: Record<string, Record<string, string>> = {};
+            const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
+            langs.forEach((lang) => {
+                init[lang] = getLangTranslations(
+                    data.formTranslations!,
+                    lang,
+                    defaultTranslationsEn,
+                    defaultTranslationsByLang,
+                );
+            });
+            setTranslations(init);
+            lastSyncedTranslationsRevisionRef.current = data.settingsUpdatedAt ?? "__none__";
+            if (data.settingsUpdatedAt) setLastSavedAtDisplay(data.settingsUpdatedAt);
+        }
+
+        if (data.alreadyTranslated) {
+            setAlreadyTranslatedToast(true);
+        }
+        if (data.autoTranslated) {
+            const n = typeof data.translatedCount === "number" ? data.translatedCount : 0;
+            setAutoTranslateToastMessage(
+                n > 0
+                    ? `Translated ${n} new field${n === 1 ? "" : "s"}.`
+                    : "Auto-translation complete.",
+            );
+            setAutoTranslatedToast(true);
+        }
+    }, [
+        autoTranslateFetcher.data,
+        autoTranslateFetcher.state,
+        defaultTranslationsEn,
+        defaultTranslationsByLang,
+    ]);
 
     const handleAddCustomLanguage = () => {
         if (planCustomLanguageLocked) return;
@@ -1922,6 +2136,22 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         submit(formData, { method: "POST" });
     };
 
+    const handleAutoTranslate = () => {
+        if (planLanguageLocked || isAutoTranslating) return;
+        const targetLang = normalizeLangCode(selectedLangTab);
+        if (!targetLang || targetLang === "en") return;
+        const langLabel =
+            [...allLanguages, ...customLanguages].find((l) => l.code === targetLang)?.name ||
+            targetLang;
+        setAutoTranslateError(null);
+        setAutoTranslateBgLangLabel(langLabel);
+        setAutoTranslateBgNotice(true);
+        const formData = new FormData();
+        formData.set("intent", "autoTranslate");
+        formData.set("targetLang", targetLang);
+        autoTranslateFetcher.submit(formData, { method: "POST" });
+    };
+
     const updateTranslation = (lang: string, key: string, value: string) => {
         setTranslations((prev) => ({
             ...prev,
@@ -2032,7 +2262,41 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                         onDismiss={() => setTranslationsSavedToast(false)}
                     />
                 )}
-                {(actionData as { error?: string })?.error && (
+                {autoTranslatedToast && (
+                    <Toast
+                        content={autoTranslateToastMessage}
+                        onDismiss={() => setAutoTranslatedToast(false)}
+                    />
+                )}
+                {alreadyTranslatedToast && (
+                    <Toast
+                        content="Already translated. All fields for this language are up to date."
+                        onDismiss={() => setAlreadyTranslatedToast(false)}
+                    />
+                )}
+                {autoTranslateBgNotice && (
+                    <Box paddingBlockEnd="300">
+                        <Banner
+                            tone="info"
+                            onDismiss={() => setAutoTranslateBgNotice(false)}
+                        >
+                            Auto-translation is running in the background
+                            {autoTranslateBgLangLabel ? ` for ${autoTranslateBgLangLabel}` : ""}.
+                            You can keep working — fields will update when it finishes.
+                        </Banner>
+                    </Box>
+                )}
+                {autoTranslateError && (
+                    <Box paddingBlockEnd="300">
+                        <Banner tone="critical" onDismiss={() => setAutoTranslateError(null)}>
+                            {autoTranslateError}
+                        </Banner>
+                    </Box>
+                )}
+                {(actionData as { error?: string })?.error &&
+                    !(actionData as { autoTranslated?: boolean; alreadyTranslated?: boolean })
+                        ?.autoTranslated &&
+                    !(actionData as { alreadyTranslated?: boolean })?.alreadyTranslated && (
                     <Banner tone="critical" onDismiss={() => {}}>
                         {(actionData as { error?: string }).error}
                     </Banner>
@@ -2119,207 +2383,226 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         />
                                     </Box>
                                 )}
-                                <SectionCard title="Language Options">
+                                <SectionCard title="Languages">
                                     <BlockStack gap="400">
-                                        <Text as="p" tone="subdued">
-                                            Choose which languages to show in the registration form and set the default selection.
+                                        <Text as="p" tone="subdued" variant="bodySm">
+                                            Choose storefront languages and the default for the registration form.
                                         </Text>
 
-                                        <Card>
-                                            <BlockStack gap="300">
-                                                <Text as="h3" variant="headingSm">
-                                                    Default language
-                                                </Text>
-                                                <BlockStack gap="200">
-                                                    <Select
-                                                        label="Default language"
-                                                        options={enabledDefaultOptions.length > 0 ? enabledDefaultOptions : [{ label: "English", value: "en" }]}
-                                                        value={effectiveDefault}
-                                                        onChange={setSelectedDefault}
-                                                        disabled={planLanguageLocked}
-                                                    />
-                                                    <Text as="p" tone="subdued" variant="bodySm">
-                                                        Selected:{" "}
-                                                        <Text as="span" variant="bodySm" fontWeight="semibold">
-                                                            {enabledDefaultOptions.find((o) => o.value === effectiveDefault)?.label ?? "English"}
-                                                        </Text>
-                                                    </Text>
-                                                </BlockStack>
-                                            </BlockStack>
-                                        </Card>
+                                        <FormLayout>
+                                            <Select
+                                                label="Default language"
+                                                options={
+                                                    enabledDefaultOptions.length > 0
+                                                        ? enabledDefaultOptions
+                                                        : [{ label: "English", value: "en" }]
+                                                }
+                                                value={effectiveDefault}
+                                                onChange={setSelectedDefault}
+                                                disabled={planLanguageLocked}
+                                            />
+                                        </FormLayout>
 
-                                        <Card>
-                                            <BlockStack gap="300">
-                                                <InlineStack align="space-between" blockAlign="center">
-                                                    <Text as="h3" variant="headingSm">
-                                                        Active languages
-                                                    </Text>
+                                        <BlockStack gap="200">
+                                            <InlineStack align="space-between" blockAlign="center" wrap gap="200">
+                                                <Text as="h3" variant="headingSm">
+                                                    Active languages
+                                                </Text>
+                                                <InlineStack gap="200" blockAlign="center" wrap={false}>
                                                     <Text as="span" tone="subdued" variant="bodySm">
-                                                        {Array.from(enabledCodes).length > 0
-                                                            ? `${Array.from(enabledCodes).length} language${Array.from(enabledCodes).length === 1 ? "" : "s"} selected`
-                                                            : "Select languages"}
+                                                        {Array.from(enabledCodes).length} selected
                                                     </Text>
-                                                </InlineStack>
-                                                <Popover
-                                                    active={langDropdownActive}
-                                                    activator={
-                                                        <Button
-                                                            onClick={() => setLangDropdownActive(!langDropdownActive)}
-                                                            disclosure={langDropdownActive ? "up" : "down"}
-                                                            disabled={planLanguageLocked}
-                                                        >
-                                                            Manage languages
-                                                        </Button>
-                                                    }
-                                                    autofocusTarget="first-node"
-                                                    onClose={() => {
-                                                        setLangDropdownActive(false);
-                                                        setLangSearchQuery("");
-                                                    }}
-                                                >
-                                                    <div style={{ width: 320 }}>
-                                                        <Box padding="300" paddingBlockEnd="0">
-                                                            <TextField
-                                                                label="Search languages"
-                                                                labelHidden
-                                                                value={langSearchQuery}
-                                                                onChange={setLangSearchQuery}
-                                                                placeholder="Search by name or code"
-                                                                autoComplete="off"
-                                                                clearButton
-                                                                onClearButtonClick={() => setLangSearchQuery("")}
-                                                                prefix={<Icon source={SearchIcon} tone="base" />}
-                                                            />
-                                                        </Box>
-                                                        <div style={{ maxHeight: 280, overflowY: "auto" }}>
-                                                            {filteredLangs.length > 0 ? (
-                                                                <OptionList
-                                                                    options={filteredLangs.map((l) => ({
-                                                                        value: l.code,
-                                                                        label: `${l.name} (${l.code})`,
-                                                                        disabled: false,
-                                                                    }))}
-                                                                    selected={Array.from(enabledCodes)}
-                                                                    allowMultiple
-                                                                    onChange={(selected) => {
-                                                                        const codes = selected.map((c) => normalizeLangCode(c)).filter(Boolean);
-                                                                        const next = codes.length > 0 ? new Set(codes) : new Set(["en"]);
-                                                                        setEnabledCodes(next);
-                                                                    }}
+                                                    <Popover
+                                                        active={langDropdownActive}
+                                                        activator={
+                                                            <Button
+                                                                size="slim"
+                                                                onClick={() =>
+                                                                    setLangDropdownActive(!langDropdownActive)
+                                                                }
+                                                                disclosure={langDropdownActive ? "up" : "down"}
+                                                                disabled={planLanguageLocked}
+                                                            >
+                                                                Manage
+                                                            </Button>
+                                                        }
+                                                        autofocusTarget="first-node"
+                                                        onClose={() => {
+                                                            setLangDropdownActive(false);
+                                                            setLangSearchQuery("");
+                                                        }}
+                                                    >
+                                                        <div style={{ width: 320 }}>
+                                                            <Box padding="300" paddingBlockEnd="0">
+                                                                <TextField
+                                                                    label="Search languages"
+                                                                    labelHidden
+                                                                    value={langSearchQuery}
+                                                                    onChange={setLangSearchQuery}
+                                                                    placeholder="Search by name or code"
+                                                                    autoComplete="off"
+                                                                    clearButton
+                                                                    onClearButtonClick={() => setLangSearchQuery("")}
+                                                                    prefix={<Icon source={SearchIcon} tone="base" />}
                                                                 />
-                                                            ) : (
-                                                                <EmptySearchResult
-                                                                    title="No languages found"
-                                                                    description="Try searching for something else, or add a custom language below."
-                                                                />
-                                                            )}
+                                                            </Box>
+                                                            <div style={{ maxHeight: 280, overflowY: "auto" }}>
+                                                                {filteredLangs.length > 0 ? (
+                                                                    <OptionList
+                                                                        options={filteredLangs.map((l) => ({
+                                                                            value: l.code,
+                                                                            label: `${l.name} (${l.code})`,
+                                                                            disabled: false,
+                                                                        }))}
+                                                                        selected={Array.from(enabledCodes)}
+                                                                        allowMultiple
+                                                                        onChange={(selected) => {
+                                                                            const codes = selected
+                                                                                .map((c) => normalizeLangCode(c))
+                                                                                .filter(Boolean);
+                                                                            const next =
+                                                                                codes.length > 0
+                                                                                    ? new Set(codes)
+                                                                                    : new Set(["en"]);
+                                                                            setEnabledCodes(next);
+                                                                        }}
+                                                                    />
+                                                                ) : (
+                                                                    <EmptySearchResult
+                                                                        title="No languages found"
+                                                                        description="Try another search, or add a custom language below."
+                                                                    />
+                                                                )}
+                                                            </div>
                                                         </div>
-                                                    </div>
-                                                </Popover>
-                                                <Box background="bg-surface-secondary" borderRadius="200" padding="300">
-                                                    <Text as="p" tone="subdued" variant="bodySm">
-                                                        Selected: {Array.from(enabledCodes)
-                                                            .map((c) => allLangsWithCustom.find((l) => l.code === c)?.name ?? c)
-                                                            .join(", ")}
-                                                    </Text>
-                                                </Box>
-                                            </BlockStack>
-                                        </Card>
-
-                                        <Card>
-                                            <BlockStack gap="300">
-                                                <Text as="h3" variant="headingSm">
-                                                    Add custom language
-                                                </Text>
-                                                {planCustomLanguageLocked && !planLanguageLocked && (
-                                                    <PlanUpgradeBanner
-                                                        requiredPlan="Premium"
-                                                        message="Add manual language codes (not in the list above) on Premium."
-                                                    />
-                                                )}
-                                                <Text as="p" tone="subdued" variant="bodySm">
-                                                    Add a manual language code and name if it is not listed above.
-                                                </Text>
-                                                <InlineStack gap="300" blockAlign="end" wrap>
-                                                    <Box minWidth="140px">
-                                                        <TextField
-                                                            label="Code (e.g. fr, de)"
-                                                            value={newLangCode}
-                                                            onChange={setNewLangCode}
-                                                            placeholder="fr"
-                                                            autoComplete="off"
-                                                            disabled={planCustomLanguageLocked}
-                                                        />
-                                                    </Box>
-                                                    <Box minWidth="220px">
-                                                        <TextField
-                                                            label="Language name"
-                                                            value={newLangName}
-                                                            onChange={setNewLangName}
-                                                            placeholder="French"
-                                                            autoComplete="off"
-                                                            disabled={planCustomLanguageLocked}
-                                                        />
-                                                    </Box>
-                                                    <Button variant="primary" onClick={handleAddCustomLanguage} disabled={planCustomLanguageLocked}>
-                                                        Add language
-                                                    </Button>
+                                                    </Popover>
                                                 </InlineStack>
-                                                {customLanguages.length > 0 && (
-                                                    <BlockStack gap="200">
-                                                        <Text as="p" variant="bodySm" tone="subdued">
-                                                            Custom languages
-                                                        </Text>
-                                                        <BlockStack gap="200">
-                                                            {customLanguages.map((l) => (
-                                                                <Box
-                                                                    key={l.code}
-                                                                    background="bg-surface-secondary"
-                                                                    borderRadius="200"
-                                                                    padding="300"
-                                                                >
-                                                                    <InlineStack align="space-between" blockAlign="center">
-                                                                        <Text as="span" variant="bodyMd">
-                                                                            {l.name} ({l.code})
-                                                                        </Text>
-                                                                        <Button
-                                                                            type="button"
-                                                                            variant="plain"
-                                                                            tone="critical"
-                                                                            onClick={() => handleRemoveCustomLanguage(l.code)}
-                                                                            disabled={planCustomLanguageLocked}
-                                                                        >
-                                                                            Remove
-                                                                        </Button>
-                                                                    </InlineStack>
-                                                                </Box>
-                                                            ))}
-                                                        </BlockStack>
-                                                    </BlockStack>
-                                                )}
-                                            </BlockStack>
-                                        </Card>
+                                            </InlineStack>
+                                            <InlineStack gap="100" wrap>
+                                                {Array.from(enabledCodes).map((c) => {
+                                                    const label =
+                                                        allLangsWithCustom.find((l) => l.code === c)?.name ?? c;
+                                                    return (
+                                                        <Badge key={c} tone="info">
+                                                            {label}
+                                                        </Badge>
+                                                    );
+                                                })}
+                                            </InlineStack>
+                                        </BlockStack>
+
+                                        <Divider />
+
+                                        <BlockStack gap="200">
+                                            <Text as="h3" variant="headingSm">
+                                                Custom language
+                                            </Text>
+                                            {planCustomLanguageLocked && !planLanguageLocked && (
+                                                <PlanUpgradeBanner
+                                                    requiredPlan="Premium"
+                                                    message="Add manual language codes on Premium."
+                                                />
+                                            )}
+                                            <InlineGrid columns={{ xs: 1, sm: "1fr 1fr auto" }} gap="200">
+                                                <TextField
+                                                    label="Code"
+                                                    value={newLangCode}
+                                                    onChange={setNewLangCode}
+                                                    placeholder="e.g. fr"
+                                                    autoComplete="off"
+                                                    disabled={planCustomLanguageLocked}
+                                                    maxLength={12}
+                                                />
+                                                <TextField
+                                                    label="Name"
+                                                    value={newLangName}
+                                                    onChange={setNewLangName}
+                                                    placeholder="e.g. French"
+                                                    autoComplete="off"
+                                                    disabled={planCustomLanguageLocked}
+                                                />
+                                                <Box paddingBlockStart="600">
+                                                    <Button
+                                                        variant="primary"
+                                                        onClick={handleAddCustomLanguage}
+                                                        disabled={planCustomLanguageLocked}
+                                                    >
+                                                        Add
+                                                    </Button>
+                                                </Box>
+                                            </InlineGrid>
+                                            {customLanguages.length > 0 && (
+                                                <BlockStack gap="100">
+                                                    {customLanguages.map((l) => (
+                                                        <InlineStack
+                                                            key={l.code}
+                                                            align="space-between"
+                                                            blockAlign="center"
+                                                            wrap={false}
+                                                        >
+                                                            <Text as="span" variant="bodySm">
+                                                                {l.name}{" "}
+                                                                <Text as="span" tone="subdued" variant="bodySm">
+                                                                    ({l.code})
+                                                                </Text>
+                                                            </Text>
+                                                            <Button
+                                                                type="button"
+                                                                variant="plain"
+                                                                tone="critical"
+                                                                size="slim"
+                                                                onClick={() => handleRemoveCustomLanguage(l.code)}
+                                                                disabled={planCustomLanguageLocked}
+                                                            >
+                                                                Remove
+                                                            </Button>
+                                                        </InlineStack>
+                                                    ))}
+                                                </BlockStack>
+                                            )}
+                                        </BlockStack>
                                     </BlockStack>
                                     {enabledCodes.size === 0 && (
-                                        <Banner tone="warning" onDismiss={() => {}}>
-                                            At least one language must be enabled. English will be used if none selected.
-                                        </Banner>
+                                        <Box paddingBlockStart="300">
+                                            <Banner tone="warning" onDismiss={() => {}}>
+                                                At least one language must be enabled. English will be used if none
+                                                selected.
+                                            </Banner>
+                                        </Box>
                                     )}
                                 </SectionCard>
-
                                 <SectionCard title="Form Translations">
                                     <p style={{ marginBottom: 16, color: "#6d7175" }}>
                                         Translate registration form labels and messages. Custom fields you add in the
-                                        form builder appear here automatically. Edit manually and save.
+                                        form builder appear here automatically.{" "}
+                                        <strong>Auto-translate</strong> runs in the background and only fills new /
+                                        missing fields.
                                     </p>
-                                    <Tabs
-                                        tabs={enabledCodesList.map((code) => {
-                                            const langName = allLangsWithCustom.find((l) => l.code === code)?.name || code;
-                                            return { id: code, content: langName };
-                                        })}
-                                        selected={Math.max(0, enabledCodesList.indexOf(selectedLangTab))}
-                                        onSelect={(index) => setSelectedLangTab(enabledCodesList[index] ?? "en")}
-                                    />
+                                    <InlineStack align="space-between" blockAlign="center" wrap gap="300">
+                                        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+                                            <Tabs
+                                                tabs={enabledCodesList.map((code) => {
+                                                    const langName =
+                                                        allLangsWithCustom.find((l) => l.code === code)?.name || code;
+                                                    return { id: code, content: langName };
+                                                })}
+                                                selected={Math.max(0, enabledCodesList.indexOf(selectedLangTab))}
+                                                onSelect={(index) =>
+                                                    setSelectedLangTab(enabledCodesList[index] ?? "en")
+                                                }
+                                            />
+                                        </div>
+                                        {selectedLangTab !== "en" ? (
+                                            <Button
+                                                variant="primary"
+                                                onClick={handleAutoTranslate}
+                                                loading={isAutoTranslating}
+                                                disabled={isAutoTranslating || planLanguageLocked}
+                                            >
+                                                {isAutoTranslating ? "Translating…" : "Auto-translate"}
+                                            </Button>
+                                        ) : null}
+                                    </InlineStack>
                                     {enabledCodes.size === 0 && (
                                         <Banner tone="warning" onDismiss={() => {}}>
                                             At least one language must be enabled. English will be used if none selected.

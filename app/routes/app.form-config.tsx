@@ -344,7 +344,9 @@ function FormConfigDataView({
                 {form.lockedByPlan ? (
                     <Badge tone="warning">Locked (Basic)</Badge>
                 ) : (
-                    <Badge tone="success">{form.status === "enabled" ? "Enabled" : "Disabled"}</Badge>
+                    <Badge tone={form.status === "enabled" ? "success" : "info"}>
+                        {form.status === "enabled" ? "Enabled" : "Disabled"}
+                    </Badge>
                 )}
             </IndexTable.Cell>
             <IndexTable.Cell>
