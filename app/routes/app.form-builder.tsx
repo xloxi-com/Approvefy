@@ -42,7 +42,7 @@ import {
     ensureFieldTranslationKey,
     isCustomTranslatableFieldType,
 } from "../lib/custom-field-translations";
-import { syncCustomFieldTranslationsAfterFormSave } from "../lib/custom-field-translations.server";
+import { syncFormBuilderTranslationsAfterFormSave } from "../lib/custom-field-translations.server";
 import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
@@ -1470,8 +1470,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             });
             formUpdatedAt = new Date().toISOString();
             if (hadMissingTranslationKeys) {
-                void syncCustomFieldTranslationsAfterFormSave(shop, config.fields).catch((err) => {
-                    console.warn("[FormBuilder] sync custom field translations on load failed:", err);
+                void syncFormBuilderTranslationsAfterFormSave(shop, {
+                    fields: config.fields,
+                    formType,
+                    storefrontHeading:
+                        typeof storefrontHeading === "string" && !storefrontHeading.trim()
+                            ? ""
+                            : storefrontHeading || null,
+                    storefrontDescription:
+                        typeof storefrontDescription === "string" && !storefrontDescription.trim()
+                            ? ""
+                            : storefrontDescription || null,
+                    storefrontSubmitButtonText: storefrontSubmitButtonText || null,
+                }).catch((err) => {
+                    console.warn("[FormBuilder] sync form translations on load failed:", err);
                 });
             }
         } catch (e) {
@@ -1839,12 +1851,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
             }
             const fresh = await prisma.formConfig.findFirst({ where: { id: formIdParam, shop }, select: { updatedAt: true } });
-            void markOnboardingFormReviewed(shop).catch((err) => {
+            await markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            void syncCustomFieldTranslationsAfterFormSave(shop, fieldsJson).catch((err) => {
-                console.warn("[FormBuilder] syncCustomFieldTranslationsAfterFormSave failed:", err);
-            });
+            try {
+                await syncFormBuilderTranslationsAfterFormSave(shop, {
+                    fields: fieldsJson,
+                    formType: safeFormType,
+                    storefrontHeading,
+                    storefrontDescription,
+                    storefrontSubmitButtonText,
+                });
+            } catch (err) {
+                console.warn("[FormBuilder] syncFormBuilderTranslationsAfterFormSave failed:", err);
+            }
             return {
                 success: true,
                 formId: formIdParam,
@@ -1917,12 +1937,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
                 console.warn("[FormBuilder] ensureRegistrationStorefrontPage after create failed:", err);
             });
-            void markOnboardingFormReviewed(shop).catch((err) => {
+            await markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            void syncCustomFieldTranslationsAfterFormSave(shop, fieldsJson).catch((err) => {
-                console.warn("[FormBuilder] syncCustomFieldTranslationsAfterFormSave failed:", err);
-            });
+            try {
+                await syncFormBuilderTranslationsAfterFormSave(shop, {
+                    fields: fieldsJson,
+                    formType: safeFormType,
+                    storefrontHeading,
+                    storefrontDescription,
+                    storefrontSubmitButtonText,
+                });
+            } catch (err) {
+                console.warn("[FormBuilder] syncFormBuilderTranslationsAfterFormSave failed:", err);
+            }
             return {
                 success: true,
                 formId: created.id,

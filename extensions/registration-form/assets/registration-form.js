@@ -569,14 +569,20 @@
     }
     return trimmed;
   }
-  function translateLabel(label, translationKey) {
-    if (!label && !translationKey) return '';
+  function translateLabel(label, translationKey, fieldType) {
+    if (!label && !translationKey && !fieldType) return '';
     var trimmed = String(label || '').trim();
     if (backendTranslations) {
       var customKey = translationKey && String(translationKey).trim();
       if (customKey) {
         var customVal = backendTranslations[customKey];
         if (customVal != null && String(customVal).trim() !== '') return String(customVal).trim();
+      }
+      // Prefer field type key so Form Builder label edits (synced to translations) always apply.
+      var typeKey = fieldType && String(fieldType).trim().toLowerCase().replace(/\s+/g, '_');
+      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
+      if (typeKey && backendTranslations[typeKey] != null && String(backendTranslations[typeKey]).trim() !== '') {
+        return String(backendTranslations[typeKey]).trim();
       }
       var key = LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label];
       if (key) {
@@ -596,22 +602,38 @@
     if (!field) return '';
     var help = field.helpText != null ? String(field.helpText).trim() : '';
     if (!help) return '';
-    var tk = field.translationKey && String(field.translationKey).trim();
-    if (tk && backendTranslations) {
-      var helpKey = tk + '_help';
-      var val = backendTranslations[helpKey];
-      if (val != null && String(val).trim() !== '') return String(val).trim();
+    if (backendTranslations) {
+      var tk = field.translationKey && String(field.translationKey).trim();
+      if (tk) {
+        var helpKey = tk + '_help';
+        var val = backendTranslations[helpKey];
+        if (val != null && String(val).trim() !== '') return String(val).trim();
+      }
+      var typeKey = field.type && String(field.type).trim().toLowerCase().replace(/\s+/g, '_');
+      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
+      if (typeKey) {
+        var builtinHelp = backendTranslations[typeKey + '_help'];
+        if (builtinHelp != null && String(builtinHelp).trim() !== '') return String(builtinHelp).trim();
+      }
     }
     return help;
   }
 
   function translateFieldPlaceholder(field, fallback) {
     var ph = field && field.placeholder != null ? String(field.placeholder).trim() : '';
-    var tk = field && field.translationKey && String(field.translationKey).trim();
-    if (tk && backendTranslations) {
-      var phKey = tk + '_placeholder';
-      var val = backendTranslations[phKey];
-      if (val != null && String(val).trim() !== '') return String(val).trim();
+    if (backendTranslations) {
+      var tk = field && field.translationKey && String(field.translationKey).trim();
+      if (tk) {
+        var phKey = tk + '_placeholder';
+        var val = backendTranslations[phKey];
+        if (val != null && String(val).trim() !== '') return String(val).trim();
+      }
+      var typeKey = field && field.type && String(field.type).trim().toLowerCase().replace(/\s+/g, '_');
+      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
+      if (typeKey) {
+        var builtinPh = backendTranslations[typeKey + '_placeholder'];
+        if (builtinPh != null && String(builtinPh).trim() !== '') return String(builtinPh).trim();
+      }
     }
     if (ph) return ph;
     return fallback || '';
@@ -1672,7 +1694,7 @@
   
   // Build single field HTML (uses translated labels when locale is French)
   function buildFieldHTML(field, index) {
-    var displayLabel = translateLabel(field.label, field.translationKey) || field.label;
+    var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label;
     const inputType = getInputType(field.type);
     const name = getFieldName(field, index);
     const requiredAttr = field.required ? ' required' : '';

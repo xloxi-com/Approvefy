@@ -12,7 +12,6 @@ import {
 } from "./theme-extension-setup-status";
 import {
   canUseThemeCliPush,
-  isServerlessRuntime,
   pushRegistrationTemplateViaCli,
   resolveThemeCliPushTimeoutMs,
   themeNumericIdFromGid,
@@ -65,9 +64,8 @@ function decodeThemeFileBody(body: { content?: string; contentBase64?: string } 
 
 const DEFAULT_REGISTRATION_EXTENSION_UID = "3652577f-2032-d1e3-5a01-bb879c40fe5c31a53853";
 
-/** Local dev may skip theme job waits; Vercel/App Store must wait for themeFilesUpsert jobs. */
+/** Local + merchant-click paths may skip theme job waits; install/background can omit `quick`. */
 function resolveThemeTemplateWriteQuick(quick?: boolean): boolean {
-  if (isServerlessRuntime()) return false;
   return quick === true;
 }
 
@@ -644,8 +642,9 @@ async function pollForThemeFile(
   return null;
 }
 
+/** Merchant click path — one probe, no sleep (trust upsert when possible). */
 function quickThemeFilePoll(): ThemeFilePollOptions {
-  return { attempts: 6, delayMs: 300 };
+  return { attempts: 1, delayMs: 0 };
 }
 
 async function upsertDedicatedRegistrationTemplateShell(
@@ -721,6 +720,26 @@ export function isThemeFileWriteAccessDenied(message: string | undefined | null)
   );
 }
 
+/** Short-lived process cache — stop retry storms after Shopify denies write_themes. */
+let themeWriteDeniedUntilMs = 0;
+
+function markThemeFileWriteAccessDenied(): void {
+  themeWriteDeniedUntilMs = Date.now() + 90_000;
+}
+
+function isThemeFileWriteKnownDenied(): boolean {
+  return Date.now() < themeWriteDeniedUntilMs;
+}
+
+/** True when Shopify recently denied themeFilesUpsert (write_themes exemption missing). */
+export function isThemeFileWriteCurrentlyDenied(): boolean {
+  return isThemeFileWriteKnownDenied();
+}
+
+export function clearThemeFileWriteAccessDeniedCache(): void {
+  themeWriteDeniedUntilMs = 0;
+}
+
 export async function upsertThemeFileByFilename(
   admin: AdminGraphqlClient,
   themeId: string,
@@ -728,6 +747,9 @@ export async function upsertThemeFileByFilename(
   templateBody: string,
   opts?: { skipJobWait?: boolean },
 ): Promise<{ ok: boolean; userErrors: Array<{ message?: string }>; accessDenied: boolean }> {
+  if (isThemeFileWriteKnownDenied()) {
+    return { ok: false, userErrors: [], accessDenied: true };
+  }
   try {
     const res = await admin.graphql(
       `#graphql
@@ -765,6 +787,7 @@ export async function upsertThemeFileByFilename(
     };
     if (json.errors?.length) {
       const denied = json.errors.some((e) => isThemeFileWriteAccessDenied(e.message));
+      if (denied) markThemeFileWriteAccessDenied();
       console.warn(
         "[ThemeRegistrationTemplate] themeFilesUpsert GraphQL errors:",
         json.errors.map((e) => e.message).join("; "),
@@ -780,6 +803,7 @@ export async function upsertThemeFileByFilename(
     if (userErrors.length > 0) {
       console.warn("[ThemeRegistrationTemplate] themeFilesUpsert userErrors:", userErrors);
       const denied = userErrors.some((e) => isThemeFileWriteAccessDenied(e.message));
+      if (denied) markThemeFileWriteAccessDenied();
       return { ok: false, userErrors, accessDenied: denied };
     }
     const jobId = payload.job?.id;
@@ -793,6 +817,11 @@ export async function upsertThemeFileByFilename(
       return { ok: true, userErrors, accessDenied: false };
     }
 
+    // Fast callers (e.g. app embed enable) skip job wait — treat accepted mutation as success.
+    if (opts?.skipJobWait && !userErrors.length) {
+      return { ok: true, userErrors, accessDenied: false };
+    }
+
     const written = await readThemeFile(admin, themeId, filename);
     return {
       ok: !!written?.trim(),
@@ -802,6 +831,7 @@ export async function upsertThemeFileByFilename(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const accessDenied = isThemeFileWriteAccessDenied(message);
+    if (accessDenied) markThemeFileWriteAccessDenied();
     console.warn("[ThemeRegistrationTemplate] themeFilesUpsert failed:", message);
     return { ok: false, userErrors: [], accessDenied };
   }
@@ -844,7 +874,7 @@ async function upsertThemeTemplateFile(
   );
 }
 
-/** GraphQL theme write + Theme REST fallback (required on Vercel — no Shopify CLI). */
+/** GraphQL theme write + Theme REST / CLI fallbacks. */
 async function persistRegistrationPageTemplate(
   admin: AdminGraphqlClient,
   themeId: string,
@@ -854,9 +884,39 @@ async function persistRegistrationPageTemplate(
   const quick = resolveThemeTemplateWriteQuick(opts?.quick);
   const shop = opts?.shop?.trim();
   const accessToken = opts?.accessToken?.trim();
+  const themeNumericId = themeNumericIdFromGid(themeId);
 
-  let upsert = await upsertThemeTemplateFile(admin, themeId, templateBody, { skipJobWait: quick });
+  const tryCli = async (): Promise<boolean> => {
+    if (!shop || !themeNumericId || !canUseThemeCliPush()) return false;
+    const cli = await pushRegistrationTemplateViaCli(shop, themeNumericId, {
+      timeoutMs: resolveThemeCliPushTimeoutMs(quick),
+      templateBody,
+    });
+    if (cli.ok) {
+      console.info("[ThemeRegistrationTemplate] template written via Shopify CLI");
+      return true;
+    }
+    if (cli.error) {
+      console.warn("[ThemeRegistrationTemplate] CLI theme push failed:", cli.error);
+    }
+    return false;
+  };
+
+  if (isThemeFileWriteKnownDenied()) {
+    // GraphQL already denied — CLI may still work in local `shopify app dev`.
+    if (await tryCli()) return { ok: true, accessDenied: false };
+    return { ok: false, accessDenied: true };
+  }
+
+  const upsert = await upsertThemeTemplateFile(admin, themeId, templateBody, { skipJobWait: quick });
   if (upsert.ok) return { ok: true, accessDenied: false };
+
+  // Prefer CLI when GraphQL is blocked (common without theme-file exemption).
+  if (await tryCli()) return { ok: true, accessDenied: false };
+
+  if (upsert.accessDenied) {
+    return { ok: false, accessDenied: true };
+  }
 
   if (shop && accessToken) {
     const rest = await putThemeAssetViaRest(
@@ -870,24 +930,17 @@ async function persistRegistrationPageTemplate(
       console.info("[ThemeRegistrationTemplate] page.customer-registration.json written via Theme REST");
       return { ok: true, accessDenied: false };
     }
-    if (rest.accessDenied) upsert = { ...upsert, accessDenied: true };
-  }
-
-  if (!upsert.ok && !quick) {
-    upsert = await upsertThemeTemplateFile(admin, themeId, templateBody);
-    if (upsert.ok) return { ok: true, accessDenied: false };
-  }
-
-  const themeNumericId = themeNumericIdFromGid(themeId);
-  if (!quick && shop && themeNumericId && canUseThemeCliPush()) {
-    const cli = await pushRegistrationTemplateViaCli(shop, themeNumericId, {
-      timeoutMs: resolveThemeCliPushTimeoutMs(quick),
-      templateBody,
-    });
-    if (cli.ok) return { ok: true, accessDenied: false };
-    if (cli.error) {
-      console.warn("[ThemeRegistrationTemplate] CLI theme push failed:", cli.error);
+    if (rest.accessDenied) {
+      markThemeFileWriteAccessDenied();
+      return { ok: false, accessDenied: true };
     }
+  }
+
+  if (!quick) {
+    const retry = await upsertThemeTemplateFile(admin, themeId, templateBody);
+    if (retry.ok) return { ok: true, accessDenied: false };
+    if (retry.accessDenied) return { ok: false, accessDenied: true };
+    if (await tryCli()) return { ok: true, accessDenied: false };
   }
 
   return { ok: false, accessDenied: upsert.accessDenied };
@@ -1064,7 +1117,10 @@ export async function ensureRegistrationPageThemeTemplate(
     const themeId = await getMainThemeId(admin);
     if (!themeId) return fallback;
 
-    const resolvedBlockType = await readRegistrationFormBlockTypeFromTheme(admin, themeId);
+    // Quick path: skip scanning theme for existing block type (extra file reads).
+    const resolvedBlockType = quick
+      ? registrationFormBlockType()
+      : await readRegistrationFormBlockTypeFromTheme(admin, themeId);
 
     if (!quick) {
       await removeRegistrationFormFromDefaultPageTemplate(admin, themeId);
@@ -1079,19 +1135,21 @@ export async function ensureRegistrationPageThemeTemplate(
     if (existing?.trim()) {
       const placement = registrationFormBlockPlacement(existing);
       if (placement === "apps") {
-        try {
-          const parsed = JSON.parse(stripJsonComments(existing)) as {
-            sections?: Record<string, { type?: string }>;
-            order?: string[];
-          };
-          dedupeAppsSections(parsed);
-          const orderChanged = ensureMainPageBeforeAppsSection(parsed);
-          if (orderChanged) {
-            const reordered = JSON.stringify(parsed, null, 2);
-            await persistRegistrationPageTemplate(admin, themeId, reordered, persistOpts);
+        if (!quick) {
+          try {
+            const parsed = JSON.parse(stripJsonComments(existing)) as {
+              sections?: Record<string, { type?: string }>;
+              order?: string[];
+            };
+            dedupeAppsSections(parsed);
+            const orderChanged = ensureMainPageBeforeAppsSection(parsed);
+            if (orderChanged) {
+              const reordered = JSON.stringify(parsed);
+              await persistRegistrationPageTemplate(admin, themeId, reordered, persistOpts);
+            }
+          } catch {
+            /* ignore reorder parse errors */
           }
-        } catch {
-          /* ignore reorder parse errors */
         }
         return {
           created: false,
@@ -1105,12 +1163,20 @@ export async function ensureRegistrationPageThemeTemplate(
         if (merged) {
           const wrote = await persistRegistrationPageTemplate(admin, themeId, merged, persistOpts);
           if (wrote.ok) {
+            if (quick) {
+              return {
+                created: true,
+                templateExists: true,
+                blockOnTemplate: registrationFormBlockPlacement(merged) === "apps",
+                themeFileWriteAccessDenied: false,
+              };
+            }
             const written =
               (await pollForThemeFile(
                 admin,
                 themeId,
                 REGISTRATION_PAGE_TEMPLATE_FILE,
-                quick ? quickThemeFilePoll() : { attempts: 8, delayMs: 500 },
+                { attempts: 8, delayMs: 500 },
               )) ?? "";
             const blockOnTemplate =
               !!written.trim() && registrationFormBlockPlacement(written) === "apps";
@@ -1139,12 +1205,20 @@ export async function ensureRegistrationPageThemeTemplate(
 
     const wrote = await persistRegistrationPageTemplate(admin, themeId, templateBody, persistOpts);
     if (wrote.ok) {
+      if (quick) {
+        return {
+          created: true,
+          templateExists: true,
+          blockOnTemplate: registrationFormBlockPlacement(templateBody) === "apps",
+          themeFileWriteAccessDenied: false,
+        };
+      }
       const written =
         (await pollForThemeFile(
           admin,
           themeId,
           REGISTRATION_PAGE_TEMPLATE_FILE,
-          quick ? quickThemeFilePoll() : { attempts: 8, delayMs: 500 },
+          { attempts: 8, delayMs: 500 },
         )) ?? "";
       const templateExists = !!written.trim();
       const blockOnTemplate =
@@ -1223,12 +1297,15 @@ type CreateCustomerRegistrationPageTemplateResult = {
   savedViaApi: boolean;
   savedViaCli: boolean;
   themeFileWriteAccessDenied: boolean;
+  /** Registration Form app block is in the dedicated template JSON. */
+  blockOnTemplate: boolean;
 };
 
 function templateCreateSuccess(
   themeId: string,
   savedViaApi: boolean,
   savedViaCli: boolean,
+  blockOnTemplate = true,
 ): CreateCustomerRegistrationPageTemplateResult {
   return {
     templateExists: true,
@@ -1236,6 +1313,7 @@ function templateCreateSuccess(
     savedViaApi,
     savedViaCli,
     themeFileWriteAccessDenied: false,
+    blockOnTemplate,
   };
 }
 
@@ -1281,6 +1359,7 @@ export async function createCustomerRegistrationPageTemplate(
     savedViaApi: false,
     savedViaCli: false,
     themeFileWriteAccessDenied: false,
+    blockOnTemplate: false,
   };
 
   try {
@@ -1290,6 +1369,23 @@ export async function createCustomerRegistrationPageTemplate(
     const themeId = await getMainThemeId(admin);
     if (!themeId) return empty;
 
+    // Already know writes are blocked — skip further GraphQL upsert attempts.
+    if (isThemeFileWriteKnownDenied()) {
+      const existingDenied = await readThemeFile(admin, themeId, REGISTRATION_PAGE_TEMPLATE_FILE);
+      if (existingDenied?.trim()) {
+        const hasBlock = registrationFormBlockPlacement(existingDenied) === "apps";
+        return {
+          templateExists: true,
+          themeId,
+          savedViaApi: false,
+          savedViaCli: false,
+          themeFileWriteAccessDenied: true,
+          blockOnTemplate: hasBlock,
+        };
+      }
+      return { ...empty, themeId, themeFileWriteAccessDenied: true };
+    }
+
     const [existingRaw, defaultPageJson] = await Promise.all([
       readThemeFile(admin, themeId, REGISTRATION_PAGE_TEMPLATE_FILE),
       readThemeFile(admin, themeId, "templates/page.json"),
@@ -1297,7 +1393,7 @@ export async function createCustomerRegistrationPageTemplate(
 
     /** Template exists with Apps block already — nothing to create. */
     if (existingRaw?.trim() && registrationFormBlockPlacement(existingRaw) === "apps") {
-      return templateCreateSuccess(themeId, false, false);
+      return templateCreateSuccess(themeId, false, false, true);
     }
 
     /** Template exists (Page only) — upgrade with Registration Form app block. */
@@ -1313,10 +1409,12 @@ export async function createCustomerRegistrationPageTemplate(
         savedViaApi: ensured.created || ensured.blockOnTemplate,
         savedViaCli: false,
         themeFileWriteAccessDenied: ensured.themeFileWriteAccessDenied,
+        blockOnTemplate: ensured.blockOnTemplate,
       };
     }
 
     const templateBody = resolveTemplateBodyFromDefaultPage(defaultPageJson);
+    const blockOnTemplate = registrationFormBlockPlacement(templateBody) === "apps";
     const themeNumericId = themeNumericIdFromGid(themeId);
 
     const tryCliPushRegistrationTemplate = async (
@@ -1331,6 +1429,7 @@ export async function createCustomerRegistrationPageTemplate(
         console.warn("[ThemeRegistrationTemplate] CLI theme push failed:", cli.error ?? "unknown");
         return false;
       }
+      if (quick) return true;
       const verified = await verifyRegistrationTemplateWritten(admin, themeId, quick);
       return !!verified?.trim();
     };
@@ -1339,7 +1438,7 @@ export async function createCustomerRegistrationPageTemplate(
       console.info(
         "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI",
       );
-      return templateCreateSuccess(themeId, false, true);
+      return templateCreateSuccess(themeId, false, true, blockOnTemplate);
     }
 
     const wrote = await persistRegistrationPageTemplate(admin, themeId, templateBody, {
@@ -1348,12 +1447,18 @@ export async function createCustomerRegistrationPageTemplate(
       accessToken,
     });
     if (wrote.ok) {
+      if (quick) {
+        console.info(
+          "[ThemeRegistrationTemplate] page.customer-registration.json created via theme API (quick)",
+        );
+        return templateCreateSuccess(themeId, true, false, blockOnTemplate);
+      }
       const written = await verifyRegistrationTemplateWritten(admin, themeId, quick);
       if (written?.trim()) {
         console.info(
           "[ThemeRegistrationTemplate] page.customer-registration.json created via theme API",
         );
-        return templateCreateSuccess(themeId, true, false);
+        return templateCreateSuccess(themeId, true, false, blockOnTemplate);
       }
     }
 
@@ -1367,7 +1472,7 @@ export async function createCustomerRegistrationPageTemplate(
       console.info(
         "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI (shell)",
       );
-      return templateCreateSuccess(themeId, false, true);
+      return templateCreateSuccess(themeId, false, true, blockOnTemplate);
     }
 
     if (accessToken) {
@@ -1379,12 +1484,18 @@ export async function createCustomerRegistrationPageTemplate(
         templateBody,
       );
       if (rest.ok) {
+        if (quick) {
+          console.info(
+            "[ThemeRegistrationTemplate] page.customer-registration.json created via Theme REST API (quick)",
+          );
+          return templateCreateSuccess(themeId, true, false, blockOnTemplate);
+        }
         const written = await verifyRegistrationTemplateWritten(admin, themeId, quick);
         if (written?.trim()) {
           console.info(
             "[ThemeRegistrationTemplate] page.customer-registration.json created via Theme REST API",
           );
-          return templateCreateSuccess(themeId, true, false);
+          return templateCreateSuccess(themeId, true, false, blockOnTemplate);
         }
       }
       if (rest.accessDenied) {
@@ -1396,12 +1507,32 @@ export async function createCustomerRegistrationPageTemplate(
       }
     }
 
+    if (quick) {
+      // Last chance: CLI may succeed even when GraphQL/REST are blocked.
+      if (await tryCliPushRegistrationTemplate(templateBody)) {
+        console.info(
+          "[ThemeRegistrationTemplate] page.customer-registration.json pushed via Shopify CLI (quick)",
+        );
+        return templateCreateSuccess(themeId, false, true, blockOnTemplate);
+      }
+      return {
+        ...empty,
+        themeId,
+        themeFileWriteAccessDenied: wrote.accessDenied,
+      };
+    }
+
     const created = await ensureDedicatedRegistrationTemplateFile(admin, themeId);
     if (created?.trim()) {
       console.info(
         "[ThemeRegistrationTemplate] page.customer-registration.json created via theme API",
       );
-      return templateCreateSuccess(themeId, true, false);
+      return templateCreateSuccess(
+        themeId,
+        true,
+        false,
+        registrationFormBlockPlacement(created) === "apps",
+      );
     }
 
     const shellResult = await writeRegistrationPageTemplateShell(admin, shop, {
@@ -1416,28 +1547,30 @@ export async function createCustomerRegistrationPageTemplate(
         savedViaApi: shellResult.savedViaApi,
         savedViaCli: shellResult.savedViaCli,
         themeFileWriteAccessDenied: shellResult.themeFileWriteAccessDenied,
+        blockOnTemplate: false,
       };
     }
 
     const finalCheck = await verifyRegistrationTemplateWritten(admin, themeId, quick);
     if (finalCheck?.trim()) {
       console.info(
-        "[ThemeRegistrationTemplate] page.customer-registration.json verified after write attempts",
+        "[ThemeRegistrationTemplate] page.customer-registration.json found after retries",
       );
-      return templateCreateSuccess(themeId, true, false);
+      return templateCreateSuccess(
+        themeId,
+        true,
+        false,
+        registrationFormBlockPlacement(finalCheck) === "apps",
+      );
     }
 
     return {
       ...empty,
       themeId,
-      themeFileWriteAccessDenied:
-        wrote.accessDenied || shellResult.themeFileWriteAccessDenied,
+      themeFileWriteAccessDenied: wrote.accessDenied,
     };
   } catch (error) {
-    console.warn(
-      "[ThemeRegistrationTemplate] createCustomerRegistrationPageTemplate failed:",
-      error,
-    );
+    console.warn("[ThemeRegistrationTemplate] createCustomerRegistrationPageTemplate failed:", error);
     return empty;
   }
 }

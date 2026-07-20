@@ -226,6 +226,9 @@ export default function Index() {
   const setupRefreshFetcher = useFetcher<typeof action>();
   const pendingAppEmbedOpenRef = useRef(false);
   const lastRegistrationResultRef = useRef<unknown>(null);
+  const lastRegistrationSubmitIntentRef = useRef<string | null>(null);
+  /** Prevents opening a second theme-editor tab after we already opened one on click. */
+  const registrationEditorOpenedRef = useRef(false);
   const lastSetupRefreshDataRef = useRef<unknown>(null);
   const [appEmbedNotice, setAppEmbedNotice] = useState<string | null>(null);
   const [registrationNotice, setRegistrationNotice] = useState<string | null>(null);
@@ -365,8 +368,12 @@ export default function Index() {
   const enableAppEmbed = useCallback(() => {
     setAppEmbedNotice(null);
     pendingAppEmbedOpenRef.current = true;
+    // Open editor on the click gesture so the tab isn't blocked; API runs in parallel.
+    if (themeEditorUrl) {
+      openThemeEditorUrl(themeEditorUrl);
+    }
     appEmbedFetcher.submit({ intent: "enable-app-embed" }, { method: "post" });
-  }, [appEmbedFetcher]);
+  }, [appEmbedFetcher, themeEditorUrl]);
 
   useEffect(() => {
     if (!pendingAppEmbedOpenRef.current) return;
@@ -379,14 +386,7 @@ export default function Index() {
       return;
     }
 
-    revalidator.revalidate();
-    reloadSetupStatus();
-
-    const openUrl = appEmbedFetcher.data.openUrl;
-    if (openUrl) {
-      openThemeEditorUrl(openUrl);
-    }
-
+    // Optimistic UI only — skip heavy refresh-setup + full revalidate (was making the button feel stuck).
     if (appEmbedFetcher.data.savedViaApi) {
       setLiveSetup((prev) => ({
         appEmbedEnabled: true,
@@ -403,18 +403,22 @@ export default function Index() {
           prev?.registrationPageStorefrontUrl || effectiveRegistrationPageStorefrontUrl,
       }));
       setAppEmbedNotice("App embed enabled.");
+      void refreshExtensionSetup();
       return;
     }
 
     setAppEmbedNotice(
       "Theme editor opened. Turn on Approvefy under App embeds and click Save.",
     );
-  }, [appEmbedFetcher.state, appEmbedFetcher.data, revalidator, reloadSetupStatus, effectiveRegistrationFormBlockOnPage, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
+  }, [appEmbedFetcher.state, appEmbedFetcher.data, refreshExtensionSetup, effectiveRegistrationFormBlockOnPage, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
 
   const submitCreateRegistrationTemplate = useCallback(() => {
     setRegistrationNotice(null);
     setRegistrationNotice("Setting up registration page…");
     lastRegistrationResultRef.current = null;
+    lastRegistrationSubmitIntentRef.current = "create-registration-template";
+    registrationEditorOpenedRef.current = false;
+    // Wait for page + template + form block, then open one theme editor tab.
     registrationFetcher.submit({ intent: "create-registration-template" }, { method: "post" });
   }, [registrationFetcher]);
 
@@ -422,16 +426,21 @@ export default function Index() {
     setRegistrationNotice(null);
     setRegistrationNotice("Adding registration form…");
     lastRegistrationResultRef.current = null;
+    lastRegistrationSubmitIntentRef.current = "add-registration-form";
     registrationFetcher.submit({ intent: "add-registration-form" }, { method: "post" });
   }, [registrationFetcher]);
 
-  const registrationSubmitting = registrationFetcher.state === "submitting";
-  const registrationBusyIntent = registrationSubmitting
-    ? String(registrationFetcher.formData?.get("intent") ?? "")
-    : null;
+  const registrationBusyIntent =
+    registrationFetcher.state !== "idle"
+      ? String(
+          registrationFetcher.formData?.get("intent") ??
+            lastRegistrationSubmitIntentRef.current ??
+            "",
+        )
+      : null;
 
   useEffect(() => {
-    if (registrationFetcher.state === "submitting") return;
+    if (registrationFetcher.state !== "idle") return;
 
     const result = registrationFetcher.data;
     if (!result || result === lastRegistrationResultRef.current) return;
@@ -474,7 +483,7 @@ export default function Index() {
     }
 
     queueMicrotask(() => {
-      reloadSetupStatus();
+      void refreshExtensionSetup();
     });
 
     if (!result.ok) {
@@ -488,35 +497,29 @@ export default function Index() {
         return;
       }
 
-      if (result.openUrl) {
+      // One tab only — open after setup finishes with the correct deep link.
+      if (result.openUrl && !registrationEditorOpenedRef.current) {
         openThemeEditorUrl(result.openUrl);
+        registrationEditorOpenedRef.current = true;
       }
 
       if (result.needsManualTemplate) {
         setRegistrationNotice(
-          `Page ready at ${registrationPagePath}. In the theme editor, open the template menu → Create template → name it customer-registration, then click Save.`,
+          `Page ready at ${registrationPagePath}. Theme editor opened — create template "customer-registration", add Registration Form under Apps, then click Save.`,
         );
-        return;
-      }
-
-      if (result.needsEditorSave) {
-        setRegistrationNotice("Theme editor opened. Click Save to publish the form.");
         return;
       }
 
       if ("blockOnTemplate" in result && result.blockOnTemplate) {
         setRegistrationNotice(
-          `${"pageCreated" in result && result.pageCreated ? "Page created. " : ""}Form added. Review in the theme editor and click Save.`,
+          `${"pageCreated" in result && result.pageCreated ? "Page created. " : ""}Template & Registration Form ready. Click Save in the theme editor.`,
         );
         return;
       }
 
-      if (result.templateExists) {
-        setRegistrationNotice("Template ready. Add the Registration Form block in the theme editor if needed.");
-        return;
-      }
-
-      setRegistrationNotice(`Page created at ${registrationPagePath}.`);
+      setRegistrationNotice(
+        `${"pageCreated" in result && result.pageCreated ? "Page created. " : ""}Theme editor opened with Registration Form ready to add. Click Save.`,
+      );
     }
 
     if (result.intent === "add-registration-form") {
@@ -545,7 +548,7 @@ export default function Index() {
       }
       setRegistrationNotice("Theme editor opened.");
     }
-  }, [registrationFetcher.state, registrationFetcher.data, reloadSetupStatus, effectiveAppEmbedEnabled, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
+  }, [registrationFetcher.state, registrationFetcher.data, refreshExtensionSetup, effectiveAppEmbedEnabled, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl, registrationPageThemeEditorUrl, themeEditorUrl, registrationPagePath]);
 
   return (
     <Page
@@ -703,7 +706,7 @@ export default function Index() {
                   ) : (
                     <Button
                       onClick={enableAppEmbed}
-                      loading={appEmbedFetcher.state === "submitting"}
+                      loading={appEmbedFetcher.state !== "idle"}
                       variant="primary"
                     >
                       Enable app embed
@@ -737,7 +740,7 @@ export default function Index() {
               description={
                 <BlockStack gap="200">
                   <Text as="p" variant="bodyMd" tone="subdued">
-                    After Step 1, click Set up registration page. Approvefy will:
+                    One click runs all steps. Then click Save in the theme editor:
                   </Text>
                   <BlockStack gap="100">
                     <Text as="p" variant="bodyMd" tone="subdued">

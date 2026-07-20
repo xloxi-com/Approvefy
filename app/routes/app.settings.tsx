@@ -770,11 +770,33 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
     const customFieldEntries = await loadShopCustomFieldTranslationEntries(shop);
     const customFieldDefaults = customFieldEntriesToEnglishDefaults(customFieldEntries);
-    const defaultTranslationsEnMerged = { ...DEFAULT_TRANSLATIONS_EN, ...customFieldDefaults };
-    // Built-in keys first, then custom field labels (and help/placeholder keys).
+    // Form Builder edits are stored in formTranslations[defaultLanguage] / .en — use them as
+    // the English/source strings so Settings → Form Translations shows updated labels.
+    const sourceLang = normalizeLangCode(defaultLanguage) || "en";
+    const formSourceStrings = {
+        ...(formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {}),
+        ...(sourceLang !== "en" &&
+        formTranslations[sourceLang] &&
+        typeof formTranslations[sourceLang] === "object"
+            ? formTranslations[sourceLang]
+            : {}),
+    };
+    const trimmedFormSource: Record<string, string> = {};
+    for (const [k, v] of Object.entries(formSourceStrings)) {
+        if (typeof v === "string" && v.trim()) trimmedFormSource[k] = v.trim();
+    }
+    const defaultTranslationsEnMerged = {
+        ...DEFAULT_TRANSLATIONS_EN,
+        ...customFieldDefaults,
+        ...trimmedFormSource,
+    };
+    // Built-in keys first, then custom / help / placeholder keys from form builder sync.
     const translationKeysMerged = [
         ...TRANSLATION_KEYS,
         ...Object.keys(customFieldDefaults).filter((k) => !TRANSLATION_KEYS.includes(k)),
+        ...Object.keys(trimmedFormSource).filter(
+            (k) => !TRANSLATION_KEYS.includes(k) && !(k in customFieldDefaults),
+        ),
     ];
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
@@ -2628,10 +2650,23 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     {filteredTranslationKeys.map((key) => {
                                                         const englishText = defaultTranslationsEn[key] ?? key.replace(/_/g, " ");
                                                         const isCustomField = key.startsWith("custom_field_");
+                                                        const isHelp = key.endsWith("_help");
+                                                        const isPlaceholder = key.endsWith("_placeholder");
+                                                        const baseKey = isHelp
+                                                            ? key.slice(0, -5)
+                                                            : isPlaceholder
+                                                              ? key.slice(0, -12)
+                                                              : null;
+                                                        const baseLabel = baseKey
+                                                            ? (defaultTranslationsEn[baseKey] ?? baseKey.replace(/_/g, " "))
+                                                            : null;
+                                                        const fieldLabel = baseLabel
+                                                            ? `${baseLabel} · ${isHelp ? "Help text" : "Placeholder"}`
+                                                            : englishText;
                                                         return (
                                                             <TextField
                                                                 key={key}
-                                                                label={englishText}
+                                                                label={fieldLabel}
                                                                 helpText={
                                                                     code !== "en"
                                                                         ? isCustomField
@@ -2639,7 +2674,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                                             : `Key: ${key}`
                                                                         : isCustomField
                                                                           ? "Custom field from form builder"
-                                                                          : undefined
+                                                                          : isHelp || isPlaceholder
+                                                                            ? "Synced from Form Builder"
+                                                                            : undefined
                                                                 }
                                                                 value={(translations[code] || {})[key] ?? (defaultTranslationsByLang[code]?.[key] ?? defaultTranslationsEn[key]) ?? ""}
                                                                 onChange={(v) => updateTranslation(code, key, v)}

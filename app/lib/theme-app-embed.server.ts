@@ -3,8 +3,7 @@ import {
   blockTypeMatchesApprovefyBlock,
 } from "./theme-extension-setup-status";
 import {
-  getMainThemeId,
-  readThemeFile,
+  isThemeFileWriteCurrentlyDenied,
   upsertThemeFileByFilename,
 } from "./theme-registration-template.server";
 
@@ -21,6 +20,19 @@ const DEFAULT_EXTENSION_UID = "3652577f-2032-d1e3-5a01-bb879c40fe5c31a53853";
 
 function stripJsonComments(raw: string): string {
   return raw.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+}
+
+function decodeThemeFileBody(body: { content?: string; contentBase64?: string } | undefined): string {
+  if (!body) return "";
+  if (typeof body.content === "string" && body.content.length > 0) return body.content;
+  if (typeof body.contentBase64 === "string" && body.contentBase64.length > 0) {
+    try {
+      return Buffer.from(body.contentBase64, "base64").toString("utf8");
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 function appEmbedBlockType(): string {
@@ -130,11 +142,68 @@ function mergeAppEmbedIntoSettingsData(settingsRaw: string): string | null {
       blocks[APP_EMBED_BLOCK_ID] = payload;
     }
 
-    return JSON.stringify(parsed, null, 2);
+    // Compact JSON — settings_data can be large; pretty-print slows the upsert.
+    return JSON.stringify(parsed);
   } catch (error) {
     console.warn("[ThemeAppEmbed] mergeAppEmbedIntoSettingsData failed:", error);
     return null;
   }
+}
+
+/** One GraphQL round-trip: MAIN theme id + settings_data.json body. */
+async function readMainThemeSettingsData(
+  admin: AdminGraphqlClient,
+): Promise<{ themeId: string; raw: string } | null> {
+  const res = await admin.graphql(
+    `#graphql
+    query ApprovefyMainThemeSettingsData($filenames: [String!]!) {
+      themes(first: 1, roles: [MAIN]) {
+        nodes {
+          id
+          files(filenames: $filenames) {
+            nodes {
+              filename
+              body {
+                ... on OnlineStoreThemeFileBodyText {
+                  content
+                }
+                ... on OnlineStoreThemeFileBodyBase64 {
+                  contentBase64
+                }
+              }
+            }
+          }
+        }
+      }
+    }`,
+    { variables: { filenames: [SETTINGS_DATA_FILE] } },
+  );
+  const json = (await res.json()) as {
+    data?: {
+      themes?: {
+        nodes?: Array<{
+          id?: string;
+          files?: {
+            nodes?: Array<{
+              filename?: string;
+              body?: { content?: string; contentBase64?: string };
+            }>;
+          };
+        }>;
+      };
+    };
+    errors?: unknown;
+  };
+  if (json.errors) {
+    console.warn("[ThemeAppEmbed] main theme settings read failed:", json.errors);
+    return null;
+  }
+  const theme = json.data?.themes?.nodes?.[0];
+  const themeId = theme?.id;
+  if (!themeId) return null;
+  const raw = decodeThemeFileBody(theme.files?.nodes?.[0]?.body);
+  if (!raw.trim()) return null;
+  return { themeId, raw };
 }
 
 export type EnsureAppEmbedResult = {
@@ -145,39 +214,42 @@ export type EnsureAppEmbedResult = {
 /**
  * Enables the Approvefy app embed in config/settings_data.json on the live theme.
  * Requires write_themes (and theme file exemption for App Store apps).
+ *
+ * Fast path: 1 read query + optional upsert (no job wait, no post-write re-read).
  */
 export async function ensureAppEmbedEnabled(
   admin: AdminGraphqlClient,
 ): Promise<EnsureAppEmbedResult> {
   const fallback: EnsureAppEmbedResult = { enabled: false, writeFailed: true };
   try {
-    const themeId = await getMainThemeId(admin);
-    if (!themeId) return fallback;
-
-    const existingRaw = await readThemeFile(admin, themeId, SETTINGS_DATA_FILE);
-    if (!existingRaw?.trim()) {
+    const themeFile = await readMainThemeSettingsData(admin);
+    if (!themeFile) {
       console.warn("[ThemeAppEmbed] settings_data.json not found or empty");
       return fallback;
     }
 
+    const { themeId, raw: existingRaw } = themeFile;
     const parsed = JSON.parse(stripJsonComments(existingRaw)) as Record<string, unknown>;
     if (hasActiveAppEmbedInSettings(parsed)) {
       return { enabled: true, writeFailed: false };
     }
 
+    // Don't attempt writes that we already know Shopify will deny.
+    if (isThemeFileWriteCurrentlyDenied()) {
+      return fallback;
+    }
+
     const merged = mergeAppEmbedIntoSettingsData(existingRaw);
     if (!merged) return fallback;
 
-    const upsert = await upsertThemeFileByFilename(admin, themeId, SETTINGS_DATA_FILE, merged);
+    const upsert = await upsertThemeFileByFilename(admin, themeId, SETTINGS_DATA_FILE, merged, {
+      skipJobWait: true,
+    });
     if (!upsert.ok) {
       return fallback;
     }
 
-    const written = await readThemeFile(admin, themeId, SETTINGS_DATA_FILE);
-    if (!written?.trim()) {
-      return fallback;
-    }
-    const verified = JSON.parse(stripJsonComments(written)) as Record<string, unknown>;
+    const verified = JSON.parse(stripJsonComments(merged)) as Record<string, unknown>;
     const enabled = hasActiveAppEmbedInSettings(verified);
     return { enabled, writeFailed: !enabled };
   } catch (error) {
