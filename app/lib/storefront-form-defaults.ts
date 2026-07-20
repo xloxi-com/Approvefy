@@ -49,46 +49,46 @@ export function isBuiltinEnglishStorefrontDescription(
 
 /**
  * Resolve storefront heading for the active locale.
- * Returns null when unset so the storefront script can use its translation fallback.
+ * - `""` (explicit empty) → `""` so the storefront hides the heading
+ * - custom text → that text
+ * - null / builtin English → `null` so the storefront script uses `t()` / theme block
  */
 export function resolveLocalizedStorefrontHeading(
     formType: string | null | undefined,
     heading: string | null | undefined,
-    translations: Record<string, string>,
+    _translations: Record<string, string>,
 ): string | null {
     const type = normalizedFormType(formType);
+    if (typeof heading === "string" && !heading.trim()) {
+        return "";
+    }
     const trimmed = typeof heading === "string" ? heading.trim() : "";
     if (trimmed && !isBuiltinEnglishStorefrontHeading(trimmed, type)) {
         return trimmed;
     }
-    if (type === "company") {
-        const loc = (translations.b2b_company_heading || "").trim();
-        return loc || null;
-    }
-    const loc = (translations.create_your_account || "").trim();
-    return loc || null;
+    return null;
 }
 
 /**
  * Resolve storefront description for the active locale.
- * Returns null when unset so the storefront script can use its translation fallback.
+ * - `""` (explicit empty) → `""` so the storefront hides the description
+ * - custom text → that text
+ * - null / builtin English → `null` so the storefront script uses `t()` / theme block
  */
 export function resolveLocalizedStorefrontDescription(
     formType: string | null | undefined,
     description: string | null | undefined,
-    translations: Record<string, string>,
+    _translations: Record<string, string>,
 ): string | null {
     const type = normalizedFormType(formType);
+    if (typeof description === "string" && !description.trim()) {
+        return "";
+    }
     const trimmed = typeof description === "string" ? description.trim() : "";
     if (trimmed && !isBuiltinEnglishStorefrontDescription(trimmed, type)) {
         return trimmed;
     }
-    if (type === "company") {
-        const loc = (translations.b2b_company_description || "").trim();
-        return loc || null;
-    }
-    const loc = (translations.form_description || "").trim();
-    return loc || null;
+    return null;
 }
 
 /** @deprecated Use resolveLocalizedStorefrontHeading — do not inject English on the API. */
@@ -145,14 +145,19 @@ export function normalizeStorefrontSubmitButtonForDb(value: string): string | nu
     return trimmed;
 }
 
-/** Persist null when the merchant left the built-in English placeholder unchanged. */
+/**
+ * Persist storefront heading/description:
+ * - cleared field → `""` (hide on storefront)
+ * - built-in English default → `null` (use locale translations)
+ * - custom text → trimmed string
+ */
 export function normalizeStorefrontCopyForDb(
     value: string,
     formType: string | null | undefined,
     kind: "heading" | "description",
 ): string | null {
     const trimmed = value.trim();
-    if (!trimmed) return null;
+    if (!trimmed) return "";
     if (kind === "heading" && isBuiltinEnglishStorefrontHeading(trimmed, formType)) return null;
     if (kind === "description" && isBuiltinEnglishStorefrontDescription(trimmed, formType)) return null;
     return trimmed;
@@ -160,9 +165,37 @@ export function normalizeStorefrontCopyForDb(
 
 export type StorefrontFormDefaultCopyKey = keyof typeof STOREFRONT_FORM_DEFAULTS_EN;
 
-/** Load saved copy for the form builder — empty string stays empty (merchant cleared the field). */
-export function readStorefrontCopyFromDb(value: string | null | undefined): string {
-    return typeof value === "string" ? value : "";
+/** Default heading text for Form Builder fields (written in, not only as placeholder). */
+export function defaultStorefrontHeadingForFormType(formType: string | null | undefined): string {
+    return normalizedFormType(formType) === "company"
+        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading
+        : STOREFRONT_FORM_DEFAULTS_EN.create_your_account;
+}
+
+/** Default description text for Form Builder fields (written in, not only as placeholder). */
+export function defaultStorefrontDescriptionForFormType(formType: string | null | undefined): string {
+    return normalizedFormType(formType) === "company"
+        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
+        : STOREFRONT_FORM_DEFAULTS_EN.form_description;
+}
+
+/**
+ * Load saved copy for the form builder.
+ * - `""` stays empty (merchant cleared — hide on storefront)
+ * - `null` / unset → built-in default text written into the field
+ */
+export function readStorefrontCopyFromDb(
+    value: string | null | undefined,
+    formType?: string | null,
+    kind: "heading" | "description" = "heading",
+): string {
+    if (typeof value === "string") {
+        if (!value.trim()) return "";
+        return value;
+    }
+    return kind === "description"
+        ? defaultStorefrontDescriptionForFormType(formType)
+        : defaultStorefrontHeadingForFormType(formType);
 }
 
 /** Submit button: empty when unset so Form Builder shows the English placeholder only. */

@@ -38,6 +38,11 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import {
+    ensureFieldTranslationKey,
+    isCustomTranslatableFieldType,
+} from "../lib/custom-field-translations";
+import { syncCustomFieldTranslationsAfterFormSave } from "../lib/custom-field-translations.server";
 import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
@@ -311,6 +316,9 @@ function createFieldFromType(type: string, step = 1): FormField {
         width: "100",
         sortKey: newFieldSortKey(),
     };
+    if (isCustomTranslatableFieldType(normalizedType)) {
+        field.translationKey = ensureFieldTranslationKey({ type: normalizedType }).translationKey;
+    }
     if (normalizedType === "heading") {
         field.label = "Heading";
         field.headingLevel = "h3";
@@ -438,6 +446,8 @@ interface FormField {
      * and omitted when fields are validated for persistence.
      */
     sortKey?: string;
+    /** Stable i18n key for Settings → Form Translations (custom fields only). */
+    translationKey?: string;
 }
 
 function newFieldSortKey(): string {
@@ -450,6 +460,29 @@ function newFieldSortKey(): string {
 /** Ensures each field has a stable sortable id (required because index-based ids break @dnd-kit after reorder). */
 function assignSortKeys(list: FormField[]): FormField[] {
     return list.map((f) => (f.sortKey ? f : { ...f, sortKey: newFieldSortKey() }));
+}
+
+/**
+ * Re-apply server fields after save without regenerating sort keys (new keys remount every row and feel like a reset).
+ * Match previous keys by index when the field type is unchanged; otherwise generate a new key.
+ */
+function mergeSortKeysFromPrevious(saved: FormField[], previous: FormField[]): FormField[] {
+    return saved.map((field, index) => {
+        const prev = previous[index];
+        if (prev?.sortKey && normalizeFieldType(prev.type) === normalizeFieldType(field.type)) {
+            return { ...field, sortKey: prev.sortKey };
+        }
+        const prevByType = previous.find(
+            (p) =>
+                p.sortKey &&
+                normalizeFieldType(p.type) === normalizeFieldType(field.type) &&
+                SINGLE_INSTANCE_FIELD_TYPES.has(normalizeFieldType(field.type)),
+        );
+        if (prevByType?.sortKey) {
+            return { ...field, sortKey: prevByType.sortKey };
+        }
+        return { ...field, sortKey: field.sortKey || newFieldSortKey() };
+    });
 }
 
 /**
@@ -1324,8 +1357,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             isDefault = dbForm.isDefault ?? false;
             enabled = dbForm.enabled !== false;
             showProgressBar = readShowProgressBarForForm(dbForm.formType, dbForm.showProgressBar);
-            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading);
-            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription);
+            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading, formType, "heading");
+            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription, formType, "description");
             storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(dbForm.storefrontSubmitButtonText);
             customerTags = formatFormCustomerTagsForInput(dbForm.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
@@ -1351,8 +1384,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             isDefault = dbForm.isDefault ?? false;
             enabled = dbForm.enabled !== false;
             showProgressBar = readShowProgressBarForForm(dbForm.formType, dbForm.showProgressBar);
-            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading);
-            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription);
+            storefrontHeading = readStorefrontCopyFromDb(dbForm.storefrontHeading, formType, "heading");
+            storefrontDescription = readStorefrontCopyFromDb(dbForm.storefrontDescription, formType, "description");
             storefrontSubmitButtonText = readStorefrontSubmitButtonFromDb(dbForm.storefrontSubmitButtonText);
             customerTags = formatFormCustomerTagsForInput(dbForm.customerTags);
             config = { fields: (dbForm.fields ?? []) as unknown as FormField[] };
@@ -1372,10 +1405,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
 
     const hadRemovedFields = config.fields.some((f) => isRemovedFormFieldType(f?.type));
+    let hadMissingTranslationKeys = false;
     config.fields = config.fields.map((f) => {
         const normalized = normalizeFieldOptions(f as FormField);
         const normalizedType = normalizeFieldType(f.type);
-        const next: FormField = {
+        let next: FormField = {
             ...normalized,
             type: normalizedType,
             required: Boolean(f.required),
@@ -1391,6 +1425,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             next.newsletterChannels = normalizeNewsletterChannelEnabled(
                 (f as FormField).newsletterChannels,
             );
+        }
+        if (isCustomTranslatableFieldType(normalizedType)) {
+            const before = typeof next.translationKey === "string" ? next.translationKey.trim() : "";
+            next = ensureFieldTranslationKey(next) as FormField;
+            if (!before || before !== (next.translationKey || "")) {
+                hadMissingTranslationKeys = true;
+            }
         }
         return next;
     });
@@ -1421,13 +1462,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const hadDuplicateSingleInstanceFields = config.fields.length !== fieldCountBeforeDedup;
 
     /** Drop retired fields (e.g. VAT Number) from the saved form so they stay gone. */
-    if (formId && (hadRemovedFields || hadDuplicateSingleInstanceFields)) {
+    if (formId && (hadRemovedFields || hadDuplicateSingleInstanceFields || hadMissingTranslationKeys)) {
         try {
             await prisma.formConfig.update({
                 where: { id: formId },
                 data: { fields: config.fields as never },
             });
             formUpdatedAt = new Date().toISOString();
+            if (hadMissingTranslationKeys) {
+                void syncCustomFieldTranslationsAfterFormSave(shop, config.fields).catch((err) => {
+                    console.warn("[FormBuilder] sync custom field translations on load failed:", err);
+                });
+            }
         } catch (e) {
             console.warn("Failed to strip removed or duplicate form fields:", e);
         }
@@ -1483,7 +1529,7 @@ function validateField(raw: unknown): FormField | null {
     const ALLOWED_FILE_SIZE_MB = [2, 5, 10, 15, 20, 25] as const;
     let maxFileCount: number | undefined;
     let maxFileSizeMb: number | undefined;
-    if (type === "file_upload") {
+    if (normalizedType === "file_upload") {
         const raw = o.maxFileCount;
         if (typeof raw === "number" && raw >= 1 && raw <= 20) maxFileCount = Math.floor(raw);
         else if (typeof raw === "string") {
@@ -1511,7 +1557,7 @@ function validateField(raw: unknown): FormField | null {
     }
     const validDateFormats = new Set(DATE_FORMAT_OPTIONS.map((o) => o.value));
     const dateFormat =
-        type === "date"
+        normalizedType === "date"
             ? typeof o.dateFormat === "string" && validDateFormats.has(o.dateFormat.trim())
                 ? o.dateFormat.trim()
                 : "dd_slash_mm_yyyy"
@@ -1521,7 +1567,7 @@ function validateField(raw: unknown): FormField | null {
             ? normalizeTextFormat(o.textFormat)
             : undefined;
     let minRequired: number | undefined;
-    if (type === "checkbox") {
+    if (normalizedType === "checkbox") {
         const raw = o.minRequired;
         if (typeof raw === "number" && raw >= 0 && raw <= 10) minRequired = Math.floor(raw);
         else if (typeof raw === "string") {
@@ -1531,7 +1577,7 @@ function validateField(raw: unknown): FormField | null {
     }
     const field: FormField = {
         label,
-        type,
+        type: normalizedType || "text",
         required,
         enabled,
         step,
@@ -1539,7 +1585,7 @@ function validateField(raw: unknown): FormField | null {
         helpText: helpText || undefined,
         placeholder: placeholder || undefined,
         width: width as "30" | "50" | "100",
-        headingLevel: type === "heading" ? (headingLevel as "h2" | "h3" | "h4") : undefined,
+        headingLevel: normalizedType === "heading" ? (headingLevel as "h2" | "h3" | "h4") : undefined,
         options: options?.length ? options : undefined,
         phoneCountryCode: phoneCountryCode || undefined,
         showAllCountries: showAllCountries || undefined,
@@ -1557,6 +1603,13 @@ function validateField(raw: unknown): FormField | null {
                 ? normalizeNewsletterChannelOrder(o.newsletterChannelOrder)
                 : undefined,
     };
+    if (isCustomTranslatableFieldType(normalizedType)) {
+        const rawKey = typeof o.translationKey === "string" ? o.translationKey.trim() : "";
+        field.translationKey = ensureFieldTranslationKey({
+            type: normalizedType,
+            translationKey: rawKey || undefined,
+        }).translationKey;
+    }
     if (normalizedType === "newsletter") {
         const order = field.newsletterChannelOrder ?? [...DEFAULT_NEWSLETTER_CHANNEL_ORDER];
         const labelsByChannel = resolveNewsletterLabelsByChannel(order, field.options);
@@ -1789,7 +1842,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             void markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            return { success: true, formId: formIdParam, formUpdatedAt: fresh?.updatedAt.toISOString() ?? null };
+            void syncCustomFieldTranslationsAfterFormSave(shop, fieldsJson).catch((err) => {
+                console.warn("[FormBuilder] syncCustomFieldTranslationsAfterFormSave failed:", err);
+            });
+            return {
+                success: true,
+                formId: formIdParam,
+                formUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+                fields: fieldsJson,
+                name,
+                formType: safeFormType,
+                isDefault,
+                enabled,
+                showProgressBar,
+                storefrontHeading: readStorefrontCopyFromDb(storefrontHeading, safeFormType, "heading"),
+                storefrontDescription: readStorefrontCopyFromDb(
+                    storefrontDescription,
+                    safeFormType,
+                    "description",
+                ),
+                storefrontSubmitButtonText,
+                customerTags: formatFormCustomerTagsForInput(customerTagsJson),
+            };
         } else {
             const created = await prisma.formConfig.create({
                 data: {
@@ -1846,7 +1920,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             void markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            return { success: true, formId: created.id, formUpdatedAt: created.updatedAt.toISOString() };
+            void syncCustomFieldTranslationsAfterFormSave(shop, fieldsJson).catch((err) => {
+                console.warn("[FormBuilder] syncCustomFieldTranslationsAfterFormSave failed:", err);
+            });
+            return {
+                success: true,
+                formId: created.id,
+                formUpdatedAt: created.updatedAt.toISOString(),
+                fields: fieldsJson,
+                name,
+                formType: safeFormType,
+                isDefault,
+                enabled,
+                showProgressBar,
+                storefrontHeading: readStorefrontCopyFromDb(storefrontHeading, safeFormType, "heading"),
+                storefrontDescription: readStorefrontCopyFromDb(
+                    storefrontDescription,
+                    safeFormType,
+                    "description",
+                ),
+                storefrontSubmitButtonText,
+                customerTags: formatFormCustomerTagsForInput(customerTagsJson),
+            };
         }
     } catch (dbError) {
         console.error("DB config save failed:", dbError);
@@ -1914,6 +2009,8 @@ export default function FormBuilder() {
         return initialFieldsForMountRef.current.map((f) => ({ ...f }));
     };
     const [fields, setFields] = useState<FormField[]>(() => bootstrapFieldListFromLoader());
+    const fieldsRef = useRef(fields);
+    fieldsRef.current = fields;
     const [name, setName] = useState(loaderName ?? "");
     const [formType, setFormType] = useState(loaderFormType ?? "wholesale");
     const [isDefault, setIsDefault] = useState(loaderIsDefault ?? false);
@@ -2043,12 +2140,17 @@ export default function FormBuilder() {
     }));
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(loaderFormUpdatedAt ?? null);
     const lastSyncedLoaderRevisionRef = useRef<string | null>(null);
+    /** Prevents the post-save effect from re-running when `fields`/other state change while actionData.success is still set. */
+    const lastHandledSaveRevisionRef = useRef<string | null>(null);
     useEffect(() => {
         const revision = `${loaderFormId ?? ""}|${loaderFormUpdatedAt ?? ""}`;
         if (lastSyncedLoaderRevisionRef.current === revision) return;
         lastSyncedLoaderRevisionRef.current = revision;
         initialFieldsForMountRef.current = null;
-        const tagged = assignSortKeys(normalizeAndDeduplicateFieldTypes(initialConfig.fields || [])).map((f) => ({ ...f }));
+        const tagged = mergeSortKeysFromPrevious(
+            normalizeAndDeduplicateFieldTypes(initialConfig.fields || []),
+            fieldsRef.current,
+        ).map((f) => ({ ...f }));
         initialFieldsForMountRef.current = tagged;
         setFields(tagged.map((f) => ({ ...f })));
         setName(loaderName ?? "");
@@ -2168,46 +2270,102 @@ export default function FormBuilder() {
             navigate(`/app/form-builder?formId=${actionData.formId}`, { replace: true });
         }
     }, [actionData?.success, actionData?.formId, loaderIsNew, navigate]);
-    // After successful save, mark current values as the new saved baseline and revalidate loader
+    /**
+     * After a successful save: apply the server-persisted snapshot once, mark the loader revision
+     * as synced so revalidate cannot clobber local edits, then optionally revalidate.
+     * Do NOT depend on live `fields`/form state — that re-fired this effect and caused intermittent resets.
+     */
     useEffect(() => {
-        if (actionData?.success) {
-            const at = (actionData as { formUpdatedAt?: string | null }).formUpdatedAt ?? null;
-            if (at) setLastSavedAtDisplay(at);
-            setSavedState({
-                fields,
-                name,
-                formType,
-                isDefault,
-                enabled,
-                showProgressBar: formSupportsMultiStepSettings(formType) ? showProgressBar : false,
-                storefrontHeading,
-                storefrontDescription,
-                storefrontSubmitButtonText,
-                customerTags,
-                themeSettings,
-                customCss,
-                appearanceTemplateId,
-                formUpdatedAt: at,
-            });
-            revalidator.revalidate();
-        }
-    }, [
-        actionData,
-        fields,
-        name,
-        formType,
-        isDefault,
-        enabled,
-        showProgressBar,
-        storefrontHeading,
-        storefrontDescription,
-        storefrontSubmitButtonText,
-        customerTags,
-        themeSettings,
-        customCss,
-        appearanceTemplateId,
-        revalidator,
-    ]);
+        if (!actionData?.success) return;
+        const at = (actionData as { formUpdatedAt?: string | null }).formUpdatedAt ?? null;
+        const savedFormId = (actionData as { formId?: string | null }).formId ?? loaderFormId ?? "";
+        const revision = `${savedFormId}|${at ?? ""}`;
+        if (lastHandledSaveRevisionRef.current === revision) return;
+        lastHandledSaveRevisionRef.current = revision;
+
+        const actionFields = Array.isArray((actionData as { fields?: unknown }).fields)
+            ? ((actionData as { fields: FormField[] }).fields)
+            : null;
+        const previousFields = fieldsRef.current;
+        // Prefer server snapshot; keep existing sortKeys so field rows do not remount after save.
+        const tagged = mergeSortKeysFromPrevious(
+            normalizeAndDeduplicateFieldTypes(actionFields ?? previousFields),
+            previousFields,
+        ).map((f) => ({ ...f }));
+
+        const nextName =
+            typeof (actionData as { name?: string }).name === "string"
+                ? (actionData as { name: string }).name
+                : name;
+        const nextFormType =
+            typeof (actionData as { formType?: string }).formType === "string"
+                ? (actionData as { formType: string }).formType
+                : formType;
+        const nextIsDefault =
+            typeof (actionData as { isDefault?: boolean }).isDefault === "boolean"
+                ? (actionData as { isDefault: boolean }).isDefault
+                : isDefault;
+        const nextEnabled =
+            typeof (actionData as { enabled?: boolean }).enabled === "boolean"
+                ? (actionData as { enabled: boolean }).enabled
+                : enabled;
+        const nextShowProgressBar =
+            typeof (actionData as { showProgressBar?: boolean }).showProgressBar === "boolean"
+                ? (actionData as { showProgressBar: boolean }).showProgressBar
+                : formSupportsMultiStepSettings(nextFormType)
+                  ? showProgressBar
+                  : false;
+        const nextHeading =
+            typeof (actionData as { storefrontHeading?: string }).storefrontHeading === "string"
+                ? (actionData as { storefrontHeading: string }).storefrontHeading
+                : storefrontHeading;
+        const nextDescription =
+            typeof (actionData as { storefrontDescription?: string }).storefrontDescription === "string"
+                ? (actionData as { storefrontDescription: string }).storefrontDescription
+                : storefrontDescription;
+        const nextSubmit =
+            typeof (actionData as { storefrontSubmitButtonText?: string }).storefrontSubmitButtonText ===
+            "string"
+                ? (actionData as { storefrontSubmitButtonText: string }).storefrontSubmitButtonText
+                : storefrontSubmitButtonText;
+        const nextTags =
+            typeof (actionData as { customerTags?: string }).customerTags === "string"
+                ? (actionData as { customerTags: string }).customerTags
+                : customerTags;
+
+        initialFieldsForMountRef.current = tagged;
+        setFields(tagged.map((f) => ({ ...f })));
+        setName(nextName);
+        setFormType(nextFormType);
+        setIsDefault(nextIsDefault);
+        setEnabled(nextEnabled);
+        setShowProgressBar(readShowProgressBarForForm(nextFormType, nextShowProgressBar));
+        setStorefrontHeading(nextHeading);
+        setStorefrontDescription(nextDescription);
+        setStorefrontSubmitButtonText(nextSubmit);
+        setCustomerTags(nextTags);
+        if (at) setLastSavedAtDisplay(at);
+        setSavedState({
+            fields: tagged.map((f) => ({ ...f })),
+            name: nextName,
+            formType: nextFormType,
+            isDefault: nextIsDefault,
+            enabled: nextEnabled,
+            showProgressBar: formSupportsMultiStepSettings(nextFormType) ? nextShowProgressBar : false,
+            storefrontHeading: nextHeading,
+            storefrontDescription: nextDescription,
+            storefrontSubmitButtonText: nextSubmit,
+            customerTags: nextTags,
+            themeSettings,
+            customCss,
+            appearanceTemplateId,
+            formUpdatedAt: at,
+        });
+        // Skip the loader→editor overwrite for this revision (revalidate still refreshes other loader data).
+        lastSyncedLoaderRevisionRef.current = revision;
+        revalidator.revalidate();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only react to actionData success identity
+    }, [actionData, revalidator, loaderFormId]);
     if (actionData?.success === false && actionData?.error && !showErrorToast) {
         setTimeout(() => setShowErrorToast(true), 100);
     }
@@ -2922,6 +3080,7 @@ export default function FormBuilder() {
                                 <div className="form-preview-wrapper">
                                     <div className="custom-registration-container fb-preview-storefront" style={previewContainerStyle}>
                                         <div id="fb-preview-form">
+                                            {(storefrontHeading || "").trim() ? (
                                             <h2
                                                 className="approvefy-form-title"
                                                 style={{
@@ -2936,11 +3095,10 @@ export default function FormBuilder() {
                                                     overflowWrap: "break-word",
                                                 }}
                                             >
-                                                {(storefrontHeading || "").trim() ||
-                                                    (formType === "company"
-                                                        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading
-                                                        : STOREFRONT_FORM_DEFAULTS_EN.create_your_account)}
+                                                {(storefrontHeading || "").trim()}
                                             </h2>
+                                            ) : null}
+                                            {(storefrontDescription || "").trim() ? (
                                             <p
                                                 className="form-description"
                                                 style={{
@@ -2950,11 +3108,9 @@ export default function FormBuilder() {
                                                     color: previewVisualTheme.formDescriptionColor,
                                                 }}
                                             >
-                                                {(storefrontDescription || "").trim() ||
-                                                    (formType === "company"
-                                                        ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
-                                                        : STOREFRONT_FORM_DEFAULTS_EN.form_description)}
+                                                {(storefrontDescription || "").trim()}
                                             </p>
+                                            ) : null}
                                             {formSupportsMultiStepSettings(formType) && previewStepCount > 1 && (
                                                 <>
                                                     {showProgressBar && (

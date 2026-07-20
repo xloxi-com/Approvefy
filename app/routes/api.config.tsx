@@ -677,16 +677,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     ...customerApprovalSettings,
                     approvalMode: "auto",
                     approvedTag: "status:approved",
-                    showAuthTabsOnRegistration: true,
                 };
             }
-        }
-
-        if (customerApprovalSettings) {
-            customerApprovalSettings = {
-                ...customerApprovalSettings,
-                showAuthTabsOnRegistration: true,
-            };
         }
 
         const resolvedFormType =

@@ -70,6 +70,10 @@ import { getShopDisplayName, parseShopFromGraphqlResponse } from "../lib/liquid-
 import { invalidateCustomerApprovalModeCache } from "../models/approval.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
+import {
+    customFieldEntriesToEnglishDefaults,
+    loadShopCustomFieldTranslationEntries,
+} from "../lib/custom-field-translations.server";
 import { ensureRegistrationStorefrontPage, syncRegistrationPageStorefrontVisibility } from "../lib/registration-page.server";
 import { withOnboardingSettingsSaved } from "../lib/onboarding-status.server";
 import {
@@ -744,7 +748,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             ...customerApprovalSettings,
             approvalMode: "auto",
             approvedTag: "status:approved",
-            showAuthTabsOnRegistration: true,
         };
     }
 
@@ -757,12 +760,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     languageOptions = limitedLanguageSettings.languageOptions;
     formTranslations = limitedLanguageSettings.formTranslations;
 
-    customerApprovalSettings = {
-        ...customerApprovalSettings,
-        showAuthTabsOnRegistration: true,
-    };
-
     const allLangs = [...CORE_LANGUAGES];
+
+    const customFieldEntries = await loadShopCustomFieldTranslationEntries(shop);
+    const customFieldDefaults = customFieldEntriesToEnglishDefaults(customFieldEntries);
+    const defaultTranslationsEnMerged = { ...DEFAULT_TRANSLATIONS_EN, ...customFieldDefaults };
+    // Built-in keys first, then custom field labels (and help/placeholder keys).
+    const translationKeysMerged = [
+        ...TRANSLATION_KEYS,
+        ...Object.keys(customFieldDefaults).filter((k) => !TRANSLATION_KEYS.includes(k)),
+    ];
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
     return {
@@ -770,8 +777,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         languageOptions,
         allLanguages: allLangs,
         formTranslations,
-        translationKeys: TRANSLATION_KEYS,
-        defaultTranslationsEn: DEFAULT_TRANSLATIONS_EN,
+        translationKeys: translationKeysMerged,
+        defaultTranslationsEn: defaultTranslationsEnMerged,
         defaultTranslationsByLang: DEFAULT_TRANSLATIONS_BY_LANG,
         customerApprovalSettings,
         smtpSettings,
@@ -822,6 +829,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     formTranslations,
                 },
             });
+            invalidateCache(shopKey(shop, "appSettings"));
             const fresh = await prisma.appSettings.findUnique({ where: { shop }, select: { updatedAt: true } });
             return {
                 success: true,
@@ -1001,7 +1009,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
     let settingsToPersist = {
         ...(customerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS),
-        showAuthTabsOnRegistration: true,
     };
 
     let previousCasForBasic: Record<string, unknown> | null = null;
@@ -1383,6 +1390,11 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         return init;
     }, [formTranslations, languageOptions, defaultTranslationsEn, defaultTranslationsByLang]);
     const [translations, setTranslations] = useState<Record<string, Record<string, string>>>(buildTranslationsFromLoader);
+    /** Prevents loader→translations overwrite after save / while editing (same race as form-builder). */
+    const lastSyncedTranslationsRevisionRef = useRef<string | null>(null);
+    const lastHandledTranslationsSaveRef = useRef<string | null>(null);
+    const skipSyncAfterSaveRef = useRef(false);
+    const hasUnsavedChangesRef = useRef(false);
 
     const enabledCodesList = useMemo(() => {
         const codesArray = Array.from(enabledCodes);
@@ -1411,10 +1423,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         });
     }, [translationKeys, defaultTranslationsEn, translationSearch, translations, selectedLangTab]);
 
+    // Sync translations from loader only when server revision changes and the user is not mid-edit.
     useEffect(() => {
+        const revision = initialAppSettingsUpdatedAt ?? "__none__";
+        if (lastSyncedTranslationsRevisionRef.current === revision) return;
+        if (hasUnsavedChangesRef.current) return;
+        lastSyncedTranslationsRevisionRef.current = revision;
         const next = buildTranslationsFromLoader();
         setTranslations((prev) => (serializedSettingsEqual(prev, next) ? prev : next));
-    }, [buildTranslationsFromLoader]);
+    }, [buildTranslationsFromLoader, initialAppSettingsUpdatedAt]);
 
     useEffect(() => {
         if (!enabledCodesList.includes(selectedLangTab)) {
@@ -1440,16 +1457,28 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   success?: boolean;
                   translationsSaved?: boolean;
                   formTranslations?: Record<string, Record<string, string>>;
+                  settingsUpdatedAt?: string | null;
               }
             | undefined;
-        if (data?.translationsSaved && data?.formTranslations) {
-            const init: Record<string, Record<string, string>> = {};
-            const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
-            langs.forEach((lang) => {
-                init[lang] = getLangTranslations(data.formTranslations!, lang, defaultTranslationsEn, defaultTranslationsByLang);
-            });
-            setTranslations(init);
-        }
+        if (!data?.translationsSaved || !data?.formTranslations) return;
+        const at = data.settingsUpdatedAt ?? "";
+        const handleKey = `${at}|translations`;
+        if (lastHandledTranslationsSaveRef.current === handleKey) return;
+        lastHandledTranslationsSaveRef.current = handleKey;
+
+        const init: Record<string, Record<string, string>> = {};
+        const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
+        langs.forEach((lang) => {
+            init[lang] = getLangTranslations(
+                data.formTranslations!,
+                lang,
+                defaultTranslationsEn,
+                defaultTranslationsByLang,
+            );
+        });
+        setTranslations(init);
+        lastSyncedTranslationsRevisionRef.current = data.settingsUpdatedAt ?? "__none__";
+        if (data.settingsUpdatedAt) setLastSavedAtDisplay(data.settingsUpdatedAt);
     }, [actionData, defaultTranslationsEn, defaultTranslationsByLang]);
 
     const [showToast, setShowToast] = useState(false);
@@ -1497,8 +1526,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const initialTranslations = useMemo(() => buildTranslationsFromLoader(), [buildTranslationsFromLoader]);
 
     // After a successful save, don't overwrite form with loader data (revalidation may still have stale data).
-    const skipSyncAfterSaveRef = useRef(false);
-    const hasUnsavedChangesRef = useRef(false);
     const syncedServerRevisionRef = useRef<string | null>(null);
 
     const applyApprovalSettingsFromLoader = useCallback((approval: CustomerApprovalSettings) => {
@@ -1614,10 +1641,27 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             success?: boolean;
             settingsUpdatedAt?: string | null;
             translationsSaved?: boolean;
+            formTranslations?: Record<string, Record<string, string>>;
         } | undefined;
         if (data?.success) {
             const at = data.settingsUpdatedAt ?? null;
             if (at) setLastSavedAtDisplay(at);
+
+            let translationsForBaseline = translations;
+            if (data.translationsSaved && data.formTranslations) {
+                const init: Record<string, Record<string, string>> = {};
+                const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
+                langs.forEach((lang) => {
+                    init[lang] = getLangTranslations(
+                        data.formTranslations!,
+                        lang,
+                        defaultTranslationsEn,
+                        defaultTranslationsByLang,
+                    );
+                });
+                translationsForBaseline = init;
+            }
+
             lastSavedBaselineRef.current = {
                 customerApprovalSettings: {
                     ...customerApprovalSettings,
@@ -1627,7 +1671,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 selectedDefault,
                 enabledCodes: [...enabledCodes],
                 customLanguages: [...customLanguages],
-                translations: JSON.parse(JSON.stringify(translations)),
+                translations: JSON.parse(JSON.stringify(translationsForBaseline)),
                 smtp: {
                     host: smtpHost,
                     port: parseInt(smtpPort, 10) || 587,
@@ -1639,6 +1683,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 appSettingsUpdatedAt: at,
             };
             setBaselineVersion((v) => v + 1);
+            // Mark loader revision synced so revalidation cannot clobber the just-saved UI.
+            syncedServerRevisionRef.current = at ?? "__none__";
+            lastSyncedTranslationsRevisionRef.current = at ?? "__none__";
+            skipSyncAfterSaveRef.current = true;
             // Password is only for “pending change”; after full settings save it is persisted and must be cleared
             // so hasUnsavedChanges does not stay true. (Skip when only translations were saved — user may still be editing SMTP.)
             if (!data.translationsSaved) {
@@ -1748,6 +1796,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
         }
         setBaselineVersion((v) => v + 1);
+        // Align translation sync revision so discard is not immediately overwritten by loader.
+        lastSyncedTranslationsRevisionRef.current = initialAppSettingsUpdatedAt ?? "__none__";
     }, [
         initialApprovalForCompare,
         defaultLanguage,
@@ -1898,6 +1948,19 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const storeUi = useMemo(() => getSettingsStoreUiStrings("en"), []);
 
     useEffect(() => {
+        // Don't clobber "Last saved" from a stale loader revalidation after a successful save.
+        if (hasUnsavedChangesRef.current) return;
+        if (skipSyncAfterSaveRef.current) return;
+        if (lastSavedBaselineRef.current?.appSettingsUpdatedAt) {
+            const baselineAt = lastSavedBaselineRef.current.appSettingsUpdatedAt;
+            if (
+                initialAppSettingsUpdatedAt &&
+                baselineAt &&
+                new Date(initialAppSettingsUpdatedAt).getTime() < new Date(baselineAt).getTime()
+            ) {
+                return;
+            }
+        }
         setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
     }, [initialAppSettingsUpdatedAt]);
 
@@ -2246,7 +2309,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
 
                                 <SectionCard title="Form Translations">
                                     <p style={{ marginBottom: 16, color: "#6d7175" }}>
-                                        Translate registration form labels and messages. Edit manually and save.
+                                        Translate registration form labels and messages. Custom fields you add in the
+                                        form builder appear here automatically. Edit manually and save.
                                     </p>
                                     <Tabs
                                         tabs={enabledCodesList.map((code) => {
@@ -2280,11 +2344,20 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 <BlockStack gap="400">
                                                     {filteredTranslationKeys.map((key) => {
                                                         const englishText = defaultTranslationsEn[key] ?? key.replace(/_/g, " ");
+                                                        const isCustomField = key.startsWith("custom_field_");
                                                         return (
                                                             <TextField
                                                                 key={key}
                                                                 label={englishText}
-                                                                helpText={code !== "en" ? `Key: ${key}` : undefined}
+                                                                helpText={
+                                                                    code !== "en"
+                                                                        ? isCustomField
+                                                                            ? `Custom field · Key: ${key}`
+                                                                            : `Key: ${key}`
+                                                                        : isCustomField
+                                                                          ? "Custom field from form builder"
+                                                                          : undefined
+                                                                }
                                                                 value={(translations[code] || {})[key] ?? (defaultTranslationsByLang[code]?.[key] ?? defaultTranslationsEn[key]) ?? ""}
                                                                 onChange={(v) => updateTranslation(code, key, v)}
                                                                 autoComplete="off"
@@ -2319,125 +2392,205 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                         )}
 
                         {activeMainSectionId === "customer-approval" && (
-                            <SectionCard title="Customer approval options">
-                                <p style={{ marginBottom: 16, color: "#6d7175" }}>
-                                    Configure how new registrations are approved and what happens after form submit.
-                                </p>
-                                {planManualApprovalLocked ? (
-                                    <Box paddingBlockEnd="400">
-                                        <Text as="p" variant="bodySm" tone="subdued">
-                                            <Text as="span" fontWeight="semibold">
-                                                Standard or Premium:
-                                            </Text>{" "}
-                                            Manual approval and the approved-customer tag below are editable on Standard
-                                            or Premium. Basic keeps automatic approval only—upgrade from the banner at
-                                            the top of Settings or open{" "}
-                                            <Text as="span" fontWeight="semibold">
-                                                Pricing
-                                            </Text>
-                                            .
+                            <BlockStack gap="400">
+                                <SectionCard title="Approval mode">
+                                    <BlockStack gap="400">
+                                        <Text as="p" tone="subdued">
+                                            Choose how new registrations are approved and which Shopify customer tag
+                                            marks approved customers.
                                         </Text>
-                                    </Box>
-                                ) : null}
-                                <BlockStack gap="400">
-                                    <ChoiceList
-                                        title="Approval mode"
-                                        choices={[
-                                            { label: "Manual approval", value: "manual" },
-                                            { label: "Auto approval", value: "auto" },
-                                        ]}
-                                        selected={[customerApprovalSettings.approvalMode]}
-                                        disabled={planManualApprovalLocked}
-                                        onChange={(selected) =>
-                                            setCustomerApprovalSettings((prev) => ({
-                                                ...prev,
-                                                approvalMode: (selected[0] as "manual" | "auto") || "manual",
-                                            }))
-                                        }
-                                    />
-                                    <TextField
-                                        label="Approved customer tag"
-                                        value={customerApprovalSettings.approvedTag}
-                                        disabled={planManualApprovalLocked}
-                                        onChange={(val) =>
-                                            setCustomerApprovalSettings((prev) => ({ ...prev, approvedTag: val }))
-                                        }
-                                        placeholder="status:approved"
-                                        autoComplete="off"
-                                        helpText={
-                                            planManualApprovalLocked
-                                                ? "Standard or Premium: set the Shopify tag used to treat customers as approved. Upgrade to edit this value."
-                                                : "Customers with this Shopify customer tag are treated as approved. The storefront uses this to hide the registration form and allow approved-customer flows."
-                                        }
-                                    />
-                                    <ChoiceList
-                                        title="After submit"
-                                        choices={[
-                                            { label: "Redirect to URL", value: "redirect" },
-                                            { label: "Clear form, and show messages", value: "message" },
-                                        ]}
-                                        selected={[customerApprovalSettings.afterSubmit]}
-                                        onChange={(selected) =>
-                                            setCustomerApprovalSettings((prev) => ({
-                                                ...prev,
-                                                afterSubmit: (selected[0] as "redirect" | "message") || "message",
-                                            }))
-                                        }
-                                    />
-                                    {customerApprovalSettings.afterSubmit === "redirect" && (
-                                        <TextField
-                                            label="Redirect URL"
-                                            value={customerApprovalSettings.redirectUrl}
-                                            onChange={(val) =>
-                                                setCustomerApprovalSettings((prev) => ({ ...prev, redirectUrl: val }))
-                                            }
-                                            placeholder="https://your-store.com/thank-you"
-                                            autoComplete="off"
-                                            type="url"
-                                            helpText="Prefer a page like /pages/thank-you. /account/login and /account/register on your storefront are allowed. Other /account paths (account home, orders, checkout callbacks) are ignored so customers are not sent into a broken sign-in flow."
-                                        />
-                                    )}
-                                    {customerApprovalSettings.afterSubmit === "message" && (
-                                        <TextField
-                                            label="Thank you message"
-                                            value={customerApprovalSettings.successMessage}
-                                            onChange={(val) =>
-                                                setCustomerApprovalSettings((prev) => ({ ...prev, successMessage: val }))
-                                            }
-                                            multiline={4}
-                                            placeholder="Registration successful! Your account is pending approval. You will receive an email once approved."
-                                            autoComplete="off"
-                                            helpText="Shown after successful registration when form is cleared. You can use simple HTML (e.g. <strong>bold</strong>)."
-                                        />
-                                    )}
-                                    <TextField
-                                        label="Pending approval screen title"
-                                        value={customerApprovalSettings.pendingRegistrationScreenTitle}
-                                        onChange={(val) =>
-                                            setCustomerApprovalSettings((prev) => ({
-                                                ...prev,
-                                                pendingRegistrationScreenTitle: val,
-                                            }))
-                                        }
-                                        multiline={2}
-                                        autoComplete="off"
-                                        helpText="Heading on the centered card when a registration is waiting for approval (e.g. logged-in customer on /account/register). Plain text only. Clear both fields and save to use form translations for this card."
-                                    />
-                                    <TextField
-                                        label="Pending approval screen message"
-                                        value={customerApprovalSettings.pendingRegistrationScreenMessage}
-                                        onChange={(val) =>
-                                            setCustomerApprovalSettings((prev) => ({
-                                                ...prev,
-                                                pendingRegistrationScreenMessage: val,
-                                            }))
-                                        }
-                                        multiline={4}
-                                        autoComplete="off"
-                                        helpText="Body text under the title on that same card. Clear both fields and save to use the storefront language strings (Settings → Form translations) instead."
-                                    />
-                                </BlockStack>
-                            </SectionCard>
+                                        {planManualApprovalLocked ? (
+                                            <Box>
+                                                <Text as="p" variant="bodySm" tone="subdued">
+                                                    <Text as="span" fontWeight="semibold">
+                                                        Standard or Premium:
+                                                    </Text>{" "}
+                                                    Manual approval and the approved-customer tag below are editable on
+                                                    Standard or Premium. Basic keeps automatic approval only—upgrade from
+                                                    the banner at the top of Settings or open{" "}
+                                                    <Text as="span" fontWeight="semibold">
+                                                        Pricing
+                                                    </Text>
+                                                    .
+                                                </Text>
+                                            </Box>
+                                        ) : null}
+                                        <Card>
+                                            <BlockStack gap="300">
+                                                <Text as="h3" variant="headingSm">
+                                                    Approval mode
+                                                </Text>
+                                                <ChoiceList
+                                                    title="Approval mode"
+                                                    titleHidden
+                                                    choices={[
+                                                        { label: "Manual approval", value: "manual" },
+                                                        { label: "Auto approval", value: "auto" },
+                                                    ]}
+                                                    selected={[customerApprovalSettings.approvalMode]}
+                                                    disabled={planManualApprovalLocked}
+                                                    onChange={(selected) =>
+                                                        setCustomerApprovalSettings((prev) => ({
+                                                            ...prev,
+                                                            approvalMode: (selected[0] as "manual" | "auto") || "manual",
+                                                        }))
+                                                    }
+                                                />
+                                            </BlockStack>
+                                        </Card>
+                                        <Card>
+                                            <BlockStack gap="300">
+                                                <Text as="h3" variant="headingSm">
+                                                    Approved customer tag
+                                                </Text>
+                                                <TextField
+                                                    label="Approved customer tag"
+                                                    labelHidden
+                                                    value={customerApprovalSettings.approvedTag}
+                                                    disabled={planManualApprovalLocked}
+                                                    onChange={(val) =>
+                                                        setCustomerApprovalSettings((prev) => ({
+                                                            ...prev,
+                                                            approvedTag: val,
+                                                        }))
+                                                    }
+                                                    placeholder="status:approved"
+                                                    autoComplete="off"
+                                                    helpText={
+                                                        planManualApprovalLocked
+                                                            ? "Standard or Premium: set the Shopify tag used to treat customers as approved. Upgrade to edit this value."
+                                                            : "Customers with this Shopify customer tag are treated as approved. The storefront uses this to hide the registration form and allow approved-customer flows."
+                                                    }
+                                                />
+                                            </BlockStack>
+                                        </Card>
+                                    </BlockStack>
+                                </SectionCard>
+
+                                <SectionCard title="After submit">
+                                    <BlockStack gap="400">
+                                        <Text as="p" tone="subdued">
+                                            Choose what happens on the storefront after a customer submits the
+                                            registration form.
+                                        </Text>
+                                        <Card>
+                                            <BlockStack gap="300">
+                                                <Text as="h3" variant="headingSm">
+                                                    Behavior
+                                                </Text>
+                                                <ChoiceList
+                                                    title="After submit"
+                                                    titleHidden
+                                                    choices={[
+                                                        { label: "Redirect to URL", value: "redirect" },
+                                                        { label: "Clear form, and show messages", value: "message" },
+                                                    ]}
+                                                    selected={[customerApprovalSettings.afterSubmit]}
+                                                    onChange={(selected) =>
+                                                        setCustomerApprovalSettings((prev) => ({
+                                                            ...prev,
+                                                            afterSubmit:
+                                                                (selected[0] as "redirect" | "message") || "message",
+                                                        }))
+                                                    }
+                                                />
+                                            </BlockStack>
+                                        </Card>
+                                        {customerApprovalSettings.afterSubmit === "redirect" && (
+                                            <Card>
+                                                <BlockStack gap="300">
+                                                    <Text as="h3" variant="headingSm">
+                                                        Redirect URL
+                                                    </Text>
+                                                    <TextField
+                                                        label="Redirect URL"
+                                                        labelHidden
+                                                        value={customerApprovalSettings.redirectUrl}
+                                                        onChange={(val) =>
+                                                            setCustomerApprovalSettings((prev) => ({
+                                                                ...prev,
+                                                                redirectUrl: val,
+                                                            }))
+                                                        }
+                                                        placeholder="https://your-store.com/thank-you"
+                                                        autoComplete="off"
+                                                        type="url"
+                                                        helpText="Prefer a page like /pages/thank-you. /account/login and /account/register on your storefront are allowed. Other /account paths (account home, orders, checkout callbacks) are ignored so customers are not sent into a broken sign-in flow."
+                                                    />
+                                                </BlockStack>
+                                            </Card>
+                                        )}
+                                        {customerApprovalSettings.afterSubmit === "message" && (
+                                            <>
+                                                <Card>
+                                                    <BlockStack gap="300">
+                                                        <Text as="h3" variant="headingSm">
+                                                            Thank you message
+                                                        </Text>
+                                                        <TextField
+                                                            label="Thank you message"
+                                                            labelHidden
+                                                            value={customerApprovalSettings.successMessage}
+                                                            onChange={(val) =>
+                                                                setCustomerApprovalSettings((prev) => ({
+                                                                    ...prev,
+                                                                    successMessage: val,
+                                                                }))
+                                                            }
+                                                            multiline={4}
+                                                            placeholder="Registration successful! Your account is pending approval. You will receive an email once approved."
+                                                            autoComplete="off"
+                                                            helpText="Shown after successful registration when form is cleared. You can use simple HTML (e.g. <strong>bold</strong>)."
+                                                        />
+                                                    </BlockStack>
+                                                </Card>
+                                                <Card>
+                                                    <BlockStack gap="300">
+                                                        <Text as="h3" variant="headingSm">
+                                                            Pending approval screen
+                                                        </Text>
+                                                        <Text as="p" tone="subdued" variant="bodySm">
+                                                            Shown on a centered card when a registration is waiting for
+                                                            approval (for example a logged-in customer on
+                                                            /account/register).
+                                                        </Text>
+                                                        <TextField
+                                                            label="Pending approval screen title"
+                                                            value={
+                                                                customerApprovalSettings.pendingRegistrationScreenTitle
+                                                            }
+                                                            onChange={(val) =>
+                                                                setCustomerApprovalSettings((prev) => ({
+                                                                    ...prev,
+                                                                    pendingRegistrationScreenTitle: val,
+                                                                }))
+                                                            }
+                                                            multiline={2}
+                                                            autoComplete="off"
+                                                            helpText="Plain text only. Clear both fields and save to use form translations for this card."
+                                                        />
+                                                        <TextField
+                                                            label="Pending approval screen message"
+                                                            value={
+                                                                customerApprovalSettings.pendingRegistrationScreenMessage
+                                                            }
+                                                            onChange={(val) =>
+                                                                setCustomerApprovalSettings((prev) => ({
+                                                                    ...prev,
+                                                                    pendingRegistrationScreenMessage: val,
+                                                                }))
+                                                            }
+                                                            multiline={4}
+                                                            autoComplete="off"
+                                                            helpText="Clear both fields and save to use storefront language strings (Settings → Form translations) instead."
+                                                        />
+                                                    </BlockStack>
+                                                </Card>
+                                            </>
+                                        )}
+                                    </BlockStack>
+                                </SectionCard>
+                            </BlockStack>
                         )}
                         {activeMainSectionId === "email-setting" && (
                             <div className="settings-email-subcard">
@@ -2613,6 +2766,17 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     }))
                                                 }
                                                 helpText={storeUi.redirectSignInLinksHelp}
+                                            />
+                                            <Checkbox
+                                                label={storeUi.showAuthTabsLabel}
+                                                checked={customerApprovalSettings.showAuthTabsOnRegistration}
+                                                onChange={(checked) =>
+                                                    setCustomerApprovalSettings((prev) => ({
+                                                        ...prev,
+                                                        showAuthTabsOnRegistration: checked,
+                                                    }))
+                                                }
+                                                helpText={storeUi.showAuthTabsHelp}
                                             />
                                             <TextField
                                                 label={storeUi.redirectUrlLabel}

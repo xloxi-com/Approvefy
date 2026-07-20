@@ -569,10 +569,15 @@
     }
     return trimmed;
   }
-  function translateLabel(label) {
-    if (!label) return '';
-    var trimmed = String(label).trim();
+  function translateLabel(label, translationKey) {
+    if (!label && !translationKey) return '';
+    var trimmed = String(label || '').trim();
     if (backendTranslations) {
+      var customKey = translationKey && String(translationKey).trim();
+      if (customKey) {
+        var customVal = backendTranslations[customKey];
+        if (customVal != null && String(customVal).trim() !== '') return String(customVal).trim();
+      }
       var key = LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label];
       if (key) {
         var val = backendTranslations[key];
@@ -585,6 +590,31 @@
       if (mapped) return mapped;
     }
     return label;
+  }
+
+  function translateFieldHelpText(field) {
+    if (!field) return '';
+    var help = field.helpText != null ? String(field.helpText).trim() : '';
+    if (!help) return '';
+    var tk = field.translationKey && String(field.translationKey).trim();
+    if (tk && backendTranslations) {
+      var helpKey = tk + '_help';
+      var val = backendTranslations[helpKey];
+      if (val != null && String(val).trim() !== '') return String(val).trim();
+    }
+    return help;
+  }
+
+  function translateFieldPlaceholder(field, fallback) {
+    var ph = field && field.placeholder != null ? String(field.placeholder).trim() : '';
+    var tk = field && field.translationKey && String(field.translationKey).trim();
+    if (tk && backendTranslations) {
+      var phKey = tk + '_placeholder';
+      var val = backendTranslations[phKey];
+      if (val != null && String(val).trim() !== '') return String(val).trim();
+    }
+    if (ph) return ph;
+    return fallback || '';
   }
   const shop = window.Shopify?.shop || (cfg.shop || '');
   var shopCountryCode = (cfg.shopCountryCode || 'US');
@@ -620,7 +650,7 @@
 
   // Config caching: short TTL so Appearance / form saves show on storefront soon; tab focus still forces refresh.
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
-  var CACHE_SCHEMA_VERSION = 'v18';
+  var CACHE_SCHEMA_VERSION = 'v20';
   var CONFIG_CACHE_KEY = function () {
     return (
       'customer_approval_config_' +
@@ -1384,9 +1414,8 @@
   }
 
   function resolveTextFieldPlaceholder(field, displayLabel) {
-    if (field.placeholder && String(field.placeholder).trim()) {
-      return String(field.placeholder).trim();
-    }
+    var translatedPh = translateFieldPlaceholder(field, '');
+    if (translatedPh) return translatedPh;
     var formatPh = getTextFormatPlaceholder(field.textFormat);
     if (formatPh) return formatPh;
     return displayLabel;
@@ -1643,15 +1672,16 @@
   
   // Build single field HTML (uses translated labels when locale is French)
   function buildFieldHTML(field, index) {
-    var displayLabel = translateLabel(field.label) || field.label;
+    var displayLabel = translateLabel(field.label, field.translationKey) || field.label;
     const inputType = getInputType(field.type);
     const name = getFieldName(field, index);
     const requiredAttr = field.required ? ' required' : '';
     const requiredStar = field.required ? ' <span class="required">*</span>' : '';
     const isPassword = String(field.type || '').toLowerCase() === 'password';
 
-    var helpHtml = (field.helpText && String(field.helpText).trim()) ? '<p class="custom-help-text">' + escapeHtml(field.helpText) + '</p>' : '';
-    var phPhone = (field.placeholder && String(field.placeholder).trim()) ? field.placeholder : t('phonePlaceholder');
+    var translatedHelp = translateFieldHelpText(field);
+    var helpHtml = translatedHelp ? '<p class="custom-help-text">' + escapeHtml(translatedHelp) + '</p>' : '';
+    var phPhone = translateFieldPlaceholder(field, t('phonePlaceholder'));
     var widthClass = 'field-w-' + (field.width || '100');
 
     // File upload field (uses drag & drop zone + hidden JS data map)
@@ -1712,7 +1742,7 @@
 
     if (field.type === 'dropdown') {
       var opts = field.options && field.options.length > 0 ? field.options : ['Option 1', 'Option 2'];
-      var placeholder = (field.placeholder && String(field.placeholder).trim()) ? field.placeholder : t('selectPlaceholder');
+      var placeholder = translateFieldPlaceholder(field, t('selectPlaceholder'));
       var listHtml = '';
       opts.forEach(function(o) {
         listHtml += '<div class="custom-select-item" data-value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</div>';
@@ -1864,7 +1894,7 @@
 
     var isAddressField = field.type === 'address' || LABEL_TO_KEY[field.label] === 'address';
     if (isAddressField) {
-      var addressPh = (field.placeholder && String(field.placeholder).trim()) ? field.placeholder : (t('addressPlaceholder') || 'Enter your address');
+      var addressPh = translateFieldPlaceholder(field, t('addressPlaceholder') || 'Enter your address');
       return '<div class="custom-form-field ' + widthClass + ' address-autocomplete-wrap">' +
         '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
         helpHtml +
@@ -1914,7 +1944,7 @@
     }
 
     if (field.type === 'date' && field.dateFormat) {
-      var datePh = (field.placeholder && String(field.placeholder).trim()) ? field.placeholder : (DATE_FORMAT_PLACEHOLDERS[field.dateFormat] || 'YYYY-MM-DD');
+      var datePh = translateFieldPlaceholder(field, DATE_FORMAT_PLACEHOLDERS[field.dateFormat] || 'YYYY-MM-DD');
       var dateWrapId = 'custom-date-wrap-' + index;
       return '<div class="custom-form-field ' + widthClass + '">' +
         '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
@@ -2471,6 +2501,9 @@
         if (typeof cas0.redirectSignInLinksToFormPage === 'boolean') {
           config.customerApprovalSettings.redirectSignInLinksToFormPage = cas0.redirectSignInLinksToFormPage;
         }
+        if (typeof cas0.showAuthTabsOnRegistration === 'boolean') {
+          config.customerApprovalSettings.showAuthTabsOnRegistration = cas0.showAuthTabsOnRegistration;
+        }
         if (!String(config.customerApprovalSettings.approvedTag || '').trim()) {
           config.customerApprovalSettings.approvedTag = casDefaults.approvedTag;
         }
@@ -2586,8 +2619,13 @@
     var headingFromApi = config ? config.storefrontHeading : null;
     var descFromApi = config ? config.storefrontDescription : null;
     var submitFromApi = config ? config.storefrontSubmitButtonText : null;
-    var cfgHeading = typeof headingFromApi === 'string' ? String(headingFromApi).trim() : '';
-    var cfgDesc = typeof descFromApi === 'string' ? String(descFromApi).trim() : '';
+    /** Explicit empty string from Form Builder = hide; null/undefined = use defaults. */
+    var headingCleared = headingFromApi === '';
+    var descCleared = descFromApi === '';
+    var cfgHeading =
+      !headingCleared && typeof headingFromApi === 'string' ? String(headingFromApi).trim() : '';
+    var cfgDesc =
+      !descCleared && typeof descFromApi === 'string' ? String(descFromApi).trim() : '';
     var cfgSubmitBtn = typeof submitFromApi === 'string' ? String(submitFromApi).trim() : '';
     var blockHeading =
       isInline && inlineRoot && inlineRoot.getAttribute('data-heading')
@@ -2632,16 +2670,26 @@
       if (!v) return true;
       return isCompanyForm ? v === BUILTIN_EN_COMPANY_DESC : v === BUILTIN_EN_FORM_DESC;
     }
-    var h2Text = cfgHeading && !isBuiltinStorefrontHeading(cfgHeading)
-      ? escapeHtml(cfgHeading)
-      : blockHeading
+    var h2Text = '';
+    if (headingCleared) {
+      h2Text = '';
+    } else if (cfgHeading && !isBuiltinStorefrontHeading(cfgHeading)) {
+      h2Text = escapeHtml(cfgHeading);
+    } else if (!skipFormHeader) {
+      h2Text = blockHeading
         ? escapeHtml(blockHeading)
         : escapeHtml(isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount'));
-    var descText = cfgDesc && !isBuiltinStorefrontDescription(cfgDesc)
-      ? escapeHtml(cfgDesc)
-      : blockDescription
+    }
+    var descText = '';
+    if (descCleared) {
+      descText = '';
+    } else if (cfgDesc && !isBuiltinStorefrontDescription(cfgDesc)) {
+      descText = escapeHtml(cfgDesc);
+    } else if (!skipFormHeader) {
+      descText = blockDescription
         ? escapeHtml(blockDescription)
         : escapeHtml(isCompanyForm ? t('b2bCompanyDescription') : t('formDescription'));
+    }
     var BUILTIN_EN_SUBMIT = 'Submit';
     function isBuiltinSubmitButton(text) {
       var v = (text || '').trim();
@@ -2958,16 +3006,21 @@
       return;
     }
 
-    var authTabsNavHref = cfg.customerLoggedIn ? storefrontCustomerAccountHref() : shopifyLoginHref;
-    var authTabsNavLabel = cfg.customerLoggedIn ? t('myAccount') : t('logInTab');
-    var authTabsAriaLabel = cfg.customerLoggedIn
-      ? escapeHtml(t('myAccount') + ' / ' + t('signUpTab'))
-      : escapeHtml(t('logInTab') + ' / ' + t('signUpTab'));
-    var authTabsHtml =
-      '<div class="approvefy-auth-tabs" aria-label="' + authTabsAriaLabel + '">' +
-        '<a class="approvefy-auth-tab approvefy-auth-tab--link" href="' + escapeHtml(authTabsNavHref) + '">' + escapeHtml(authTabsNavLabel) + '</a>' +
-        '<span class="approvefy-auth-tab approvefy-auth-tab--active" aria-current="page">' + escapeHtml(t('signUpTab')) + '</span>' +
-      '</div>';
+    var showAuthTabs =
+      !!(casPendingGate && casPendingGate.showAuthTabsOnRegistration !== false);
+    var authTabsHtml = '';
+    if (showAuthTabs) {
+      var authTabsNavHref = cfg.customerLoggedIn ? storefrontCustomerAccountHref() : shopifyLoginHref;
+      var authTabsNavLabel = cfg.customerLoggedIn ? t('myAccount') : t('logInTab');
+      var authTabsAriaLabel = cfg.customerLoggedIn
+        ? escapeHtml(t('myAccount') + ' / ' + t('signUpTab'))
+        : escapeHtml(t('logInTab') + ' / ' + t('signUpTab'));
+      authTabsHtml =
+        '<div class="approvefy-auth-tabs" aria-label="' + authTabsAriaLabel + '">' +
+          '<a class="approvefy-auth-tab approvefy-auth-tab--link" href="' + escapeHtml(authTabsNavHref) + '">' + escapeHtml(authTabsNavLabel) + '</a>' +
+          '<span class="approvefy-auth-tab approvefy-auth-tab--active" aria-current="page">' + escapeHtml(t('signUpTab')) + '</span>' +
+        '</div>';
+    }
 
     const formHTML = `
       <div id="custom-registration-container">
