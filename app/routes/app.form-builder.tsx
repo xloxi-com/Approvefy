@@ -88,9 +88,11 @@ import {
     STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
     readStorefrontCopyFromDb,
     readStorefrontSubmitButtonFromDb,
+} from "../lib/storefront-form-defaults";
+import {
     normalizeStorefrontCopyForDb,
     normalizeStorefrontSubmitButtonForDb,
-} from "../lib/storefront-form-defaults";
+} from "../lib/storefront-form-copy.server";
 import {
     formatFormCustomerTagsForInput,
     normalizeFormCustomerTagsFromDb,

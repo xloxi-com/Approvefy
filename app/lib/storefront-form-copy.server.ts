@@ -1,0 +1,231 @@
+/**
+ * Locale-aware storefront heading / description / submit resolution.
+ * Treats built-in copy in ANY language (and Form Translations overrides) as
+ * translatable — so French saved defaults still become English on /en/.
+ */
+
+import {
+    STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
+    STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN,
+    STOREFRONT_FORM_DEFAULTS_EN,
+} from "./storefront-form-defaults";
+import {
+    DEFAULT_TRANSLATIONS_BY_LANG,
+    DEFAULT_TRANSLATIONS_EN,
+} from "./translations.server";
+
+const HEADING_KEYS = ["create_your_account", "b2b_company_heading"] as const;
+const DESCRIPTION_KEYS = ["form_description", "b2b_company_description"] as const;
+
+type FormTranslations = Record<string, Record<string, string>>;
+
+function norm(value: string | null | undefined): string {
+    return String(value ?? "").trim();
+}
+
+function allPacks(formTranslations?: FormTranslations | null): Record<string, string>[] {
+    const packs: Record<string, string>[] = [DEFAULT_TRANSLATIONS_EN];
+    for (const pack of Object.values(DEFAULT_TRANSLATIONS_BY_LANG)) {
+        if (pack) packs.push(pack);
+    }
+    if (formTranslations) {
+        for (const pack of Object.values(formTranslations)) {
+            if (pack && typeof pack === "object") packs.push(pack);
+        }
+    }
+    return packs;
+}
+
+function matchKey(
+    text: string,
+    keys: readonly string[],
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = norm(text);
+    if (!trimmed) return null;
+    for (const pack of allPacks(formTranslations)) {
+        for (const key of keys) {
+            if (norm(pack[key]) === trimmed) return key;
+        }
+    }
+    return null;
+}
+
+function matchHeadingKey(
+    text: string,
+    formType: string | null | undefined,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = norm(text);
+    if (!trimmed) {
+        return (formType || "").trim().toLowerCase() === "company"
+            ? "b2b_company_heading"
+            : "create_your_account";
+    }
+    const hit = matchKey(trimmed, HEADING_KEYS, formTranslations);
+    if (hit) return hit;
+    return null;
+}
+
+function matchDescriptionKey(
+    text: string,
+    formType: string | null | undefined,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = norm(text);
+    if (!trimmed) {
+        return (formType || "").trim().toLowerCase() === "company"
+            ? "b2b_company_description"
+            : "form_description";
+    }
+    if (STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN.some((a) => a.trim() === trimmed)) {
+        return "b2b_company_description";
+    }
+    const hit = matchKey(trimmed, DESCRIPTION_KEYS, formTranslations);
+    if (hit) return hit;
+    return null;
+}
+
+function matchSubmitKey(
+    text: string,
+    formTranslations?: FormTranslations | null,
+): boolean {
+    const trimmed = norm(text);
+    if (!trimmed) return true;
+    if (trimmed === STOREFRONT_FORM_DEFAULTS_EN.submit_button_text.trim()) return true;
+    for (const pack of allPacks(formTranslations)) {
+        if (norm(pack.submit) === trimmed) return true;
+    }
+    return false;
+}
+
+function localizedOrNull(translations: Record<string, string>, key: string): string | null {
+    const loc = norm(translations[key]);
+    return loc || null;
+}
+
+/**
+ * Resolve storefront heading for the active locale.
+ * Built-in copy in any language → current locale translation (or null for storefront `t()`).
+ */
+export function resolveLocalizedStorefrontHeading(
+    formType: string | null | undefined,
+    heading: string | null | undefined,
+    translations: Record<string, string>,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    if (typeof heading === "string" && !heading.trim()) return "";
+    const trimmed = typeof heading === "string" ? heading.trim() : "";
+    const key = matchHeadingKey(trimmed, formType, formTranslations);
+    if (!key) {
+        return trimmed || null;
+    }
+    return localizedOrNull(translations, key);
+}
+
+/**
+ * Resolve storefront description for the active locale.
+ */
+export function resolveLocalizedStorefrontDescription(
+    formType: string | null | undefined,
+    description: string | null | undefined,
+    translations: Record<string, string>,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    if (typeof description === "string" && !description.trim()) return "";
+    const trimmed = typeof description === "string" ? description.trim() : "";
+    const key = matchDescriptionKey(trimmed, formType, formTranslations);
+    if (!key) {
+        return trimmed || null;
+    }
+    return localizedOrNull(translations, key);
+}
+
+/**
+ * Resolve submit button for the active locale.
+ */
+export function resolveLocalizedStorefrontSubmitButton(
+    submitButtonText: string | null | undefined,
+    translations: Record<string, string>,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = typeof submitButtonText === "string" ? submitButtonText.trim() : "";
+    if (trimmed && !matchSubmitKey(trimmed, formTranslations)) {
+        return trimmed;
+    }
+    return localizedOrNull(translations, "submit");
+}
+
+/** Persist null when copy matches a built-in in any language (use locale translations on storefront). */
+export function normalizeStorefrontCopyForDb(
+    value: string,
+    formType: string | null | undefined,
+    kind: "heading" | "description",
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = value.trim();
+    if (!trimmed) return "";
+    if (kind === "heading") {
+        return matchHeadingKey(trimmed, formType, formTranslations) ? null : trimmed;
+    }
+    return matchDescriptionKey(trimmed, formType, formTranslations) ? null : trimmed;
+}
+
+/** Persist null when submit matches a built-in label in any language. */
+export function normalizeStorefrontSubmitButtonForDb(
+    value: string,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    const trimmed = value.trim();
+    if (!trimmed || matchSubmitKey(trimmed, formTranslations)) return null;
+    return trimmed;
+}
+
+/** True when heading matches a known built-in (any language). */
+export function isBuiltinStorefrontHeading(
+    value: string | null | undefined,
+    formType?: string | null,
+    formTranslations?: FormTranslations | null,
+): boolean {
+    const v = norm(value);
+    if (!v) return false;
+    return matchHeadingKey(v, formType, formTranslations) != null;
+}
+
+/** True when description matches a known built-in (any language). */
+export function isBuiltinStorefrontDescription(
+    value: string | null | undefined,
+    formType?: string | null,
+    formTranslations?: FormTranslations | null,
+): boolean {
+    const v = norm(value);
+    if (!v) return false;
+    return matchDescriptionKey(v, formType, formTranslations) != null;
+}
+
+export function isBuiltinStorefrontSubmitButton(
+    value: string | null | undefined,
+    formTranslations?: FormTranslations | null,
+): boolean {
+    return matchSubmitKey(norm(value), formTranslations);
+}
+
+/** @deprecated Keep English-only helpers working for older callers. */
+export function isBuiltinEnglishStorefrontHeading(
+    value: string | null | undefined,
+    formType?: string | null,
+): boolean {
+    return isBuiltinStorefrontHeading(value, formType);
+}
+
+export function isBuiltinEnglishStorefrontDescription(
+    value: string | null | undefined,
+    formType?: string | null,
+): boolean {
+    return isBuiltinStorefrontDescription(value, formType);
+}
+
+export {
+    STOREFRONT_COMPANY_FORM_DEFAULTS_EN,
+    STOREFRONT_FORM_DEFAULTS_EN,
+};

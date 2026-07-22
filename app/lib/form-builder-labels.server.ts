@@ -11,7 +11,7 @@ import {
 import {
   isBuiltinEnglishStorefrontDescription,
   isBuiltinEnglishStorefrontHeading,
-} from "./storefront-form-defaults";
+} from "./storefront-form-copy.server";
 
 /** Form field type → Form Translations / DEFAULT_TRANSLATIONS key. */
 export const FORM_FIELD_TYPE_TO_TRANSLATION_KEY: Record<string, string> = {

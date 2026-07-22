@@ -2697,32 +2697,65 @@
     var BUILTIN_EN_ACCOUNT_HEADING = 'Create Your Account';
     var BUILTIN_EN_FORM_DESC =
       'Please fill out the information below to create your account. Your registration will be reviewed by our team.';
+    /** Map any-language built-in heading/description/submit → t() key (so FR saved copy still localizes on /en/). */
+    var BUILTIN_HEADING_TO_KEY = {};
+    var BUILTIN_DESC_TO_KEY = {};
+    var BUILTIN_SUBMIT_LABELS = { Submit: true };
+    (function buildBuiltinCopyMaps() {
+      function addHeading(text, key) {
+        var v = String(text || '').trim();
+        if (v) BUILTIN_HEADING_TO_KEY[v] = key;
+      }
+      function addDesc(text, key) {
+        var v = String(text || '').trim();
+        if (v) BUILTIN_DESC_TO_KEY[v] = key;
+      }
+      function addSubmit(text) {
+        var v = String(text || '').trim();
+        if (v) BUILTIN_SUBMIT_LABELS[v] = true;
+      }
+      addHeading(BUILTIN_EN_ACCOUNT_HEADING, 'createYourAccount');
+      addHeading(BUILTIN_EN_COMPANY_HEADING, 'b2bCompanyHeading');
+      addDesc(BUILTIN_EN_FORM_DESC, 'formDescription');
+      addDesc(BUILTIN_EN_COMPANY_DESC, 'b2bCompanyDescription');
+      addDesc(BUILTIN_EN_COMPANY_DESC_SHORT, 'b2bCompanyDescription');
+      addDesc('Remplissez le formulaire ci-dessous pour enregistrer votre entreprise.', 'b2bCompanyDescription');
+      Object.keys(TRANSLATIONS).forEach(function (lang) {
+        var pack = TRANSLATIONS[lang] || {};
+        addHeading(pack.createYourAccount, 'createYourAccount');
+        addHeading(pack.b2bCompanyHeading, 'b2bCompanyHeading');
+        addDesc(pack.formDescription, 'formDescription');
+        addDesc(pack.b2bCompanyDescription, 'b2bCompanyDescription');
+        addSubmit(pack.submit);
+      });
+      if (backendTranslations) {
+        addHeading(backendTranslations.create_your_account, 'createYourAccount');
+        addHeading(backendTranslations.b2b_company_heading, 'b2bCompanyHeading');
+        addDesc(backendTranslations.form_description, 'formDescription');
+        addDesc(backendTranslations.b2b_company_description, 'b2bCompanyDescription');
+        addSubmit(backendTranslations.submit);
+      }
+    })();
     function isBuiltinStorefrontHeading(text) {
       var v = (text || '').trim();
       if (!v) return true;
-      return v === BUILTIN_EN_COMPANY_HEADING || v === BUILTIN_EN_ACCOUNT_HEADING;
+      return !!BUILTIN_HEADING_TO_KEY[v];
     }
     function isBuiltinStorefrontDescription(text) {
       var v = (text || '').trim();
       if (!v) return true;
-      return (
-        v === BUILTIN_EN_COMPANY_DESC ||
-        v === BUILTIN_EN_COMPANY_DESC_SHORT ||
-        v === BUILTIN_EN_FORM_DESC
-      );
+      return !!BUILTIN_DESC_TO_KEY[v];
     }
     function translateBuiltinHeading(text) {
       var v = (text || '').trim();
-      if (v === BUILTIN_EN_ACCOUNT_HEADING) return t('createYourAccount');
-      if (v === BUILTIN_EN_COMPANY_HEADING) return t('b2bCompanyHeading');
+      var key = BUILTIN_HEADING_TO_KEY[v];
+      if (key) return t(key);
       return isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount');
     }
     function translateBuiltinDescription(text) {
       var v = (text || '').trim();
-      if (v === BUILTIN_EN_FORM_DESC) return t('formDescription');
-      if (v === BUILTIN_EN_COMPANY_DESC || v === BUILTIN_EN_COMPANY_DESC_SHORT) {
-        return t('b2bCompanyDescription');
-      }
+      var key = BUILTIN_DESC_TO_KEY[v];
+      if (key) return t(key);
       return isCompanyForm ? t('b2bCompanyDescription') : t('formDescription');
     }
     var h2Text = '';
@@ -2745,10 +2778,9 @@
         ? escapeHtml(blockDescription)
         : escapeHtml(translateBuiltinDescription(cfgDesc));
     }
-    var BUILTIN_EN_SUBMIT = 'Submit';
     function isBuiltinSubmitButton(text) {
       var v = (text || '').trim();
-      return !v || v === BUILTIN_EN_SUBMIT;
+      return !v || !!BUILTIN_SUBMIT_LABELS[v];
     }
     var submitLabel = isBuiltinSubmitButton(cfgSubmitBtn) ? (t('submit') || 'Submit') : cfgSubmitBtn;
     var formHeaderHtml = '';

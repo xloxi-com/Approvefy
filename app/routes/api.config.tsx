@@ -33,7 +33,7 @@ import {
     resolveLocalizedStorefrontDescription,
     resolveLocalizedStorefrontHeading,
     resolveLocalizedStorefrontSubmitButton,
-} from "../lib/storefront-form-defaults";
+} from "../lib/storefront-form-copy.server";
 import { filterFieldsForFormType } from "../lib/default-form-config";
 import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
 /** App proxy JSON — no cache when response includes per-customer pending state. */
@@ -711,19 +711,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             filterStorefrontFieldsForPlan(fieldsForStorefront, merchantPlan),
             resolvedFormType,
         );
+        const formTranslationsAll =
+            shop && settings
+                ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
+                : {};
         const resolvedStorefrontHeading = resolveLocalizedStorefrontHeading(
             resolvedFormType,
             config.storefrontHeading,
             translations,
+            formTranslationsAll,
         );
         const resolvedStorefrontDescription = resolveLocalizedStorefrontDescription(
             resolvedFormType,
             config.storefrontDescription,
             translations,
+            formTranslationsAll,
         );
         const resolvedStorefrontSubmitButtonText = resolveLocalizedStorefrontSubmitButton(
             config.storefrontSubmitButtonText,
             translations,
+            formTranslationsAll,
         );
 
         const availableForms =

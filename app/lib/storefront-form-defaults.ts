@@ -18,11 +18,12 @@ export const STOREFRONT_COMPANY_FORM_DEFAULTS_EN = {
 } as const;
 
 /**
- * Legacy / short company description seen on some merchant forms.
+ * Legacy / short company description variants (EN + common FR) seen on merchant forms.
  * Treat as built-in so locale translations still apply.
  */
 export const STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN = [
     "Complete the form below to register your company.",
+    "Remplissez le formulaire ci-dessous pour enregistrer votre entreprise.",
 ] as const;
 
 /** All known English built-in headings (any form type). */
@@ -64,9 +65,8 @@ export function isBuiltinEnglishStorefrontDescription(
 
 /**
  * Resolve storefront heading for the active locale.
- * - `""` (explicit empty) → `""` so the storefront hides the heading
- * - custom text → that text
- * - null / builtin English → localized string from `translations` (or null for storefront `t()`)
+ * Prefer `storefront-form-copy.server` on the API (matches all languages).
+ * These client-safe helpers only recognize English built-ins.
  */
 export function resolveLocalizedStorefrontHeading(
     formType: string | null | undefined,
@@ -88,17 +88,12 @@ export function resolveLocalizedStorefrontHeading(
         key = "b2b_company_heading";
     }
     const loc = (translations[key] || "").trim();
-    if (loc && loc !== STOREFRONT_FORM_DEFAULTS_EN.create_your_account.trim() && loc !== STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading.trim()) {
-        return loc;
-    }
-    return null;
+    return loc || null;
 }
 
 /**
  * Resolve storefront description for the active locale.
- * - `""` (explicit empty) → `""` so the storefront hides the description
- * - custom text → that text
- * - null / builtin English → localized string from `translations` (or null for storefront `t()`)
+ * Prefer `storefront-form-copy.server` on the API (matches all languages).
  */
 export function resolveLocalizedStorefrontDescription(
     formType: string | null | undefined,
@@ -123,15 +118,7 @@ export function resolveLocalizedStorefrontDescription(
         key = "b2b_company_description";
     }
     const loc = (translations[key] || "").trim();
-    if (
-        loc &&
-        loc !== STOREFRONT_FORM_DEFAULTS_EN.form_description.trim() &&
-        loc !== STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description.trim() &&
-        !STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN.some((a) => a.trim() === loc)
-    ) {
-        return loc;
-    }
-    return null;
+    return loc || null;
 }
 
 /** @deprecated Use resolveLocalizedStorefrontHeading — do not inject English on the API. */
