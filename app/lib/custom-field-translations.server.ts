@@ -145,6 +145,10 @@ function applySourceDefaultsToLang(
   const keysChanged = new Set<string>();
   const locPack = lang === "en" ? DEFAULT_TRANSLATIONS_EN : DEFAULT_TRANSLATIONS_BY_LANG[lang] || {};
   for (const [key, val] of Object.entries(sourceDefaults)) {
+    const existing = String(formTranslations[lang][key] ?? "").trim();
+    // Never overwrite merchant manual Form Translations — only seed empty keys.
+    if (existing) continue;
+
     let next = val;
     // Do not pollute non-English packs with English built-in defaults from Form Builder.
     if (lang !== "en") {
@@ -161,11 +165,11 @@ function applySourceDefaultsToLang(
         if (locSubmit) next = locSubmit;
       }
     }
-    if (formTranslations[lang][key] !== next) {
-      formTranslations[lang][key] = next;
-      changed = true;
-      keysChanged.add(key);
-    }
+    const trimmedNext = String(next ?? "").trim();
+    if (!trimmedNext) continue;
+    formTranslations[lang][key] = trimmedNext;
+    changed = true;
+    keysChanged.add(key);
   }
   return { changed, keysChanged };
 }
@@ -341,12 +345,11 @@ export async function syncFormBuilderTranslationsAfterFormSave(
         : defaultStorefrontDescriptionForFormType(opts.formType);
     sourceDefaults[isCompany ? "b2b_company_description" : "form_description"] = description;
   }
-  {
-    const submit =
-      typeof opts.storefrontSubmitButtonText === "string" && opts.storefrontSubmitButtonText.trim()
-        ? opts.storefrontSubmitButtonText.trim()
-        : STOREFRONT_FORM_DEFAULTS_EN.submit_button_text;
-    sourceDefaults.submit = submit;
+  // Only seed submit when the form actually sent a value (or explicit empty → skip).
+  // Avoid load-time sync forcing "Submit" over merchant Form Translations.
+  if (typeof opts.storefrontSubmitButtonText === "string") {
+    const submit = opts.storefrontSubmitButtonText.trim();
+    if (submit) sourceDefaults.submit = submit;
   }
 
   if (Object.keys(sourceDefaults).length === 0) return;

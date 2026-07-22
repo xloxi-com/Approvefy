@@ -1541,6 +1541,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         shopDefaultLanguage,
         labelOverrides,
     );
+    // Display-only for Form Builder UI — do NOT write localized defaults back to FormConfig /
+    // Form Translations (that overwrote merchants' manual translation settings).
     if (localizedStorefront.changed) {
         storefrontHeading = localizedStorefront.heading;
         storefrontDescription = localizedStorefront.description;
@@ -1560,37 +1562,24 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         (hadRemovedFields ||
             hadDuplicateSingleInstanceFields ||
             hadMissingTranslationKeys ||
-            hadLocalizedBuiltinLabels ||
-            localizedStorefront.changed)
+            hadLocalizedBuiltinLabels)
     ) {
         try {
             await prisma.formConfig.update({
                 where: { id: formId },
                 data: {
                     fields: config.fields as never,
-                    ...(localizedStorefront.changed
-                        ? {
-                              storefrontHeading: storefrontHeading || null,
-                              storefrontDescription: storefrontDescription || null,
-                              storefrontSubmitButtonText: storefrontSubmitButtonText || null,
-                          }
-                        : {}),
                 },
             });
             formUpdatedAt = new Date().toISOString();
-            if (hadMissingTranslationKeys || hadLocalizedBuiltinLabels || localizedStorefront.changed) {
+            if (hadMissingTranslationKeys || hadLocalizedBuiltinLabels) {
                 void syncFormBuilderTranslationsAfterFormSave(shop, {
                     fields: config.fields,
                     formType,
-                    storefrontHeading:
-                        typeof storefrontHeading === "string" && !storefrontHeading.trim()
-                            ? ""
-                            : storefrontHeading || null,
-                    storefrontDescription:
-                        typeof storefrontDescription === "string" && !storefrontDescription.trim()
-                            ? ""
-                            : storefrontDescription || null,
-                    storefrontSubmitButtonText: storefrontSubmitButtonText || null,
+                    // Omit storefront copy on load-sync so manual Form Translations stay intact.
+                    storefrontHeading: "",
+                    storefrontDescription: "",
+                    storefrontSubmitButtonText: null,
                 }).catch((err) => {
                     console.warn("[FormBuilder] sync form translations on load failed:", err);
                 });
