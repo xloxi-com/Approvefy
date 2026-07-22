@@ -3544,12 +3544,40 @@
       }
       return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     }
+    function approvefyIsDropdownSearchTarget(el) {
+      if (!el || !el.closest) return false;
+      return !!(
+        el.closest('.custom-dropdown-search') ||
+        el.closest('.custom-phone-country-search') ||
+        el.closest('.custom-country-select-search') ||
+        el.closest('.custom-dropdown-panel') ||
+        el.closest('.custom-phone-country-list') ||
+        el.closest('.custom-country-select-list') ||
+        el.closest('.custom-select-list')
+      );
+    }
+    function approvefyDropdownSearchIsFocused() {
+      var ae = document.activeElement;
+      return !!(ae && ae.classList && (
+        ae.classList.contains('custom-dropdown-search') ||
+        ae.classList.contains('custom-phone-country-search') ||
+        ae.classList.contains('custom-country-select-search')
+      ));
+    }
+    function approvefyRepositionOpenDropdowns() {
+      document.querySelectorAll('.approvefy-dropdown-ported.open').forEach(function(list) {
+        var trigger = list._approvefyTrigger;
+        if (trigger) approvefyPositionPortedDropdown(list, trigger, list._approvefyOpts || {});
+      });
+    }
 
     function approvefyPortDropdown(list, trigger, opts) {
       if (!list || !trigger) return;
       if (!list._approvefyHome) {
         list._approvefyHome = { parent: list.parentNode, next: list.nextSibling };
       }
+      list._approvefyTrigger = trigger;
+      list._approvefyOpts = opts || {};
       if (list.parentNode !== document.body) {
         document.body.appendChild(list);
       }
@@ -3610,19 +3638,29 @@
       }
       document.addEventListener('click', function(e) {
         if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyIsDropdownSearchTarget(e.target)) return;
         if (!e.target.closest('.custom-phone-country-dropdown') &&
             !e.target.closest('.custom-phone-country-list')) {
           closeAll();
         }
       });
+      // Keyboard open/scroll must not close — reposition instead so search stays usable on mobile.
       window.addEventListener('resize', function() {
-        if (approvefyDropdownCloseGuardActive()) return;
-        closeAll();
+        if (document.querySelector('.custom-phone-country-list.open')) {
+          approvefyRepositionOpenDropdowns();
+          return;
+        }
       });
       window.addEventListener('scroll', function(e) {
-        if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyDropdownCloseGuardActive() || approvefyDropdownSearchIsFocused()) {
+          approvefyRepositionOpenDropdowns();
+          return;
+        }
         if (e.target && e.target.closest && e.target.closest('.custom-phone-country-list')) return;
-        closeAll();
+        if (document.querySelector('.custom-phone-country-list.open')) {
+          // Page scroll while open: keep panel aligned to trigger (don't close).
+          approvefyRepositionOpenDropdowns();
+        }
       }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-phone-country-trigger');
@@ -3672,12 +3710,28 @@
         });
 
         if (searchInput) {
-          searchInput.addEventListener('click', function(e) { e.stopPropagation(); });
+          function keepPhoneSearchOpen(e) {
+            if (e) e.stopPropagation();
+            approvefyArmDropdownCloseGuard(1200);
+          }
+          searchInput.addEventListener('pointerdown', keepPhoneSearchOpen);
+          searchInput.addEventListener('touchstart', keepPhoneSearchOpen, { passive: true });
+          searchInput.addEventListener('mousedown', keepPhoneSearchOpen);
+          searchInput.addEventListener('click', keepPhoneSearchOpen);
+          searchInput.addEventListener('focus', function() {
+            approvefyArmDropdownCloseGuard(1200);
+            approvefyRepositionOpenDropdowns();
+          });
           searchInput.addEventListener('input', function() { filterList(this.value); });
           searchInput.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') { close(); e.preventDefault(); }
           });
         }
+
+        list.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
+        list.addEventListener('touchstart', function(e) { e.stopPropagation(); }, { passive: true });
+        list.addEventListener('mousedown', function(e) { e.stopPropagation(); });
+        list.addEventListener('click', function(e) { e.stopPropagation(); });
 
         var itemsContainer = listInner || list;
         itemsContainer.querySelectorAll('.custom-phone-country-item').forEach(function(item) {
@@ -4115,19 +4169,26 @@
       }
       document.addEventListener('click', function(e) {
         if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyIsDropdownSearchTarget(e.target)) return;
         if (!e.target.closest('.custom-select-dropdown') &&
             !e.target.closest('.custom-select-list')) {
           closeAllSelect();
         }
       });
       window.addEventListener('resize', function() {
-        if (approvefyDropdownCloseGuardActive()) return;
-        closeAllSelect();
+        if (document.querySelector('.custom-select-list.open')) {
+          approvefyRepositionOpenDropdowns();
+        }
       });
       window.addEventListener('scroll', function(e) {
-        if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyDropdownCloseGuardActive()) {
+          approvefyRepositionOpenDropdowns();
+          return;
+        }
         if (e.target && e.target.closest && e.target.closest('.custom-select-list')) return;
-        closeAllSelect();
+        if (document.querySelector('.custom-select-list.open')) {
+          approvefyRepositionOpenDropdowns();
+        }
       }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-select-trigger');
@@ -4193,19 +4254,26 @@
       }
       document.addEventListener('click', function(e) {
         if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyIsDropdownSearchTarget(e.target)) return;
         if (!e.target.closest('.custom-country-select-dropdown') &&
             !e.target.closest('.custom-country-select-list')) {
           closeAll();
         }
       });
       window.addEventListener('resize', function() {
-        if (approvefyDropdownCloseGuardActive()) return;
-        closeAll();
+        if (document.querySelector('.custom-country-select-list.open')) {
+          approvefyRepositionOpenDropdowns();
+        }
       });
       window.addEventListener('scroll', function(e) {
-        if (approvefyDropdownCloseGuardActive()) return;
+        if (approvefyDropdownCloseGuardActive() || approvefyDropdownSearchIsFocused()) {
+          approvefyRepositionOpenDropdowns();
+          return;
+        }
         if (e.target && e.target.closest && e.target.closest('.custom-country-select-list')) return;
-        closeAll();
+        if (document.querySelector('.custom-country-select-list.open')) {
+          approvefyRepositionOpenDropdowns();
+        }
       }, true);
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-country-select-trigger');
@@ -4255,12 +4323,28 @@
         });
 
         if (searchInput) {
-          searchInput.addEventListener('click', function(e) { e.stopPropagation(); });
+          function keepCountrySearchOpen(e) {
+            if (e) e.stopPropagation();
+            approvefyArmDropdownCloseGuard(1200);
+          }
+          searchInput.addEventListener('pointerdown', keepCountrySearchOpen);
+          searchInput.addEventListener('touchstart', keepCountrySearchOpen, { passive: true });
+          searchInput.addEventListener('mousedown', keepCountrySearchOpen);
+          searchInput.addEventListener('click', keepCountrySearchOpen);
+          searchInput.addEventListener('focus', function() {
+            approvefyArmDropdownCloseGuard(1200);
+            approvefyRepositionOpenDropdowns();
+          });
           searchInput.addEventListener('input', function() { filterList(this.value); });
           searchInput.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') { close(); e.preventDefault(); }
           });
         }
+
+        list.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
+        list.addEventListener('touchstart', function(e) { e.stopPropagation(); }, { passive: true });
+        list.addEventListener('mousedown', function(e) { e.stopPropagation(); });
+        list.addEventListener('click', function(e) { e.stopPropagation(); });
 
         var itemsContainer = listInner || list;
         itemsContainer.querySelectorAll('.custom-country-select-item').forEach(function(item) {
