@@ -551,7 +551,13 @@
       var backKey = UI_KEY_TO_BACKEND[key] || key;
       var val = backendTranslations[backKey] || backendTranslations[key];
       var str = val != null ? String(val).trim() : '';
-      if (str !== '' && str !== key && str !== backKey) return str;
+      if (str !== '' && str !== key && str !== backKey) {
+        // Skip English built-ins wrongly stored in non-English translation packs.
+        var enLine = TRANSLATIONS.en && TRANSLATIONS.en[key];
+        if (!(locale !== 'en' && enLine && str === enLine)) {
+          return str;
+        }
+      }
     }
     var locLine = TRANSLATIONS[locale] && TRANSLATIONS[locale][key];
     if (locLine) return locLine;
@@ -2687,18 +2693,37 @@
     var BUILTIN_EN_COMPANY_HEADING = 'B2B Company';
     var BUILTIN_EN_COMPANY_DESC =
       'Please fill out the information below to register your company. Your application will be reviewed by our team.';
+    var BUILTIN_EN_COMPANY_DESC_SHORT = 'Complete the form below to register your company.';
     var BUILTIN_EN_ACCOUNT_HEADING = 'Create Your Account';
     var BUILTIN_EN_FORM_DESC =
       'Please fill out the information below to create your account. Your registration will be reviewed by our team.';
     function isBuiltinStorefrontHeading(text) {
       var v = (text || '').trim();
       if (!v) return true;
-      return isCompanyForm ? v === BUILTIN_EN_COMPANY_HEADING : v === BUILTIN_EN_ACCOUNT_HEADING;
+      return v === BUILTIN_EN_COMPANY_HEADING || v === BUILTIN_EN_ACCOUNT_HEADING;
     }
     function isBuiltinStorefrontDescription(text) {
       var v = (text || '').trim();
       if (!v) return true;
-      return isCompanyForm ? v === BUILTIN_EN_COMPANY_DESC : v === BUILTIN_EN_FORM_DESC;
+      return (
+        v === BUILTIN_EN_COMPANY_DESC ||
+        v === BUILTIN_EN_COMPANY_DESC_SHORT ||
+        v === BUILTIN_EN_FORM_DESC
+      );
+    }
+    function translateBuiltinHeading(text) {
+      var v = (text || '').trim();
+      if (v === BUILTIN_EN_ACCOUNT_HEADING) return t('createYourAccount');
+      if (v === BUILTIN_EN_COMPANY_HEADING) return t('b2bCompanyHeading');
+      return isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount');
+    }
+    function translateBuiltinDescription(text) {
+      var v = (text || '').trim();
+      if (v === BUILTIN_EN_FORM_DESC) return t('formDescription');
+      if (v === BUILTIN_EN_COMPANY_DESC || v === BUILTIN_EN_COMPANY_DESC_SHORT) {
+        return t('b2bCompanyDescription');
+      }
+      return isCompanyForm ? t('b2bCompanyDescription') : t('formDescription');
     }
     var h2Text = '';
     if (headingCleared) {
@@ -2708,7 +2733,7 @@
     } else if (!skipFormHeader) {
       h2Text = blockHeading
         ? escapeHtml(blockHeading)
-        : escapeHtml(isCompanyForm ? t('b2bCompanyHeading') : t('createYourAccount'));
+        : escapeHtml(translateBuiltinHeading(cfgHeading));
     }
     var descText = '';
     if (descCleared) {
@@ -2718,7 +2743,7 @@
     } else if (!skipFormHeader) {
       descText = blockDescription
         ? escapeHtml(blockDescription)
-        : escapeHtml(isCompanyForm ? t('b2bCompanyDescription') : t('formDescription'));
+        : escapeHtml(translateBuiltinDescription(cfgDesc));
     }
     var BUILTIN_EN_SUBMIT = 'Submit';
     function isBuiltinSubmitButton(text) {

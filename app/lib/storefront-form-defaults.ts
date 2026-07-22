@@ -17,46 +17,61 @@ export const STOREFRONT_COMPANY_FORM_DEFAULTS_EN = {
         "Please fill out the information below to register your company. Your application will be reviewed by our team.",
 } as const;
 
+/**
+ * Legacy / short company description seen on some merchant forms.
+ * Treat as built-in so locale translations still apply.
+ */
+export const STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN = [
+    "Complete the form below to register your company.",
+] as const;
+
+/** All known English built-in headings (any form type). */
+export const BUILTIN_EN_STOREFRONT_HEADINGS = new Set<string>([
+    STOREFRONT_FORM_DEFAULTS_EN.create_your_account.trim(),
+    STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading.trim(),
+]);
+
+/** All known English built-in descriptions (any form type + aliases). */
+export const BUILTIN_EN_STOREFRONT_DESCRIPTIONS = new Set<string>([
+    STOREFRONT_FORM_DEFAULTS_EN.form_description.trim(),
+    STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description.trim(),
+    ...STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN.map((s) => s.trim()),
+]);
+
 function normalizedFormType(formType: string | null | undefined): string {
     return (formType || "").trim().toLowerCase();
 }
 
-/** True when the value is the built-in English placeholder (not merchant-customized copy). */
+/** True when the value is a built-in English placeholder (not merchant-customized copy). */
 export function isBuiltinEnglishStorefrontHeading(
     value: string | null | undefined,
-    formType: string | null | undefined,
+    _formType?: string | null | undefined,
 ): boolean {
     const v = (value || "").trim();
     if (!v) return false;
-    if (normalizedFormType(formType) === "company") {
-        return v === STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading.trim();
-    }
-    return v === STOREFRONT_FORM_DEFAULTS_EN.create_your_account.trim();
+    return BUILTIN_EN_STOREFRONT_HEADINGS.has(v);
 }
 
-/** True when the value is the built-in English placeholder (not merchant-customized copy). */
+/** True when the value is a built-in English placeholder (not merchant-customized copy). */
 export function isBuiltinEnglishStorefrontDescription(
     value: string | null | undefined,
-    formType: string | null | undefined,
+    _formType?: string | null | undefined,
 ): boolean {
     const v = (value || "").trim();
     if (!v) return false;
-    if (normalizedFormType(formType) === "company") {
-        return v === STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description.trim();
-    }
-    return v === STOREFRONT_FORM_DEFAULTS_EN.form_description.trim();
+    return BUILTIN_EN_STOREFRONT_DESCRIPTIONS.has(v);
 }
 
 /**
  * Resolve storefront heading for the active locale.
  * - `""` (explicit empty) → `""` so the storefront hides the heading
  * - custom text → that text
- * - null / builtin English → `null` so the storefront script uses `t()` / theme block
+ * - null / builtin English → localized string from `translations` (or null for storefront `t()`)
  */
 export function resolveLocalizedStorefrontHeading(
     formType: string | null | undefined,
     heading: string | null | undefined,
-    _translations: Record<string, string>,
+    translations: Record<string, string>,
 ): string | null {
     const type = normalizedFormType(formType);
     if (typeof heading === "string" && !heading.trim()) {
@@ -66,6 +81,16 @@ export function resolveLocalizedStorefrontHeading(
     if (trimmed && !isBuiltinEnglishStorefrontHeading(trimmed, type)) {
         return trimmed;
     }
+    let key = type === "company" ? "b2b_company_heading" : "create_your_account";
+    if (trimmed === STOREFRONT_FORM_DEFAULTS_EN.create_your_account.trim()) {
+        key = "create_your_account";
+    } else if (trimmed === STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading.trim()) {
+        key = "b2b_company_heading";
+    }
+    const loc = (translations[key] || "").trim();
+    if (loc && loc !== STOREFRONT_FORM_DEFAULTS_EN.create_your_account.trim() && loc !== STOREFRONT_COMPANY_FORM_DEFAULTS_EN.heading.trim()) {
+        return loc;
+    }
     return null;
 }
 
@@ -73,12 +98,12 @@ export function resolveLocalizedStorefrontHeading(
  * Resolve storefront description for the active locale.
  * - `""` (explicit empty) → `""` so the storefront hides the description
  * - custom text → that text
- * - null / builtin English → `null` so the storefront script uses `t()` / theme block
+ * - null / builtin English → localized string from `translations` (or null for storefront `t()`)
  */
 export function resolveLocalizedStorefrontDescription(
     formType: string | null | undefined,
     description: string | null | undefined,
-    _translations: Record<string, string>,
+    translations: Record<string, string>,
 ): string | null {
     const type = normalizedFormType(formType);
     if (typeof description === "string" && !description.trim()) {
@@ -87,6 +112,24 @@ export function resolveLocalizedStorefrontDescription(
     const trimmed = typeof description === "string" ? description.trim() : "";
     if (trimmed && !isBuiltinEnglishStorefrontDescription(trimmed, type)) {
         return trimmed;
+    }
+    let key = type === "company" ? "b2b_company_description" : "form_description";
+    if (trimmed === STOREFRONT_FORM_DEFAULTS_EN.form_description.trim()) {
+        key = "form_description";
+    } else if (
+        trimmed === STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description.trim() ||
+        STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN.some((a) => a.trim() === trimmed)
+    ) {
+        key = "b2b_company_description";
+    }
+    const loc = (translations[key] || "").trim();
+    if (
+        loc &&
+        loc !== STOREFRONT_FORM_DEFAULTS_EN.form_description.trim() &&
+        loc !== STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description.trim() &&
+        !STOREFRONT_COMPANY_FORM_DESC_ALIASES_EN.some((a) => a.trim() === loc)
+    ) {
+        return loc;
     }
     return null;
 }
@@ -135,7 +178,10 @@ export function resolveLocalizedStorefrontSubmitButton(
         return trimmed;
     }
     const loc = (translations.submit || "").trim();
-    return loc || null;
+    if (loc && !isBuiltinEnglishStorefrontSubmitButton(loc)) {
+        return loc;
+    }
+    return null;
 }
 
 /** Persist null when the merchant left the built-in English placeholder unchanged. */

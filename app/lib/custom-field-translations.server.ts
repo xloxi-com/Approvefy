@@ -143,9 +143,26 @@ function applySourceDefaultsToLang(
   if (!formTranslations[lang]) formTranslations[lang] = {};
   let changed = false;
   const keysChanged = new Set<string>();
+  const locPack = lang === "en" ? DEFAULT_TRANSLATIONS_EN : DEFAULT_TRANSLATIONS_BY_LANG[lang] || {};
   for (const [key, val] of Object.entries(sourceDefaults)) {
-    if (formTranslations[lang][key] !== val) {
-      formTranslations[lang][key] = val;
+    let next = val;
+    // Do not pollute non-English packs with English built-in defaults from Form Builder.
+    if (lang !== "en") {
+      const enDefault = String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim();
+      if (enDefault && String(val).trim() === enDefault) {
+        const locDefault = String(locPack[key] ?? "").trim();
+        if (locDefault) next = locDefault;
+      }
+      if (
+        key === "submit" &&
+        String(val).trim() === STOREFRONT_FORM_DEFAULTS_EN.submit_button_text.trim()
+      ) {
+        const locSubmit = String(locPack.submit ?? "").trim();
+        if (locSubmit) next = locSubmit;
+      }
+    }
+    if (formTranslations[lang][key] !== next) {
+      formTranslations[lang][key] = next;
       changed = true;
       keysChanged.add(key);
     }

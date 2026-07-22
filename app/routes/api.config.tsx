@@ -92,8 +92,15 @@ function getLangTranslations(
     const out: Record<string, string> = { ...defaults };
     const override = formTranslations[lang] || {};
     // Empty strings must not wipe built-in defaults.
+    // Also ignore English built-in values saved into non-English packs (form-save sync pollution).
     for (const [key, val] of Object.entries(override)) {
-        if (typeof val === "string" && val.trim()) out[key] = val;
+        if (typeof val !== "string" || !val.trim()) continue;
+        const trimmed = val.trim();
+        if (lang !== "en") {
+            const enDefault = typeof defaultEn[key] === "string" ? defaultEn[key].trim() : "";
+            if (enDefault && trimmed === enDefault) continue;
+        }
+        out[key] = val;
     }
     return out;
 }
