@@ -1709,7 +1709,6 @@
     const name = getFieldName(field, index);
     const requiredAttr = field.required ? ' required' : '';
     const requiredStar = field.required ? ' <span class="required">*</span>' : '';
-    const isPassword = String(field.type || '').toLowerCase() === 'password';
 
     var translatedHelp = translateFieldHelpText(field);
     var helpHtml = translatedHelp ? '<p class="custom-help-text">' + escapeHtml(translatedHelp) + '</p>' : '';
@@ -1993,11 +1992,10 @@
     }
 
     var inputPlaceholder = resolveTextFieldPlaceholder(field, displayLabel);
-    const minLength = isPassword ? ' minlength="8"' : '';
     return '<div class="custom-form-field ' + widthClass + '">' +
       '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
       helpHtml +
-      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + minLength + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
+      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
       '<div class="custom-field-error" style="display:none;"></div>' +
     '</div>';
   }

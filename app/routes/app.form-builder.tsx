@@ -1333,21 +1333,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             prisma.formConfig.findFirst({ where: { shop }, select: { id: true } }),
         ]);
         shopCountryCode = resolvedShopCountryCode;
+        // New forms start blank for the internal name; fields use factory defaults
+        // (shop language only — do not inherit Form Translations overrides from other forms).
+        name = "";
         if (formTypeParam === "company") {
             config = {
                 fields: DEFAULT_COMPANY_B2B_FORM_FIELDS.map((f) => ({
                     ...f,
-                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage),
                 })),
             };
             formType = "company";
-            name = DEFAULT_COMPANY_B2B_FORM_NAME;
             showProgressBar = readShowProgressBarForForm("company", true);
         } else {
             config = {
                 fields: DEFAULT_CUSTOMER_B2B_FORM_FIELDS.map((f) => ({
                     ...f,
-                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage, labelOverrides),
+                    label: getBuiltinFieldLabelForLang(f.type, shopDefaultLanguage),
                 })),
             };
             formType = ["wholesale", "multi_step", "company"].includes(formTypeParam) ? formTypeParam : "wholesale";
@@ -1808,8 +1810,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 "This form is locked on Basic (one form). Upgrade on Pricing or delete extra forms in Form configuration.",
         };
     }
-    const name = ((formData.get("name") as string)?.trim() || DEFAULT_CUSTOMER_B2B_FORM_NAME);
     const formType = (formData.get("formType") as string)?.trim() || "wholesale";
+    const name =
+        ((formData.get("name") as string)?.trim() ||
+            (formType === "company" ? DEFAULT_COMPANY_B2B_FORM_NAME : DEFAULT_CUSTOMER_B2B_FORM_NAME));
     const isDefault = formData.get("isDefault") === "true" || formData.get("isDefault") === "1";
     const enabled = formData.get("enabled") !== "false" && formData.get("enabled") !== "0";
     const showProgressBarRaw = formData.get("showProgressBar");
@@ -2286,13 +2290,16 @@ export default function FormBuilder() {
     /** Prevents the post-save effect from re-running when `fields`/other state change while actionData.success is still set. */
     const lastHandledSaveRevisionRef = useRef<string | null>(null);
     useEffect(() => {
-        const revision = `${loaderFormId ?? ""}|${loaderFormUpdatedAt ?? ""}`;
+        // Include isNew + formType so Create form always resets (all drafts share null formId).
+        const revision = `${loaderIsNew ? "new" : "edit"}|${loaderFormId ?? ""}|${loaderFormType ?? ""}|${loaderFormUpdatedAt ?? ""}|${loaderName ?? ""}`;
         if (lastSyncedLoaderRevisionRef.current === revision) return;
         lastSyncedLoaderRevisionRef.current = revision;
         initialFieldsForMountRef.current = null;
-        const tagged = mergeSortKeysFromPrevious(
-            normalizeAndDeduplicateFieldTypes(initialConfig.fields || []),
-            fieldsRef.current,
+        const normalizedFields = normalizeAndDeduplicateFieldTypes(initialConfig.fields || []);
+        const tagged = (
+            loaderIsNew
+                ? assignSortKeys(normalizedFields)
+                : mergeSortKeysFromPrevious(normalizedFields, fieldsRef.current)
         ).map((f) => ({ ...f }));
         initialFieldsForMountRef.current = tagged;
         setFields(tagged.map((f) => ({ ...f })));
@@ -2330,6 +2337,7 @@ export default function FormBuilder() {
         setLastSavedAtDisplay(loaderFormUpdatedAt ?? null);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- sync editor when loader data changes (refresh/revalidate), not only when switching forms
     }, [
+        loaderIsNew,
         loaderFormId,
         loaderFormUpdatedAt,
         loaderName,
