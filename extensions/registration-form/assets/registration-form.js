@@ -3528,6 +3528,23 @@
      * theme sections (newsletter/footer) without raising the form section
      * z-index (which would cover sticky headers).
      */
+    /** Ignore outside-click / scroll / resize close right after open (mobile focus+keyboard). */
+    var approvefyDropdownCloseGuardUntil = 0;
+    function approvefyArmDropdownCloseGuard(ms) {
+      approvefyDropdownCloseGuardUntil = Date.now() + (typeof ms === 'number' ? ms : 500);
+    }
+    function approvefyDropdownCloseGuardActive() {
+      return Date.now() < approvefyDropdownCloseGuardUntil;
+    }
+    function approvefyIsCoarsePointer() {
+      try {
+        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+      } catch (eCoarse) {
+        void eCoarse;
+      }
+      return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    }
+
     function approvefyPortDropdown(list, trigger, opts) {
       if (!list || !trigger) return;
       if (!list._approvefyHome) {
@@ -3592,13 +3609,18 @@
         });
       }
       document.addEventListener('click', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (!e.target.closest('.custom-phone-country-dropdown') &&
             !e.target.closest('.custom-phone-country-list')) {
           closeAll();
         }
       });
-      window.addEventListener('resize', closeAll);
+      window.addEventListener('resize', function() {
+        if (approvefyDropdownCloseGuardActive()) return;
+        closeAll();
+      });
       window.addEventListener('scroll', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (e.target && e.target.closest && e.target.closest('.custom-phone-country-list')) return;
         closeAll();
       }, true);
@@ -3633,11 +3655,13 @@
 
         function open() {
           closeAll();
+          approvefyArmDropdownCloseGuard(500);
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           if (searchInput) { searchInput.value = ''; filterList(''); }
           approvefyPortDropdown(list, trigger, { minWidth: 300 });
-          if (searchInput) searchInput.focus();
+          // Autofocus opens the mobile keyboard and scrolls/resizes → instant close.
+          if (searchInput && !approvefyIsCoarsePointer()) searchInput.focus();
         }
 
         trigger.addEventListener('click', function(e) {
@@ -4090,13 +4114,18 @@
         });
       }
       document.addEventListener('click', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (!e.target.closest('.custom-select-dropdown') &&
             !e.target.closest('.custom-select-list')) {
           closeAllSelect();
         }
       });
-      window.addEventListener('resize', closeAllSelect);
+      window.addEventListener('resize', function() {
+        if (approvefyDropdownCloseGuardActive()) return;
+        closeAllSelect();
+      });
       window.addEventListener('scroll', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (e.target && e.target.closest && e.target.closest('.custom-select-list')) return;
         closeAllSelect();
       }, true);
@@ -4115,6 +4144,7 @@
 
         function open() {
           closeAllSelect();
+          approvefyArmDropdownCloseGuard(500);
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
@@ -4162,13 +4192,18 @@
         });
       }
       document.addEventListener('click', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (!e.target.closest('.custom-country-select-dropdown') &&
             !e.target.closest('.custom-country-select-list')) {
           closeAll();
         }
       });
-      window.addEventListener('resize', closeAll);
+      window.addEventListener('resize', function() {
+        if (approvefyDropdownCloseGuardActive()) return;
+        closeAll();
+      });
       window.addEventListener('scroll', function(e) {
+        if (approvefyDropdownCloseGuardActive()) return;
         if (e.target && e.target.closest && e.target.closest('.custom-country-select-list')) return;
         closeAll();
       }, true);
@@ -4203,11 +4238,13 @@
 
         function open() {
           closeAll();
+          approvefyArmDropdownCloseGuard(500);
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           if (searchInput) { searchInput.value = ''; filterList(''); }
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
-          if (searchInput) searchInput.focus();
+          // Autofocus opens the mobile keyboard and scrolls/resizes → instant close.
+          if (searchInput && !approvefyIsCoarsePointer()) searchInput.focus();
         }
 
         trigger.addEventListener('click', function(e) {
