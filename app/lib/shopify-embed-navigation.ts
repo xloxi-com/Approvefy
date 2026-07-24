@@ -69,6 +69,68 @@ export function readStoredEmbedHost(): string {
     }
 }
 
+/** Client-only: App Bridge / Shopify global host when the iframe URL dropped `?host=`. */
+export function readShopifyBridgeHost(): string {
+    if (typeof window === "undefined") return "";
+    try {
+        const host = (
+            window as Window & { shopify?: { config?: { host?: string } } }
+        ).shopify?.config?.host;
+        return typeof host === "string" ? host.trim() : "";
+    } catch {
+        return "";
+    }
+}
+
+function toBase64Utf8(value: string): string {
+    if (typeof Buffer !== "undefined") {
+        return Buffer.from(value, "utf8").toString("base64");
+    }
+    return btoa(value);
+}
+
+/**
+ * Reconstruct Shopify embed `host` from a shop domain when the query param is missing.
+ * Modern admin: base64(`admin.shopify.com/store/{handle}`).
+ * Needed so billing returnUrl can reopen the embedded app after subscribe.
+ */
+export function embedHostFromShop(shop: string): string {
+    const normalized = shop
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .replace(/\/$/, "");
+    if (!normalized) return "";
+
+    const myshopify = normalized.match(/^([a-z0-9][a-z0-9-]*)\.myshopify\.com$/i);
+    if (myshopify?.[1]) {
+        return toBase64Utf8(`admin.shopify.com/store/${myshopify[1]}`);
+    }
+
+    // Dev / custom shop domains — legacy `{shop}/admin` form.
+    return toBase64Utf8(`${normalized}/admin`);
+}
+
+/** Prefer real host from URL / bridge / cache; fall back to deriving from shop. */
+export function resolveEmbedHost(options: {
+    fromUrl?: string | null;
+    fromBridge?: string | null;
+    fromStorage?: string | null;
+    shop?: string | null;
+}): string {
+    const candidates = [
+        options.fromUrl,
+        options.fromBridge,
+        options.fromStorage,
+    ];
+    for (const value of candidates) {
+        const trimmed = typeof value === "string" ? value.trim() : "";
+        if (trimmed) return trimmed;
+    }
+    const shop = typeof options.shop === "string" ? options.shop.trim() : "";
+    return shop ? embedHostFromShop(shop) : "";
+}
+
 /** Route-only params that shouldn’t leak onto other embedded app URLs. */
 const APP_NAV_SEARCH_PARAM_DROP = new Set(["formId", "billing"]);
 
@@ -115,6 +177,10 @@ export function mergeEmbedParamsForAppPath(pathname: string, currentSearchParams
         }
     } catch {
         /* ignore storage */
+    }
+    if (!next.get("host")) {
+        const shop = next.get("shop")?.trim();
+        if (shop) next.set("host", embedHostFromShop(shop));
     }
     const qs = next.toString();
     return qs ? `${pathname}?${qs}` : pathname;

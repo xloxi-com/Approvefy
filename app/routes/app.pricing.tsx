@@ -37,7 +37,9 @@ import {
   mergeEmbedParamsForAppPath,
   mergeEmbedParamsForServerPath,
   readBillingReturnPending,
+  readShopifyBridgeHost,
   readStoredEmbedHost,
+  resolveEmbedHost,
   SHOPIFY_EMBED_HOST_STORAGE_KEY,
 } from "../lib/shopify-embed-navigation";
 import { billingSubscribeAction } from "../lib/billing-subscribe.server";
@@ -64,10 +66,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     throw redirect(mergeEmbedParamsForServerPath(APP_EMBED_ENTRY_PATH, url.searchParams));
   }
 
-  /** Required for billing return URL; client also persists this when URL params survive navigation. */
-  const embeddedHost = url.searchParams.get("host")?.trim() ?? "";
+  /** Billing returnUrl needs embed host; derive from shop when URL lost `?host=`. */
+  const embeddedHost = resolveEmbedHost({
+    fromUrl: url.searchParams.get("host"),
+    shop,
+  });
 
-  return { billingReturned, embeddedHost, subscribedPlan };
+  return { billingReturned, embeddedHost, shop, subscribedPlan };
 };
 
 export const action = (args: ActionFunctionArgs) => billingSubscribeAction(args);
@@ -85,8 +90,12 @@ function CompareCell({ included }: { included: boolean }) {
 }
 
 export default function PricingPage() {
-  const { billingReturned, embeddedHost: hostFromLoader, subscribedPlan } =
-    useLoaderData<typeof loader>();
+  const {
+    billingReturned,
+    embeddedHost: hostFromLoader,
+    shop,
+    subscribedPlan,
+  } = useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const revalidator = useRevalidator();
@@ -95,30 +104,43 @@ export default function PricingPage() {
     useState<PricingTierId | null>(null);
 
   const hostFromUrl = searchParams.get("host")?.trim() ?? "";
-  /** Read cache on first paint (client) — avoids Subscribe staying disabled until a late effect runs. */
-  const [persistedEmbedHost, setPersistedEmbedHost] = useState(() => readStoredEmbedHost());
+  /** Read cache / App Bridge on first paint — keeps Subscribe enabled after nav drops `?host=`. */
+  const [persistedEmbedHost, setPersistedEmbedHost] = useState(() =>
+    resolveEmbedHost({
+      fromBridge: readShopifyBridgeHost(),
+      fromStorage: readStoredEmbedHost(),
+      shop,
+    }),
+  );
 
   useEffect(() => {
+    const fromBridge = readShopifyBridgeHost();
+    let cached = "";
     try {
-      const cached = sessionStorage.getItem(SHOPIFY_EMBED_HOST_STORAGE_KEY);
-      if (cached) setPersistedEmbedHost((prev) => prev || cached);
+      cached = sessionStorage.getItem(SHOPIFY_EMBED_HOST_STORAGE_KEY)?.trim() ?? "";
     } catch {
       /* ignore */
     }
-  }, []);
-
-  useEffect(() => {
-    const fromUrl = hostFromUrl || hostFromLoader;
-    if (!fromUrl) return;
-    setPersistedEmbedHost(fromUrl);
+    const resolved = resolveEmbedHost({
+      fromUrl: hostFromUrl || hostFromLoader,
+      fromBridge,
+      fromStorage: cached,
+      shop,
+    });
+    setPersistedEmbedHost(resolved);
+    if (!resolved) return;
     try {
-      sessionStorage.setItem(SHOPIFY_EMBED_HOST_STORAGE_KEY, fromUrl);
+      sessionStorage.setItem(SHOPIFY_EMBED_HOST_STORAGE_KEY, resolved);
     } catch {
       /* ignore */
     }
-  }, [hostFromLoader, hostFromUrl]);
+  }, [hostFromLoader, hostFromUrl, shop]);
 
-  const resolvedEmbedHost = hostFromUrl || hostFromLoader || persistedEmbedHost;
+  const resolvedEmbedHost = resolveEmbedHost({
+    fromUrl: hostFromUrl || hostFromLoader,
+    fromStorage: persistedEmbedHost,
+    shop,
+  });
 
   useEffect(() => {
     const d = fetcher.data;

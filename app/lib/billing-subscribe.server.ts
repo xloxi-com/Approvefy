@@ -6,7 +6,7 @@ import {
   SUBSCRIPTION_DISPLAY_NAMES,
   trialDaysFromCopy,
 } from "./billing-plans";
-import { APP_EMBED_ENTRY_PATH } from "./shopify-embed-navigation";
+import { APP_EMBED_ENTRY_PATH, resolveEmbedHost } from "./shopify-embed-navigation";
 
 function resolvePublicAppUrl(request: Request): string {
   const explicit = process.env.SHOPIFY_APP_URL?.trim() || process.env.HOST?.trim();
@@ -75,13 +75,16 @@ export async function billingSubscribeAction({ request }: ActionFunctionArgs) {
   }
 
   const hostRaw = formData.get("host");
-  const host = typeof hostRaw === "string" ? hostRaw.trim() : "";
+  const host = resolveEmbedHost({
+    fromUrl: typeof hostRaw === "string" ? hostRaw : "",
+    shop,
+  });
   if (!host) {
     return Response.json(
       {
         ok: false as const,
         error:
-          "Missing embedded admin context (host). Close this tab, open Approvefy from Shopify admin → Settings → Apps → Approvefy, then subscribe again from Pricing.",
+          "Missing shop session for billing. Reopen Approvefy from Shopify admin → Apps → Approvefy, then subscribe again from Pricing.",
       },
       { status: 400 },
     );
