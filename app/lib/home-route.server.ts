@@ -14,6 +14,7 @@ import {
   runAddRegistrationFormSetup,
   runCreateRegistrationTemplateSetup,
   resolveThemeWriteAccessToken,
+  shouldSkipEnsureRegistrationStorefront,
 } from "./registration-page.server";
 import { cleanRegistrationFormOffDefaultPageTemplate } from "./theme-registration-template.server";
 import {
@@ -24,6 +25,8 @@ import { buildAppEmbedThemeEditorUrl, ensureAppEmbedEnabled } from "./theme-app-
 import {
   isOnboardingFormReviewed,
   isOnboardingSettingsSaved,
+  markOnboardingFormReviewed,
+  shopHasMerchantEditedForm,
 } from "./onboarding-status.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { getCachedAppSettings } from "./cached-settings.server";
@@ -70,13 +73,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let themeSetup = EMPTY_THEME_SETUP;
   let existingPage: Awaited<ReturnType<typeof findRegistrationPage>> = null;
 
-  const [dbBundle, themeBundle, pageBundle] = await Promise.allSettled([
+  const [dbBundle, themeBundle, pageBundle, editedFormsBundle] = await Promise.allSettled([
     Promise.all([
       prisma.formConfig.count({ where: { shop } }),
       getCachedAppSettings(shop),
     ]),
     getThemeSetupStatus(admin, shop),
     findRegistrationPage(admin, shop),
+    shopHasMerchantEditedForm(shop),
   ]);
 
   if (dbBundle.status === "fulfilled") {
@@ -105,6 +109,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     formReviewed = isOnboardingFormReviewed(approvalSettings);
     settingsSaved = isOnboardingSettingsSaved(approvalSettings);
 
+    // Recover Step 3 when Settings save previously wiped onboardingFormSaved.
+    if (!formReviewed && formsCount > 0) {
+      const merchantEdited =
+        editedFormsBundle.status === "fulfilled" ? editedFormsBundle.value : false;
+      if (merchantEdited) {
+        formReviewed = true;
+        void markOnboardingFormReviewed(shop).catch((err) => {
+          console.warn("[Home] markOnboardingFormReviewed recovery failed:", err);
+        });
+      }
+    }
+
     const pageExists = !!existingPage;
     const pagePublished = existingPage?.isPublished === true;
     const templateFileExists = themeSetup.registrationPageTemplateExists;
@@ -131,15 +147,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         !setupAlreadyComplete &&
         (!pageExists || !registrationStorefrontReady || needsSuffixSync);
 
-      if (needsRegistrationPageEnsure) {
+      if (needsRegistrationPageEnsure && !shouldSkipEnsureRegistrationStorefront(shop)) {
         void ensureRegistrationStorefrontPage(admin, shop).catch((error) => {
           console.warn("[Home] ensureRegistrationStorefrontPage background failed:", error);
         });
       }
 
-      void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
-        console.warn("[Home] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
-      });
+      if (themeSetup.registrationFormOnDefaultPage) {
+        void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
+          console.warn("[Home] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
+        });
+      }
     }
 
     registrationPageThemeEditorUrl = buildRegistrationPageThemeEditorUrl(shop, {

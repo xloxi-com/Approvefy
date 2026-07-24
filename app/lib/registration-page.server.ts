@@ -160,7 +160,26 @@ export function invalidateRegistrationPageCache(shop: string): void {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return;
   invalidateCache(shopKey(key, "registrationPage"));
+  invalidateCache(shopKey(key, "ensureRegistrationDone"));
   invalidateThemeSetupStatusCache(key);
+}
+
+/** True when recent ensure finished or cached theme/page already look fully set up. */
+export function shouldSkipEnsureRegistrationStorefront(shop: string): boolean {
+  const key = (shop || "").trim().toLowerCase();
+  if (!key) return true;
+  if (getCache<boolean>(shopKey(key, "ensureRegistrationDone"))) return true;
+  const theme = getCache<{
+    registrationPageTemplateExists?: boolean;
+    registrationFormBlockOnPage?: boolean;
+  }>(shopKey(key, "themeSetupStatus"));
+  const page = getCache<RegistrationPageSummary | null>(shopKey(key, "registrationPage"));
+  return Boolean(
+    theme?.registrationPageTemplateExists &&
+      theme?.registrationFormBlockOnPage &&
+      page?.id &&
+      page.isPublished,
+  );
 }
 
 export async function findRegistrationPage(
@@ -620,6 +639,7 @@ export async function ensureRegistrationStorefrontPage(
   });
 
   invalidateRegistrationPageCache(shop);
+  setCache(shopKey(shop, "ensureRegistrationDone"), true, CACHE_TTL.ensureRegistrationDone);
 
   return {
     pagePath: REGISTRATION_PAGE_PATH,

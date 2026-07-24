@@ -17,15 +17,17 @@ export const CACHE_TTL = {
   /** Storefront + admin form config reads */
   formConfig: 300_000,
   /** AppSettings row (approval copy, theme, translations subset) */
-  appSettings: 60_000,
+  appSettings: 90_000,
   /** merchantPlan column on AppSettings */
   merchantPlan: 120_000,
   /** Shopify active subscription gate */
   billingStatus: 180_000,
-  /** Published theme embed + registration template probe */
-  themeSetupStatus: 90_000,
+  /** Published theme embed + registration template probe (themes change rarely) */
+  themeSetupStatus: 5 * 60_000,
   /** Online Store registration page by handle */
-  registrationPage: 90_000,
+  registrationPage: 5 * 60_000,
+  /** Skip background ensureRegistration when recently completed */
+  ensureRegistrationDone: 5 * 60_000,
   /** Skip re-running full install setup when already completed recently */
   installSetupDone: 15 * 60_000,
   /** Distinct form types configured for a shop (customer list filter) */

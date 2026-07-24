@@ -42,7 +42,7 @@ export async function resolveHasActiveAppSubscription(
   if (onPricingPage || appColdOpen) {
     invalidateAppSubscriptionCache(shop);
     invalidatePlanDerivedCaches(shop);
-    const plan = await syncMerchantPlanFromActiveSubscription(admin, shop);
+    const plan = await syncMerchantPlanFromActiveSubscription(admin, shop, { force: true });
     if (plan != null) return true;
     return false;
   }

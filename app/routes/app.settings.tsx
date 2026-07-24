@@ -69,7 +69,7 @@ import {
 import { normalizeThemeSettings, THEME_DEFAULTS, type ThemeSettings } from "../lib/theme-settings";
 import { getAppearanceTemplateId } from "../lib/appearance-templates";
 import type { RichTextEditorProps } from "../components/RichTextEditor";
-import { getShopDisplayName, parseShopFromGraphqlResponse } from "../lib/liquid-placeholders";
+import { getShopDisplayName } from "../lib/liquid-placeholders";
 import { invalidateCustomerApprovalModeCache } from "../models/approval.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
@@ -77,8 +77,9 @@ import {
     customFieldEntriesToEnglishDefaults,
     loadShopCustomFieldTranslationEntries,
 } from "../lib/custom-field-translations.server";
-import { ensureRegistrationStorefrontPage, syncRegistrationPageStorefrontVisibility } from "../lib/registration-page.server";
-import { withOnboardingSettingsSaved } from "../lib/onboarding-status.server";
+import { ensureRegistrationStorefrontPage, shouldSkipEnsureRegistrationStorefront, syncRegistrationPageStorefrontVisibility } from "../lib/registration-page.server";
+import { withOnboardingSettingsSaved, withPreservedOnboardingFlags } from "../lib/onboarding-status.server";
+import { parseCustomerApprovalSettings } from "../lib/customer-approval-settings.server";
 import {
     readStorefrontRedirectBooleanSetting,
     STOREFRONT_REDIRECT_DEFAULTS,
@@ -375,38 +376,38 @@ async function fetchShopMetaFromAdmin(
         return { storeName, storeEmail, storeLogoUrl };
     }
     try {
-        const [shopInfoRes, brandRes, shopCountryRes] = await Promise.all([
-            admin.graphql(`#graphql query getShopInfo { shop { name contactEmail } }`),
-            admin.graphql(`#graphql query getShopBrandLogo { shop { brand { logo { image { url } } } } }`),
-            admin.graphql(`#graphql query getShopCountry { shop { billingAddress { countryCodeV2 } } }`),
-        ]);
-        try {
-            const parsed = await parseShopFromGraphqlResponse(shopInfoRes);
-            storeName = getShopDisplayName(shop, parsed.shopName);
-            if (parsed.shopEmail) storeEmail = parsed.shopEmail;
-        } catch (e) {
-            console.warn("[Settings] Shop info fetch failed:", e instanceof Error ? e.message : String(e));
-            storeName = getShopDisplayName(shop, "Store");
-        }
-        try {
-            const brandData = (await brandRes.json()) as {
-                errors?: unknown;
-                data?: { shop?: { brand?: { logo?: { image?: { url?: string } } } } } };
-            if (!brandData.errors && brandData?.data?.shop?.brand?.logo?.image?.url) {
-                const url = brandData.data.shop.brand.logo.image.url;
-                if (typeof url === "string" && url.trim()) storeLogoUrl = url.trim();
+        const shopMetaRes = await admin.graphql(`#graphql
+          query SettingsShopMeta {
+            shop {
+              name
+              contactEmail
+              brand { logo { image { url } } }
+              billingAddress { countryCodeV2 }
             }
-        } catch {
-            // ignore — brand may be unavailable on some API versions
-        }
-        try {
-            const shopData = (await shopCountryRes.json()) as {
-                data?: { shop?: { billingAddress?: { countryCodeV2?: string } } };
+          }`);
+        const shopData = (await shopMetaRes.json()) as {
+            errors?: unknown;
+            data?: {
+                shop?: {
+                    name?: string | null;
+                    contactEmail?: string | null;
+                    brand?: { logo?: { image?: { url?: string } } };
+                    billingAddress?: { countryCodeV2?: string | null };
+                };
             };
-            const code = shopData?.data?.shop?.billingAddress?.countryCodeV2;
-            if (code && typeof code === "string") shopCountryCode = code.toUpperCase();
-        } catch {
-            /* ignore */
+        };
+        if (!shopData.errors && shopData.data?.shop) {
+            const s = shopData.data.shop;
+            storeName = getShopDisplayName(shop, s.name ?? "Store");
+            if (typeof s.contactEmail === "string" && s.contactEmail.trim()) {
+                storeEmail = s.contactEmail.trim();
+            }
+            const logoUrl = s.brand?.logo?.image?.url;
+            if (typeof logoUrl === "string" && logoUrl.trim()) storeLogoUrl = logoUrl.trim();
+            const code = s.billingAddress?.countryCodeV2;
+            if (typeof code === "string" && code.trim()) shopCountryCode = code.toUpperCase();
+        } else {
+            storeName = getShopDisplayName(shop, "Store");
         }
         setCachedShopMeta(shop, {
             storeName,
@@ -418,6 +419,25 @@ async function fetchShopMetaFromAdmin(
         console.warn("[Settings] Shop GraphQL batch failed:", e instanceof Error ? e.message : String(e));
     }
     return { storeName, storeEmail, storeLogoUrl };
+}
+
+/** Skip identical GET reloads of Settings (Save / mutations still revalidate). */
+export function shouldRevalidate({
+    currentUrl,
+    nextUrl,
+    formMethod,
+    defaultShouldRevalidate,
+}: {
+    currentUrl: URL;
+    nextUrl: URL;
+    formMethod?: string;
+    defaultShouldRevalidate: boolean;
+}) {
+    if (formMethod && formMethod.toUpperCase() !== "GET") return true;
+    if (currentUrl.pathname === nextUrl.pathname && currentUrl.search === nextUrl.search) {
+        return false;
+    }
+    return defaultShouldRevalidate;
 }
 
 /** Loader returns only the last-saved state from DB. Reset-to-defaults and other UI changes are not persisted until the user clicks Save; refresh or navigate-away shows this saved state. */
@@ -463,11 +483,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             const { ensureDefaultLanguageFromShopifyStore } = await import(
                 "../lib/shop-default-language.server"
             );
-            // Seed default language from Shopify store locale on first visit / install.
-            await ensureDefaultLanguageFromShopifyStore(admin, shop);
 
             const [settingsResult, smtpResult, emailTemplatesBySlug] = await Promise.all([
-                getCachedAppSettings(shop),
+                (async () => {
+                    const row = await getCachedAppSettings(shop);
+                    const opts = row?.languageOptions;
+                    if (Array.isArray(opts) && opts.length > 0) return row;
+                    await ensureDefaultLanguageFromShopifyStore(admin, shop);
+                    invalidateCache(shopKey(shop, "appSettings"));
+                    return getCachedAppSettings(shop);
+                })(),
                 getSmtpSettings(shop),
                 getEmailTemplatesBySlugs(shop, ["rejection", "approval"]),
             ]);
@@ -476,9 +501,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             rejectionTemplate = emailTemplatesBySlug.get("rejection") ?? null;
             approvalTemplate = emailTemplatesBySlug.get("approval") ?? null;
             smtpSettings = smtp;
-            void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
-                console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
-            });
+            if (!shouldSkipEnsureRegistrationStorefront(shop)) {
+                void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+                    console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
+                });
+            }
             if (cachedShopMeta) {
                 shopMetaPromise = Promise.resolve({
                     storeName: cachedShopMeta.storeName,
@@ -1330,6 +1357,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const rawPrevCas = existingRow?.customerApprovalSettings;
     if (rawPrevCas && typeof rawPrevCas === "object" && !Array.isArray(rawPrevCas)) {
         previousCasForBasic = rawPrevCas as Record<string, unknown>;
+    } else if (typeof rawPrevCas === "string") {
+        previousCasForBasic = parseCustomerApprovalSettings(rawPrevCas);
     }
     if (merchantPlan === "basic") {
         settingsToPersist = mergeIncomingApprovalSettingsForBasicSave(
@@ -1337,6 +1366,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             previousCasForBasic,
         ) as CustomerApprovalSettings;
     }
+
+    // Keep Step 3 / Step 4 onboarding flags — Settings form JSON does not include them.
+    settingsToPersist = withPreservedOnboardingFlags(
+        settingsToPersist as unknown as Record<string, unknown>,
+        previousCasForBasic,
+    ) as CustomerApprovalSettings;
 
     function isValidGuestCheckoutRedirectUrl(s: string): boolean {
         const t = s.trim();

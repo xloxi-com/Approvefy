@@ -25,6 +25,8 @@ export type ThemeSetupStatus = {
   themeCheckAvailable: boolean;
 };
 
+const themeSetupInflight = new Map<string, Promise<ThemeSetupStatus>>();
+
 function stripJsonComments(raw: string): string {
   return raw.replace(/\/\*[\s\S]*?\*\//g, "").trim();
 }
@@ -180,11 +182,24 @@ export async function getThemeSetupStatus(
     if (cached) return cached;
   }
 
-  const status = await fetchThemeSetupStatus(admin);
-  if (shopKeyNorm) {
-    setCache(shopKey(shopKeyNorm, "themeSetupStatus"), status, CACHE_TTL.themeSetupStatus);
+  const inflightKey = shopKeyNorm || "__session__";
+  const existing = themeSetupInflight.get(inflightKey);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<ThemeSetupStatus> => {
+    const status = await fetchThemeSetupStatus(admin);
+    if (shopKeyNorm) {
+      setCache(shopKey(shopKeyNorm, "themeSetupStatus"), status, CACHE_TTL.themeSetupStatus);
+    }
+    return status;
+  })();
+
+  themeSetupInflight.set(inflightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    themeSetupInflight.delete(inflightKey);
   }
-  return status;
 }
 
 async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSetupStatus> {

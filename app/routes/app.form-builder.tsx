@@ -1277,6 +1277,25 @@ async function resolveShopCountryCode(
     return "US";
 }
 
+/** Skip identical GET reloads of Form Builder (saves still revalidate via POST). */
+export function shouldRevalidate({
+    currentUrl,
+    nextUrl,
+    formMethod,
+    defaultShouldRevalidate,
+}: {
+    currentUrl: URL;
+    nextUrl: URL;
+    formMethod?: string;
+    defaultShouldRevalidate: boolean;
+}) {
+    if (formMethod && formMethod.toUpperCase() !== "GET") return true;
+    if (currentUrl.pathname === nextUrl.pathname && currentUrl.search === nextUrl.search) {
+        return false;
+    }
+    return defaultShouldRevalidate;
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
     const { admin, session } = await authenticate.admin(request);
     const shop = session.shop;
@@ -1310,7 +1329,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
 
     let shopCountryCode = "US";
-    const shopCountryCodePromise = resolveShopCountryCode(admin, shop);
+    const fromSettings =
+        typeof (settingsRow as { shopCountryCode?: string | null } | null)?.shopCountryCode === "string"
+            ? (settingsRow as { shopCountryCode: string }).shopCountryCode.trim()
+            : "";
+    const shopCountryCodePromise = fromSettings
+        ? Promise.resolve(fromSettings.toUpperCase())
+        : resolveShopCountryCode(admin, shop);
 
     let config: { fields: FormField[] } = { fields: [] };
     let formId: string | null = null;

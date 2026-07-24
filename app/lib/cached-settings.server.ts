@@ -73,18 +73,18 @@ const formConfigSelect = {
 
 export async function getCachedAppSettings(shop: string): Promise<CachedAppSettingsRow | null> {
   const key = shopKey(shop, "appSettings");
-  const cached = getCache<CachedAppSettingsRow>(key);
-  if (cached) return cached;
+  const cached = getCache<CachedAppSettingsRow | null>(key);
+  if (cached !== undefined) return cached;
 
   return dedupeInflight(key, async () => {
-    const hit = getCache<CachedAppSettingsRow>(key);
-    if (hit) return hit;
+    const hit = getCache<CachedAppSettingsRow | null>(key);
+    if (hit !== undefined) return hit;
     try {
       const row = await prisma.appSettings.findUnique({
         where: { shop },
         select: appSettingsSelect,
       });
-      if (row) setCache(key, row, CACHE_TTL.appSettings);
+      setCache(key, row, row ? CACHE_TTL.appSettings : 15_000);
       return row;
     } catch {
       return null;

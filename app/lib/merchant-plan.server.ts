@@ -59,13 +59,19 @@ export async function getMerchantPlanForShop(shop: string): Promise<MerchantPlan
   }
 }
 
-/** Admin routes: Shopify active subscription is the source of truth; DB is fallback. */
+/** Admin routes: prefer warm plan cache; Shopify sync only on cache miss. */
 export async function resolveMerchantPlanForAdmin(
   admin: { graphql: AdminGraphql },
   shop: string,
 ): Promise<MerchantPlanId> {
   const override = process.env.MERCHANT_PLAN_OVERRIDE?.trim().toLowerCase();
   if (override === "basic" || override === "standard" || override === "premium") return override;
+
+  const key = (shop || "").trim().toLowerCase();
+  if (key) {
+    const cached = getCache<MerchantPlanId>(shopKey(key, "merchantPlan"));
+    if (cached) return cached;
+  }
 
   const synced = await syncMerchantPlanFromActiveSubscription(admin, shop);
   if (synced) return synced;

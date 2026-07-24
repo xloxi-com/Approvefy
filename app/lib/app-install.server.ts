@@ -66,16 +66,17 @@ async function runAppInstallSetupOnce(
   }
 
   try {
-    const defaultLanguage = await ensureDefaultLanguageFromShopifyStore(admin, shop);
-    await ensureDefaultCustomerB2BForm(shop);
-    await ensureDefaultStorefrontRedirectSettings(shop);
+    await Promise.all([
+      ensureDefaultLanguageFromShopifyStore(admin, shop),
+      ensureDefaultCustomerB2BForm(shop),
+      ensureDefaultStorefrontRedirectSettings(shop),
+    ]);
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
       accessToken,
       installSetup: true,
     });
     console.info("[AppInstall] Storefront setup complete", {
       shop,
-      defaultLanguage,
       registrationPageCreated: page.created,
       registrationPageExists: page.pageExists,
       registrationPagePublished: page.pagePublished,

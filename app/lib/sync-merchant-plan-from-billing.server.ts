@@ -13,22 +13,41 @@ import type { MerchantPlanId } from "./merchant-plan";
 import { normalizeMerchantPlan } from "./merchant-plan";
 import { enforceFormPlanLimitsForShop } from "./enforce-plan-limits.server";
 import { enforceSettingsPlanLimitsForShop } from "./enforce-settings-plan-limits.server";
-import { invalidateCache, shopKey } from "./cache.server";
+import { getCache, invalidateCache, shopKey } from "./cache.server";
 
 export type { AdminGraphql };
 export { planFromRecurringUsd } from "./app-subscription.server";
 
+export type SyncMerchantPlanOptions = {
+  /** Bypass warm billing/plan caches and hit Shopify (Pricing, cold open, billing callback). */
+  force?: boolean;
+};
+
 /**
  * Reads Shopify active app subscription and persists `merchantPlan` on AppSettings.
  * Matches subscription display `name` (set in billing flow) first, then recurring USD amount.
+ * Warm billing + plan caches skip Shopify on normal admin navigations.
  */
 export async function syncMerchantPlanFromActiveSubscription(
   admin: { graphql: AdminGraphql },
   shop: string,
+  options?: SyncMerchantPlanOptions,
 ): Promise<MerchantPlanId | null> {
   if (!shop?.trim()) return null;
 
   const shopKeyNorm = shop.trim().toLowerCase();
+
+  if (!options?.force) {
+    const cachedPlan = getCache<MerchantPlanId>(shopKey(shopKeyNorm, "merchantPlan"));
+    const cachedBilling = getCache<boolean>(shopKey(shopKeyNorm, "billingStatus"));
+    if (cachedBilling === true && cachedPlan) {
+      return cachedPlan;
+    }
+    if (cachedBilling === false) {
+      return null;
+    }
+  }
+
   const detected = await queryActiveAppSubscriptionPlan(admin, shop);
   warmBillingCaches(shop, detected);
   if (!detected) return null;
@@ -91,7 +110,7 @@ export async function syncMerchantPlanAfterBillingApproval(
       await new Promise((resolve) => setTimeout(resolve, delay));
       invalidateAppSubscriptionCache(shop);
     }
-    const plan = await syncMerchantPlanFromActiveSubscription(admin, shop);
+    const plan = await syncMerchantPlanFromActiveSubscription(admin, shop, { force: true });
     if (plan != null) return plan;
   }
 

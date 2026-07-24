@@ -61,7 +61,6 @@ export function shouldRevalidate({
   currentUrl,
   nextUrl,
   formMethod,
-  defaultShouldRevalidate,
 }: {
   currentUrl: URL;
   nextUrl: URL;
@@ -79,7 +78,8 @@ export function shouldRevalidate({
   const from = normalize(currentUrl.pathname);
   const to = normalize(nextUrl.pathname);
   if (from === "/app/pricing" || to === "/app/pricing") return true;
-  return defaultShouldRevalidate;
+  // Skip layout authenticate + billing sync on normal in-app navigations.
+  return false;
 }
 
 /** Normalize pathname for nav active matching (no trailing slash). */
