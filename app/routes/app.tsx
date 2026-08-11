@@ -125,7 +125,7 @@ export default function App() {
   );
 
   return (
-    <AppProvider embedded apiKey={apiKey}>
+    <AppProvider apiKey={apiKey}>
       <CrispChatWidgetMemo websiteId={crispWebsiteId} />
       <PolarisAppProvider i18n={translations}>
         <s-app-nav>

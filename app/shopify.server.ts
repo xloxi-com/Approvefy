@@ -69,7 +69,14 @@ const shopify = shopifyApp({
     },
   },
   ...(process.env.SHOP_CUSTOM_DOMAIN
-    ? { customShopDomains: [process.env.SHOP_CUSTOM_DOMAIN] }
+    ? {
+        domainTransformations: [
+          {
+            match: new RegExp(process.env.SHOP_CUSTOM_DOMAIN),
+            transform: (matches: RegExpMatchArray) => matches[0],
+          },
+        ],
+      }
     : {}),
 });
 
