@@ -47,7 +47,7 @@ const EN: SettingsStoreUiStrings = {
     loggedInCustomersHeading: "Logged-in customers",
     blockLoggedInLabel: "Redirect customers without the approved tag",
     popupMessageLabel: "Popup message",
-    popupMessageHelp: "Shown before redirect.",
+    popupMessageHelp: "Shown before redirect from checkout and Buy it now.",
     defaultLoggedInBlockedMessage: BUILTIN_EN_LOGGED_IN_BLOCKED_MESSAGE,
 };
 
@@ -224,7 +224,7 @@ const BY_LANG: Record<string, SettingsStoreUiStrings> = {
         loggedInCustomersHeading: "உள்நுழைந்த வாடிக்கையாளர்கள்",
         blockLoggedInLabel: "அங்கீகரிக்கப்பட்ட டேக் இல்லாத வாடிக்கையாளர்களைத் திருப்பி அனுப்பு",
         popupMessageLabel: "பாப்அப் செய்தி",
-        popupMessageHelp: "திருப்பி அனுப்புவதற்கு முன் காட்டப்படும்.",
+        popupMessageHelp: "Checkout மற்றும் Buy it now-க்கு திருப்பி அனுப்புவதற்கு முன் காட்டப்படும்.",
         defaultLoggedInBlockedMessage:
             "உங்கள் ஆர்டருக்குப் பிறகு பதிவுப் படிவத்தை நிறைவு செய்யவும்.",
     },

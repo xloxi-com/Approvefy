@@ -7,7 +7,7 @@
 {% schema %}
 {
   "name": "Approvefy",
-  "target": "body",
+  "target": "head",
   "settings": [
     {
       "type": "checkbox",
@@ -36,6 +36,37 @@
       "label": "Form to display",
       "placeholder": "Leave blank for default form",
       "info": "Leave blank to show your default form. To show a specific form, paste its Form ID from the app (Form configuration page). Each form you create has a unique ID."
+    },
+    {
+      "type": "checkbox",
+      "id": "redirect_guests_from_checkout",
+      "label": "Redirect guests away from checkout and Buy it now",
+      "default": false,
+      "info": "Managed from Approvefy → Settings → Store. When off, Buy it now works normally."
+    },
+    {
+      "type": "checkbox",
+      "id": "block_logged_in_without_tag",
+      "label": "Redirect customers without the approved tag",
+      "default": false
+    },
+    {
+      "type": "text",
+      "id": "guest_checkout_redirect_url",
+      "label": "Registration form page URL",
+      "default": "/pages/customer-registration"
+    },
+    {
+      "type": "textarea",
+      "id": "checkout_blocked_message",
+      "label": "Popup message",
+      "default": "Please complete the registration form after your order."
+    },
+    {
+      "type": "text",
+      "id": "approved_tag",
+      "label": "Approved tag",
+      "default": "status:approved"
     }
   ]
 }
@@ -48,6 +79,23 @@
   window.__APPROVEFY_APP_EMBED_ENABLED = true;
   window.__APPROVEFY_REGISTRATION_FORM_ENABLED = {{ block.settings.enable_custom_registration | default: true | json }};
 </script>
+{% liquid
+  assign approvefy_guest_flag = 'off'
+  if block.settings.redirect_guests_from_checkout
+    assign approvefy_guest_flag = 'on'
+  endif
+  assign approvefy_logged_in_flag = 'off'
+  if block.settings.block_logged_in_without_tag
+    assign approvefy_logged_in_flag = 'on'
+  endif
+%}
+{% render 'checkout-guard-early',
+  guest_flag: approvefy_guest_flag,
+  logged_in_flag: approvefy_logged_in_flag,
+  redirect_url: block.settings.guest_checkout_redirect_url,
+  popup_message: block.settings.checkout_blocked_message,
+  approved_tag: block.settings.approved_tag
+%}
 {% render 'registration-form-embed',
   block: block,
   load_registration_form: block.settings.enable_custom_registration,

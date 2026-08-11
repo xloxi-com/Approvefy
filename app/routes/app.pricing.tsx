@@ -43,6 +43,7 @@ import {
   SHOPIFY_EMBED_HOST_STORAGE_KEY,
 } from "../lib/shopify-embed-navigation";
 import { billingSubscribeAction } from "../lib/billing-subscribe.server";
+import { openBillingConfirmationUrl } from "../lib/open-billing-confirmation.client";
 
 type BillingSubscribeResponse =
   | { ok: true; confirmationUrl: string }
@@ -145,10 +146,11 @@ export default function PricingPage() {
   useEffect(() => {
     const d = fetcher.data;
     if (!d || !d.ok) return;
-    if (d.confirmationUrl && typeof window !== "undefined") {
-      const target = window.top ?? window;
-      target.location.href = d.confirmationUrl;
-    }
+    if (!d.confirmationUrl || typeof window === "undefined") return;
+    openBillingConfirmationUrl(d.confirmationUrl);
+    /** If the top-level navigation is blocked, don't leave Subscribe spinning. */
+    const timer = window.setTimeout(() => setBillingSubmittingTier(null), 4000);
+    return () => window.clearTimeout(timer);
   }, [fetcher.data]);
 
   useEffect(() => {
@@ -273,7 +275,7 @@ export default function PricingPage() {
                       </div>
 
                       <div className="app-pricing-tier-footer">
-                        <BlockStack gap="150" inlineAlign="center">
+                        <BlockStack gap="150">
                           <Button
                             variant={
                               isCurrentPlan ? "secondary" : tier.highlight ? "primary" : "secondary"

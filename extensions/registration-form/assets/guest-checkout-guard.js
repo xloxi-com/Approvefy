@@ -1,7 +1,8 @@
 /**
  * Storefront checkout / Buy it now guard (app proxy config):
- * - Guests: redirect when redirectGuestsFromCheckout (no popup).
- * - Logged-in without approved tag: modal + redirect only when blockLoggedInWithoutApprovedTag.
+ * - Guests: redirect when redirectGuestsFromCheckout.
+ * - Logged-in without approved tag: redirect when blockLoggedInWithoutApprovedTag.
+ * - Popup (loggedInCheckoutBlockedMessage) is shown before redirect for both.
  */
 (function () {
   'use strict';
@@ -220,6 +221,21 @@
   }
 
   var guardConfig = null;
+  var liquidGuard = window.__APPROVEFY_CHECKOUT_GUARD__;
+  if (
+    window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ === true &&
+    liquidGuard &&
+    typeof liquidGuard === 'object'
+  ) {
+    guardConfig = {
+      redirectGuestsFromCheckout: liquidGuard.redirectGuestsFromCheckout === true,
+      blockLoggedInWithoutApprovedTag: liquidGuard.blockLoggedInWithoutApprovedTag === true,
+      guestCheckoutRedirectUrl: liquidGuard.guestCheckoutRedirectUrl || '',
+      loggedInCheckoutBlockedMessage: liquidGuard.loggedInCheckoutBlockedMessage || '',
+      approvedTag: liquidGuard.approvedTag || '',
+      redirectSignInLinksToFormPage: liquidGuard.redirectSignInLinksToFormPage === true,
+    };
+  }
   var guardTranslations = null;
   function guardLocaleParam() {
     var loc = (document.documentElement.lang || '').toLowerCase().split('-')[0];
@@ -239,7 +255,9 @@
   function applyGuardConfig(data) {
     guardTranslations = (data && data.translations) || null;
     var cas = data && data.customerApprovalSettings;
-    guardConfig = cas || null;
+    if (cas && typeof cas === 'object') {
+      guardConfig = cas;
+    }
     if (data && data.settingsUpdatedAt) {
       try {
         if (window.sessionStorage) {
@@ -268,6 +286,8 @@
     } else {
       window.__approvefySignInRedirectEnabled = true;
     }
+    persistCheckoutGuardSession();
+    syncCheckoutGuardRuntimeFromConfig();
     ensureShopifyAccountModalHidden();
     schedulePatchHeaderAccountIconHrefs();
     bindHeaderShopifyAccountRedirects();
@@ -300,9 +320,17 @@
         return applyGuardConfig(data);
       })
       .catch(function () {
-        guardConfig = null;
-        guardTranslations = null;
-        return null;
+        if (!guardConfig && liquidGuard && typeof liquidGuard === 'object') {
+          guardConfig = {
+            redirectGuestsFromCheckout: liquidGuard.redirectGuestsFromCheckout === true,
+            blockLoggedInWithoutApprovedTag: liquidGuard.blockLoggedInWithoutApprovedTag === true,
+            guestCheckoutRedirectUrl: liquidGuard.guestCheckoutRedirectUrl || '',
+            loggedInCheckoutBlockedMessage: liquidGuard.loggedInCheckoutBlockedMessage || '',
+            approvedTag: liquidGuard.approvedTag || '',
+            redirectSignInLinksToFormPage: liquidGuard.redirectSignInLinksToFormPage === true,
+          };
+        }
+        return guardConfig;
       });
   }
 
@@ -890,6 +918,10 @@
     if (isInsideApprovefyAuthTabs(t)) {
       return false;
     }
+    /* Buy it now / accelerated checkout is never chrome — including inside drawers. */
+    if (eventHitsBuyItNowOrCheckout(event)) {
+      return false;
+    }
     if (isBenignHeaderNavigationClick(event)) {
       return true;
     }
@@ -1206,8 +1238,190 @@
     );
   }
 
+  function checkoutGuardSettingOff() {
+    return !!(
+      guardConfig &&
+      guardConfig.redirectGuestsFromCheckout !== true &&
+      guardConfig.blockLoggedInWithoutApprovedTag !== true
+    );
+  }
+
+  function persistCheckoutGuardSession() {
+    if (!guardConfig) {
+      return;
+    }
+    try {
+      if (!window.sessionStorage) {
+        return;
+      }
+      sessionStorage.setItem(
+        'approvefy_checkout_guard',
+        JSON.stringify({
+          g: guardConfig.redirectGuestsFromCheckout === true,
+          l: guardConfig.blockLoggedInWithoutApprovedTag === true,
+          u: guardConfig.guestCheckoutRedirectUrl || '',
+          m: guardConfig.loggedInCheckoutBlockedMessage || '',
+          t: guardConfig.approvedTag || '',
+        })
+      );
+    } catch (ePersist) {
+      void ePersist;
+    }
+  }
+
+  var PAYMENT_BUTTON_HOSTS =
+    '[data-shopify="payment-button"], .shopify-payment-button, shopify-accelerated-checkout, shopify-buy-it-now-button, shopify-accelerated-checkout-button';
+  var binCoverObserver = null;
+
+  function ensureBinGuardStyle() {
+    if (document.getElementById('approvefy-bin-guard-style')) {
+      return;
+    }
+    var style = document.createElement('style');
+    style.id = 'approvefy-bin-guard-style';
+    style.textContent =
+      '[data-shopify="payment-button"],.shopify-payment-button,shopify-accelerated-checkout,shopify-buy-it-now-button,shopify-accelerated-checkout-button{position:relative!important}' +
+      '.approvefy-bin-guard-cover{position:absolute;inset:0;z-index:2147483000;width:100%;height:100%;margin:0;padding:0;border:none;background:transparent;cursor:pointer;appearance:none;-webkit-appearance:none}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function onBinCoverClick(e) {
+    if (window.__approvefyCheckoutGuardAllowNative || window.__approvefyCheckoutGuardDisabled) {
+      return;
+    }
+    if (!shouldInterceptCheckout()) {
+      return;
+    }
+    e.preventDefault();
+    if (typeof e.stopImmediatePropagation === 'function') {
+      e.stopImmediatePropagation();
+    }
+    e.stopPropagation();
+    if (e.type === 'click' || e.type === 'pointerup') {
+      handleCheckoutIntercept();
+    }
+  }
+
+  function makeBinCover() {
+    var cover = document.createElement('button');
+    cover.type = 'button';
+    cover.className = 'approvefy-bin-guard-cover';
+    cover.setAttribute('aria-label', 'Buy it now');
+    cover.addEventListener('pointerdown', onBinCoverClick, true);
+    cover.addEventListener('pointerup', onBinCoverClick, true);
+    cover.addEventListener('click', onBinCoverClick, true);
+    return cover;
+  }
+
+  function coverBuyItNowButtons() {
+    if (window.__approvefyCheckoutGuardAllowNative || window.__approvefyCheckoutGuardDisabled) {
+      return;
+    }
+    if (!shouldInterceptCheckout()) {
+      return;
+    }
+    if (!document.querySelectorAll) {
+      return;
+    }
+    ensureBinGuardStyle();
+    var hosts = document.querySelectorAll(PAYMENT_BUTTON_HOSTS);
+    var i;
+    var host;
+    var box;
+    var parent;
+    var cover;
+    for (i = 0; i < hosts.length; i++) {
+      host = hosts[i];
+      if (!host || host.nodeType !== 1) {
+        continue;
+      }
+      if (host.classList && host.classList.contains('approvefy-bin-guard-cover')) {
+        continue;
+      }
+      box = host.closest
+        ? host.closest('[data-shopify="payment-button"], .shopify-payment-button')
+        : null;
+      if (box) {
+        if (box.querySelector && box.querySelector('.approvefy-bin-guard-cover')) {
+          continue;
+        }
+        try {
+          box.appendChild(makeBinCover());
+        } catch (eBox) {
+          void eBox;
+        }
+        continue;
+      }
+      parent = host.parentNode;
+      if (!parent) {
+        continue;
+      }
+      if (
+        host.nextElementSibling &&
+        host.nextElementSibling.classList &&
+        host.nextElementSibling.classList.contains('approvefy-bin-guard-cover')
+      ) {
+        continue;
+      }
+      cover = makeBinCover();
+      cover.style.position = 'absolute';
+      cover.style.top = host.offsetTop + 'px';
+      cover.style.left = host.offsetLeft + 'px';
+      cover.style.width = (host.offsetWidth || host.getBoundingClientRect().width) + 'px';
+      cover.style.height = (host.offsetHeight || host.getBoundingClientRect().height) + 'px';
+      try {
+        var cs = window.getComputedStyle(parent);
+        if (cs && cs.position === 'static') {
+          parent.style.position = 'relative';
+        }
+      } catch (ePos) {
+        parent.style.position = 'relative';
+      }
+      if (host.nextSibling) {
+        parent.insertBefore(cover, host.nextSibling);
+      } else {
+        parent.appendChild(cover);
+      }
+    }
+    if (!binCoverObserver && typeof MutationObserver === 'function') {
+      binCoverObserver = new MutationObserver(function () {
+        coverBuyItNowButtons();
+      });
+      binCoverObserver.observe(document.documentElement || document.body, {
+        childList: true,
+        subtree: true,
+      });
+    }
+  }
+
+  function syncCheckoutGuardRuntimeFromConfig() {
+    if (!guardConfig) {
+      return;
+    }
+    var allowNative = !shouldRedirectGuest() && !shouldBlockLoggedInWithoutTag();
+    if (allowNative) {
+      window.__approvefyCheckoutGuardAllowNative = true;
+      window.__approvefyCheckoutGuardDisabled = checkoutGuardSettingOff();
+      window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ = false;
+      removeLeftoverBuyItNowCovers();
+      return;
+    }
+    window.__approvefyCheckoutGuardAllowNative = false;
+    window.__approvefyCheckoutGuardDisabled = false;
+    coverBuyItNowButtons();
+  }
+
   function shouldInterceptCheckout() {
-    return shouldRedirectGuest() || shouldBlockLoggedInWithoutTag();
+    if (window.__approvefyCheckoutGuardAllowNative === true) {
+      return false;
+    }
+    if (window.__approvefyCheckoutGuardDisabled === true) {
+      return false;
+    }
+    if (guardConfig) {
+      return shouldRedirectGuest() || shouldBlockLoggedInWithoutTag();
+    }
+    return window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ === true;
   }
 
   function checkoutInterceptLockActive() {
@@ -1218,19 +1432,20 @@
   }
 
   function shouldShowPopupBeforeRedirect() {
-    if (!guardConfig || guardConfig.blockLoggedInWithoutApprovedTag !== true) {
+    if (!shouldInterceptCheckout()) {
       return false;
     }
     if (!redirectDestination()) {
       return false;
     }
-    if (customerHasApprovedTag()) {
-      return false;
-    }
-    return resolveCustomerLoggedIn();
+    return true;
   }
 
   function handleCheckoutIntercept() {
+    if (!shouldInterceptCheckout()) {
+      window.__approvefyCheckoutInterceptInProgress = false;
+      return;
+    }
     if (document.getElementById(CHECKOUT_BLOCK_MODAL_ID)) {
       return;
     }
@@ -1253,6 +1468,7 @@
 
     showModalOrRedirect();
   }
+  window.__approvefyHandleCheckoutIntercept = handleCheckoutIntercept;
 
   function guardConfigReadyForFastIntercept() {
     if (!guardConfig) {
@@ -1361,7 +1577,7 @@
   }
 
   var BUY_IT_NOW_ANCESTOR_SELECTORS =
-    '.shopify-payment-button, shopify-buy-it-now-button, shopify-accelerated-checkout, shopify-accelerated-checkout-button, [data-shopify="payment-button"], .dynamic-checkout__content';
+    '.shopify-payment-button, .shopify-payment-button__button, shopify-buy-it-now-button, shopify-accelerated-checkout, shopify-accelerated-checkout-button, [data-shopify="payment-button"], .dynamic-checkout__content, .additional-checkout-buttons';
 
   function isBuyItNowControl(el) {
     if (!el || el.nodeType !== 1) {
@@ -1429,9 +1645,11 @@
     '.shopify-payment-button__more-options',
     'shopify-buy-it-now-button',
     'shopify-accelerated-checkout',
+    'shopify-accelerated-checkout-button',
     '[data-shopify="payment-button"]',
     '[data-testid="Checkout-button"]',
     '.dynamic-checkout__content',
+    '.additional-checkout-buttons',
   ].join(', ');
 
   function isShopifyCheckoutCustomElement(node) {
@@ -1442,7 +1660,8 @@
     if (
       name === 'SHOPIFY-BUY-IT-NOW-BUTTON' ||
       name === 'SHOPIFY-ACCELERATED-CHECKOUT' ||
-      name === 'SHOPIFY-ACCELERATED-CHECKOUT-BUTTON'
+      name === 'SHOPIFY-ACCELERATED-CHECKOUT-BUTTON' ||
+      name === 'SHOPIFY-ACCELERATED-CHECKOUT-CART'
     ) {
       return node;
     }
@@ -1463,10 +1682,26 @@
     return el.closest(DYNAMIC_CHECKOUT_SELECTORS);
   }
 
-  function findCheckoutIntent(event) {
-    if (isStorefrontUiChromeClick(event)) {
-      return null;
+  function eventHitsBuyItNowOrCheckout(event) {
+    if (!event) {
+      return false;
     }
+    var nodes = composedPathNodes(event);
+    var i;
+    var node;
+    for (i = 0; i < nodes.length; i++) {
+      node = nodes[i];
+      if (!node || node.nodeType !== 1) {
+        continue;
+      }
+      if (isShopifyCheckoutCustomElement(node) || isDynamicCheckoutNode(node) || isBuyItNowControl(node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findCheckoutIntent(event) {
     var cartNav = innermostLinkHref(event);
     if (cartNav && isCartPageNavigationOnly(cartNav)) {
       return null;
@@ -1484,6 +1719,10 @@
       node = nodes[i];
       if (!node || node.nodeType !== 1) {
         continue;
+      }
+
+      if (node.classList && node.classList.contains('approvefy-bin-guard-cover')) {
+        return { kind: 'dynamic', el: node };
       }
 
       if (node.nodeName === 'A' && node.href) {
@@ -1519,7 +1758,10 @@
       }
     }
 
-    /* Fallback: single-target closest (non-shadow) */
+    /* Fallback: single-target closest (non-shadow). Skip theme chrome unless this is Buy it now. */
+    if (isStorefrontUiChromeClick(event)) {
+      return null;
+    }
     var t = event.target;
     if (!t || !t.closest) {
       return null;
@@ -1760,7 +2002,7 @@
     if (window.__approvefyBypassGuestCheckoutGuard) {
       return;
     }
-    if (isStorefrontUiChromeClick(e)) {
+    if (isStorefrontUiChromeClick(e) && !eventHitsBuyItNowOrCheckout(e)) {
       return;
     }
     if (e && typeof e.button === 'number' && e.button !== 0) {
@@ -1787,7 +2029,7 @@
   }
 
   function handleGuestCheckoutEvent(e) {
-    if (isStorefrontUiChromeClick(e)) {
+    if (isStorefrontUiChromeClick(e) && !eventHitsBuyItNowOrCheckout(e)) {
       return;
     }
     if (checkoutInterceptLockActive()) {
@@ -1808,6 +2050,9 @@
     }
     if (window.__approvefyBypassGuestCheckoutGuard) {
       window.__approvefyBypassGuestCheckoutGuard = false;
+      return;
+    }
+    if (!shouldInterceptCheckout()) {
       return;
     }
     var intent = findCheckoutIntent(e);
@@ -1850,6 +2095,9 @@
       }
       var submitter = e.submitter || null;
       if (!submissionLeadsToCheckout(form, submitter)) {
+        return;
+      }
+      if (!shouldInterceptCheckout()) {
         return;
       }
       e.preventDefault();
@@ -2014,6 +2262,36 @@
     }
   }
 
+  /** Previous builds overlaid Buy it now; strip leftovers so native checkout works when the setting is off. */
+  function removeLeftoverBuyItNowCovers() {
+    var covers = document.querySelectorAll('.approvefy-bin-guard-cover');
+    var i;
+    var wrap;
+    var child;
+    for (i = 0; i < covers.length; i++) {
+      if (covers[i] && covers[i].parentNode) {
+        covers[i].parentNode.removeChild(covers[i]);
+      }
+    }
+    var wraps = document.querySelectorAll('[data-approvefy-bin-wrap="1"]');
+    for (i = 0; i < wraps.length; i++) {
+      wrap = wraps[i];
+      if (!wrap || !wrap.parentNode) {
+        continue;
+      }
+      while (wrap.firstChild) {
+        child = wrap.firstChild;
+        wrap.parentNode.insertBefore(child, wrap);
+      }
+      wrap.parentNode.removeChild(wrap);
+    }
+    var marked = document.querySelectorAll('[data-approvefy-bin-cover="1"]');
+    for (i = 0; i < marked.length; i++) {
+      marked[i].removeAttribute('data-approvefy-bin-cover');
+      marked[i].classList.remove('approvefy-bin-guard-parent');
+    }
+  }
+
   function runInitialGuardTasks() {
     runGuardIdle(function () {
       removeCheckoutBlockedModal();
@@ -2034,6 +2312,15 @@
       maybeRedirectGuestFromAccountEntry();
       maybeRedirectUnapprovedFromAccount();
       maybeLeaveDisabledRegistrationPage();
+      if (shouldInterceptCheckout()) {
+        coverBuyItNowButtons();
+      } else {
+        removeLeftoverBuyItNowCovers();
+      }
+      if (window.__approvefyPendingCheckoutIntercept) {
+        window.__approvefyPendingCheckoutIntercept = false;
+        handleCheckoutIntercept();
+      }
     });
   }
 

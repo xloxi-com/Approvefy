@@ -1,5 +1,9 @@
 import { ensureDefaultCustomerB2BForm } from "./default-form-config.server";
 import { ensureDefaultStorefrontRedirectSettings } from "./customer-approval-settings.server";
+import { checkoutGuardPayloadFromSettings, syncCheckoutGuardMetafield } from "./checkout-guard-metafield.server";
+import { syncCheckoutGuardThemeFiles } from "./checkout-guard-theme.server";
+import { syncAppEmbedCheckoutGuardSettings } from "./theme-app-embed.server";
+import prisma from "../db.server";
 import {
   ensureRegistrationStorefrontPage,
   invalidateRegistrationPageCache,
@@ -71,6 +75,27 @@ async function runAppInstallSetupOnce(
       ensureDefaultCustomerB2BForm(shop),
       ensureDefaultStorefrontRedirectSettings(shop),
     ]);
+    try {
+      const row = await prisma.appSettings.findUnique({
+        where: { shop },
+        select: { customerApprovalSettings: true },
+      });
+      await syncCheckoutGuardMetafield(admin, row?.customerApprovalSettings);
+      try {
+        await syncAppEmbedCheckoutGuardSettings(
+          admin,
+          checkoutGuardPayloadFromSettings(row?.customerApprovalSettings),
+        );
+      } catch (embedErr) {
+        console.warn("[AppInstall] app embed guard settings sync failed:", embedErr);
+      }
+      await syncCheckoutGuardThemeFiles(admin, row?.customerApprovalSettings, {
+        shop,
+        accessToken: accessToken ?? undefined,
+      });
+    } catch (guardErr) {
+      console.warn("[AppInstall] checkout guard metafield/theme sync failed:", guardErr);
+    }
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
       accessToken,
       installSetup: true,

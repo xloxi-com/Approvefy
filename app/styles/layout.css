@@ -258,19 +258,27 @@
   backdrop-filter: blur(3px);
 }
 
-/* Pricing: centered band, width matched to admin pane, responsive columns */
+/* Pricing: centered band, width matched to admin pane, responsive columns.
+   Never use vw here — in embedded admin, vw includes the Shopify sidebar and
+   the Premium column overflows (scrollbar artifact + CTA spilling the card). */
+.app-pricing-page {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 .app-pricing-page .Polaris-Page__Content,
 .app-pricing-page .Polaris-Page-MainContent {
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
+  max-width: 100%;
   box-sizing: border-box;
 }
 
 .app-pricing-page .app-pricing-wrap {
   width: 100%;
-  max-width: min(70rem, min(100%, 96vw));
+  max-width: min(70rem, 100%);
   margin-inline: auto;
   padding: var(--p-space-500);
   box-sizing: border-box;
@@ -314,6 +322,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   min-height: 0;
   height: 100%;
 }
@@ -322,8 +331,10 @@
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 /* Card = ShadowBevel → Box → tier-shell */
@@ -331,8 +342,10 @@
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 .app-pricing-page .app-pricing-tier-shell {
@@ -343,16 +356,33 @@
   min-height: 0;
   padding: var(--p-space-500);
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 .app-pricing-page .app-pricing-tier-body {
   flex: 0 0 auto;
+  min-width: 0;
 }
 
 .app-pricing-page .app-pricing-tier-footer {
   flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
   margin-top: auto;
   padding-top: var(--p-space-300);
+}
+
+.app-pricing-page .app-pricing-tier-footer .Polaris-Button {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-pricing-page .app-pricing-tier-footer .Polaris-Button__Content,
+.app-pricing-page .app-pricing-tier-footer .Polaris-Button__Text {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-pricing-page .app-pricing-trial-caption {

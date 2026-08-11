@@ -80,6 +80,9 @@ import {
 import { ensureRegistrationStorefrontPage, shouldSkipEnsureRegistrationStorefront, syncRegistrationPageStorefrontVisibility } from "../lib/registration-page.server";
 import { withOnboardingSettingsSaved, withPreservedOnboardingFlags } from "../lib/onboarding-status.server";
 import { parseCustomerApprovalSettings } from "../lib/customer-approval-settings.server";
+import { checkoutGuardPayloadFromSettings, syncCheckoutGuardMetafield } from "../lib/checkout-guard-metafield.server";
+import { syncCheckoutGuardThemeFiles } from "../lib/checkout-guard-theme.server";
+import { syncAppEmbedCheckoutGuardSettings } from "../lib/theme-app-embed.server";
 import {
     readStorefrontRedirectBooleanSetting,
     STOREFRONT_REDIRECT_DEFAULTS,
@@ -270,7 +273,7 @@ export type CustomerApprovalSettings = {
     guestCheckoutRedirectUrl: string;
     /** Logged-in customers without `approvedTag` see `loggedInCheckoutBlockedMessage` then go to `guestCheckoutRedirectUrl`. */
     blockLoggedInWithoutApprovedTag: boolean;
-    /** Alert shown before redirect when blocking logged-in customers without the approved tag (Buy it now / checkout). */
+    /** Alert shown before redirect from checkout / Buy it now (guests and customers without the approved tag). */
     loggedInCheckoutBlockedMessage: string;
     /** Show/hide the storefront auth switch (Log in / Sign up) above the registration form. */
     showAuthTabsOnRegistration: boolean;
@@ -868,6 +871,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ];
 
     const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
+    if (shop) {
+        void syncCheckoutGuardMetafield(admin, customerApprovalSettings).catch((err) => {
+            console.warn("[Settings] checkout guard metafield sync failed:", err);
+        });
+    }
     return {
         defaultLanguage,
         languageOptions,
@@ -1472,6 +1480,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         invalidateCache(shopKey(shop, "registrationAfterSubmit"));
         invalidateCache(shopKey(shop, "approvalMode"));
         invalidateCache(shopKey(shop, "approvedTags"));
+        try {
+            await syncCheckoutGuardMetafield(admin, settingsToPersist);
+        } catch (guardErr) {
+            console.warn("[Settings] checkout guard metafield sync failed:", guardErr);
+        }
+        try {
+            const guardPayload = checkoutGuardPayloadFromSettings(settingsToPersist);
+            await syncAppEmbedCheckoutGuardSettings(admin, guardPayload);
+        } catch (embedGuardErr) {
+            console.warn("[Settings] app embed guard settings sync failed:", embedGuardErr);
+        }
+        try {
+            await syncCheckoutGuardThemeFiles(admin, settingsToPersist, {
+                shop,
+                accessToken: session.accessToken,
+            });
+        } catch (themeGuardErr) {
+            console.warn("[Settings] checkout guard theme sync failed:", themeGuardErr);
+        }
         try {
             if (settingsToPersist.redirectSignInLinksToFormPage === true) {
                 await ensureRegistrationStorefrontPage(admin, shop);
@@ -3432,6 +3459,36 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 }
                                                 helpText={storeUi.redirectGuestsHelp}
                                             />
+                                            {customerApprovalSettings.redirectGuestsFromCheckout && (
+                                                <>
+                                                    <Checkbox
+                                                        label={storeUi.blockLoggedInLabel}
+                                                        checked={customerApprovalSettings.blockLoggedInWithoutApprovedTag}
+                                                        onChange={(checked) =>
+                                                            setCustomerApprovalSettings((prev) => ({
+                                                                ...prev,
+                                                                blockLoggedInWithoutApprovedTag: checked,
+                                                            }))
+                                                        }
+                                                    />
+                                                    {customerApprovalSettings.blockLoggedInWithoutApprovedTag && (
+                                                        <TextField
+                                                            label={storeUi.popupMessageLabel}
+                                                            value={customerApprovalSettings.loggedInCheckoutBlockedMessage}
+                                                            onChange={(val) =>
+                                                                setCustomerApprovalSettings((prev) => ({
+                                                                    ...prev,
+                                                                    loggedInCheckoutBlockedMessage: val,
+                                                                }))
+                                                            }
+                                                            placeholder={storeUi.defaultLoggedInBlockedMessage}
+                                                            multiline={4}
+                                                            autoComplete="off"
+                                                            helpText={storeUi.popupMessageHelp}
+                                                        />
+                                                    )}
+                                                </>
+                                            )}
                                         </BlockStack>
                                     </Card>
 
@@ -3477,42 +3534,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                             />
                                         </BlockStack>
                                     </Card>
-
-                                    {customerApprovalSettings.redirectGuestsFromCheckout && (
-                                        <Card>
-                                            <BlockStack gap="300">
-                                                <Text as="h3" variant="headingSm">
-                                                    {storeUi.loggedInCustomersHeading}
-                                                </Text>
-                                                <Checkbox
-                                                    label={storeUi.blockLoggedInLabel}
-                                                    checked={customerApprovalSettings.blockLoggedInWithoutApprovedTag}
-                                                    onChange={(checked) =>
-                                                        setCustomerApprovalSettings((prev) => ({
-                                                            ...prev,
-                                                            blockLoggedInWithoutApprovedTag: checked,
-                                                        }))
-                                                    }
-                                                />
-                                                {customerApprovalSettings.blockLoggedInWithoutApprovedTag && (
-                                                    <TextField
-                                                        label={storeUi.popupMessageLabel}
-                                                        value={customerApprovalSettings.loggedInCheckoutBlockedMessage}
-                                                        onChange={(val) =>
-                                                            setCustomerApprovalSettings((prev) => ({
-                                                                ...prev,
-                                                                loggedInCheckoutBlockedMessage: val,
-                                                            }))
-                                                        }
-                                                        placeholder={storeUi.defaultLoggedInBlockedMessage}
-                                                        multiline={4}
-                                                        autoComplete="off"
-                                                        helpText={storeUi.popupMessageHelp}
-                                                    />
-                                                )}
-                                            </BlockStack>
-                                        </Card>
-                                    )}
                                 </BlockStack>
                             </SectionCard>
                         )}

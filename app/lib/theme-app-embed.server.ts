@@ -258,6 +258,93 @@ export async function ensureAppEmbedEnabled(
   }
 }
 
+export type AppEmbedGuardSettings = {
+  redirectGuestsFromCheckout: boolean;
+  blockLoggedInWithoutApprovedTag: boolean;
+  guestCheckoutRedirectUrl: string;
+  loggedInCheckoutBlockedMessage: string;
+  approvedTag: string;
+};
+
+/**
+ * Writes checkout-guard toggles onto the live theme's Approvefy app embed block
+ * (config/settings_data.json). Liquid reads these as block.settings — no metafield wait.
+ */
+export async function syncAppEmbedCheckoutGuardSettings(
+  admin: AdminGraphqlClient,
+  guard: AppEmbedGuardSettings,
+): Promise<boolean> {
+  try {
+    const themeFile = await readMainThemeSettingsData(admin);
+    if (!themeFile) {
+      console.warn("[ThemeAppEmbed] settings_data.json not found for guard sync");
+      return false;
+    }
+    const parsed = JSON.parse(stripJsonComments(themeFile.raw)) as Record<string, unknown>;
+    if (!parsed.current || typeof parsed.current !== "object") {
+      console.warn("[ThemeAppEmbed] settings_data current is not an object; skip guard sync");
+      return false;
+    }
+    const blocks = settingsBlocksRoot(parsed);
+    let existingKey: string | null = null;
+    for (const [key, block] of Object.entries(blocks)) {
+      if (!block || typeof block !== "object") continue;
+      if (blockTypeMatchesApprovefyBlock((block as Record<string, unknown>).type, APP_EMBED_BLOCK_HANDLE)) {
+        existingKey = key;
+        break;
+      }
+    }
+
+    const guardSettings = {
+      redirect_guests_from_checkout: guard.redirectGuestsFromCheckout === true,
+      block_logged_in_without_tag: guard.blockLoggedInWithoutApprovedTag === true,
+      guest_checkout_redirect_url: guard.guestCheckoutRedirectUrl || "/pages/customer-registration",
+      checkout_blocked_message:
+        guard.loggedInCheckoutBlockedMessage ||
+        "Please complete the registration form after your order.",
+      approved_tag: guard.approvedTag || "status:approved",
+    };
+
+    if (existingKey) {
+      const existing = blocks[existingKey] as Record<string, unknown>;
+      const prevSettings =
+        typeof existing.settings === "object" && existing.settings
+          ? (existing.settings as Record<string, unknown>)
+          : {};
+      blocks[existingKey] = {
+        ...existing,
+        disabled: false,
+        settings: {
+          ...prevSettings,
+          ...guardSettings,
+        },
+      };
+    } else {
+      const payload = appEmbedBlockPayload();
+      blocks[APP_EMBED_BLOCK_ID] = {
+        ...payload,
+        settings: {
+          ...payload.settings,
+          ...guardSettings,
+        },
+      };
+    }
+
+    const merged = JSON.stringify(parsed);
+    const upsert = await upsertThemeFileByFilename(admin, themeFile.themeId, SETTINGS_DATA_FILE, merged, {
+      skipJobWait: true,
+    });
+    if (!upsert.ok) {
+      console.warn("[ThemeAppEmbed] guard settings write failed");
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.warn("[ThemeAppEmbed] syncAppEmbedCheckoutGuardSettings failed:", error);
+    return false;
+  }
+}
+
 export function buildAppEmbedThemeEditorUrl(shop: string): string {
   const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
   const apiKey = (process.env.SHOPIFY_API_KEY || "").trim();
