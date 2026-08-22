@@ -47,6 +47,7 @@ import {
     type MerchantPlanId,
 } from "../lib/merchant-plan";
 import {
+    planAllowsApprovedCustomerTagEditing,
     planAllowsCustomManualLanguages,
     planAllowsManualApproval,
     planAllowsMultipleStorefrontLanguages,
@@ -783,7 +784,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     if (merchantPlan === "basic") {
         customerApprovalSettings = {
             ...customerApprovalSettings,
-            approvalMode: "auto",
             approvedTag: "status:approved",
         };
     }
@@ -1708,6 +1708,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
     const planCustomLanguageLocked = !planAllowsCustomManualLanguages(merchantPlan);
     const planManualApprovalLocked = !planAllowsManualApproval(merchantPlan);
+    const planApprovedTagLocked = !planAllowsApprovedCustomerTagEditing(merchantPlan);
     const planSmtpLocked = !planAllowsSmtpAndEmailCustomization(merchantPlan);
     const actionData = useActionData<typeof action>();
     const submit = useSubmit();
@@ -2580,7 +2581,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Box paddingBlockEnd="400">
                         <PlanUpgradeBanner
                             requiredPlan="Standard"
-                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, SMTP, and editable email templates unlock on Standard. Multiple languages unlock on Standard; custom manual languages unlock on Premium."
+                            message="Basic keeps English-only storefront copy. SMTP and editable email templates unlock on Standard. Multiple languages unlock on Standard; custom manual languages unlock on Premium."
                         />
                     </Box>
                 )}
@@ -3110,15 +3111,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                             Choose how new registrations are approved and which Shopify customer tag
                                             marks approved customers.
                                         </Text>
-                                        {planManualApprovalLocked ? (
+                                        {planApprovedTagLocked ? (
                                             <Box>
                                                 <Text as="p" variant="bodySm" tone="subdued">
                                                     <Text as="span" fontWeight="semibold">
                                                         Standard or Premium:
                                                     </Text>{" "}
-                                                    Manual approval and the approved-customer tag below are editable on
-                                                    Standard or Premium. Basic keeps automatic approval only—upgrade from
-                                                    the banner at the top of Settings or open{" "}
+                                                    The approved-customer tag below is editable on Standard or Premium.
+                                                    Basic uses the default tag—upgrade from the banner at the top of
+                                                    Settings or open{" "}
                                                     <Text as="span" fontWeight="semibold">
                                                         Pricing
                                                     </Text>
@@ -3158,7 +3159,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     label="Approved customer tag"
                                                     labelHidden
                                                     value={customerApprovalSettings.approvedTag}
-                                                    disabled={planManualApprovalLocked}
+                                                    disabled={planApprovedTagLocked}
                                                     onChange={(val) =>
                                                         setCustomerApprovalSettings((prev) => ({
                                                             ...prev,
@@ -3168,7 +3169,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     placeholder="status:approved"
                                                     autoComplete="off"
                                                     helpText={
-                                                        planManualApprovalLocked
+                                                        planApprovedTagLocked
                                                             ? "Standard or Premium: set the Shopify tag used to treat customers as approved. Upgrade to edit this value."
                                                             : "Customers with this Shopify customer tag are treated as approved. The storefront uses this to hide the registration form and allow approved-customer flows."
                                                     }
