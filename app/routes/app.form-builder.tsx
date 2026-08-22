@@ -235,6 +235,8 @@ const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "country",
     "newsletter",
 ]);
+const ADDRESS_BUNDLE_TYPES = ["address", "city", "state", "zip_code", "country"] as const;
+const ADDRESS_BUNDLE_CHILD_TYPES = new Set(["city", "state", "zip_code", "country"]);
 const DEFAULT_REQUIRED_FIELD_TYPES = new Set(["email", "city", "state", "zip_code", "country"]);
 const LOCKED_REQUIRED_FIELD_TYPES = new Set(["email"]);
 /** Storefront visibility: false only when explicitly disabled (handles string booleans from legacy JSON). */
@@ -355,6 +357,17 @@ function createFieldFromType(
         field.textFormat = "text";
     }
     return field;
+}
+function getSelectableCustomTypeOptions(
+    options: { label: string; value: string }[],
+    currentType?: string,
+): { label: string; value: string }[] {
+    const normalizedCurrentType = normalizeFieldType(currentType);
+    return options.filter((opt) => {
+        const normalizedType = normalizeFieldType(opt.value);
+        if (!ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedType)) return true;
+        return normalizedType === normalizedCurrentType;
+    });
 }
 function normalizeAndDeduplicateFieldTypes(list: FormField[]): FormField[] {
     const seenSingleInstanceTypes = new Set<string>();
@@ -829,7 +842,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     const isDefault = !!field.isDefault;
     const normalizedFieldType = normalizeFieldType(field.type);
     const isRequiredLocked = LOCKED_REQUIRED_FIELD_TYPES.has(normalizedFieldType);
-    const canRemoveField = !isDefault;
+    const canRemoveField = !isDefault && !ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedFieldType);
     const canToggleStorefrontVisibility = true;
 
     const style = {
@@ -2554,7 +2567,8 @@ export default function FormBuilder() {
     };
 
     const addFieldWithType = (type: string) => {
-        const requestedType = normalizeFieldType(type);
+        const normalizedType = normalizeFieldType(type);
+        const requestedType = ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedType) ? "address" : normalizedType;
         if (formType !== "company" && isCompanyFormOnlyFieldType(requestedType)) {
             setAddFieldPopoverActive(false);
             return;
@@ -2576,13 +2590,23 @@ export default function FormBuilder() {
         }
 
         const newField = createFieldFromType(requestedType, 1, builtinFieldLabels);
+
         const nextIndex = fields.length;
-        setFields([...fields, newField]);
+        const newFields = [...fields, newField];
+        if (requestedType === "address") {
+            const existingTypes = new Set(newFields.map((f) => normalizeFieldType(f.type)));
+            ADDRESS_BUNDLE_TYPES.forEach((bundleType) => {
+                if (existingTypes.has(bundleType)) return;
+                newFields.push(createFieldFromType(bundleType, 1, builtinFieldLabels));
+                existingTypes.add(bundleType);
+            });
+        }
+        setFields(newFields);
         setExpandedIndex(nextIndex);
         setAddFieldPopoverActive(false);
     };
     const addableCustomFieldTypeOptions = useMemo((): FieldTypeSelectOption[] => {
-        return CUSTOM_FIELD_TYPE_OPTIONS
+        return getSelectableCustomTypeOptions(CUSTOM_FIELD_TYPE_OPTIONS)
             .filter((opt) => {
                 if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
                 if (formType === "company" && isCompanyFormExcludedFieldType(opt.value)) return false;
@@ -2603,18 +2627,33 @@ export default function FormBuilder() {
 
     const removeField = (index: number) => {
         if (fields[index]?.isDefault) return;
+        const targetType = normalizeFieldType(fields[index]?.type);
+        if (ADDRESS_BUNDLE_CHILD_TYPES.has(targetType)) return;
 
-        const newFields = [...fields];
-        newFields.splice(index, 1);
+        let removedIndices: number[] = [index];
+        let newFields = [...fields];
+
+        if (targetType === "address") {
+            removedIndices = fields
+                .map((field, i) => ({ i, type: normalizeFieldType(field.type) }))
+                .filter(({ type }) => ADDRESS_BUNDLE_TYPES.includes(type as (typeof ADDRESS_BUNDLE_TYPES)[number]))
+                .map(({ i }) => i);
+            newFields = fields.filter(
+                (field) => !ADDRESS_BUNDLE_TYPES.includes(normalizeFieldType(field.type) as (typeof ADDRESS_BUNDLE_TYPES)[number]),
+            );
+        } else {
+            newFields.splice(index, 1);
+        }
+
         setFields(newFields);
-
         if (expandedIndex === null) return;
-        if (expandedIndex === index) {
+        if (removedIndices.includes(expandedIndex)) {
             setExpandedIndex(null);
             return;
         }
-        if (index < expandedIndex) {
-            setExpandedIndex(expandedIndex - 1);
+        const removedBeforeExpanded = removedIndices.filter((removedIndex) => removedIndex < expandedIndex).length;
+        if (removedBeforeExpanded > 0) {
+            setExpandedIndex(expandedIndex - removedBeforeExpanded);
         }
     };
 
@@ -2638,6 +2677,15 @@ export default function FormBuilder() {
         }
         if (key === "required" && LOCKED_REQUIRED_FIELD_TYPES.has(currentType)) {
             next.required = true;
+        }
+        if (key === "enabled" && currentType === "address") {
+            const nextEnabled = value !== false;
+            newFields.forEach((field, i) => {
+                if (i === index) return;
+                if (ADDRESS_BUNDLE_CHILD_TYPES.has(normalizeFieldType(field.type))) {
+                    newFields[i] = { ...field, enabled: nextEnabled };
+                }
+            });
         }
         if (key === "type") {
             const nextType = normalizeFieldType(value);
@@ -2671,6 +2719,15 @@ export default function FormBuilder() {
             next.required = true;
         }
         newFields[index] = next;
+        if (key === "type" && normalizeFieldType(value) === "address") {
+            const existingTypes = new Set(newFields.map((f) => normalizeFieldType(f.type)));
+            const inheritedStep = typeof next.step === "number" && next.step > 0 ? next.step : 1;
+            ADDRESS_BUNDLE_TYPES.forEach((type) => {
+                if (existingTypes.has(type)) return;
+                newFields.push(createFieldFromType(type, inheritedStep, builtinFieldLabels));
+                existingTypes.add(type);
+            });
+        }
         setFields(newFields);
     };
 
