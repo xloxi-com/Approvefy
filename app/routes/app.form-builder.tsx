@@ -2969,7 +2969,7 @@ export default function FormBuilder() {
                                                 {planBasic && (
                                                     <PlanUpgradeBanner
                                                         requiredPlan="Standard"
-                                                        message="Basic includes one form. Upgrade for unlimited forms and multi-step layouts (Standard+)."
+                                                        message="Basic includes one form and starter field types. Upgrade for unlimited forms, multi-step layouts, advanced fields, appearance, and templates (Standard+)."
                                                     />
                                                 )}
                                                 {builderLeftTab === 0 && (
@@ -3209,6 +3209,12 @@ export default function FormBuilder() {
                                                 )}
                                                 {builderLeftTab === 1 && (
                                                     <>
+                                                    {planBasic ? (
+                                                        <Text as="p" variant="bodySm" tone="subdued">
+                                                            Appearance is visible here on every plan; controls are read-only on Basic. Upgrade
+                                                            on Pricing (Standard or Premium) to customize templates, colors, fonts, and CSS.
+                                                        </Text>
+                                                    ) : null}
                                                     <FormAppearancePanel
                                                         themeSettings={themeSettings}
                                                         setThemeSettings={setThemeSettings}
