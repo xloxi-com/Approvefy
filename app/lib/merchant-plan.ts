@@ -25,7 +25,7 @@ export function planIsAtLeast(plan: MerchantPlanId, required: MerchantPlanId): b
   return PLAN_RANK[plan] >= PLAN_RANK[required];
 }
 
-/** Field types allowed on Basic (starter types — all plans include these; Standard+ adds more). */
+/** Field types allowed on Basic (all except Premium-only file upload). */
 export const BASIC_ALLOWED_FIELD_TYPES = new Set([
   "first_name",
   "last_name",
@@ -43,6 +43,12 @@ export const BASIC_ALLOWED_FIELD_TYPES = new Set([
   "text",
   "textarea",
   "heading",
+  "number",
+  "date",
+  "dropdown",
+  "checkbox",
+  "newsletter",
+  "radio",
 ]);
 
 /** Used by the form builder UI to hide disallowed field types in the picker and row type dropdown. */

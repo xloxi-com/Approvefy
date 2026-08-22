@@ -40,7 +40,7 @@ export const PRICING_TIERS: PricingTier[] = [
     tagline: "Start small — 1 form, 50 customers/month.",
     features: [
       "1 registration form",
-      "Limited field types",
+      "All fields except file upload",
       "50 customers per month",
       "B2B company form",
       "Storefront registration widget",
@@ -112,8 +112,7 @@ export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
   { feature: "Wholesale form", basic: true, standard: true, premium: true },
   { feature: "Multi-step form", basic: false, standard: true, premium: true },
   { feature: "B2B company form", basic: true, standard: true, premium: true },
-  { feature: "Limited field types", basic: true, standard: true, premium: true },
-  { feature: "Advanced fields (date, dropdown…)", basic: false, standard: true, premium: true },
+  { feature: "All fields except file upload", basic: true, standard: true, premium: true },
   { feature: "File upload", basic: false, standard: false, premium: true },
   { feature: "Custom form design & CSS", basic: false, standard: true, premium: true },
   { feature: "Form templates", basic: false, standard: true, premium: true },
