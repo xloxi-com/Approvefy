@@ -62,7 +62,6 @@ import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
 import { getAppearanceTemplateId, type AppearanceTemplateId } from "../lib/appearance-templates";
 import { resolveMerchantPlanForAdmin } from "../lib/merchant-plan.server";
-import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
 import {
     isCustomFieldTypeAllowedForPlan,
     sanitizeFormFieldsJsonForPlan,
@@ -805,7 +804,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onUpdate,
     onRemove,
     shopCountryCode,
-    marketCountryCodes,
     showStepField,
 }: {
     field: FormField;
@@ -816,7 +814,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onUpdate: (i: number, key: keyof FormField, val: FieldUpdateValue) => void;
     onRemove: (i: number) => void;
     shopCountryCode: string;
-    marketCountryCodes?: string[] | null;
     showStepField?: boolean;
 }) {
     const {
@@ -834,17 +831,6 @@ const SortableFieldRow = memo(function SortableFieldRow({
     const isRequiredLocked = LOCKED_REQUIRED_FIELD_TYPES.has(normalizedFieldType);
     const canRemoveField = !isDefault;
     const canToggleStorefrontVisibility = true;
-    const countrySelectShowAll =
-        normalizedFieldType === "country" && field.showAllCountries === true;
-    const countrySelectOptions = filterCountryOptionsForShopify(
-        marketCountryCodes,
-        countrySelectShowAll,
-    );
-    const countrySelectValue = resolveDefaultCountrySelectValue(
-        field.phoneCountryCode,
-        shopCountryCode,
-        countrySelectOptions,
-    );
 
     const style = {
         transform: CSS.Transform.toString(transform),
@@ -1052,14 +1038,9 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             <FormLayout.Group>
                                 <Select
                                     label={field.type === "country" ? "Default country" : "Default country code"}
-                                    options={countrySelectOptions}
-                                    value={countrySelectValue}
+                                    options={COUNTRY_OPTIONS}
+                                    value={field.phoneCountryCode || shopCountryCode}
                                     onChange={(val) => onUpdate(index, "phoneCountryCode", val)}
-                                    helpText={
-                                        !countrySelectShowAll
-                                            ? "Showing countries available in your Shopify Markets / shipping zones."
-                                            : undefined
-                                    }
                                 />
                                 <div aria-hidden="true" />
                             </FormLayout.Group>
@@ -1223,29 +1204,6 @@ const COUNTRY_OPTIONS = Object.entries(COUNTRY_TO_DIAL)
     .sort(([a], [b]) => (COUNTRY_NAMES[a] || a).localeCompare(COUNTRY_NAMES[b] || b))
     .map(([cc, dial]) => ({ label: `${dial} ${COUNTRY_NAMES[cc] || cc}`, value: cc }));
 
-function filterCountryOptionsForShopify(
-    marketCountryCodes: string[] | null | undefined,
-    showAllCountries: boolean,
-): { label: string; value: string }[] {
-    if (showAllCountries || !marketCountryCodes?.length) return COUNTRY_OPTIONS;
-    const allowed = new Set(marketCountryCodes.map((c) => c.toUpperCase()));
-    const filtered = COUNTRY_OPTIONS.filter((opt) => allowed.has(opt.value));
-    return filtered.length > 0 ? filtered : COUNTRY_OPTIONS;
-}
-
-function resolveDefaultCountrySelectValue(
-    preferred: string | undefined,
-    shopCountryCode: string,
-    options: { label: string; value: string }[],
-): string {
-    const preferredCode = (preferred || shopCountryCode || "US").toUpperCase();
-    if (options.some((opt) => opt.value === preferredCode)) return preferredCode;
-    if (options.some((opt) => opt.value === shopCountryCode.toUpperCase())) {
-        return shopCountryCode.toUpperCase();
-    }
-    return options[0]?.value || "US";
-}
-
 const PHONE_FLAG_CDN = "https://flagcdn.com/24x18/";
 
 function resolvePhonePreviewCountry(
@@ -1333,10 +1291,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const isNew = url.searchParams.get("new") === "1";
     const formTypeParam = url.searchParams.get("formType") || "wholesale";
 
-    const [settingsRow, merchantPlan, marketCountryCodes] = await Promise.all([
+    const [settingsRow, merchantPlan] = await Promise.all([
         getCachedAppSettings(shop),
         resolveMerchantPlanForAdmin(admin, shop),
-        fetchActiveMarketCountryCodes(admin, shop),
     ]);
     const shopDefaultLanguage =
         normalizeLangCode((settingsRow as { defaultLanguage?: string } | null)?.defaultLanguage) ||
@@ -1647,7 +1604,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     return {
         config,
         shopCountryCode,
-        marketCountryCodes,
         themeSettings,
         customCss,
         appearanceTemplateId,
@@ -2162,7 +2118,6 @@ export default function FormBuilder() {
     const {
         config: initialConfig,
         shopCountryCode = "US",
-        marketCountryCodes: loaderMarketCountryCodes = null,
         formId: loaderFormId,
         name: loaderName,
         formType: loaderFormType,
@@ -3073,7 +3028,6 @@ export default function FormBuilder() {
                                                                             onUpdate={updateField}
                                                                             onRemove={removeField}
                                                                             shopCountryCode={shopCountryCode}
-                                                                            marketCountryCodes={loaderMarketCountryCodes}
                                                                             showStepField={formSupportsMultiStepSettings(formType)}
                                                                         />
                                                                     ))}

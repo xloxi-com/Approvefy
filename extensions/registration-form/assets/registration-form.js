@@ -1308,17 +1308,16 @@
   }
 
   /** Build custom dropdown: closed = flag + "+33", open list = flag + dial + country name */
-  function buildCountryCodeDropdownHTML(defaultCountry, uniqueId, countryList) {
-    var list = (countryList && countryList.length) ? countryList : COUNTRY_PHONES;
+  function buildCountryCodeDropdownHTML(defaultCountry, uniqueId) {
     var dc = (defaultCountry || 'US').toUpperCase();
     var selected = null;
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].c === dc) { selected = list[i]; break; }
+    for (var i = 0; i < COUNTRY_PHONES.length; i++) {
+      if (COUNTRY_PHONES[i].c === dc) { selected = COUNTRY_PHONES[i]; break; }
     }
-    selected = selected || list[0] || COUNTRY_PHONES[0];
+    selected = selected || COUNTRY_PHONES[0];
     var triggerText = selected.d;
     var listHtml = '';
-    list.forEach(function(cp) {
+    COUNTRY_PHONES.forEach(function(cp) {
       var activeClass = cp.c === selected.c ? ' active' : '';
       var codeLower = cp.c.toLowerCase();
       listHtml += '<div class="custom-phone-country-item' + activeClass + '" data-dial="' + escapeHtml(cp.d) + '" data-code="' + cp.c + '" data-name="' + escapeHtml(cp.n) + '" data-search="' + escapeHtml((cp.d + ' ' + cp.c + ' ' + cp.n).toLowerCase()) + '">' +
@@ -1762,8 +1761,7 @@
     if (field.type === 'phone') {
       var defaultPhoneCountry = (field.phoneCountryCode && String(field.phoneCountryCode).trim()) ? field.phoneCountryCode : shopCountryCode;
       var phoneDropdownId = 'phone-dd-' + index;
-      var phoneCountryList = getCountryOptionsForAddressField({ showAllCountries: false });
-      var phoneDropdownHtml = buildCountryCodeDropdownHTML(defaultPhoneCountry, phoneDropdownId, phoneCountryList);
+      var phoneDropdownHtml = buildCountryCodeDropdownHTML(defaultPhoneCountry, phoneDropdownId);
       return '<div class="custom-form-field ' + widthClass + '">' +
         '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
         helpHtml +
