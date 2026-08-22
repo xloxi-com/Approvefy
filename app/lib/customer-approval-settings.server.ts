@@ -1,5 +1,6 @@
 import prisma from "../db.server";
 import { getMerchantPlanForShop } from "./merchant-plan.server";
+import { normalizeMerchantPlan } from "./merchant-plan";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
 import { getCachedAppSettings } from "./cached-settings.server";
 import { toDbJson } from "./prisma-json.server";
@@ -36,8 +37,10 @@ export function parseCustomerApprovalSettings(input: unknown): Record<string, un
 
 export function readApprovalModeFromParsedSettings(
   parsed: Record<string, unknown>,
-  _merchantPlan?: string | null,
+  merchantPlan?: string | null,
 ): "auto" | "manual" {
+  const plan = normalizeMerchantPlan(merchantPlan ?? undefined);
+  if (plan === "basic") return "auto";
   const raw = String(parsed.approvalMode ?? "")
     .trim()
     .toLowerCase();

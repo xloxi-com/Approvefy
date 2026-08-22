@@ -48,9 +48,8 @@ export function planAllowsRegistrationFormTemplates(plan: MerchantPlanId): boole
   return planIsAtLeast(plan, "standard");
 }
 
-/** Included on Basic, Standard, and Premium. */
-export function planAllowsManualApproval(_plan: MerchantPlanId): boolean {
-  return true;
+export function planAllowsManualApproval(plan: MerchantPlanId): boolean {
+  return planIsAtLeast(plan, "standard");
 }
 
 export function planAllowsApprovedCustomerTagEditing(plan: MerchantPlanId): boolean {

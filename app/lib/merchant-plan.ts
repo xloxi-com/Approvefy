@@ -111,6 +111,7 @@ export function mergeIncomingApprovalSettingsForBasicSave<T extends ApprovalLike
   const p = previousFull ?? incoming;
   return {
     ...incoming,
+    approvalMode: "auto",
     approvedTag: "status:approved",
     emailOnReject: p.emailOnReject,
     rejectionEmailPresetId: p.rejectionEmailPresetId,

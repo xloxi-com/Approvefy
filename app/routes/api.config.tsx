@@ -697,6 +697,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             if (customerApprovalSettings) {
                 customerApprovalSettings = {
                     ...customerApprovalSettings,
+                    approvalMode: "auto",
                     approvedTag: "status:approved",
                 };
             }
