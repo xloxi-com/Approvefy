@@ -33,9 +33,19 @@ export function normalizeMarketCountryCodes(raw: unknown): string[] | null {
     return out.length > 0 ? out.sort() : null;
 }
 
+function collectCodesFromRegionNodes(
+    nodes: Array<{ code?: string | null } | null | undefined> | null | undefined,
+    into: Set<string>,
+): void {
+    for (const region of nodes ?? []) {
+        const code = region?.code;
+        if (code) into.add(String(code).toUpperCase());
+    }
+}
+
 /**
- * Active Shopify Markets country codes (Admin GraphQL).
- * Requires `read_markets` on the shop access token.
+ * Active Shopify Markets / ships-to country codes (Admin GraphQL).
+ * Requires `read_markets` for Markets; falls back to shop shipping countries.
  */
 export async function fetchActiveMarketCountryCodes(
     admin: AdminGraphqlClient | null | undefined,
@@ -64,6 +74,17 @@ export async function fetchActiveMarketCountryCodes(
                             endCursor
                         }
                         nodes {
+                            conditions {
+                                regionsCondition {
+                                    regions(first: 100) {
+                                        nodes {
+                                            ... on MarketRegionCountry {
+                                                code
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             regions(first: 100) {
                                 nodes {
                                     ... on MarketRegionCountry {
@@ -81,6 +102,13 @@ export async function fetchActiveMarketCountryCodes(
                     markets?: {
                         pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
                         nodes?: Array<{
+                            conditions?: {
+                                regionsCondition?: {
+                                    regions?: {
+                                        nodes?: Array<{ code?: string | null } | null>;
+                                    };
+                                };
+                            };
                             regions?: {
                                 nodes?: Array<{ code?: string | null } | null>;
                             };
@@ -95,21 +123,51 @@ export async function fetchActiveMarketCountryCodes(
                     "[Approvefy] Active market countries GraphQL errors:",
                     json.errors.map((e) => e.message).join("; "),
                 );
-                return null;
+                break;
             }
 
             const markets = json.data?.markets;
             if (!markets?.nodes?.length) break;
 
             for (const market of markets.nodes) {
-                for (const region of market.regions?.nodes ?? []) {
-                    const code = region?.code;
-                    if (code) codes.add(String(code).toUpperCase());
-                }
+                collectCodesFromRegionNodes(
+                    market.conditions?.regionsCondition?.regions?.nodes,
+                    codes,
+                );
+                collectCodesFromRegionNodes(market.regions?.nodes, codes);
             }
 
             hasMoreMarkets = markets.pageInfo?.hasNextPage === true;
             marketsCursor = markets.pageInfo?.endCursor ?? null;
+        }
+
+        if (codes.size === 0) {
+            const shopRes = await admin.graphql(
+                `#graphql
+                query ApprovefyShopAvailableCountries {
+                    shop {
+                        shipsToCountries
+                        countriesInShippingZones {
+                            countryCodes
+                        }
+                    }
+                }`,
+            );
+            const shopJson = (await shopRes.json()) as {
+                data?: {
+                    shop?: {
+                        shipsToCountries?: string[] | null;
+                        countriesInShippingZones?: { countryCodes?: string[] | null } | null;
+                    };
+                };
+            };
+            const shop = shopJson.data?.shop;
+            for (const code of shop?.shipsToCountries ?? []) {
+                if (code) codes.add(String(code).toUpperCase());
+            }
+            for (const code of shop?.countriesInShippingZones?.countryCodes ?? []) {
+                if (code) codes.add(String(code).toUpperCase());
+            }
         }
 
         const result = [...codes].sort();
