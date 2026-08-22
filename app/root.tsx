@@ -6,11 +6,6 @@ import { AppErrorPage } from "./components/AppErrorPage";
 import { shouldUseShopifyBoundary } from "./lib/route-error";
 
 export const links: LinksFunction = () => [
-  { rel: "icon", href: "/favicon.ico", sizes: "any" },
-  { rel: "icon", type: "image/png", href: "/favicon.png" },
-  { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
-  { rel: "icon", type: "image/png", sizes: "16x16", href: "/favicon-16x16.png" },
-  { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
   // Preload critical CSS to reduce first paint delay.
   { rel: "preload", href: polarisStylesHref, as: "style" },
   { rel: "preload", href: appStylesHref, as: "style" },

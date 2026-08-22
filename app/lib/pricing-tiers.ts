@@ -37,11 +37,11 @@ export const PRICING_TIERS: PricingTier[] = [
     name: "Basic",
     priceDisplay: "$4.99",
     periodNote: "per month",
-    tagline: "Start small — 1 form, 50 customers/month.",
+    tagline: "Start small — 1 form, 30 customers/month.",
     features: [
       "1 registration form",
       "Limited field types",
-      "50 customers per month",
+      "30 customers per month",
       "B2B company form",
       "Storefront registration widget",
       "Auto or manual approval",
@@ -106,7 +106,7 @@ export type PricingCompareRow = {
 /** Mirrors APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table. */
 export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
   { feature: "7-day free trial", basic: true, standard: true, premium: true },
-  { feature: "50 customers/month (Basic only)", basic: true, standard: false, premium: false },
+  { feature: "30 customers/month (Basic only)", basic: true, standard: false, premium: false },
   { feature: "Storefront registration widget", basic: true, standard: true, premium: true },
   { feature: "Registration forms (1 on Basic)", basic: true, standard: true, premium: true },
   { feature: "Wholesale form", basic: true, standard: true, premium: true },

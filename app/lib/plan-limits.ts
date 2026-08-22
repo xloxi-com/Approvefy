@@ -7,7 +7,7 @@ import { planIsAtLeast } from "./merchant-plan";
  */
 
 /** Basic plan: max new registrations per UTC calendar month (all form types). */
-export const BASIC_MONTHLY_REGISTRATION_LIMIT = 50;
+export const BASIC_MONTHLY_REGISTRATION_LIMIT = 30;
 
 export type PlanRegistrationQuota = {
   plan: MerchantPlanId;
