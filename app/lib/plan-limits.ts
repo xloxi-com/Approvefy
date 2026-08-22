@@ -18,9 +18,9 @@ export type PlanRegistrationQuota = {
   exceeded: boolean;
 };
 
-/** Standard+ — pick multiple built-in storefront languages and translate form copy. */
-export function planAllowsMultipleStorefrontLanguages(plan: MerchantPlanId): boolean {
-  return planIsAtLeast(plan, "standard");
+/** Included on Basic, Standard, and Premium — pick built-in storefront languages and translate form copy. */
+export function planAllowsMultipleStorefrontLanguages(_plan: MerchantPlanId): boolean {
+  return true;
 }
 
 /** Premium only — add manual language codes not in the built-in list. */

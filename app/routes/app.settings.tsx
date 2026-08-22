@@ -2581,7 +2581,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Box paddingBlockEnd="400">
                         <PlanUpgradeBanner
                             requiredPlan="Standard"
-                            message="Basic keeps English-only storefront copy. SMTP and editable email templates unlock on Standard. Multiple languages unlock on Standard; custom manual languages unlock on Premium."
+                            message="SMTP and editable email templates unlock on Standard. Custom manual language codes unlock on Premium."
                         />
                     </Box>
                 )}
