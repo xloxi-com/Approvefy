@@ -2,6 +2,27 @@
 
 /* Polaris overrides — do not set width/max-width on .Polaris-Page; Polaris handles page width. */
 
+/*
+ * Ensure admin UI never falls back to the browser default serif (Times) if Inter
+ * is still loading or --p-font-family-sans is briefly unset.
+ */
+html,
+body,
+button {
+  font-family: var(
+    --p-font-family-sans,
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "San Francisco",
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif
+  );
+}
+
 /* Tighter spacing for cards inside modals */
 .Polaris-Modal-Dialog__Modal .Polaris-ShadowBevel {
   margin-top: 0;
