@@ -693,16 +693,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 DEFAULT_TRANSLATIONS_BY_LANG,
             );
         }
-        if (merchantPlan === "basic") {
-            if (customerApprovalSettings) {
-                customerApprovalSettings = {
-                    ...customerApprovalSettings,
-                    approvalMode: "auto",
-                    approvedTag: "status:approved",
-                };
-            }
-        }
-
         const resolvedFormType =
             typeof config.formType === "string"
                 ? sanitizeFormTypeForPlan(config.formType, merchantPlan)

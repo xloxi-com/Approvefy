@@ -780,14 +780,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         };
     }
 
-    if (merchantPlan === "basic") {
-        customerApprovalSettings = {
-            ...customerApprovalSettings,
-            approvalMode: "auto",
-            approvedTag: "status:approved",
-        };
-    }
-
     const limitedLanguageSettings = applyPlanLanguageLimitsForShop(merchantPlan, {
         defaultLanguage,
         languageOptions,
@@ -1804,15 +1796,20 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         const raw = translationSearch.trim();
         if (!raw) return translationKeys;
         const q = raw.toLowerCase();
-        const qNormalized = raw.normalize().toLowerCase();
+        const qNormalized = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
         return translationKeys.filter((key) => {
-            const label = (defaultTranslationsEn[key] ?? key.replace(/_/g, " ")).toLowerCase();
+            const english = String(defaultTranslationsEn[key] ?? key.replace(/_/g, " "));
+            const label = english.toLowerCase();
+            const labelNorm = english.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
             const translated = ((translations[selectedLangTab] || {})[key] ?? "").trim();
             const translatedLower = translated.toLowerCase();
-            const translatedNorm = translated.normalize().toLowerCase();
+            const translatedNorm = translated.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+            const enTab = ((translations.en || {})[key] ?? "").trim().toLowerCase();
             return (
                 label.includes(q) ||
+                labelNorm.includes(qNormalized) ||
                 key.toLowerCase().includes(q) ||
+                enTab.includes(q) ||
                 translatedLower.includes(q) ||
                 translatedNorm.includes(qNormalized) ||
                 translated.includes(raw)
@@ -2580,7 +2577,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     <Box paddingBlockEnd="400">
                         <PlanUpgradeBanner
                             requiredPlan="Standard"
-                            message="Basic keeps auto approval and English-only storefront copy. Manual approval, SMTP, and editable email templates unlock on Standard. Multiple languages unlock on Standard; custom manual languages unlock on Premium."
+                            message="Basic includes approval modes, approved customer tag, and multiple storefront languages. SMTP and editable email templates unlock on Standard. Custom manual languages unlock on Premium."
                         />
                     </Box>
                 )}

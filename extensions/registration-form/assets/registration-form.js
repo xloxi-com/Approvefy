@@ -1231,9 +1231,17 @@
 
   function getCountryOptionsForAddressField(field) {
     if (field && field.showAllCountries === true) return COUNTRY_PHONES;
-    if (!marketCountryCodes || !marketCountryCodes.length) return COUNTRY_PHONES;
+    var markets = marketCountryCodes;
+    if (!markets || !markets.length) {
+      try {
+        var embedCfg = window.__REGISTRATION_FORM_CONFIG__ || {};
+        markets = normalizeMarketCountryCodes(embedCfg.marketCountryCodes);
+        if (markets && markets.length) marketCountryCodes = markets;
+      } catch (e) { /* ignore */ }
+    }
+    if (!markets || !markets.length) return COUNTRY_PHONES;
     var allowed = {};
-    marketCountryCodes.forEach(function(c) { allowed[c] = true; });
+    markets.forEach(function(c) { allowed[c] = true; });
     var filtered = COUNTRY_PHONES.filter(function(cp) { return allowed[cp.c]; });
     return filtered.length > 0 ? filtered : COUNTRY_PHONES;
   }
@@ -1386,7 +1394,108 @@
       state: 'state',
       country: 'country'
     };
-    return backendMap[t] || ('custom_' + String(field.label || '').toLowerCase().replace(/\s+/g, '_') + '_' + index);
+    if (backendMap[t]) return backendMap[t];
+    if (t === 'company_tax_information') return 'companyTaxInformation';
+    return 'custom_' + String(field.label || '').toLowerCase().replace(/\s+/g, '_') + '_' + index;
+  }
+
+  function getCompanyTaxSubmitName(fieldKey, countryCode) {
+    var key = String(fieldKey || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'field';
+    var cc = String(countryCode || '').trim().toLowerCase() || 'xx';
+    return 'cti_' + key + '_' + cc;
+  }
+
+  function sanitizeCompanyTaxConfig(raw) {
+    var cfg = raw && typeof raw === 'object' ? raw : {};
+    var address = cfg.address && typeof cfg.address === 'object' ? cfg.address : {};
+    var enabled = address.enabled !== false && address.enabled !== 0;
+    var countries = Array.isArray(cfg.countries) ? cfg.countries : [];
+    return {
+      address: {
+        enabled: enabled,
+        countrySource: 'internal',
+        showAllCountries: address.showAllCountries === true
+      },
+      showCompany: cfg.showCompany !== false && cfg.showCompany !== 0,
+      countries: countries
+        .map(function(c) {
+          if (!c || typeof c !== 'object') return null;
+          var code = String(c.countryCode || '').trim().toUpperCase();
+          if (!/^[A-Z]{2}$/.test(code)) return null;
+          var fields = Array.isArray(c.fields) ? c.fields : [];
+          return {
+            countryCode: code,
+            fields: fields.filter(function(f) { return f && typeof f === 'object'; })
+          };
+        })
+        .filter(Boolean)
+    };
+  }
+
+  function buildCompanyTaxInformationHTML(field, index) {
+    var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label || 'Company Tax Information';
+    var widthClass = 'field-w-' + (field.width || '100');
+    var cfg = sanitizeCompanyTaxConfig(field.companyTaxInformation || field);
+    var html = '<div class="custom-form-field field-w-100 company-tax-information-block" data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
+    html += '<div class="custom-heading-h3">' + escapeHtml(displayLabel) + '</div>';
+    if (field.helpText) {
+      html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field) || field.helpText) + '</p>';
+    }
+
+    if (cfg.showCompany) {
+      var companyLabel = translateLabel('Company', null, 'company') || 'Company';
+      var companyPh = translateFieldPlaceholder({ type: 'company', placeholder: '' }, companyLabel) || companyLabel;
+      html += '<div class="custom-form-field field-w-100 company-tax-company-field"><label>' + escapeHtml(companyLabel) + ' <span class="required">*</span></label>' +
+        '<input type="text" name="company" data-field-type="company" data-cti-company="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(companyPh) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+    }
+
+    if (cfg.address.enabled) {
+      html += '<div class="company-tax-address-fields form-fields-grid">';
+      var addr1Label = translateLabel('Address', null, 'address') || 'Address Line 1';
+      var addr2Label = (backendTranslations && backendTranslations.address_line_2) || 'Address Line 2';
+      var cityLabel = translateLabel('City', null, 'city') || 'City';
+      var zipLabel = translateLabel('Zip / Postal Code', null, 'zip_code') || 'Postal Code';
+      html += '<div class="custom-form-field field-w-100"><label>' + escapeHtml(addr1Label) + ' <span class="required">*</span></label>' +
+        '<input type="text" name="address" data-field-type="address" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(addr1Label) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += '<div class="custom-form-field field-w-100"><label>' + escapeHtml(String(addr2Label)) + '</label>' +
+        '<input type="text" name="address2" data-field-type="address2" data-cti-address="1" data-step="' + (field.step || 1) + '" placeholder="' + escapeHtml(String(addr2Label)) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += '<div class="custom-form-field field-w-50"><label>' + escapeHtml(cityLabel) + ' <span class="required">*</span></label>' +
+        '<input type="text" name="city" data-field-type="city" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(cityLabel) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += '<div class="custom-form-field field-w-50"><label>' + escapeHtml(zipLabel) + ' <span class="required">*</span></label>' +
+        '<input type="text" name="zipCode" data-field-type="zip_code" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(zipLabel) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += '</div>';
+    }
+
+    // Country always shown — drives matching tax fields (Show Address OFF = country only).
+    html += '<div class="company-tax-country-field">';
+    var countryField = {
+      type: 'country',
+      label: 'Country',
+      required: true,
+      step: field.step || 1,
+      showAllCountries: cfg.address.showAllCountries === true,
+      phoneCountryCode: field.phoneCountryCode,
+      width: '100'
+    };
+    html += buildFieldHTML(countryField, index);
+    html += '</div>';
+
+    html += '<div class="company-tax-dynamic-fields" data-cti-dynamic="true"></div>';
+    html += '<script type="application/json" class="company-tax-config-json">' +
+      JSON.stringify(cfg).replace(/</g, '\\u003c') +
+      '</script>';
+    html += '</div>';
+    return html;
   }
 
   var DATE_FORMAT_PLACEHOLDERS = {
@@ -1710,6 +1819,9 @@
   
   // Build single field HTML (uses translated labels when locale is French)
   function buildFieldHTML(field, index) {
+    if (String(field && field.type || '').toLowerCase() === 'company_tax_information') {
+      return buildCompanyTaxInformationHTML(field, index);
+    }
     var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label;
     const inputType = getInputType(field.type);
     const name = getFieldName(field, index);
@@ -2006,6 +2118,18 @@
     '</div>';
   }
   
+  function formHasCtiShowCompany(fields) {
+    if (!fields || !fields.length) return false;
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i];
+      if (!f || f.enabled === false) continue;
+      if (String(f.type || '').toLowerCase() !== 'company_tax_information') continue;
+      var cfg = sanitizeCompanyTaxConfig(f.companyTaxInformation || f);
+      if (cfg.showCompany) return true;
+    }
+    return false;
+  }
+
   // Build form HTML - ONLY fields with "Show in form" enabled.
   // Password: always render when the field exists in config (ignores the visibility toggle) so the storefront
   // matches the live preview. Remove the field in the app if you do not want a password on the form.
@@ -2016,6 +2140,7 @@
       return f.enabled !== false;
     });
     if (enabledFields.length === 0) return { html: '', steps: 1 };
+    var skipStandaloneCompany = formHasCtiShowCompany(enabledFields);
     const steps = {};
     let maxStep = 1;
     enabledFields.forEach(function(field, index) {
@@ -2031,6 +2156,7 @@
         const stepFields = steps[s] || [];
         html += '<div class="form-step form-fields-grid" data-step="' + s + '"' + (s > 1 ? ' style="display:none"' : '') + '>';
         stepFields.forEach(function(item) {
+          if (skipStandaloneCompany && String(item.field.type || '').toLowerCase() === 'company') return;
           html += buildFieldHTML(item.field, item.index);
         });
         html += '</div>';
@@ -2038,6 +2164,7 @@
     } else {
       html += '<div class="form-fields-grid">';
       enabledFields.forEach(function(field, index) {
+        if (skipStandaloneCompany && String(field.type || '').toLowerCase() === 'company') return;
         html += buildFieldHTML(field, index);
       });
       html += '</div>';
@@ -2478,7 +2605,11 @@
       }
       if (config.shopCountryCode) shopCountryCode = config.shopCountryCode;
       if (config.marketCountryCodes) {
-        marketCountryCodes = normalizeMarketCountryCodes(config.marketCountryCodes);
+        var normalizedMarkets = normalizeMarketCountryCodes(config.marketCountryCodes);
+        // Never wipe Liquid Markets with an empty API list — that forced the worldwide fallback.
+        if (normalizedMarkets && normalizedMarkets.length) {
+          marketCountryCodes = normalizedMarkets;
+        }
       }
       if (config.translations && typeof config.translations === 'object') {
         backendTranslations = config.translations;
@@ -3906,6 +4037,9 @@
               item.classList.add('active');
             }
           }
+          if (typeof syncAllCompanyTaxBlocks === 'function') {
+            syncAllCompanyTaxBlocks(formEl);
+          }
         }
       }
 
@@ -4379,9 +4513,103 @@
             list.querySelectorAll('.custom-country-select-item').forEach(function(i) { i.classList.remove('active'); });
             item.classList.add('active');
             close();
+            syncAllCompanyTaxBlocks(form);
           });
         });
       });
+    }
+
+    function readSelectedCountryCode(formEl) {
+      var hidden = formEl.querySelector('.custom-country-select-dropdown input[name="country"]') ||
+        formEl.querySelector('input[name="country"]') ||
+        formEl.querySelector('select[name="country"]');
+      return hidden ? String(hidden.value || '').trim().toUpperCase() : '';
+    }
+
+    function syncCompanyTaxBlock(block) {
+      if (!block) return;
+      var jsonEl = block.querySelector('.company-tax-config-json');
+      var mount = block.querySelector('[data-cti-dynamic="true"]');
+      if (!jsonEl || !mount) return;
+      var cfg;
+      try {
+        cfg = JSON.parse(jsonEl.textContent || '{}');
+      } catch (e) {
+        cfg = { countries: [] };
+      }
+      var formEl = block.closest('form') || form;
+      var selected = readSelectedCountryCode(formEl);
+      var countries = Array.isArray(cfg.countries) ? cfg.countries : [];
+      var match = null;
+      for (var i = 0; i < countries.length; i++) {
+        if (String(countries[i].countryCode || '').toUpperCase() === selected) {
+          match = countries[i];
+          break;
+        }
+      }
+      // Clear previous dynamic fields so they are never submitted.
+      mount.innerHTML = '';
+      if (!match || !Array.isArray(match.fields) || match.fields.length === 0) return;
+
+      var sectionHeading =
+        translateLabel('Company Tax Information', null, 'company_tax_information') ||
+        'Company Tax Information';
+      var html = '<div class="custom-heading-h4">' + escapeHtml(sectionHeading) + '</div>';
+      match.fields.forEach(function(f) {
+        if (!f || typeof f !== 'object') return;
+        var rawLabel = String(f.label || 'Field');
+        var tk = f.translationKey && String(f.translationKey).trim();
+        if (!tk && f.id) {
+          tk = 'custom_field_cti' + String(f.id).replace(/[^a-z0-9]/gi, '').slice(0, 16);
+        }
+        var label = translateLabel(rawLabel, tk, null) || rawLabel;
+        var key = String(f.key || '').trim();
+        var name = getCompanyTaxSubmitName(key, selected);
+        var required = f.required === true;
+        var ph = translateFieldPlaceholder(
+          { translationKey: tk, type: f.type, placeholder: f.placeholder },
+          String(f.placeholder || '')
+        );
+        var help = '';
+        if (f.helpText) {
+          help = translateFieldHelpText({ translationKey: tk, type: f.type, helpText: f.helpText }) || String(f.helpText || '');
+        }
+        var inputType = f.type === 'number' ? 'number' : 'text';
+        var textFormat = f.type === 'number' ? 'numbers' : String(f.textFormat || 'text');
+        html += '<div class="custom-form-field field-w-100" data-cti-field="true">';
+        html += '<label>' + escapeHtml(label) + (required ? ' <span class="required">*</span>' : '') + '</label>';
+        if (help) html += '<p class="custom-help-text">' + escapeHtml(help) + '</p>';
+        if (f.type === 'textarea') {
+          html += '<textarea name="' + escapeHtml(name) + '" rows="3" data-field-type="company_tax_field" data-text-format="' +
+            escapeHtml(textFormat) + '" data-cti-dynamic-input="true"' + (required ? ' required' : '') +
+            ' placeholder="' + escapeHtml(ph) + '"></textarea>';
+        } else {
+          html += '<input type="' + inputType + '" name="' + escapeHtml(name) +
+            '" data-field-type="company_tax_field" data-text-format="' + escapeHtml(textFormat) +
+            '" data-cti-dynamic-input="true"' + (required ? ' required' : '') +
+            ' placeholder="' + escapeHtml(ph) + '">';
+        }
+        html += '<div class="custom-field-error" style="display:none;"></div></div>';
+      });
+      mount.innerHTML = html;
+    }
+
+    function syncAllCompanyTaxBlocks(formEl) {
+      if (!formEl) return;
+      formEl.querySelectorAll('.company-tax-information-block').forEach(function(block) {
+        syncCompanyTaxBlock(block);
+      });
+    }
+
+    function initCompanyTaxInformation(formEl) {
+      syncAllCompanyTaxBlocks(formEl);
+      var countryHidden = formEl.querySelector('.custom-country-select-dropdown input[name="country"]');
+      if (countryHidden && !countryHidden._approvefyCtiHooked) {
+        countryHidden._approvefyCtiHooked = true;
+        countryHidden.addEventListener('change', function() {
+          syncAllCompanyTaxBlocks(formEl);
+        });
+      }
     }
 
     function initDatePickers() {
@@ -4514,6 +4742,7 @@
       initCustomSelectDropdowns();
       initCountrySelectDropdowns();
       initDatePickers();
+      initCompanyTaxInformation(form);
     }
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {

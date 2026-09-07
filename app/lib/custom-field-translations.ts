@@ -56,6 +56,24 @@ export function isCustomFieldTranslationKey(key: string): boolean {
   return /^custom_field_[a-z0-9]+$/i.test(String(key || "").trim());
 }
 
+/**
+ * Stable translation key for nested Company Tax Information fields.
+ * Uses persisted translationKey when present; otherwise derives from field id
+ * so Settings search works before the next Form Builder save.
+ */
+export function ctiNestedFieldTranslationKey(field: {
+  id?: unknown;
+  translationKey?: unknown;
+}): string {
+  const existing = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
+  if (existing && isCustomFieldTranslationKey(existing)) return existing;
+  const id = String(field.id ?? "")
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(0, 16);
+  if (id) return `custom_field_cti${id}`;
+  return newCustomFieldTranslationKey();
+}
+
 /** Ensure a custom field has a stable translationKey (returns a shallow copy). */
 export function ensureFieldTranslationKey<T extends { type?: unknown; translationKey?: unknown }>(
   field: T,
@@ -79,20 +97,14 @@ export function collectCustomFieldTranslationEntries(
   const seen = new Set<string>();
   if (!Array.isArray(fields)) return out;
 
-  for (const raw of fields) {
-    if (!raw || typeof raw !== "object") continue;
-    const f = raw as Record<string, unknown>;
-    if (!isCustomTranslatableFieldType(f.type)) continue;
-    const ensured = ensureFieldTranslationKey(f);
-    const key = typeof ensured.translationKey === "string" ? ensured.translationKey : "";
-    if (!key || seen.has(key)) continue;
+  const pushEntry = (
+    key: string,
+    label: string,
+    helpText?: string,
+    placeholder?: string,
+  ) => {
+    if (!key || seen.has(key)) return;
     seen.add(key);
-
-    const label = typeof f.label === "string" && f.label.trim() ? f.label.trim() : "Custom field";
-    const helpText = typeof f.helpText === "string" && f.helpText.trim() ? f.helpText.trim() : "";
-    const placeholder =
-      typeof f.placeholder === "string" && f.placeholder.trim() ? f.placeholder.trim() : "";
-
     const entry: CustomFieldTranslationEntry = { key, label };
     if (helpText) {
       entry.helpKey = `${key}_help`;
@@ -103,6 +115,59 @@ export function collectCustomFieldTranslationEntries(
       entry.placeholder = placeholder;
     }
     out.push(entry);
+  };
+
+  for (const raw of fields) {
+    if (!raw || typeof raw !== "object") continue;
+    const f = raw as Record<string, unknown>;
+    const type = normalizeFieldType(f.type);
+
+    if (isCustomTranslatableFieldType(f.type)) {
+      const ensured = ensureFieldTranslationKey(f);
+      const key = typeof ensured.translationKey === "string" ? ensured.translationKey : "";
+      const label =
+        typeof f.label === "string" && f.label.trim() ? f.label.trim() : "Custom field";
+      const helpText =
+        typeof f.helpText === "string" && f.helpText.trim() ? f.helpText.trim() : "";
+      const placeholder =
+        typeof f.placeholder === "string" && f.placeholder.trim() ? f.placeholder.trim() : "";
+      pushEntry(key, label, helpText || undefined, placeholder || undefined);
+    }
+
+    // Nested Company Tax Information country fields → Settings translations.
+    if (type === "company_tax_information") {
+      const cfgRaw =
+        f.companyTaxInformation &&
+        typeof f.companyTaxInformation === "object" &&
+        !Array.isArray(f.companyTaxInformation)
+          ? (f.companyTaxInformation as Record<string, unknown>)
+          : f;
+      const countries = Array.isArray(cfgRaw.countries) ? cfgRaw.countries : [];
+      for (const cr of countries) {
+        if (!cr || typeof cr !== "object" || Array.isArray(cr)) continue;
+        const country = cr as Record<string, unknown>;
+        const nestedFields = Array.isArray(country.fields) ? country.fields : [];
+        for (const nf of nestedFields) {
+          if (!nf || typeof nf !== "object" || Array.isArray(nf)) continue;
+          const nested = nf as Record<string, unknown>;
+          const tkRaw = ctiNestedFieldTranslationKey(nested);
+          if (!tkRaw || seen.has(tkRaw)) continue;
+          const label =
+            typeof nested.label === "string" && nested.label.trim()
+              ? nested.label.trim()
+              : "Custom field";
+          const helpText =
+            typeof nested.helpText === "string" && nested.helpText.trim()
+              ? nested.helpText.trim()
+              : "";
+          const placeholder =
+            typeof nested.placeholder === "string" && nested.placeholder.trim()
+              ? nested.placeholder.trim()
+              : "";
+          pushEntry(tkRaw, label, helpText || undefined, placeholder || undefined);
+        }
+      }
+    }
   }
   return out;
 }

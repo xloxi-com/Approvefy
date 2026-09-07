@@ -52,6 +52,13 @@ import {
 import { filterFieldsForFormType } from "../lib/default-form-config";
 import { buildRegistrationStoredNoteJson } from "../lib/form-config-labels.server";
 import {
+    applyCompanyTaxSubmissionToCustomData,
+    findCompanyTaxConfigInFields,
+    getCompanyTaxFieldSubmitName,
+    getCompanyTaxFieldsForCountry,
+    normalizeCountryCode,
+} from "../lib/company-tax-information";
+import {
     getMarketingOptIns,
     stashMarketingOptInsInCustomData,
 } from "../lib/marketing-consent";
@@ -324,8 +331,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const fileFieldsToUpload: FileFieldUpload[] = [];
 
         for (const [key] of formData.entries()) {
-            if (typeof key === "string" && key.startsWith("custom_") && !seenKeys.has(key)) {
-                seenKeys.add(key);
+            if (typeof key !== "string" || seenKeys.has(key)) continue;
+            if (!key.startsWith("custom_") && !key.startsWith("cti_")) continue;
+            seenKeys.add(key);
                 const allValues = formData.getAll(key);
                 const values = allValues.filter((v): v is string => typeof v === "string");
                 let value: string;
@@ -380,7 +388,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     // Store original value in customData
                     customFields[key] = value;
                 }
-            }
         }
 
         if (fileFieldsToUpload.length > 0 && !planAllowsFileUpload(merchantPlan)) {
@@ -690,6 +697,56 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (companyId) mergedCustomData.companyId = companyId;
             if (taxId) mergedCustomData.taxId = taxId;
         }
+
+        // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping.
+        const ctiConfig = findCompanyTaxConfigInFields(storefrontFields);
+        if (ctiConfig) {
+            const address2Raw = formData.get("address2");
+            const address2 = typeof address2Raw === "string" ? address2Raw.trim() : "";
+            const ctiValues: Record<string, string> = {};
+            for (const [k, v] of Object.entries(customFields)) {
+                if (k.startsWith("cti_") && typeof v === "string") ctiValues[k] = v;
+            }
+            const selectedCountry = (country || String(mergedCustomData.country || "")).trim();
+            applyCompanyTaxSubmissionToCustomData(mergedCustomData, ctiConfig, {
+                country: selectedCountry,
+                address1: address,
+                address2,
+                city,
+                zipCode,
+                ctiValues,
+            });
+
+            // Required custom fields for the selected country only.
+            const cc = normalizeCountryCode(selectedCountry);
+            if (cc) {
+                const missingCti: string[] = [];
+                for (const field of getCompanyTaxFieldsForCountry(ctiConfig, cc)) {
+                    if (!field.required) continue;
+                    const key = getCompanyTaxFieldSubmitName(field.key, cc);
+                    const val = mergedCustomData[key];
+                    if (!val || !String(val).trim()) {
+                        missingCti.push(field.label || key);
+                    }
+                }
+                if (missingCti.length > 0) {
+                    return new Response(
+                        JSON.stringify({
+                            error: "Missing required fields",
+                            required: missingCti,
+                        }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+            }
+        }
+
         stashFormCustomerTagsInCustomData(mergedCustomData, formCustomerTags);
         stashFormTypeInCustomData(mergedCustomData, resolvedFormType);
         // Stable flags for approve-time Shopify email / SMS / WhatsApp marketing sync.

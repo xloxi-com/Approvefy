@@ -6,6 +6,14 @@
 
 import prisma from "../db.server";
 import { extractFormTypeFromCustomData } from "./form-customer-tags";
+import {
+  collectCompanyTaxCustomDataLabels,
+  collectCompanyTaxNoteEligibleKeys,
+  getCompanyTaxFieldSubmitName,
+  isCompanyTaxInformationType,
+  normalizeCountryCode,
+  sanitizeCompanyTaxInformationConfig,
+} from "./company-tax-information";
 
 /** Field types synced to native Shopify customer/company fields — omit from customer Notes. */
 export const SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES = new Set([
@@ -16,6 +24,7 @@ export const SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES = new Set([
   "company",
   "company_id",
   "tax_id",
+  "company_tax_information",
   "password",
   "address",
   "zip_code",
@@ -55,6 +64,15 @@ export function buildNoteEligibleApiKeys(fields: FormFieldForLayout[]): Set<stri
   enabled.forEach((field, index) => {
     if (field.type === "heading" || field.type === "password") return;
     if (field.type === "newsletter") return;
+    if (isCompanyTaxInformationType(field.type)) {
+      const cfg = sanitizeCompanyTaxInformationConfig(
+        (field as { companyTaxInformation?: unknown }).companyTaxInformation ?? field,
+      );
+      for (const key of collectCompanyTaxNoteEligibleKeys(cfg)) {
+        eligible.add(key);
+      }
+      return;
+    }
     if (SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES.has(field.type)) return;
     if (field.type === "file_upload") return;
     eligible.add(getRegistrationInputName(field, index));
@@ -137,6 +155,7 @@ export interface FormFieldForLabels {
   type: string;
   label?: string;
   enabled?: boolean;
+  companyTaxInformation?: unknown;
 }
 
 export interface FormFieldForLayout extends FormFieldForLabels {
@@ -161,10 +180,19 @@ export type RegistrationDetailLayoutItem =
 
 /**
  * Ordered layout for admin customer detail: only fields with "Show in form" enabled, same order as storefront.
+ * Company Tax Information expands into a heading + nested CTI fields (submitted / customer-note).
  */
-export function buildRegistrationAdminLayout(fields: FormFieldForLayout[]): RegistrationDetailLayoutItem[] {
+export function buildRegistrationAdminLayout(
+  fields: FormFieldForLayout[],
+  customData?: Record<string, unknown> | null,
+): RegistrationDetailLayoutItem[] {
   if (!Array.isArray(fields) || fields.length === 0) return [];
   const enabled = fields.filter((f) => f && f.enabled !== false);
+  const cd =
+    customData && typeof customData === "object" && !Array.isArray(customData)
+      ? customData
+      : null;
+  const selectedCountry = cd ? normalizeCountryCode(cd.country) : "";
   const out: RegistrationDetailLayoutItem[] = [];
   enabled.forEach((field, index) => {
     const label = (field.label && String(field.label).trim()) || "";
@@ -172,6 +200,87 @@ export function buildRegistrationAdminLayout(fields: FormFieldForLayout[]): Regi
       out.push({ kind: "heading", label: label || "Section", helpText: field.helpText });
       return;
     }
+
+    if (isCompanyTaxInformationType(field.type)) {
+      const cfg = sanitizeCompanyTaxInformationConfig(
+        field.companyTaxInformation ?? field,
+      );
+      const nested: RegistrationDetailLayoutItem[] = [];
+
+      if (cfg.showCompany !== false) {
+        nested.push({
+          kind: "field",
+          fieldType: "company",
+          label: "Company",
+          apiKey: "company",
+        });
+      }
+
+      if (cfg.address.enabled) {
+        nested.push(
+          { kind: "field", fieldType: "address", label: "Address Line 1", apiKey: "address" },
+          { kind: "field", fieldType: "text", label: "Address Line 2", apiKey: "address2" },
+          { kind: "field", fieldType: "city", label: "City", apiKey: "city" },
+          { kind: "field", fieldType: "zip_code", label: "Postal Code", apiKey: "zipCode" },
+        );
+      }
+
+      // Country always lives in CTI — show it in app Registration details.
+      nested.push({
+        kind: "field",
+        fieldType: "country",
+        label: "Country",
+        apiKey: "country",
+      });
+
+      for (const country of cfg.countries) {
+        for (const f of country.fields) {
+          const apiKey = getCompanyTaxFieldSubmitName(f.key, country.countryCode);
+          const hasValue = Boolean(String(cd?.[apiKey] ?? "").trim());
+          const isCustomerNote = f.shopifyMapping === "customer_note";
+          const matchesSelectedCountry =
+            !selectedCountry || country.countryCode === selectedCountry;
+          // Show submitted values always; customer-note fields for the selected country even if empty.
+          if (!hasValue && !(isCustomerNote && matchesSelectedCountry)) continue;
+          const fieldLabel = `${(f.label && String(f.label).trim()) || f.key} (${country.countryCode})`;
+          nested.push({
+            kind: "field",
+            fieldType:
+              f.type === "textarea" ? "textarea" : f.type === "number" ? "number" : "text",
+            label: fieldLabel,
+            apiKey,
+          });
+        }
+      }
+
+      out.push({
+        kind: "heading",
+        label: label || "Company Tax Information",
+        helpText: field.helpText,
+      });
+      out.push(...nested);
+      return;
+    }
+
+    // Avoid duplicate Company / Country / address rows when CTI already renders them.
+    if (enabled.some((f) => isCompanyTaxInformationType(f.type))) {
+      const ctiField = enabled.find((f) => isCompanyTaxInformationType(f.type));
+      const ctiCfg = sanitizeCompanyTaxInformationConfig(
+        ctiField?.companyTaxInformation ?? ctiField,
+      );
+      if (field.type === "country") return;
+      if (ctiCfg.showCompany !== false && field.type === "company") return;
+      if (
+        ctiCfg.address.enabled &&
+        (field.type === "address" ||
+          field.type === "city" ||
+          field.type === "zip_code" ||
+          field.type === "state")
+      ) {
+        return;
+      }
+    }
+
     const apiKey = getRegistrationInputName(field, index);
     const opts = Array.isArray(field.options)
       ? field.options.map((x) => String(x).trim()).filter(Boolean)
@@ -220,6 +329,15 @@ export function buildCustomDataLabels(fields: FormFieldForLabels[]): Record<stri
   const enabled = fields.filter((f) => f && f.enabled !== false);
   enabled.forEach((field, index) => {
     if (field.type === "heading") return;
+    if (isCompanyTaxInformationType(field.type)) {
+      Object.assign(
+        map,
+        collectCompanyTaxCustomDataLabels(
+          sanitizeCompanyTaxInformationConfig(field.companyTaxInformation ?? field),
+        ),
+      );
+      return;
+    }
     const key = getRegistrationInputName(field, index);
     const label = (field.label && String(field.label).trim()) || key.replace(/_/g, " ");
     map[key] = label;

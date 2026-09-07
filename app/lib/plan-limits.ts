@@ -18,9 +18,9 @@ export type PlanRegistrationQuota = {
   exceeded: boolean;
 };
 
-/** Standard+ — pick multiple built-in storefront languages and translate form copy. */
-export function planAllowsMultipleStorefrontLanguages(plan: MerchantPlanId): boolean {
-  return planIsAtLeast(plan, "standard");
+/** All plans — pick multiple built-in storefront languages and translate form copy. */
+export function planAllowsMultipleStorefrontLanguages(_plan: MerchantPlanId): boolean {
+  return true;
 }
 
 /** Premium only — add manual language codes not in the built-in list. */
@@ -48,12 +48,12 @@ export function planAllowsRegistrationFormTemplates(plan: MerchantPlanId): boole
   return planIsAtLeast(plan, "standard");
 }
 
-export function planAllowsManualApproval(plan: MerchantPlanId): boolean {
-  return planIsAtLeast(plan, "standard");
+export function planAllowsManualApproval(_plan: MerchantPlanId): boolean {
+  return true;
 }
 
-export function planAllowsApprovedCustomerTagEditing(plan: MerchantPlanId): boolean {
-  return planIsAtLeast(plan, "standard");
+export function planAllowsApprovedCustomerTagEditing(_plan: MerchantPlanId): boolean {
+  return true;
 }
 
 export function planAllowsSmtpAndEmailCustomization(plan: MerchantPlanId): boolean {

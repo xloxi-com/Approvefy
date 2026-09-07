@@ -113,6 +113,13 @@ import {
     readShowProgressBarForForm,
 } from "../lib/default-form-config";
 import {
+    createDefaultCompanyTaxInformationConfig,
+    isCompanyTaxInformationType,
+    sanitizeCompanyTaxInformationConfig,
+    type CompanyTaxInformationConfig,
+} from "../lib/company-tax-information";
+import { CompanyTaxInformationEditor } from "../components/CompanyTaxInformationEditor";
+import {
     DEFAULT_NEWSLETTER_CHANNEL_ENABLED,
     DEFAULT_NEWSLETTER_CHANNEL_ORDER,
     DEFAULT_NEWSLETTER_OPTION_LABELS,
@@ -131,7 +138,8 @@ type FieldUpdateValue =
     | number
     | string[]
     | NewsletterChannelEnabled
-    | MarketingChannel[];
+    | MarketingChannel[]
+    | CompanyTaxInformationConfig;
 
 import {
     DndContext,
@@ -203,6 +211,7 @@ const FIELD_TYPE_OPTIONS: { label: string; value: string }[] = [
     { label: "Company", value: "company" },
     { label: "Company ID", value: "company_id" },
     { label: "Tax ID", value: "tax_id" },
+    { label: "Company Tax Information", value: "company_tax_information" },
     { label: "Address", value: "address" },
     { label: "City", value: "city" },
     { label: "State / Province", value: "state" },
@@ -228,6 +237,7 @@ const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "company",
     "company_id",
     "tax_id",
+    "company_tax_information",
     "address",
     "city",
     "state",
@@ -258,6 +268,7 @@ function normalizeFieldType(value: unknown): string {
     if (raw === "company") return "company";
     if (raw === "company_id") return "company_id";
     if (raw === "tax_id") return "tax_id";
+    if (raw === "company_tax_information") return "company_tax_information";
     if (raw === "address") return "address";
     if (raw === "city") return "city";
     if (["state", "state_province", "province", "state / province"].includes(raw)) return "state";
@@ -356,6 +367,11 @@ function createFieldFromType(
     if (normalizedType === "text" || normalizedType === "textarea") {
         field.textFormat = "text";
     }
+    if (isCompanyTaxInformationType(normalizedType)) {
+        field.label = "Company Tax Information";
+        field.companyTaxInformation = createDefaultCompanyTaxInformationConfig();
+        field.required = false;
+    }
     return field;
 }
 function getSelectableCustomTypeOptions(
@@ -445,6 +461,8 @@ interface FormField {
     dateFormat?: string;
     /** Input format validation for type "text" or "textarea". */
     textFormat?: string;
+    /** Nested config for company_tax_information only. */
+    companyTaxInformation?: CompanyTaxInformationConfig;
     /** Max number of files allowed for file_upload (1–20, default 1). */
     maxFileCount?: number;
     /** Max file size in MB for file_upload (2, 5, 10, 15, 20, 25; default 5). */
@@ -628,6 +646,7 @@ const FIELD_ICONS: Record<string, { icon: React.ReactNode; bg: string }> = {
     company: { icon: <IconCompany />, bg: "#f0f0ff" },
     company_id: { icon: <IconCompany />, bg: "#f0f0ff" },
     tax_id: { icon: <IconText />, bg: "#fff4e5" },
+    company_tax_information: { icon: <IconText />, bg: "#fff8e6" },
     text: { icon: <IconText />, bg: "#f0f0f0" },
     number: { icon: <IconNumber />, bg: "#fff8e6" },
     date: { icon: <IconCalendar />, bg: "#f0f8ff" },
@@ -818,6 +837,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onRemove,
     shopCountryCode,
     showStepField,
+    hasExistingAddressOnForm,
+    taxCountryOptions,
 }: {
     field: FormField;
     index: number;
@@ -828,6 +849,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
     onRemove: (i: number) => void;
     shopCountryCode: string;
     showStepField?: boolean;
+    hasExistingAddressOnForm?: boolean;
+    taxCountryOptions?: { label: string; value: string }[];
 }) {
     const {
         attributes,
@@ -907,6 +930,13 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 </Text>
                             )}
                         </InlineStack>
+                        {isCompanyTaxInformationType(normalizedFieldType) && (
+                            <Text as="p" variant="bodySm" tone="subdued" truncate>
+                                {(field.companyTaxInformation?.countries?.length ?? 0) > 0
+                                    ? `${field.companyTaxInformation?.countries?.length} countries`
+                                    : "No countries yet"}
+                            </Text>
+                        )}
                     </Box>
 
                     <InlineStack gap="100" blockAlign="center" wrap={false}>
@@ -941,6 +971,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
             {isExpanded && (
                 <div className="fb-edit-panel">
                     <FormLayout>
+                        {!isCompanyTaxInformationType(normalizedFieldType) ? (
+                            <>
                         <FormLayout.Group>
                             <TextField
                                 label={field.type === "heading" ? "Heading text" : "Label"}
@@ -1000,6 +1032,15 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                     onChange={(val) => onUpdate(index, "width", val as "30" | "50" | "100")}
                                 />
                             </FormLayout.Group>
+                        )}
+                            </>
+                        ) : (
+                            <TextField
+                                label="Label"
+                                value={field.label}
+                                onChange={(val) => onUpdate(index, "label", val)}
+                                autoComplete="off"
+                            />
                         )}
 
                         {normalizedFieldType === "password" && (
@@ -1071,6 +1112,18 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             </FormLayout.Group>
                         )}
 
+                        {isCompanyTaxInformationType(normalizedFieldType) && (
+                            <CompanyTaxInformationEditor
+                                config={
+                                    field.companyTaxInformation ??
+                                    createDefaultCompanyTaxInformationConfig()
+                                }
+                                countryOptions={taxCountryOptions ?? []}
+                                hasExistingAddressOnForm={hasExistingAddressOnForm === true}
+                                onChange={(next) => onUpdate(index, "companyTaxInformation", next)}
+                            />
+                        )}
+
                         {(field.type || "").toLowerCase() === "date" && (
                             <FormLayout.Group>
                                 <Select
@@ -1134,12 +1187,16 @@ const SortableFieldRow = memo(function SortableFieldRow({
                         )}
 
                         <FormLayout.Group>
+                            {!isCompanyTaxInformationType(normalizedFieldType) ? (
                             <Checkbox
                                 label="Required"
                                 checked={field.required}
                                 onChange={(val) => onUpdate(index, "required", val)}
                                 disabled={(field.type || "").toLowerCase() === "heading" || isRequiredLocked}
                             />
+                            ) : (
+                                <div aria-hidden="true" />
+                            )}
                             {showStepField !== false ? (
                                 <TextField
                                     label="Step"
@@ -1216,6 +1273,11 @@ const COUNTRY_NAMES: Record<string, string> = {
 const COUNTRY_OPTIONS = Object.entries(COUNTRY_TO_DIAL)
     .sort(([a], [b]) => (COUNTRY_NAMES[a] || a).localeCompare(COUNTRY_NAMES[b] || b))
     .map(([cc, dial]) => ({ label: `${dial} ${COUNTRY_NAMES[cc] || cc}`, value: cc }));
+
+/** Name + ISO options for Company Tax Information country configs (no dial codes). */
+const TAX_COUNTRY_NAME_OPTIONS = Object.entries(COUNTRY_NAMES)
+    .sort(([, a], [, b]) => a.localeCompare(b))
+    .map(([cc, name]) => ({ label: `${name} (${cc})`, value: cc }));
 
 const PHONE_FLAG_CDN = "https://flagcdn.com/24x18/";
 
@@ -1506,6 +1568,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             enabled: coalesceFieldEnabled((f as FormField).enabled),
             width: f.width === "30" || f.width === "50" ? f.width : "100",
             phoneCountryCode: f.phoneCountryCode && COUNTRY_TO_DIAL[(f.phoneCountryCode as string).toUpperCase()] ? (f.phoneCountryCode as string).toUpperCase() : undefined,
+            companyTaxInformation: isCompanyTaxInformationType(normalizedType)
+                ? sanitizeCompanyTaxInformationConfig(
+                      (f as FormField).companyTaxInformation ?? f,
+                  )
+                : undefined,
         };
         if (normalizedType === "newsletter") {
             const order = normalizeNewsletterChannelOrder((f as FormField).newsletterChannelOrder);
@@ -1703,6 +1770,9 @@ function validateField(raw: unknown): FormField | null {
         normalizedType === "text" || normalizedType === "textarea"
             ? normalizeTextFormat(o.textFormat)
             : undefined;
+    const companyTaxInformation = isCompanyTaxInformationType(normalizedType)
+        ? sanitizeCompanyTaxInformationConfig(o.companyTaxInformation ?? o)
+        : undefined;
     let minRequired: number | undefined;
     if (normalizedType === "checkbox") {
         const raw = o.minRequired;
@@ -1728,6 +1798,7 @@ function validateField(raw: unknown): FormField | null {
         showAllCountries: showAllCountries || undefined,
         dateFormat: dateFormat ?? undefined,
         textFormat: textFormat ?? undefined,
+        companyTaxInformation: companyTaxInformation ?? undefined,
         maxFileCount: maxFileCount ?? undefined,
         maxFileSizeMb: maxFileSizeMb ?? undefined,
         minRequired: minRequired ?? undefined,
@@ -2552,6 +2623,15 @@ export default function FormBuilder() {
 
     const sortableFieldIds = useMemo(() => fields.map((f) => f.sortKey as string), [fields]);
 
+    const hasExistingAddressOnForm = useMemo(
+        () =>
+            fields.some((f) => {
+                const t = normalizeFieldType(f.type);
+                return t === "address" || t === "country";
+            }),
+        [fields],
+    );
+
     const handleDragEnd = (event: DragEndEvent) => {
         const { active, over } = event;
         if (!over || active.id === over.id) return;
@@ -2717,6 +2797,14 @@ export default function FormBuilder() {
         }
         if (key === "type" && DEFAULT_REQUIRED_FIELD_TYPES.has(normalizeFieldType(value))) {
             next.required = true;
+        }
+        if (key === "type" && isCompanyTaxInformationType(value)) {
+            next.companyTaxInformation =
+                next.companyTaxInformation ?? createDefaultCompanyTaxInformationConfig();
+            next.required = false;
+        }
+        if (key === "companyTaxInformation") {
+            next.companyTaxInformation = sanitizeCompanyTaxInformationConfig(value);
         }
         newFields[index] = next;
         if (key === "type" && normalizeFieldType(value) === "address") {
@@ -3086,6 +3174,8 @@ export default function FormBuilder() {
                                                                             onRemove={removeField}
                                                                             shopCountryCode={shopCountryCode}
                                                                             showStepField={formSupportsMultiStepSettings(formType)}
+                                                                            hasExistingAddressOnForm={hasExistingAddressOnForm}
+                                                                            taxCountryOptions={TAX_COUNTRY_NAME_OPTIONS}
                                                                         />
                                                                     ))}
                                                                 </SortableContext>

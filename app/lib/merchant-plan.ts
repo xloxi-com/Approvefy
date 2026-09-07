@@ -35,6 +35,7 @@ export const BASIC_ALLOWED_FIELD_TYPES = new Set([
   "company",
   "company_id",
   "tax_id",
+  "company_tax_information",
   "address",
   "city",
   "state",
@@ -111,8 +112,7 @@ export function mergeIncomingApprovalSettingsForBasicSave<T extends ApprovalLike
   const p = previousFull ?? incoming;
   return {
     ...incoming,
-    approvalMode: "auto",
-    approvedTag: "status:approved",
+    // Approval mode + approved tag are editable on Basic (passed through from incoming).
     emailOnReject: p.emailOnReject,
     rejectionEmailPresetId: p.rejectionEmailPresetId,
     rejectEmailSubject: p.rejectEmailSubject,

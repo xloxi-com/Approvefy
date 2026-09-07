@@ -6,6 +6,8 @@ import {
     type B2bTaxSetting,
     type PaymentTermsTemplateOption,
 } from "../lib/b2b-company-admin-settings";
+import { syncCompanyTaxInformationToShopify } from "../lib/company-tax-information.server";
+import { getRegistrationFormFieldsForRegistration } from "../lib/form-config-labels.server";
 import {
     addCustomerTagsToShopifyCustomer,
     applyMarketingConsentToShopifyCustomer,
@@ -1002,6 +1004,25 @@ export async function approveCompanyRegistration(
             customData: customDataObject as never,
         },
     });
+
+    // Additive Company Tax Information sync (location address + company metafields).
+    // taxRegistrationId continues via applyCompanyLocationB2bSettings / existing taxId path.
+    if (companyGid || locationGid) {
+        try {
+            const shop = opts?.shopDomain || reg.shop || "";
+            const formFields = shop
+                ? await getRegistrationFormFieldsForRegistration(shop, customDataObject, admin)
+                : [];
+            await syncCompanyTaxInformationToShopify(admin, {
+                companyId: companyGid,
+                companyLocationId: locationGid,
+                customData: customDataObject,
+                formFields,
+            });
+        } catch (ctiErr) {
+            console.warn("[Approvefy] Company tax information sync warning:", ctiErr);
+        }
+    }
 
     if (companyContactGid && locationGid && companyGid) {
         try {

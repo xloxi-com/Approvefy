@@ -419,7 +419,14 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     );
 
     const resolvedCustomDataLabels = buildCustomDataLabels(effectiveFormFields);
-    const resolvedRegistrationLayout = buildRegistrationAdminLayout(effectiveFormFields);
+    const resolvedRegistrationLayout = buildRegistrationAdminLayout(
+      effectiveFormFields,
+      details.customData &&
+        typeof details.customData === "object" &&
+        !Array.isArray(details.customData)
+        ? (details.customData as Record<string, unknown>)
+        : null,
+    );
 
     const paymentTermsOptions = isCompanyRegistration
       ? buildPaymentTermsSelectOptions(await fetchPaymentTermsTemplates(admin))
@@ -1332,6 +1339,12 @@ export default function CustomerDetailPage() {
 
   const planAllowsResend = planAllowsResendApprovalEmail(data.merchantPlan);
 
+  const layoutHasCompany = data.registrationLayout.some(
+    (item) =>
+      item.kind === "field" &&
+      (item.apiKey === "company" || item.fieldType === "company"),
+  );
+
   return (
     <Page
       title={`${data.firstName} ${data.lastName}`}
@@ -1429,6 +1442,16 @@ export default function CustomerDetailPage() {
                 </>
               ) : (
                 <>
+                  {data.isCompanyRegistration && !layoutHasCompany ? (
+                    <TextField
+                      label="Company"
+                      name="company"
+                      value={company}
+                      onChange={setCompany}
+                      autoComplete="organization"
+                      helpText="Required to approve company registrations."
+                    />
+                  ) : null}
                   {data.registrationLayout.map((item, layoutIdx) => {
                     if (item.kind === "heading") {
                       return (
@@ -1722,26 +1745,33 @@ export default function CustomerDetailPage() {
                     <Badge tone={statusMeta.badgeTone}>{statusMeta.label}</Badge>
                   </InlineStack>
                   {data.status === "pending" && (
-                    <ButtonGroup>
-                      <Button
-                        size="slim"
-                        variant="primary"
-                        disabled={isSaving || !!registrationValidationError}
-                        loading={isSaving && activeSubmitAction === "approve"}
-                        onClick={() => submitRegistration("approved", "approve")}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="slim"
-                        tone="critical"
-                        disabled={isSaving || !!registrationValidationError}
-                        loading={isSaving && activeSubmitAction === "reject"}
-                        onClick={() => submitRegistration("denied", "reject")}
-                      >
-                        Reject
-                      </Button>
-                    </ButtonGroup>
+                    <BlockStack gap="200">
+                      <ButtonGroup>
+                        <Button
+                          size="slim"
+                          variant="primary"
+                          disabled={isSaving || !!registrationValidationError}
+                          loading={isSaving && activeSubmitAction === "approve"}
+                          onClick={() => submitRegistration("approved", "approve")}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="slim"
+                          tone="critical"
+                          disabled={isSaving || !!registrationValidationError}
+                          loading={isSaving && activeSubmitAction === "reject"}
+                          onClick={() => submitRegistration("denied", "reject")}
+                        >
+                          Reject
+                        </Button>
+                      </ButtonGroup>
+                      {registrationValidationError ? (
+                        <Text as="p" variant="bodySm" tone="critical">
+                          {registrationValidationError}
+                        </Text>
+                      ) : null}
+                    </BlockStack>
                   )}
                   {data.status === "denied" && (
                     <Button
