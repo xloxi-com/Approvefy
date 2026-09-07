@@ -499,7 +499,33 @@
   border: 2px dashed #d1d5db;
   border-radius: 8px;
   background: #fafbfc;
-  cursor: default;
+  position: relative;
+}
+
+.fb-preview .custom-file-upload-zone.is-interactive {
+  cursor: pointer;
+}
+
+.fb-preview .custom-file-upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fb-preview .custom-file-upload-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  color: inherit;
 }
 
 .fb-preview .custom-file-upload-zone svg {
@@ -519,10 +545,37 @@
   color: #9ca3af;
 }
 
-/* Dropdown (storefront .custom-select-dropdown) */
+.fb-preview .custom-file-upload-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  color: #374151;
+}
+
+.fb-preview .custom-file-upload-list li {
+  padding: 4px 0;
+  word-break: break-word;
+}
+
+.fb-preview .custom-file-upload-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #b42318;
+  text-align: center;
+}
+
+/* Dropdown (storefront .custom-select-dropdown) — closed by default, opens on click */
 .fb-preview .custom-select-dropdown {
   position: relative;
   width: 100%;
+  z-index: 1;
+}
+
+.fb-preview .custom-select-dropdown.is-open {
+  z-index: 20;
 }
 
 .fb-preview .custom-select-trigger {
@@ -538,6 +591,9 @@
   color: #333;
   min-height: 48px;
   box-sizing: border-box;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
 }
 
 .fb-preview .custom-select-trigger .placeholder {
@@ -553,29 +609,135 @@
 }
 
 .fb-preview .custom-select-list {
-  margin-top: 4px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  margin: 0;
   padding: 4px 0;
   border: 1px solid #d1d5db;
-  border-radius: 0 0 6px 6px;
+  border-radius: 6px;
   background: #fff;
-  max-height: 200px;
+  max-height: 220px;
   overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
 .fb-preview .custom-select-item {
+  display: block;
+  width: 100%;
   padding: 12px 16px;
   font-size: 15px;
   color: #333;
-  cursor: default;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
 }
 
-.fb-preview .custom-select-item:hover {
+.fb-preview .custom-select-item:hover,
+.fb-preview .custom-select-item.is-selected {
   background: #f5f3ff;
 }
 
 /* Country select */
 .fb-preview .custom-country-select {
-  cursor: default;
+  cursor: pointer;
+  width: 100%;
+}
+
+/* Phone country dropdown interactive list */
+.fb-preview .custom-phone-country-dropdown {
+  position: relative;
+}
+
+.fb-preview .custom-phone-country-trigger {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  width: 100%;
+}
+
+.fb-preview .custom-phone-country-list {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 220px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  padding: 4px 0;
+}
+
+.fb-preview .custom-phone-country-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  color: #333;
+  text-align: left;
+}
+
+.fb-preview .custom-phone-country-item:hover,
+.fb-preview .custom-phone-country-item.is-selected {
+  background: #f5f3ff;
+}
+
+/* Company Tax Information — storefront-like block */
+.fb-preview .company-tax-information-block {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fb-preview .company-tax-address-fields.form-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 12px 16px;
+}
+
+.fb-preview .company-tax-address-fields .custom-form-field.field-w-100 {
+  grid-column: span 12;
+}
+
+.fb-preview .company-tax-address-fields .custom-form-field.field-w-50 {
+  grid-column: span 6;
+}
+
+.fb-preview .company-tax-dynamic-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fb-preview .company-tax-information-block > .custom-heading-h3,
+.fb-preview .company-tax-information-block > .custom-heading-h2,
+.fb-preview .company-tax-information-block > .custom-heading-h4,
+.fb-preview .company-tax-dynamic-fields > .custom-heading-h4 {
+  margin: 0;
+  font-weight: 600;
+}
+
+.fb-preview .company-tax-information-block > .custom-heading-h3 {
+  font-size: 1.15rem;
+}
+
+.fb-preview .company-tax-dynamic-fields > .custom-heading-h4 {
+  font-size: 1rem;
 }
 
 /* Radio / Checkbox (storefront .custom-options-group) */

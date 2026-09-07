@@ -67,6 +67,7 @@ INCLUDED:
   ✓ CSV export (filtered, selected, or all)
   ✓ Customer detail view & edit registration data
   ✓ Guest checkout guard (block unapproved logged-in customers)
+  ✓ Form appearance: theme templates, colors, fonts, custom CSS
   ✓ Customer support
 
 NOT INCLUDED (upgrade to Standard or Premium):
@@ -76,7 +77,6 @@ NOT INCLUDED (upgrade to Standard or Premium):
   ✗ Unlimited B2B company registrations (Basic capped at 30/month total)
   ✗ Advanced field types: Number, Date, Dropdown, Checkbox, Newsletter, Radio
   ✗ File upload fields (Premium only)
-  ✗ Form appearance templates & custom CSS (view-only preview on Basic)
   ✗ Manual approval mode
   ✗ Custom approved customer tag editing
   ✗ SMTP & custom approval/rejection email designs
@@ -149,7 +149,7 @@ Shopify B2B company form type                 ✓      ✓         ✓
 Starter field types (names, address, text)    ✓      ✓         ✓
 All field types (number, date, dropdown…)     —      ✓         ✓
 File upload field                             —      —         ✓
-Form appearance & custom CSS                  —      ✓         ✓
+Form appearance & custom CSS                  ✓      ✓         ✓
 Registration form templates                   —      ✓         ✓
 Auto approval                                 ✓      ✓         ✓
 Manual approval                               —      ✓         ✓
@@ -242,7 +242,7 @@ FORM BUILDER (/app/form-builder)
   • Storefront heading, description, submit button text
   • Customer tags on registration
   • Progress bar toggle (multi-step & company forms)
-  • Appearance tab: templates, colors, typography, custom CSS (Standard+)
+  • Appearance tab: templates, colors, typography, custom CSS (all plans)
   • Unsaved-change guard before navigation
   • Plan upgrade banners when features are locked
 

@@ -54,7 +54,7 @@ import { normalizeLangCode } from "../lib/languages";
 import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
-import { TEXT_FORMAT_OPTIONS, normalizeTextFormat, getTextFormatPlaceholder, getTextFormatHelp } from "../lib/text-format";
+import { TEXT_FORMAT_OPTIONS, normalizeTextFormat, getTextFormatHelp } from "../lib/text-format";
 import "../styles/form-builder.css";
 import "../styles/settings.css";
 import { FormAppearancePanel } from "../components/FormAppearancePanel";
@@ -68,7 +68,7 @@ import {
     sanitizeFormTypeForPlan,
     type MerchantPlanId,
 } from "../lib/merchant-plan";
-import { planAllowsFormAppearance, planAllowsMultipleForms } from "../lib/plan-limits";
+import { planAllowsMultipleForms } from "../lib/plan-limits";
 import {
     enforceFormPlanLimitsForShop,
     isFormIdAllowedForPlan,
@@ -119,6 +119,7 @@ import {
     type CompanyTaxInformationConfig,
 } from "../lib/company-tax-information";
 import { CompanyTaxInformationEditor } from "../components/CompanyTaxInformationEditor";
+import { FormBuilderLivePreviewField } from "../components/FormBuilderLivePreviewField";
 import {
     DEFAULT_NEWSLETTER_CHANNEL_ENABLED,
     DEFAULT_NEWSLETTER_CHANNEL_ORDER,
@@ -1281,14 +1282,6 @@ const TAX_COUNTRY_NAME_OPTIONS = Object.entries(COUNTRY_NAMES)
 
 const PHONE_FLAG_CDN = "https://flagcdn.com/24x18/";
 
-function resolvePhonePreviewCountry(
-    phoneCountryCode: string | undefined,
-    shopCountryCode: string,
-): { code: string; dial: string } {
-    const code = (phoneCountryCode || shopCountryCode || "US").toUpperCase();
-    return { code, dial: COUNTRY_TO_DIAL[code] ?? "+1" };
-}
-
 /** Normalize options for radio/checkbox/dropdown before saving/loading */
 function normalizeFieldOptions(field: FormField): FormField {
     const type = (field.type || "").toLowerCase();
@@ -1966,10 +1959,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             appearancePayload = null;
         }
     }
-    if (merchantPlan === "basic") {
-        appearancePayload = null;
-    }
-
     try {
         if (!formIdParam) {
             const formCount = await prisma.formConfig.count({ where: { shop } });
@@ -2221,7 +2210,6 @@ export default function FormBuilder() {
     const builtinFieldLabels = loaderBuiltinFieldLabels || {};
     const merchantPlan: MerchantPlanId = loaderMerchantPlan ?? "standard";
     const planBasic = merchantPlan === "basic";
-    const planAllowsAppearance = planAllowsFormAppearance(merchantPlan);
     const actionData = useActionData<typeof action>();
     const submit = useSubmit();
     const navigation = useNavigation();
@@ -2974,27 +2962,6 @@ export default function FormBuilder() {
             ? `Last saved: ${new Date(lastSavedAtDisplay).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
             : undefined;
 
-    const getInputType = (fieldType: string) => {
-        const map: Record<string, string> = {
-            first_name: "text", last_name: "text", text: "text",
-            email: "email",
-            password: "password",
-            phone: "tel", number: "number", company: "text", company_id: "text", tax_id: "text", date: "date",
-            textarea: "text", file_upload: "file",
-            address: "text", zip_code: "text", city: "text", state: "text", country: "text",
-        };
-        return map[fieldType] || "text";
-    };
-
-    const getPreviewTextPlaceholder = (field: FormField) => {
-        if (field.placeholder?.trim()) return field.placeholder.trim();
-        const formatPh = getTextFormatPlaceholder(field.textFormat ?? "text");
-        const type = (field.type || "").toLowerCase();
-        if (formatPh && (type === "text" || type === "textarea")) return formatPh;
-        if (type === "address") return "Enter Address";
-        return `Enter ${field.label}`;
-    };
-
     const toastMarkup = showToast ? (
         <Toast content="Form configuration saved successfully!" onDismiss={() => setShowToast(false)} />
     ) : null;
@@ -3064,10 +3031,10 @@ export default function FormBuilder() {
                                     <Tabs tabs={[...FORM_BUILDER_LEFT_TABS]} selected={builderLeftTab} onSelect={setBuilderLeftTab}>
                                         <Box paddingBlockStart="300">
                                             <BlockStack gap="400">
-                                                {planBasic && (
+                                                {planBasic && builderLeftTab === 0 && (
                                                     <PlanUpgradeBanner
                                                         requiredPlan="Standard"
-                                                        message="Basic includes one form and starter field types. Upgrade for unlimited forms, multi-step layouts, advanced fields, appearance, and templates (Standard+)."
+                                                        message="Basic includes one form and starter field types. Upgrade for unlimited forms, multi-step layouts, advanced fields, and registration form templates (Standard+)."
                                                     />
                                                 )}
                                                 {builderLeftTab === 0 && (
@@ -3307,13 +3274,6 @@ export default function FormBuilder() {
                                                     </>
                                                 )}
                                                 {builderLeftTab === 1 && (
-                                                    <>
-                                                    {planBasic ? (
-                                                        <Text as="p" variant="bodySm" tone="subdued">
-                                                            Appearance is visible here on every plan; controls are read-only on Basic. Upgrade
-                                                            on Pricing (Standard or Premium) to customize templates, colors, fonts, and CSS.
-                                                        </Text>
-                                                    ) : null}
                                                     <FormAppearancePanel
                                                         themeSettings={themeSettings}
                                                         setThemeSettings={setThemeSettings}
@@ -3321,10 +3281,9 @@ export default function FormBuilder() {
                                                         setCustomCss={setCustomCss}
                                                         appearanceTemplateId={appearanceTemplateId}
                                                         setAppearanceTemplateId={setAppearanceTemplateId}
-                                                        disabled={!planAllowsAppearance || isSaving}
+                                                        disabled={isSaving}
                                                         saveActionLabel="Save"
                                                     />
-                                                    </>
                                                 )}
                                             </BlockStack>
                                         </Box>
@@ -3429,210 +3388,28 @@ export default function FormBuilder() {
                                                 {previewFieldsToShow.length === 0 && (
                                                     <p style={{ textAlign: "center", color: previewVisualTheme.cardText, opacity: 0.7, gridColumn: "1 / -1", margin: 0 }}>No fields added yet.</p>
                                                 )}
-                                                {previewFieldsToShow.map((field: FormField, i: number) => {
-                                                        const type = (field.type || "").toLowerCase();
-                                                        const widthClass = "field-w-" + (field.width ?? "100");
-                                                        if (type === "heading") {
-                                                            return (
-                                                                <div key={i} className={`custom-form-field custom-form-heading ${widthClass}`}>
-                                                                    <div
-                                                                        className={field.headingLevel === "h2" ? "custom-heading-h2" : field.headingLevel === "h4" ? "custom-heading-h4" : "custom-heading-h3"}
-                                                                        style={{ color: previewVisualTheme.headingColor }}
-                                                                    >
-                                                                        {field.label || "Heading"}
-                                                                    </div>
-                                                                    {field.helpText && (
-                                                                        <p
-                                                                            className="custom-help-text"
-                                                                            style={{ color: previewVisualTheme.formDescriptionColor }}
-                                                                        >
-                                                                            {field.helpText}
-                                                                        </p>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        }
-                                                        return (
-                                                            <div key={i} className={`custom-form-field ${widthClass}`}>
-                                                                <label
-                                                                    style={{
-                                                                        fontSize: previewVisualTheme.labelFontSize,
-                                                                        color: previewVisualTheme.cardText,
-                                                                    }}
-                                                                >
-                                                                    {field.label}
-                                                                    {field.required && (
-                                                                        <span className="required" style={{ color: previewVisualTheme.errorColor }}>
-                                                                            *
-                                                                        </span>
-                                                                    )}
-                                                                </label>
-                                                                {field.helpText && (
-                                                                    <p
-                                                                        className="custom-help-text"
-                                                                        style={{ color: previewVisualTheme.formDescriptionColor }}
-                                                                    >
-                                                                        {field.helpText}
-                                                                    </p>
-                                                                )}
-                                                                {type === "phone" ? (
-                                                                    (() => {
-                                                                        const { code, dial } = resolvePhonePreviewCountry(
-                                                                            field.phoneCountryCode,
-                                                                            shopCountryCode,
-                                                                        );
-                                                                        return (
-                                                                            <div
-                                                                                className="custom-phone-wrapper"
-                                                                                style={previewPhoneWrapperStyle}
-                                                                            >
-                                                                                <div className="custom-phone-country-dropdown">
-                                                                                    <div
-                                                                                        className="custom-phone-country-trigger"
-                                                                                        aria-hidden="true"
-                                                                                    >
-                                                                                        <span className="custom-phone-country-trigger-flag">
-                                                                                            <img
-                                                                                                src={`${PHONE_FLAG_CDN}${code.toLowerCase()}.png`}
-                                                                                                alt=""
-                                                                                                role="presentation"
-                                                                                            />
-                                                                                        </span>
-                                                                                        <span className="custom-phone-country-trigger-text">
-                                                                                            {dial} {code}
-                                                                                        </span>
-                                                                                        <svg
-                                                                                            className="custom-dropdown-chevron"
-                                                                                            viewBox="0 0 20 20"
-                                                                                            aria-hidden="true"
-                                                                                        >
-                                                                                            <path
-                                                                                                fill="currentColor"
-                                                                                                d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"
-                                                                                            />
-                                                                                        </svg>
-                                                                                    </div>
-                                                                                </div>
-                                                                                <input
-                                                                                    type="tel"
-                                                                                    placeholder={field.placeholder || "Phone number"}
-                                                                                    disabled
-                                                                                    style={previewPhoneInputStyle}
-                                                                                />
-                                                                            </div>
-                                                                        );
-                                                                    })()
-                                                                ) : type === "file_upload" ? (
-                                                                    <div className="custom-file-upload-zone">
-                                                                        <IconFileUpload />
-                                                                        <span className="custom-file-upload-text">Click or drag to upload</span>
-                                                                        <span className="custom-file-upload-hint">
-                                                                            JPG, PNG, PDF — Max {field.maxFileSizeMb ?? 5} MB
-                                                                            {(field.maxFileCount ?? 1) > 1 && ` · Max ${field.maxFileCount} files`}
-                                                                        </span>
-                                                                    </div>
-                                                                ) : type === "dropdown" ? (
-                                                                    <div className="custom-select-dropdown">
-                                                                        <div className="custom-select-trigger">
-                                                                            <span className="custom-select-trigger-text placeholder">{field.placeholder || "Select..."}</span>
-                                                                            <svg viewBox="0 0 12 12"><path fill="currentColor" d="M6 8L1 3h10z"/></svg>
-                                                                        </div>
-                                                                        <div className="custom-select-list">
-                                                                            {(field.options || ["Option 1", "Option 2"]).map((opt, j) => (
-                                                                                <div key={j} className="custom-select-item">{opt}</div>
-                                                                            ))}
-                                                                        </div>
-                                                                    </div>
-                                                                ) : type === "country" ? (
-                                                                    <select disabled className="custom-country-select" style={previewFieldInputStyle}>
-                                                                        <option value="">Select country</option>
-                                                                        <option value="US">United States</option>
-                                                                        <option value="FR">France</option>
-                                                                        <option value="IN">India</option>
-                                                                        <option value="GB">United Kingdom</option>
-                                                                        <option value="DE">Germany</option>
-                                                                    </select>
-                                                                ) : type === "radio" ? (
-                                                                    <div className="custom-options-group">
-                                                                        {(field.options || ["Option 1", "Option 2"]).map((opt, j) => (
-                                                                            <label key={j} className="custom-radio-item">
-                                                                                <input type="radio" name={`preview-r-${i}`} disabled />
-                                                                                <span className="custom-option-label-text">{opt}</span>
-                                                                            </label>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : type === "checkbox" ? (
-                                                                    <div className="custom-options-group">
-                                                                        {(field.options || ["Option 1", "Option 2"]).map((opt, j) => (
-                                                                            <label key={j} className="custom-checkbox-item">
-                                                                                <input type="checkbox" disabled />
-                                                                                <span className="custom-option-label-text">{opt}</span>
-                                                                            </label>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : type === "newsletter" ? (
-                                                                    <div className="custom-options-group">
-                                                                        {normalizeNewsletterChannelOrder(
-                                                                            field.newsletterChannelOrder,
-                                                                        ).map((channel) => {
-                                                                            const channels = normalizeNewsletterChannelEnabled(
-                                                                                field.newsletterChannels,
-                                                                            );
-                                                                            if (!channels[channel]) return null;
-                                                                            const labelsByChannel =
-                                                                                resolveNewsletterLabelsByChannel(
-                                                                                    normalizeNewsletterChannelOrder(
-                                                                                        field.newsletterChannelOrder,
-                                                                                    ),
-                                                                                    field.options,
-                                                                                );
-                                                                            return (
-                                                                                <label key={channel} className="custom-checkbox-item">
-                                                                                    <input type="checkbox" disabled />
-                                                                                    <span className="custom-option-label-text">
-                                                                                        {labelsByChannel[channel]}
-                                                                                    </span>
-                                                                                </label>
-                                                                            );
-                                                                        })}
-                                                                    </div>
-                                                                ) : type === "textarea" ? (
-                                                                    <textarea
-                                                                        disabled
-                                                                        rows={4}
-                                                                        placeholder={getPreviewTextPlaceholder(field)}
-                                                                        style={previewFieldInputStyle}
-                                                                    />
-                                                                ) : type === "password" ? (
-                                                                    <input
-                                                                        type="password"
-                                                                        autoComplete="new-password"
-                                                                        placeholder={field.placeholder || `Enter ${field.label}`}
-                                                                        disabled
-                                                                        style={previewFieldInputStyle}
-                                                                    />
-                                                                ) : type === "date" && field.dateFormat ? (
-                                                                    <input
-                                                                        type="text"
-                                                                        placeholder={
-                                                                            field.placeholder ||
-                                                                            DATE_FORMAT_PLACEHOLDERS[field.dateFormat] ||
-                                                                            "YYYY-MM-DD"
-                                                                        }
-                                                                        disabled
-                                                                        style={previewFieldInputStyle}
-                                                                    />
-                                                                ) : (
-                                                                    <input
-                                                                        type={getInputType(field.type)}
-                                                                        placeholder={getPreviewTextPlaceholder(field)}
-                                                                        disabled
-                                                                        style={previewFieldInputStyle}
-                                                                    />
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    })}
+                                                {previewFieldsToShow.map((field: FormField, i: number) => (
+                                                    <FormBuilderLivePreviewField
+                                                        key={field.sortKey || `${field.type}-${i}`}
+                                                        field={field}
+                                                        index={i}
+                                                        shopCountryCode={shopCountryCode}
+                                                        countryOptions={TAX_COUNTRY_NAME_OPTIONS}
+                                                        phoneDialByCode={COUNTRY_TO_DIAL}
+                                                        phoneFlagCdn={PHONE_FLAG_CDN}
+                                                        dateFormatPlaceholders={DATE_FORMAT_PLACEHOLDERS}
+                                                        theme={{
+                                                            labelFontSize: previewVisualTheme.labelFontSize,
+                                                            labelColor: previewVisualTheme.cardText,
+                                                            helpColor: previewVisualTheme.formDescriptionColor,
+                                                            errorColor: previewVisualTheme.errorColor,
+                                                            headingColor: previewVisualTheme.headingColor,
+                                                            inputStyle: previewFieldInputStyle,
+                                                            phoneWrapperStyle: previewPhoneWrapperStyle,
+                                                            phoneInputStyle: previewPhoneInputStyle,
+                                                        }}
+                                                    />
+                                                ))}
                                             </div>
                                             {formSupportsMultiStepSettings(formType) && previewStepCount > 1 ? (
                                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "20px", flexWrap: "wrap", gap: "12px" }}>

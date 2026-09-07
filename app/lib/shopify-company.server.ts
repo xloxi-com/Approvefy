@@ -402,6 +402,13 @@ async function syncCompanyProfileToShopify(
     const companyExternalId = registration.companyExternalId?.trim() || null;
 
     if (settings.shopifyCompanyId && companyName) {
+        const companyInput: Record<string, unknown> = {
+            name: companyName,
+        };
+        // Only set when present — never send null (can clear / conflict unexpectedly).
+        if (companyExternalId) {
+            companyInput.externalId = companyExternalId;
+        }
         const companyRes = await admin.graphql(
             `#graphql
             mutation CompanyProfileUpdate($companyId: ID!, $input: CompanyInput!) {
@@ -420,10 +427,7 @@ async function syncCompanyProfileToShopify(
             {
                 variables: {
                     companyId: settings.shopifyCompanyId,
-                    input: {
-                        name: companyName,
-                        externalId: companyExternalId,
-                    },
+                    input: companyInput,
                 },
             },
         );
@@ -435,10 +439,48 @@ async function syncCompanyProfileToShopify(
                 .join(", ");
             throw new Error(msg || "Could not update Shopify company profile.");
         }
-        throwGraphqlUserErrors(
-            companyData.data?.companyUpdate?.userErrors,
-            "Could not update Shopify company profile.",
-        );
+        const updateErrors = companyData.data?.companyUpdate?.userErrors as
+            | Array<{ message?: string }>
+            | undefined;
+        const updateMsg = (updateErrors ?? []).map((e) => e.message).filter(Boolean).join(", ");
+        if (updateMsg && companyExternalId && isExternalIdTakenMessage(updateMsg)) {
+            console.warn(
+                "[Approvefy] Company profile externalId already taken; updating name only:",
+                companyExternalId,
+            );
+            const retryRes = await admin.graphql(
+                `#graphql
+                mutation CompanyProfileUpdateNameOnly($companyId: ID!, $input: CompanyInput!) {
+                    companyUpdate(companyId: $companyId, input: $input) {
+                        company { id name }
+                        userErrors { field message }
+                    }
+                }`,
+                {
+                    variables: {
+                        companyId: settings.shopifyCompanyId,
+                        input: { name: companyName },
+                    },
+                },
+            );
+            const retryData = await retryRes.json();
+            if (retryData.errors?.length) {
+                const msg = retryData.errors
+                    .map((e: { message?: string }) => e.message)
+                    .filter(Boolean)
+                    .join(", ");
+                throw new Error(msg || "Could not update Shopify company profile.");
+            }
+            throwGraphqlUserErrors(
+                retryData.data?.companyUpdate?.userErrors,
+                "Could not update Shopify company profile.",
+            );
+        } else {
+            throwGraphqlUserErrors(
+                updateErrors,
+                "Could not update Shopify company profile.",
+            );
+        }
     }
 
     if (settings.shopifyCompanyContactId) {
@@ -625,11 +667,19 @@ function isEmailAlreadyTakenMessage(message: string): boolean {
     return text.includes("email") && (text.includes("already been taken") || text.includes("already in use"));
 }
 
+function isExternalIdTakenMessage(message: string): boolean {
+    const text = message.toLowerCase();
+    return (
+        (text.includes("external id") || text.includes("external_id") || text.includes("externalid")) &&
+        (text.includes("already been taken") || text.includes("already in use") || text.includes("has already been taken"))
+    );
+}
+
 async function createShopifyCompanyRecord(
     admin: AdminGraphQL,
     payload: CompanyRegistrationPayload,
     customData: unknown | undefined,
-    options?: { includeContact?: boolean },
+    options?: { includeContact?: boolean; omitExternalId?: boolean },
 ): Promise<{
     companyGid: string;
     locationGid?: string;
@@ -648,11 +698,13 @@ async function createShopifyCompanyRecord(
     const b2bSettings = readB2bCompanyAdminSettings(customData);
     const buyerExperienceConfiguration = buildBuyerExperienceConfiguration(b2bSettings);
     const includeContact = options?.includeContact !== false;
+    const externalId =
+        options?.omitExternalId === true ? "" : payload.companyId?.trim() || "";
 
     const input: Record<string, unknown> = {
         company: {
             name: companyName,
-            ...(payload.companyId?.trim() ? { externalId: payload.companyId.trim() } : {}),
+            ...(externalId ? { externalId } : {}),
             ...(note ? { note } : {}),
         },
         companyLocation: {
@@ -720,6 +772,23 @@ async function createShopifyCompanyRecord(
     const userErrors = result?.userErrors ?? [];
     if (userErrors.length > 0) {
         const msg = userErrors.map((e) => e.message).filter(Boolean).join(", ");
+        // Shopify Company.externalId is unique shop-wide. If this registration's Company ID
+        // is already on another company, still create — omit externalId on retry.
+        if (externalId && isExternalIdTakenMessage(msg) && options?.omitExternalId !== true) {
+            console.warn(
+                "[Approvefy] Company externalId already taken; creating without externalId:",
+                externalId,
+            );
+            return createShopifyCompanyRecord(admin, payload, customData, {
+                ...options,
+                omitExternalId: true,
+            });
+        }
+        if (isExternalIdTakenMessage(msg)) {
+            throw new Error(
+                "This Company ID is already used by another Shopify company. Change Company ID (or clear it) and try Approve again.",
+            );
+        }
         throw new Error(msg || "Could not create company in Shopify.");
     }
 

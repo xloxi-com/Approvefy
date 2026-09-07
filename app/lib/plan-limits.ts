@@ -40,8 +40,9 @@ export function planAllowsMultiStepForm(plan: MerchantPlanId): boolean {
   return planIsAtLeast(plan, "standard");
 }
 
-export function planAllowsFormAppearance(plan: MerchantPlanId): boolean {
-  return planIsAtLeast(plan, "standard");
+/** Included on Basic, Standard, and Premium. */
+export function planAllowsFormAppearance(_plan: MerchantPlanId): boolean {
+  return true;
 }
 
 export function planAllowsRegistrationFormTemplates(plan: MerchantPlanId): boolean {

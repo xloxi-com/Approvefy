@@ -44,6 +44,7 @@ export const PRICING_TIERS: PricingTier[] = [
       "30 customers per month",
       "B2B company form",
       "Storefront registration widget",
+      "Form appearance (templates, colors, fonts)",
       "Auto or manual approval",
       "Approved customer tag",
       "Multiple storefront languages",

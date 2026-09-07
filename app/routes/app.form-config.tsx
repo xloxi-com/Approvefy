@@ -299,7 +299,7 @@ function FormConfigDataView({
                 <Box paddingBlockStart="300">
                     <PlanUpgradeBanner
                         requiredPlan="Standard"
-                        message="Basic includes one registration form. Upgrade to add more forms, multi-step layouts, and appearance controls."
+                        message="Basic includes one registration form. Upgrade to add more forms and multi-step layouts."
                     />
                 </Box>
             )}
