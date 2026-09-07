@@ -2055,17 +2055,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             await markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            try {
-                await syncFormBuilderTranslationsAfterFormSave(shop, {
-                    fields: fieldsJson,
-                    formType: safeFormType,
-                    storefrontHeading,
-                    storefrontDescription,
-                    storefrontSubmitButtonText,
-                });
-            } catch (err) {
+            // Fire-and-forget: translation seeding must not block Save UI.
+            void syncFormBuilderTranslationsAfterFormSave(shop, {
+                fields: fieldsJson,
+                formType: safeFormType,
+                storefrontHeading,
+                storefrontDescription,
+                storefrontSubmitButtonText,
+            }).catch((err) => {
                 console.warn("[FormBuilder] syncFormBuilderTranslationsAfterFormSave failed:", err);
-            }
+            });
             return {
                 success: true,
                 formId: formIdParam,
@@ -2141,17 +2140,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             await markOnboardingFormReviewed(shop).catch((err) => {
                 console.warn("[FormBuilder] markOnboardingFormReviewed failed:", err);
             });
-            try {
-                await syncFormBuilderTranslationsAfterFormSave(shop, {
-                    fields: fieldsJson,
-                    formType: safeFormType,
-                    storefrontHeading,
-                    storefrontDescription,
-                    storefrontSubmitButtonText,
-                });
-            } catch (err) {
+            // Fire-and-forget: translation seeding must not block Save UI.
+            void syncFormBuilderTranslationsAfterFormSave(shop, {
+                fields: fieldsJson,
+                formType: safeFormType,
+                storefrontHeading,
+                storefrontDescription,
+                storefrontSubmitButtonText,
+            }).catch((err) => {
                 console.warn("[FormBuilder] syncFormBuilderTranslationsAfterFormSave failed:", err);
-            }
+            });
             return {
                 success: true,
                 formId: created.id,

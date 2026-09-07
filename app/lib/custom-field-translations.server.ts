@@ -17,7 +17,6 @@ import {
   defaultStorefrontHeadingForFormType,
   STOREFRONT_FORM_DEFAULTS_EN,
 } from "./storefront-form-defaults";
-import { translateBatch } from "./translate.server";
 import {
   DEFAULT_TRANSLATIONS_BY_LANG,
   DEFAULT_TRANSLATIONS_EN,
@@ -174,64 +173,16 @@ function applySourceDefaultsToLang(
   return { changed, keysChanged };
 }
 
-async function autoFillOtherLanguages(
+function seedEnglishFromNonEnglishSource(
   formTranslations: Record<string, Record<string, string>>,
   sourceDefaults: Record<string, string>,
   sourceLang: string,
-  otherLangs: string[],
-): Promise<boolean> {
-  let changed = false;
-  for (const lang of otherLangs) {
-    if (!formTranslations[lang]) formTranslations[lang] = {};
-    const missing: Record<string, string> = {};
-    for (const [key, srcVal] of Object.entries(sourceDefaults)) {
-      const current = formTranslations[lang][key];
-      const empty = current == null || String(current).trim() === "";
-      // Only fill missing — do not overwrite manual translations in other languages.
-      if (empty) {
-        missing[key] = srcVal;
-      }
-    }
-    if (Object.keys(missing).length === 0) continue;
-
-    try {
-      const translated = await translateBatch(missing, lang, sourceLang);
-      for (const [key, val] of Object.entries(translated)) {
-        const text = String(val ?? "").trim();
-        formTranslations[lang][key] = text || missing[key];
-      }
-      changed = true;
-    } catch (err) {
-      console.warn(
-        `[Approvefy] Auto-translate form builder copy to ${lang} failed; seeding source:`,
-        err instanceof Error ? err.message : err,
-      );
-      for (const [key, srcVal] of Object.entries(missing)) {
-        formTranslations[lang][key] = srcVal;
-      }
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-/**
- * When Form Builder source language is not English, keep `formTranslations.en` as real English:
- * - never copy non-English labels into `.en`
- * - restore builtins polluted with source-language text
- * - translate custom / changed source labels into English when EN is missing or polluted
- */
-async function syncEnglishFromNonEnglishSource(
-  formTranslations: Record<string, Record<string, string>>,
-  sourceDefaults: Record<string, string>,
-  sourceLang: string,
-): Promise<{ changed: boolean; keysChanged: Set<string> }> {
+): { changed: boolean; keysChanged: Set<string> } {
   if (!formTranslations.en) formTranslations.en = {};
   const enBlock = formTranslations.en;
   const sourcePack = DEFAULT_TRANSLATIONS_BY_LANG[sourceLang] || {};
   let changed = false;
   const keysChanged = new Set<string>();
-  const toTranslate: Record<string, string> = {};
 
   for (const [key, srcVal] of Object.entries(sourceDefaults)) {
     const currentEn = String(enBlock[key] ?? "").trim();
@@ -261,40 +212,9 @@ async function syncEnglishFromNonEnglishSource(
         changed = true;
         keysChanged.add(key);
       }
-      continue;
     }
 
-    // Custom / renamed label in source language → translate into English.
-    toTranslate[key] = srcVal;
-  }
-
-  if (Object.keys(toTranslate).length === 0) {
-    return { changed, keysChanged };
-  }
-
-  try {
-    const translated = await translateBatch(toTranslate, "en", sourceLang);
-    for (const [key, val] of Object.entries(translated)) {
-      const text = String(val ?? "").trim() || toTranslate[key];
-      if (enBlock[key] !== text) {
-        enBlock[key] = text;
-        changed = true;
-        keysChanged.add(key);
-      }
-    }
-  } catch (err) {
-    console.warn(
-      "[Approvefy] Auto-translate form builder copy to en failed; seeding English builtins:",
-      err instanceof Error ? err.message : err,
-    );
-    for (const [key, srcVal] of Object.entries(toTranslate)) {
-      const fallback = String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim() || srcVal;
-      if (enBlock[key] !== fallback) {
-        enBlock[key] = fallback;
-        changed = true;
-        keysChanged.add(key);
-      }
-    }
+    // Custom / renamed labels: leave EN empty for Settings → Auto-translate.
   }
 
   return { changed, keysChanged };
@@ -302,7 +222,9 @@ async function syncEnglishFromNonEnglishSource(
 
 /**
  * After form save: write Form Builder labels + form details into
- * formTranslations[defaultLanguage], keep English as English, then fill other langs if empty.
+ * formTranslations[defaultLanguage], keep English builtins intact, then seed empty
+ * keys in other languages. Never calls external translate APIs — those belong on
+ * Settings → Auto-translate so Form Builder Save stays fast.
  */
 export async function syncFormBuilderTranslationsAfterFormSave(
   shop: string,
@@ -365,8 +287,8 @@ export async function syncFormBuilderTranslationsAfterFormSave(
   if (defaultLang === "en") {
     // English is the source — already applied above.
   } else {
-    // Do NOT copy French/etc. labels into `.en` — keep / repair real English.
-    const enResult = await syncEnglishFromNonEnglishSource(
+    // Do NOT copy French/etc. labels into `.en` — keep / repair real English builtins.
+    const enResult = seedEnglishFromNonEnglishSource(
       formTranslations,
       sourceDefaults,
       defaultLang,
@@ -378,7 +300,7 @@ export async function syncFormBuilderTranslationsAfterFormSave(
     (c) => c !== defaultLang && c !== "en",
   );
 
-  // Prefer English as auto-translate source when available; fall back to default language.
+  // Prefer English as seed source when available; fall back to default language.
   const englishSource: Record<string, string> = {};
   const enBlock = formTranslations.en || {};
   for (const key of Object.keys(sourceDefaults)) {
@@ -386,13 +308,10 @@ export async function syncFormBuilderTranslationsAfterFormSave(
     englishSource[key] = enVal || sourceDefaults[key];
   }
 
-  const filled = await autoFillOtherLanguages(
-    formTranslations,
-    englishSource,
-    "en",
-    fillLangs,
-  );
-  changed = changed || filled;
+  for (const lang of fillLangs) {
+    const seeded = applySourceDefaultsToLang(formTranslations, lang, englishSource);
+    changed = changed || seeded.changed;
+  }
 
   if (!changed) return;
 
