@@ -5,14 +5,10 @@ import { getCustomersForExport } from "../models/approval.server";
 import type { RegistrationExportRow } from "../models/approval.server";
 import { buildCustomDataLabels, type FormFieldForLabels } from "../lib/form-config-labels.server";
 import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags.server";
+import { escapeCsvCellSafe } from "../lib/security.server";
 
 function escapeCsvCell(value: string | null | undefined): string {
-  if (value == null) return "";
-  const s = String(value).trim();
-  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
+  return escapeCsvCellSafe(value);
 }
 
 function customDataValueToStr(value: unknown): string {
@@ -148,6 +144,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "private, no-store, max-age=0",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 };

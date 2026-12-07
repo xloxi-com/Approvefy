@@ -128,6 +128,8 @@ function buildApprovalEmailHtml(
 </div>`;
 }
 
+import { assertSafePublicHttpUrl, isOutboundEmailDisabled, sanitizeEmailAttributeUrl, sanitizeErrorForLog } from "./security.server";
+
 const LOGO_FETCH_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; Shopify-App/1.0; +https://shopify.com)",
   Accept: "image/svg+xml,image/*,*/*",
@@ -137,20 +139,26 @@ async function resolveLogoUrlForEmail(
   logoUrl: string | null | undefined,
   maxWidthPx: number = 400
 ): Promise<string> {
-  const url = logoUrl?.trim();
+  const url = sanitizeEmailAttributeUrl(logoUrl);
   if (!url) return "";
+
+  const ssrfCheck = await assertSafePublicHttpUrl(url);
+  if (!ssrfCheck.ok) {
+    console.warn("[Approval Email] Blocked unsafe logo URL:", ssrfCheck.error);
+    return "";
+  }
 
   const isSvgByUrl = /\.svg(\?|#|$)/i.test(url);
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch(ssrfCheck.url.toString(), {
       method: "GET",
       signal: AbortSignal.timeout(15000),
       headers: LOGO_FETCH_HEADERS,
-      redirect: "follow",
+      redirect: "manual",
     });
     if (!res.ok) {
-      console.warn("[Approval Email] Logo fetch failed:", res.status, url);
+      console.warn("[Approval Email] Logo fetch failed:", res.status);
       return url;
     }
     const buf = Buffer.from(await res.arrayBuffer());
@@ -168,7 +176,7 @@ async function resolveLogoUrlForEmail(
     const dataUrl = `data:image/png;base64,${pngBuf.toString("base64")}`;
     return dataUrl;
   } catch (err) {
-    console.warn("[Approval Email] SVG→PNG conversion failed:", err instanceof Error ? err.message : String(err), url);
+    console.warn("[Approval Email] SVG→PNG conversion failed:", sanitizeErrorForLog(err));
     return url;
   }
 }
@@ -186,6 +194,9 @@ export async function sendApprovalEmail(
   toEmail: string,
   opts?: SendApprovalEmailOptions
 ): Promise<SendApprovalEmailResult> {
+  if (isOutboundEmailDisabled()) {
+    return { sent: false, reason: "Outbound email disabled by environment safety flag." };
+  }
   const email = toEmail?.trim();
   if (!email) return { sent: false, reason: "No email address." };
 
@@ -221,10 +232,10 @@ export async function sendApprovalEmail(
       activationUrl: opts?.activationUrl ?? "",
     };
     const subject = replaceLiquidPlaceholders(resolved.subject, replVars);
-    let body = replaceLiquidPlaceholders(resolved.body, replVars);
+    const body = replaceLiquidPlaceholders(resolved.body, replVars);
     const bodyHtml = body.includes("<") ? body : body.split("\n").map((line) => (line.trim() ? `<p style="margin:0 0 12px;font-size:15px;line-height:1.65;color:#334155">${escapeHtml(line)}</p>` : "<br/>")).join("");
 
-    let footerText = replaceLiquidPlaceholders(resolved.footerText, replVars);
+    const footerText = replaceLiquidPlaceholders(resolved.footerText, replVars);
     const rawLogoUrl = resolved.logoUrl || undefined;
     const logoSizeNum = resolved.logoSize != null ? Number(resolved.logoSize) : 200;
     const maxLogoW = Number.isFinite(logoSizeNum) && logoSizeNum >= 80 && logoSizeNum <= 400 ? logoSizeNum : 400;

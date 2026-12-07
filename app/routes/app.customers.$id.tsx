@@ -476,7 +476,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (intent === "delete") {
       const rawMode = (formData.get("deleteMode") as string | null)?.trim() || "both";
       const deleteMode = rawMode === "shopify" || rawMode === "app" || rawMode === "both" ? rawMode : "both";
-      await deleteCustomer(admin, id, deleteMode);
+      await deleteCustomer(admin, id, deleteMode, shop);
       return redirect("/app/customers");
     }
 
@@ -829,9 +829,22 @@ export default function CustomerDetailPage() {
     return () => window.clearTimeout(timer);
   }, [saveBanner]);
 
+  const buildAuthenticatedFileProxyUrl = useCallback(
+    (rawUrl: string, fileName: string, inline = false) => {
+      const params = new URLSearchParams({ url: rawUrl, name: fileName });
+      if (inline) params.set("inline", "1");
+      return `/app/download-file?${params.toString()}`;
+    },
+    [],
+  );
+
   const handleDownload = useCallback(async (url: string, fileName: string) => {
     try {
-      const response = await fetch(url);
+      const proxyUrl = buildAuthenticatedFileProxyUrl(url, fileName, false);
+      const response = await fetch(proxyUrl, { credentials: "include" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -845,7 +858,7 @@ export default function CustomerDetailPage() {
       console.error("Download failed:", err);
       alert("Download failed. Please try again.");
     }
-  }, []);
+  }, [buildAuthenticatedFileProxyUrl]);
 
   const initialFormState = registrationFormStateFromLoader(data);
   const [firstName, setFirstName] = useState(initialFormState.firstName);
@@ -1269,7 +1282,7 @@ export default function CustomerDetailPage() {
                   <InlineStack gap="400" align="space-between" blockAlign="center">
                     <InlineStack gap="300" blockAlign="center">
                       <Thumbnail
-                        source={isImage && file.url ? file.url : FileIcon}
+                        source={isImage && file.url ? buildAuthenticatedFileProxyUrl(file.url, fname, true) : FileIcon}
                         alt={fname}
                         size="small"
                       />
@@ -1286,7 +1299,11 @@ export default function CustomerDetailPage() {
                     <ButtonGroup variant="segmented">
                       {file.url ? (
                         <>
-                          <Button size="slim" url={file.url} target="_blank">
+                          <Button
+                            size="slim"
+                            url={buildAuthenticatedFileProxyUrl(file.url, fname, true)}
+                            target="_blank"
+                          >
                             View
                           </Button>
                           <Button size="slim" onClick={() => handleDownload(file.url!, fname)}>

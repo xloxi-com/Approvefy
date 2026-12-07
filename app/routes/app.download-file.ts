@@ -1,63 +1,87 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
+import prisma from "../db.server";
+import {
+  registrationRowsOwnFileRef,
+  sanitizeDownloadFilename,
+  sanitizeErrorForLog,
+} from "../lib/security.server";
+import { downloadFileFromStorage, parseStorageReference } from "../lib/supabase.server";
 
 /**
- * Proxy route: /app/download-file?url=<supabase_url>&name=<filename>
+ * Authenticated, tenant-scoped file download proxy:
+ *   /app/download-file?url=<storage_ref_or_legacy_supabase_url>&name=<filename>[&inline=1]
  *
- * Fetches the file from Supabase on the server side and returns it
- * with Content-Disposition: attachment so the browser downloads it
- * rather than viewing it (cross-origin download attribute doesn't work).
+ * Security invariants (Phase 08A):
+ * - Requires authenticated Shopify admin session (`authenticate.admin`).
+ * - Strictly parses & validates storage reference (blocks SSRF & arbitrary URL proxying).
+ * - Verifies that `session.shop` owns a `Registration` referencing this file before serving bytes.
+ * - Uses server-side service-role Storage download (supports BOTH private `storage://` objects
+ *   AND legacy `https://.../object/public/b2b-uploads/...` URLs after private-bucket cutover).
+ * - Enforces `Cache-Control: private, no-store, max-age=0` and `X-Content-Type-Options: nosniff`.
  */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  // Authenticate to make sure only logged-in admins can use this
-  await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
+  const shop = session?.shop?.trim();
+  if (!shop) {
+    return new Response("Unauthorized", { status: 401 });
+  }
 
   const searchParams = new URL(request.url).searchParams;
-  const fileUrl = searchParams.get("url");
-  const fileName = searchParams.get("name") || "download";
+  const fileUrl = (searchParams.get("url") || "").trim();
+  const safeFileName = sanitizeDownloadFilename(searchParams.get("name") || "download");
+  const inline = searchParams.get("inline") === "1";
 
   if (!fileUrl) {
     return new Response("Missing url parameter", { status: 400 });
   }
 
-  // Only allow Supabase URLs to prevent SSRF abuse
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(fileUrl);
-  } catch {
-    return new Response("Invalid url parameter", { status: 400 });
+  const parsedRef = parseStorageReference(fileUrl);
+  if (!parsedRef) {
+    return new Response("URL or storage reference not allowed", { status: 403 });
   }
 
-  const supabaseHost = process.env.SUPABASE_URL
-    ? new URL(process.env.SUPABASE_URL).hostname
-    : null;
+  // Tenant ownership verification: confirm this shop actually owns a registration referencing this file.
+  const tenantRows = await prisma.registration.findMany({
+    where: { shop },
+    select: { customData: true },
+  });
 
-  if (!supabaseHost || parsedUrl.hostname !== supabaseHost) {
-    return new Response("URL not allowed", { status: 403 });
+  const canonicalStorageUri = `storage://${parsedRef.bucket}/${parsedRef.objectPath}`;
+  const ownsFile =
+    registrationRowsOwnFileRef(tenantRows, fileUrl) ||
+    registrationRowsOwnFileRef(tenantRows, canonicalStorageUri) ||
+    registrationRowsOwnFileRef(tenantRows, parsedRef.objectPath);
+
+  if (!ownsFile) {
+    return new Response("Forbidden", { status: 403 });
   }
 
   try {
-    const upstream = await fetch(fileUrl);
-    if (!upstream.ok) {
-      return new Response("Failed to fetch file from storage", {
-        status: upstream.status,
+    const result = await downloadFileFromStorage(fileUrl);
+    if (!result.ok) {
+      return new Response(result.error, {
+        status: result.status,
+        headers: { "Cache-Control": "private, no-store, max-age=0" },
       });
     }
 
-    const contentType =
-      upstream.headers.get("content-type") || "application/octet-stream";
-    const body = await upstream.arrayBuffer();
-
-    return new Response(body, {
+    const disposition = inline ? "inline" : "attachment";
+    return new Response(new Uint8Array(result.buffer), {
       status: 200,
       headers: {
-        "Content-Type": contentType,
-        "Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"`,
-        "Cache-Control": "private, max-age=60",
+        "Content-Type": result.contentType,
+        "Content-Length": result.buffer.byteLength.toString(),
+        "Content-Disposition": `${disposition}; filename="${safeFileName}"`,
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (err) {
-    console.error("Download proxy error:", err);
-    return new Response("Failed to download file", { status: 500 });
+    console.error("[Approvefy] Download proxy error:", sanitizeErrorForLog(err));
+    return new Response("Failed to download file", {
+      status: 500,
+      headers: { "Cache-Control": "private, no-store, max-age=0" },
+    });
   }
 };

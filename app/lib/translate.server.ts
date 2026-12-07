@@ -1,8 +1,6 @@
 /**
- * Auto-translation with multiple providers for unlimited/high usage.
- * 1. api-translator (Google Translate) – free, unlimited: https://github.com/egyjs/API-Translator
- * 2. LibreTranslate (self-hosted = unlimited): set LIBRETRANSLATE_URL in .env
- * 3. MyMemory (with email = 50k chars/day): set MYMEMORY_EMAIL in .env
+ * Auto-translation with multiple providers (LibreTranslate / MyMemory).
+ * Note: `api-translator` (Puppeteer scraper) was removed in Phase 08A security remediation.
  */
 
 const MYMEMORY_URL = "https://api.mymemory.translated.net/get";
@@ -63,37 +61,6 @@ function getMyMemoryEmail(): string | null {
     const email = process.env.MYMEMORY_EMAIL?.trim();
     if (!email) return null;
     return email;
-}
-
-/**
- * Translate entire object via api-translator (Google Translate – free, unlimited).
- * Uses: https://github.com/egyjs/API-Translator
- * Requires: npm i api-translator (uses Puppeteer; may be slow on first run).
- */
-async function translateWithApiTranslator(
-    texts: Record<string, string>,
-    sourceLang: string,
-    targetLang: string
-): Promise<Record<string, string> | null> {
-    try {
-        const mod = await import("api-translator");
-        const translate = mod.translate ?? mod.default?.translate ?? mod.default;
-        if (typeof translate !== "function") return null;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const result = await translate(texts, { from: sourceLang, to: targetLang } as any);
-        if (result && typeof result === "object" && !Array.isArray(result)) {
-            const out: Record<string, string> = {};
-            for (const key of Object.keys(texts)) {
-                const val = (result as Record<string, unknown>)[key];
-                const str = typeof val === "string" ? val : "";
-                out[key] = str && !isMyMemoryWarning(str) ? str : (texts[key] ?? "");
-            }
-            return out;
-        }
-        return null;
-    } catch {
-        return null;
-    }
 }
 
 /**
@@ -239,20 +206,6 @@ export async function translateBatch(
 ): Promise<Record<string, string>> {
     const target = normalizeLangTag(targetLang);
     const source = normalizeLangTag(sourceLang);
-
-    // Try Google Translate automation first (supports some region tags).
-    let batch = await translateWithApiTranslator(texts, source.bcp47, target.bcp47);
-    // If region tags fail, retry with primary language.
-    if (batch == null && target.bcp47 !== target.primary) {
-        batch = await translateWithApiTranslator(texts, source.primary, target.primary);
-    }
-    if (batch != null && Object.keys(batch).length > 0) {
-        const unchanged = Object.keys(texts).every((k) => String(batch?.[k] ?? "").trim() === String(texts[k] ?? "").trim());
-        if (unchanged) {
-            throw new Error("Auto-translation returned no changes. Language code may be unsupported or provider is unavailable.");
-        }
-        return batch;
-    }
 
     const entries = Object.entries(texts);
     const result: Record<string, string> = {};
