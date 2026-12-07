@@ -36,39 +36,33 @@ import {
 } from "../lib/storefront-form-copy.server";
 import { filterFieldsForFormType } from "../lib/default-form-config";
 import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
-import { sanitizeErrorForLog } from "../lib/security.server";
-import { createHash } from "node:crypto";
-/** App proxy JSON — strict no-store cache when response includes per-customer state or errors. */
+/** App proxy JSON — no cache when response includes per-customer pending state. */
 const CONFIG_JSON_NO_CACHE: Record<string, string> = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
-    "Cache-Control": "private, no-store, max-age=0",
+    "Cache-Control": "private, no-cache, no-store, must-revalidate",
     Pragma: "no-cache",
-    Vary: "Origin, Cookie, Accept-Encoding",
 };
 
-/** Safe tenant-scoped public config headers — never shared across merchants or customers on CDN. */
+/** Public config — revalidate immediately so admin Appearance/form saves show on refresh.
+ *  ETag still allows cheap 304s; stale-while-revalidate keeps storefront snappy under load. */
 function configJsonCacheHeaders(etag: string): Record<string, string> {
     return {
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "private, max-age=0, must-revalidate",
-        Vary: "Origin, Accept-Encoding",
+        "Cache-Control": "public, max-age=0, must-revalidate, stale-while-revalidate=30",
         ETag: etag,
     };
 }
 
 function buildConfigEtag(
-    shop: string,
-    formId: string | null,
-    locale: string,
     settingsUpdatedAt: string | null,
     formUpdatedAt: string | null,
     merchantPlan: string,
 ): string {
-    const raw = `${shop}|${formId || ""}|${locale}|${settingsUpdatedAt || "0"}|${formUpdatedAt || "0"}|${merchantPlan}`;
-    const hash = createHash("sha256").update(raw, "utf8").digest("hex").slice(0, 24);
-    return `"cfg-${hash}"`;
+    const s = settingsUpdatedAt || "0";
+    const f = formUpdatedAt || "0";
+    return `"${s}-${f}-${merchantPlan}"`;
 }
 
 /**
@@ -149,9 +143,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         const url = new URL(request.url);
         const shop = session?.shop || url.searchParams.get("shop");
         const locale = (url.searchParams.get("locale") || url.searchParams.get("lang") || "en").toLowerCase().split("-")[0];
-        // Security invariant (Phase 08A): ONLY trust Shopify App Proxy's HMAC-signed `logged_in_customer_id`.
-        // Never trust client-supplied `customerShopifyId` or `customerEmail` query params (prevents identity spoofing & enumeration).
-        const signedLoggedInCustomerId = (url.searchParams.get("logged_in_customer_id") || "").trim();
+        const customerShopifyIdForPending = (url.searchParams.get("customerShopifyId") || "").trim();
+        const customerEmailForPendingRaw = (url.searchParams.get("customerEmail") || "").trim();
+        const customerEmailForPending =
+            customerEmailForPendingRaw.length > 3 &&
+            customerEmailForPendingRaw.length <= 254 &&
+            customerEmailForPendingRaw.includes("@")
+                ? customerEmailForPendingRaw.toLowerCase()
+                : "";
 
         if (!shop) {
              console.error("Config fetch failed: No shop provided");
@@ -180,24 +179,36 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             );
         }
 
-        /** Computed early from signed App Proxy customer identity only. */
+        /** Computed early so pending-registration lookup can run in parallel with form + settings. */
         const pendingCheckDigits =
-            signedLoggedInCustomerId && /^\d{1,20}$/.test(signedLoggedInCustomerId)
-                ? signedLoggedInCustomerId
+            customerShopifyIdForPending && /^\d{1,20}$/.test(customerShopifyIdForPending)
+                ? customerShopifyIdForPending
                 : "";
-        const doPendingRegistrationLookup = Boolean(pendingCheckDigits);
+        const doPendingRegistrationLookup = !!(pendingCheckDigits || customerEmailForPending);
         const configNoStore = doPendingRegistrationLookup;
 
         const pendingRegistrationPromise =
             doPendingRegistrationLookup
                 ? (async () => {
                       try {
-                          const gid = `gid://shopify/Customer/${pendingCheckDigits}`;
+                          const orClauses: Array<
+                              | { customerId: string }
+                              | { email: { equals: string; mode: "insensitive" } }
+                          > = [];
+                          if (pendingCheckDigits) {
+                              const gid = `gid://shopify/Customer/${pendingCheckDigits}`;
+                              orClauses.push({ customerId: gid }, { customerId: pendingCheckDigits });
+                          }
+                          if (customerEmailForPending) {
+                              orClauses.push({
+                                  email: { equals: customerEmailForPending, mode: "insensitive" },
+                              });
+                          }
                           return prisma.registration.findFirst({
                               where: {
                                   shop,
                                   status: "pending",
-                                  OR: [{ customerId: gid }, { customerId: pendingCheckDigits }],
+                                  OR: orClauses,
                               },
                               select: { id: true },
                           });
@@ -757,21 +768,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             ...(storefrontCustomerTags !== null ? { storefrontCustomerTags } : {}),
         };
 
-        const etag = buildConfigEtag(
-            shop,
-            formId,
-            effectiveLocale,
-            settingsUpdatedAt,
-            formConfigUpdatedAt,
-            merchantPlan,
-        );
-        const isCustomerSpecificResponse = configNoStore || storefrontCustomerTags !== null;
-        const responseHeaders = isCustomerSpecificResponse
+        const responseHeaders = configNoStore
             ? CONFIG_JSON_NO_CACHE
-            : configJsonCacheHeaders(etag);
+            : configJsonCacheHeaders(buildConfigEtag(settingsUpdatedAt, formConfigUpdatedAt, merchantPlan));
 
-        if (!isCustomerSpecificResponse) {
+        if (!configNoStore) {
             const ifNoneMatch = request.headers.get("If-None-Match");
+            const etag = buildConfigEtag(settingsUpdatedAt, formConfigUpdatedAt, merchantPlan);
             if (ifNoneMatch && ifNoneMatch === etag) {
                 return new Response(null, { status: 304, headers: responseHeaders });
             }
@@ -782,11 +785,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             headers: responseHeaders,
         });
     } catch (error) {
-        console.error("Config fetch error:", sanitizeErrorForLog(error));
+        console.error("Config fetch error:", error);
         return new Response(
             JSON.stringify({
                 fields: [],
-                error: "Failed to load configuration.",
+                error: error instanceof Error ? error.message : "Failed to load config",
             }),
             {
                 status: 200,

@@ -1,9 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
-import { encryptSecretV2 } from "../lib/crypto.server";
-import { checkRateLimit, extractClientIp, sanitizeErrorForLog } from "../lib/security.server";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
@@ -12,6 +10,7 @@ import {
     checkPhoneExists,
     approveCustomer,
     verifyShopifyCustomerOwnsEmail,
+    findShopifyCustomerGidByEmailIfUnique,
     addPendingStatusTagToShopifyCustomer,
     addCustomerTagsToShopifyCustomer,
     getApprovedTags,
@@ -146,14 +145,30 @@ function buildGeneratedRegistrationEmail(shop: string): string {
     return `no-email+${shopPart}-${stamp}-${rand}@approvefy.local`;
 }
 
+let cachedRegEncryptionKey: Buffer | null = null;
+let cachedRegEncryptionSecret: string | null = null;
+
+function getEncryptionKey(): Buffer {
+    const secret = process.env.SHOPIFY_API_SECRET || "fallback-secret-key";
+    if (cachedRegEncryptionKey && cachedRegEncryptionSecret === secret) {
+        return cachedRegEncryptionKey;
+    }
+    cachedRegEncryptionSecret = secret;
+    cachedRegEncryptionKey = scryptSync(secret, "b2b-pwd-salt", 32);
+    return cachedRegEncryptionKey;
+}
+
 function encryptPassword(password: string): string {
-    return encryptSecretV2(password, "registration-pwd");
+    const iv = randomBytes(16);
+    const cipher = createCipheriv("aes-256-cbc", getEncryptionKey(), iv);
+    let encrypted = cipher.update(password, "utf-8", "hex");
+    encrypted += cipher.final("hex");
+    return `enc:${iv.toString("hex")}:${encrypted}`;
 }
 
 const registerJsonHeaders = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
-    "Cache-Control": "private, no-store, max-age=0",
 } as const;
 
 /** App proxy may receive GET when the URL is opened directly; registration is POST-only. */
@@ -198,21 +213,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
 
         const shop = session?.shop || "";
-
-        // Rate limiting per shop+IP to prevent spam/storage flooding
-        const rate = checkRateLimit(`register:${shop}:${extractClientIp(request)}`, 15, 60_000);
-        if (!rate.allowed) {
-            return new Response(
-                JSON.stringify({ error: "Too many registration attempts. Please try again shortly." }),
-                {
-                    status: 429,
-                    headers: {
-                        ...registerJsonHeaders,
-                        "Retry-After": String(rate.retryAfterSeconds),
-                    },
-                },
-            );
-        }
 
         if (shop && !(await shopHasActiveAppSubscription(admin, shop))) {
             return new Response(
@@ -305,6 +305,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const zipCode = (formData.get("zipCode") as string) || "";
         const country = (formData.get("country") as string) || "";
         const language = (formData.get("language") as string) || "";
+        const formIdRaw = formData.get("formId");
+        const formId = typeof formIdRaw === "string" ? formIdRaw.trim() : "";
+
         const formConfig = formConfigRow
             ? {
                   fields: formConfigRow.fields,
@@ -410,7 +413,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         ? file.data!.split(",")[1]
                         : file.data!;
                     const buffer = Buffer.from(base64Data, "base64");
-                    return uploadFileToSupabase(buffer, file.name || "upload", file.type!, { shop });
+                    return uploadFileToSupabase(buffer, file.name || "upload", file.type!);
                 })
             );
 
@@ -517,13 +520,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const hasUserEmail = !!email;
         const persistedEmail = hasUserEmail ? email : buildGeneratedRegistrationEmail(shop);
 
-        // Security invariant (Phase 08A): ONLY accept Shopify App Proxy's HMAC-signed `logged_in_customer_id`.
-        // NEVER trust untrusted `formData.get("loggedInShopifyCustomerId")` (prevents storefront identity spoofing).
-        const signedLoggedInIdRaw = new URL(request.url).searchParams.get("logged_in_customer_id") || "";
-        const loggedInIdStr = /^\d{1,20}$/.test(signedLoggedInIdRaw.trim()) ? signedLoggedInIdRaw.trim() : "";
+        const loggedInIdRaw = formData.get("loggedInShopifyCustomerId");
+        const loggedInIdStr = typeof loggedInIdRaw === "string" ? loggedInIdRaw.trim() : "";
+        // Only trust duplicate exemptions when the storefront proved the logged-in customer owns this email.
+        // Inferred / Admin lookup GIDs must not count: otherwise a guest can "match" an approved account and resubmit as success.
         let verifiedShopifyOwnerGid: string | null = null;
         if (loggedInIdStr && hasUserEmail) {
             verifiedShopifyOwnerGid = await verifyShopifyCustomerOwnsEmail(admin, loggedInIdStr, email);
+        }
+        let linkedCustomerGid: string | null = verifiedShopifyOwnerGid;
+        if (!linkedCustomerGid && hasUserEmail) {
+            linkedCustomerGid = await findShopifyCustomerGidByEmailIfUnique(admin, email);
         }
         // Fetch status alongside id/customerId so we don't re-query the same rows below.
         const existingRows = hasUserEmail
@@ -533,8 +540,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                   select: { id: true, customerId: true, status: true },
               })
             : [];
-        // Only a verified signed logged-in Shopify customer may update/override their own registration row.
-        const ownerForWrite = verifiedShopifyOwnerGid;
+        const existingOwners = Array.from(
+            new Set(existingRows.map((r) => (r.customerId || "").trim()).filter(Boolean))
+        );
+        const inferredOwnerGid: string | null =
+            !linkedCustomerGid && existingOwners.length === 1 ? existingOwners[0] : null;
+        const ownerForWrite = linkedCustomerGid || inferredOwnerGid;
 
         const registrationSettingsPromise = shop
             ? getRegistrationAfterSubmitSettings(shop)
@@ -803,7 +814,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
             }
         }
-        if (!registration && ownerForWrite) {
+        if (!registration) {
             const orphan = await prisma.registration.findFirst({
                 where: {
                     shop,
@@ -836,17 +847,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         },
                     });
                 } catch (orphErr) {
-                    console.error("Orphan registration merge failed:", sanitizeErrorForLog(orphErr));
+                    console.error("Orphan registration merge failed:", orphErr);
                     registration = null;
                 }
             }
         }
-        if (!registration && ownerForWrite && existingRows.length > 0) {
+        if (!registration && existingRows.length > 0) {
             try {
                 const fallbackRow = existingRows.find((r) => {
                     const cid = (r.customerId || "").trim();
                     if (!cid) return true;
-                    return cid === ownerForWrite;
+                    return !!ownerForWrite && cid === ownerForWrite;
                 });
                 if (fallbackRow) {
                     registration = await prisma.registration.update({

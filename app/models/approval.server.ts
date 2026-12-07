@@ -3,10 +3,9 @@
  * Handles all GraphQL operations + database persistence for B2B customer approval workflow.
  */
 
+import { createDecipheriv, scryptSync } from "node:crypto";
 import { ApiVersion } from "@shopify/shopify-app-react-router/server";
 import prisma from "../db.server";
-import { decryptSecretCompat } from "../lib/crypto.server";
-import { sanitizeErrorForLog } from "../lib/security.server";
 import { invalidateAnalyticsCache } from "./registration-analytics.server";
 import { deleteSupabaseFilesFromCustomData } from "../lib/supabase.server";
 import { formatNoteForShopify, isFileUploadValue, shouldOmitFromShopifyCustomerNote } from "../lib/format-note";
@@ -29,6 +28,7 @@ import {
   extractFormCustomerTagsFromCustomData,
   extractFormTypeFromCustomData,
   FORM_TYPE_CUSTOM_DATA_KEY,
+  isInternalRegistrationCustomDataKey,
   mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags";
 import { resolveCountryCode } from "../lib/country-code";
@@ -1093,8 +1093,32 @@ async function resolveExistingCustomerGidByEmail(
   return findShopifyCustomerGidByEmailViaRest(email, shopDomain, accessToken);
 }
 
+let cachedApprovalEncryptionKey: Buffer | null = null;
+let cachedApprovalEncryptionSecret: string | null = null;
+
+function getEncryptionKey(): Buffer {
+  const secret = process.env.SHOPIFY_API_SECRET || "fallback-secret-key";
+  if (cachedApprovalEncryptionKey && cachedApprovalEncryptionSecret === secret) {
+    return cachedApprovalEncryptionKey;
+  }
+  cachedApprovalEncryptionSecret = secret;
+  cachedApprovalEncryptionKey = scryptSync(secret, "b2b-pwd-salt", 32);
+  return cachedApprovalEncryptionKey;
+}
+
 function decryptPassword(stored: string): string | null {
-  return decryptSecretCompat(stored, "registration-pwd");
+  try {
+    if (!stored.startsWith("enc:")) return null;
+    const parts = stored.split(":");
+    const iv = Buffer.from(parts[1], "hex");
+    const encrypted = parts[2];
+    const decipher = createDecipheriv("aes-256-cbc", getEncryptionKey(), iv);
+    let decrypted = decipher.update(encrypted, "hex", "utf-8");
+    decrypted += decipher.final("utf-8");
+    return decrypted;
+  } catch {
+    return null;
+  }
 }
 
 export interface CustomerNode {
@@ -1684,13 +1708,6 @@ export async function approveCustomer(
     if (!reg) {
       throw new Error("Registration not found. This customer may have been removed.");
     }
-    // Cross-tenant protection (Phase 08A): enforce strict shop ownership.
-    if (
-      shopDomain &&
-      reg.shop.trim().toLowerCase() !== shopDomain.trim().toLowerCase()
-    ) {
-      throw new Error("Registration not found.");
-    }
     const patch = opts?.registrationPatch;
     const effectiveCustomData: unknown =
       patch?.customData && typeof patch.customData === "object"
@@ -2185,26 +2202,24 @@ export async function approveCustomer(
 
 export async function denyCustomer(
   admin: AdminGraphQL,
-  id: string,
-  shop?: string
+  id: string
 ): Promise<void> {
-  const normalizedShop = shop?.trim() || "";
   if (id.startsWith("db-")) {
     const registrationId = id.slice(3);
-    if (!normalizedShop) {
-      throw new Error("Shop context is required to deny a registration.");
-    }
-    const updated = await prisma.registration.updateMany({
-      where: { id: registrationId, shop: normalizedShop },
-      data: { status: "denied", reviewedAt: new Date() },
-    });
-    if (updated.count === 0) {
+    try {
+      await prisma.registration.update({
+        where: { id: registrationId },
+        data: { status: "denied", reviewedAt: new Date() },
+      });
+      console.log(`Registration ${registrationId} denied (DB only)`);
+    } catch (dbError) {
+      console.warn("Could not update registration in DB:", dbError);
       throw new Error(`Registration not found: ${registrationId}`);
     }
     return;
   }
 
-  // Existing Shopify customer — update tags and tenant-scoped DB rows
+  // Existing Shopify customer — update tags and DB
   const customerId = id;
   await mutateCustomerTags(
     admin,
@@ -2216,7 +2231,7 @@ export async function denyCustomer(
   try {
     await prisma.$transaction([
       prisma.registration.updateMany({
-        where: normalizedShop ? { customerId, shop: normalizedShop } : { customerId },
+        where: { customerId },
         data: {
           status: "denied",
           reviewedAt: new Date(),
@@ -2224,7 +2239,7 @@ export async function denyCustomer(
       }),
     ]);
   } catch (dbError) {
-    console.warn("Could not update registration record in DB:", sanitizeErrorForLog(dbError));
+    console.warn("Could not update registration record in DB:", dbError);
   }
 
   console.log(`Customer ${customerId} denied successfully`);
@@ -2781,11 +2796,11 @@ async function syncCustomerDefaultAddress(
 
 // ─── Get registration email (for db-* ids) ───
 
-export async function getRegistrationEmail(dbId: string, shop?: string): Promise<string | null> {
+export async function getRegistrationEmail(dbId: string): Promise<string | null> {
   if (!dbId.startsWith("db-")) return null;
   const registrationId = dbId.slice(3);
-  const reg = await prisma.registration.findFirst({
-    where: shop ? { id: registrationId, shop } : { id: registrationId },
+  const reg = await prisma.registration.findUnique({
+    where: { id: registrationId },
     select: { email: true },
   });
   return reg?.email ?? null;
@@ -2796,7 +2811,7 @@ type NotificationRecipient = {
   firstName: string | null;
 };
 
-/** Get customer email + first name in one lookup (tenant-scoped DB first, Shopify fallback). */
+/** Get customer email + first name in one lookup (DB first, Shopify fallback). */
 export async function getCustomerNotificationRecipient(
   admin: AdminGraphQL,
   shop: string,
@@ -2804,8 +2819,8 @@ export async function getCustomerNotificationRecipient(
 ): Promise<NotificationRecipient> {
   if (customerId.startsWith("db-")) {
     const registrationId = customerId.slice(3);
-    const reg = await prisma.registration.findFirst({
-      where: { id: registrationId, shop },
+    const reg = await prisma.registration.findUnique({
+      where: { id: registrationId },
       select: { email: true, firstName: true },
     });
     return {
@@ -2929,35 +2944,6 @@ async function resolveCompanyIdsFromShopifyCustomer(
 
 async function deleteShopifyCompanyById(admin: AdminGraphQL, companyGid: string): Promise<void> {
   try {
-    // Safe company deletion guard (Phase 08A): never delete shared companies with >1 contact or existing orders.
-    const inspectRes = await admin.graphql(
-      `#graphql
-      query inspectCompanyBeforeDelete($id: ID!) {
-        company(id: $id) {
-          id
-          contactCount
-          ordersCount {
-            count
-          }
-        }
-      }`,
-      { variables: { id: companyGid } },
-    );
-    const inspectJson = await inspectRes.json();
-    const company = inspectJson?.data?.company as
-      | { id?: string; contactCount?: number; ordersCount?: { count?: number } }
-      | null
-      | undefined;
-    if (!company) return;
-    const contactCount = typeof company.contactCount === "number" ? company.contactCount : 0;
-    const ordersCount = typeof company.ordersCount?.count === "number" ? company.ordersCount.count : 0;
-    if (contactCount > 1 || ordersCount > 0) {
-      console.warn(
-        `[Approvefy] Skipped companyDelete for ${companyGid} (safe guard: contactCount=${contactCount}, ordersCount=${ordersCount})`,
-      );
-      return;
-    }
-
     const res = await admin.graphql(
       `#graphql
       mutation companyDelete($id: ID!) {
@@ -2980,8 +2966,9 @@ async function deleteShopifyCompanyById(admin: AdminGraphQL, companyGid: string)
       );
       return;
     }
+    console.log(`Company ${companyGid} deleted from Shopify`);
   } catch (e) {
-    console.warn("[Approvefy] companyDelete failed for", companyGid, sanitizeErrorForLog(e));
+    console.warn("[Approvefy] companyDelete failed for", companyGid, e);
   }
 }
 
@@ -3018,13 +3005,8 @@ async function deleteShopifyCustomerById(admin: AdminGraphQL, customerGid: strin
 export async function deleteCustomer(
   admin: AdminGraphQL,
   id: string,
-  deleteMode: "shopify" | "app" | "both" = "both",
-  shop?: string
+  deleteMode: "shopify" | "app" | "both" = "both"
 ): Promise<void> {
-  const normalizedShop = shop?.trim() || "";
-  if (!normalizedShop) {
-    throw new Error("Shop context is required to delete a registration.");
-  }
   const isDbOnly = id.startsWith("db-");
   const registrationId = isDbOnly ? id.slice(3) : null;
 
@@ -3037,23 +3019,20 @@ export async function deleteCustomer(
 
   let regs: RegRow[] = [];
   if (isDbOnly && registrationId) {
-    const row = await prisma.registration.findFirst({
-      where: { id: registrationId, shop: normalizedShop },
+    const row = await prisma.registration.findUnique({
+      where: { id: registrationId },
       select: { id: true, shop: true, customerId: true, customData: true },
     });
-    if (!row) {
-      throw new Error("Registration not found.");
-    }
-    regs = [row];
+    if (row) regs = [row];
   } else {
     const customerIdVariants = registrationCustomerIdVariants(id);
     regs = await prisma.registration.findMany({
-      where: { shop: normalizedShop, customerId: { in: customerIdVariants } },
+      where: { customerId: { in: customerIdVariants } },
       select: { id: true, shop: true, customerId: true, customData: true },
     });
   }
 
-  const shopForAnalyticsInvalidation = regs[0]?.shop ?? normalizedShop;
+  const shopForAnalyticsInvalidation = regs[0]?.shop ?? null;
 
   // Delete from Shopify (customer + linked B2B company)
   if (deleteMode === "shopify" || deleteMode === "both") {
@@ -3089,20 +3068,24 @@ export async function deleteCustomer(
     }
   }
 
-  // Delete from app DB (and Supabase b2b-uploads files for those registrations — strictly tenant-scoped)
+  // Delete from app DB (and Supabase b2b-uploads files for those registrations)
   if (deleteMode === "app" || deleteMode === "both") {
     try {
-      await Promise.all(
-        regs.map(async (reg) => {
-          if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
-            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>);
-          }
-        }),
-      );
-      if (regs.length > 0) {
-        await prisma.registration.deleteMany({
-          where: { shop: normalizedShop, id: { in: regs.map((r) => r.id) } },
-        });
+      if (regs.length === 0 && isDbOnly && registrationId) {
+        await prisma.registration.delete({ where: { id: registrationId } }).catch(() => {});
+      } else {
+        await Promise.all(
+          regs.map(async (reg) => {
+            if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
+              await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>);
+            }
+          }),
+        );
+        if (regs.length > 0) {
+          await prisma.registration.deleteMany({
+            where: { id: { in: regs.map((r) => r.id) } },
+          });
+        }
       }
       console.log(`Customer ${id} deleted from app DB`);
       if (shopForAnalyticsInvalidation) {

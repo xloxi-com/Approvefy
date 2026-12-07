@@ -134,8 +134,6 @@ function escapeHtml(s: string): string {
 
 export type { LiquidReplacementVars } from "./liquid-placeholders";
 
-import { assertSafePublicHttpUrl, isOutboundEmailDisabled, sanitizeEmailAttributeUrl, sanitizeErrorForLog } from "./security.server";
-
 const LOGO_FETCH_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; Shopify-App/1.0; +https://shopify.com)",
   Accept: "image/svg+xml,image/*,*/*",
@@ -146,26 +144,20 @@ async function resolveLogoUrlForEmail(
   logoUrl: string | null | undefined,
   maxWidthPx: number = 400
 ): Promise<string> {
-  const url = sanitizeEmailAttributeUrl(logoUrl);
+  const url = logoUrl?.trim();
   if (!url) return "";
-
-  const ssrfCheck = await assertSafePublicHttpUrl(url);
-  if (!ssrfCheck.ok) {
-    console.warn("[Rejection Email] Blocked unsafe logo URL:", ssrfCheck.error);
-    return "";
-  }
 
   const isSvgByUrl = /\.svg(\?|#|$)/i.test(url);
 
   try {
-    const res = await fetch(ssrfCheck.url.toString(), {
+    const res = await fetch(url, {
       method: "GET",
       signal: AbortSignal.timeout(15000),
       headers: LOGO_FETCH_HEADERS,
-      redirect: "manual",
+      redirect: "follow",
     });
     if (!res.ok) {
-      console.warn("[Rejection Email] Logo fetch failed:", res.status);
+      console.warn("[Rejection Email] Logo fetch failed:", res.status, url);
       return url;
     }
     const buf = Buffer.from(await res.arrayBuffer());
@@ -183,7 +175,7 @@ async function resolveLogoUrlForEmail(
     const dataUrl = `data:image/png;base64,${pngBuf.toString("base64")}`;
     return dataUrl;
   } catch (err) {
-    console.warn("[Rejection Email] SVG→PNG conversion failed:", sanitizeErrorForLog(err));
+    console.warn("[Rejection Email] SVG→PNG conversion failed:", err instanceof Error ? err.message : String(err), url);
     return url;
   }
 }
@@ -200,9 +192,6 @@ export async function sendRejectionEmail(
   toEmail: string,
   opts?: SendRejectionEmailOptions
 ): Promise<SendRejectionEmailResult> {
-  if (isOutboundEmailDisabled()) {
-    return { sent: false, reason: "Outbound email disabled by environment safety flag." };
-  }
   const email = toEmail?.trim();
   if (!email) return { sent: false, reason: "No email address." };
 

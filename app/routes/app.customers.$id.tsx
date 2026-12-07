@@ -476,7 +476,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (intent === "delete") {
       const rawMode = (formData.get("deleteMode") as string | null)?.trim() || "both";
       const deleteMode = rawMode === "shopify" || rawMode === "app" || rawMode === "both" ? rawMode : "both";
-      await deleteCustomer(admin, id, deleteMode, shop);
+      await deleteCustomer(admin, id, deleteMode);
       return redirect("/app/customers");
     }
 

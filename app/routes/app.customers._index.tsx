@@ -558,7 +558,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           })
           .catch((err) => console.error("[Approve] Email send failed:", err));
       } else if (actionType === "DENY") {
-        await denyCustomer(admin, id, session.shop);
+        await denyCustomer(admin, id);
         const shopForEmail = session.shop;
         getCustomerNotificationRecipient(admin, shopForEmail, id)
           .then((recipient) => {
@@ -568,7 +568,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           .catch((err) => console.error("[Deny] Email send failed:", err));
       } else if (actionType === "DELETE") {
         const deleteMode = (formData.get("deleteMode") as "shopify" | "app" | "both") || "both";
-        await deleteCustomer(admin, id, deleteMode, session.shop);
+        await deleteCustomer(admin, id, deleteMode);
       }
       successCount++;
     } catch (error) {

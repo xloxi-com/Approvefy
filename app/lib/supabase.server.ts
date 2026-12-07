@@ -105,21 +105,12 @@ export async function uploadFileToSupabase(
       return { url: null, error: "File upload failed." };
     }
 
-    // Default to private `storage://` references so new uploads never rely on public bucket URLs.
-    const disablePrivateScheme = (process.env.APPROVEFY_STORAGE_PRIVATE_MODE || "").trim() === "0";
-    if (!disablePrivateScheme) {
-      return {
-        url: `storage://${bucketName}/${data.path}`,
-        storagePath: data.path,
-        error: null,
-      };
-    }
-
-    const { data: publicUrlData } = client.storage
-      .from(bucketName)
-      .getPublicUrl(data.path);
-
-    return { url: publicUrlData.publicUrl, storagePath: data.path, error: null };
+    // Always return private `storage://` references so new uploads never rely on public bucket URLs.
+    return {
+      url: `storage://${bucketName}/${data.path}`,
+      storagePath: data.path,
+      error: null,
+    };
   } catch (err) {
     console.error("[Approvefy Storage] Unexpected upload error:", sanitizeErrorForLog(err));
     return { url: null, error: "File upload failed." };
