@@ -1,0 +1,535 @@
+
+<style id="customer-approval-theme-style" data-approvefy-liquid-css>
+      /* Auto-generated from Settings — do not edit manually */
+#custom-registration-container,
+.approvefy-registration#custom-registration-container,
+[data-approvefy-registration-block] #custom-registration-container {
+  --approvefy-font-family: inherit;
+  --approvefy-card-bg: #ffffff;
+  --approvefy-card-text: #111827;
+  --approvefy-heading-color: #111827;
+  --approvefy-secondary-text: #6b7280;
+  --approvefy-label-color: #0f172a;
+  --approvefy-input-text: #0f172a;
+  --approvefy-input-bg: #ffffff;
+  --approvefy-input-border: #d1d5db;
+  --approvefy-primary-button-bg: #111827;
+  --approvefy-primary-button-text: #ffffff;
+  --approvefy-accent-color: #003128;
+  --approvefy-error-color: #dc2626;
+  --approvefy-success-color: #16a34a;
+  --approvefy-form-max-width: 700px;
+  --approvefy-form-align-margin-inline: auto;
+  --approvefy-form-align-text: left;
+  --approvefy-card-border: #e2e8f0;
+  --approvefy-card-border-width: 1px;
+  --approvefy-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.08);
+  --approvefy-card-radius: 12px;
+  --approvefy-card-padding: 32px;
+  --approvefy-field-gap: 16px;
+  --approvefy-grid-gap: 16px;
+  --approvefy-base-font-size: 14px;
+  --approvefy-title-font-size: 28px;
+  --approvefy-desc-font-size: 15px;
+  --approvefy-label-font-size: 15px;
+  --approvefy-input-font-size: 15px;
+  --approvefy-button-font-size: 15px;
+  --approvefy-input-radius: 8px;
+  --approvefy-input-height: 42px;
+  --approvefy-input-border-width: 1px;
+  --approvefy-button-radius: 10px;
+  --approvefy-button-height: 44px;
+  --approvefy-choice-control-size: 16px;
+  --approvefy-choice-gap: 8px;
+  --approvefy-title-text-align: left;
+  --approvefy-title-text-align-mobile: center;
+  --approvefy-desc-text-align: left;
+  --approvefy-desc-text-align-mobile: center;
+}
+#custom-registration-container,
+#custom-registration-container input,
+#custom-registration-container select,
+#custom-registration-container textarea,
+#custom-registration-container button {
+  font-size: 14px;
+}
+#custom-registration-container {
+  background: var(--approvefy-card-bg);
+  color: var(--approvefy-card-text);
+  padding: var(--approvefy-card-padding);
+  border-radius: var(--approvefy-card-radius);
+  box-shadow: var(--approvefy-card-shadow);
+  border: var(--approvefy-card-border-width) solid var(--approvefy-card-border);
+}
+#custom-registration-container .approvefy-form-title,
+#custom-registration-container h2.approvefy-form-title,
+#custom-registration-container h2 {
+  color: var(--approvefy-heading-color);
+  font-size: var(--approvefy-title-font-size);
+  text-align: var(--approvefy-title-text-align);
+}
+
+#custom-registration-container .approvefy-form-description,
+#custom-registration-container .form-description {
+  font-size: var(--approvefy-desc-font-size);
+  color: var(--approvefy-secondary-text);
+  text-align: var(--approvefy-desc-text-align);
+}
+
+@media (max-width: 749px) {
+  #custom-registration-container .approvefy-form-title,
+  #custom-registration-container h2.approvefy-form-title,
+  #custom-registration-container h2 {
+    text-align: var(--approvefy-title-text-align-mobile);
+  }
+
+  #custom-registration-container .approvefy-form-description,
+  #custom-registration-container .form-description {
+    text-align: var(--approvefy-desc-text-align-mobile);
+  }
+}
+
+#custom-registration-container .custom-form-field > label {
+  font-size: var(--approvefy-label-font-size);
+  color: var(--approvefy-label-color);
+}
+
+#custom-registration-container .custom-form-field .custom-help-text {
+  color: var(--approvefy-secondary-text);
+}
+
+#custom-registration-form .form-fields-grid {
+  gap: var(--approvefy-grid-gap);
+}
+
+#custom-registration-form .custom-form-field input:not([type="radio"]):not([type="checkbox"]),
+#custom-registration-form .custom-form-field textarea,
+#custom-registration-form .custom-form-field select,
+#custom-registration-form .custom-select-trigger,
+#custom-registration-form .custom-country-select-trigger {
+  font-size: var(--approvefy-input-font-size);
+  min-height: var(--approvefy-input-height);
+  color: var(--approvefy-input-text);
+  background: var(--approvefy-input-bg);
+  border-color: var(--approvefy-input-border);
+  border-width: var(--approvefy-input-border-width);
+  border-radius: var(--approvefy-input-radius);
+}
+
+#custom-registration-container .custom-submit-btn,
+#custom-registration-container .custom-next-btn,
+#custom-registration-container .custom-prev-btn {
+  font-size: var(--approvefy-button-font-size);
+  min-height: var(--approvefy-button-height);
+  border-radius: var(--approvefy-button-radius);
+  width: 100%;
+}
+#custom-registration-container .custom-submit-btn,
+#custom-registration-container .custom-next-btn {
+  background: var(--approvefy-primary-button-bg);
+  color: var(--approvefy-primary-button-text);
+  border: 1px solid transparent;
+}
+
+
+#custom-registration-form .custom-phone-wrapper {
+  border-radius: var(--approvefy-input-radius);
+  border-color: var(--approvefy-input-border);
+  background: var(--approvefy-input-bg);
+}
+
+#custom-registration-form .custom-form-field input:not([type="radio"]):not([type="checkbox"]):focus,
+#custom-registration-form .custom-form-field select:focus,
+#custom-registration-form .custom-date-input-wrap:focus-within {
+  border-color: var(--approvefy-accent-color);
+  box-shadow: 0 0 0 3px rgba(0, 49, 40, 0.25);
+}
+
+#custom-registration-container .custom-radio-item input[type="radio"]:checked {
+  border-color: var(--approvefy-accent-color);
+  background-image: radial-gradient(circle at center, var(--approvefy-accent-color) 35%, transparent 36%);
+}
+#custom-registration-container .custom-checkbox-item input[type="checkbox"]:checked {
+  border-color: var(--approvefy-accent-color);
+  background: var(--approvefy-accent-color);
+}
+
+#custom-registration-container .custom-form-field .required,
+#custom-registration-container .custom-field-error,
+#custom-registration-container .custom-checkbox-error,
+#custom-registration-container .custom-phone-error,
+#custom-registration-container .custom-file-upload-error {
+  color: var(--approvefy-error-color);
+}
+
+#custom-registration-container .custom-message.error {
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--approvefy-error-color);
+  border: 1px solid rgba(220, 38, 38, 0.4);
+}
+
+#custom-registration-container .approvefy-approved-card__accent,
+#custom-registration-container .approvefy-success-card {
+  --approvefy-success-accent: var(--approvefy-success-color);
+}
+
+
+/* Appearance template: clean */
+#custom-registration-container {
+  border-radius: var(--approvefy-card-radius);
+  border: 1px solid rgba(24, 24, 27, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 20px 50px -18px rgba(15, 23, 42, 0.1);
+}
+#custom-registration-container .custom-submit-btn {
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.12);
+}
+
+#custom-registration-container .custom-submit-btn {
+  transition: transform 0.18s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+#custom-registration-container .custom-submit-btn:hover {
+  transform: translateY(-1px);
+}
+
+    </style><div
+    id="custom-registration-container"
+    class="approvefy-registration ap-w-full"
+    data-approvefy-liquid-rendered="1"
+    data-approvefy-snapshot-revision="1796513059781"
+    data-approvefy-form-id="cmx9cp2rt0000uxqc0vifgco0"
+    data-approvefy-form-type="company"
+    data-approvefy-appearance-mode="custom"
+    data-approvefy-locale="fr"
+  ><h2 class="approvefy-form-title">Entreprise B2B</h2><p class="approvefy-form-description form-description">Veuillez remplir les informations ci-dessous pour enregistrer votre entreprise. Votre demande sera examinée par notre équipe.</p><form
+      id="custom-registration-form"
+      class="custom-registration-form-el approvefy-liquid-form"
+      data-approvefy-liquid-form
+      novalidate
+      action="#"
+      method="post"
+    >
+      
+      <div class="form-fields-grid"><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-0">Nom de l&#39;entreprise <span class="required">*</span></label><input
+                type="text"
+                id="approvefy-field-0"
+                name="company"
+                data-field-type="company"
+                data-text-format="text"
+                data-field-label="Company Name"
+                data-step="1"
+                placeholder="Nom de l&#39;entreprise"
+                 required
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-1">ID entreprise</label><input
+                type="text"
+                id="approvefy-field-1"
+                name="companyId"
+                data-field-type="company_id"
+                data-text-format="text"
+                data-field-label="Company ID"
+                data-step="1"
+                placeholder="ID entreprise"
+                
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-2">Prénom <span class="required">*</span></label><input
+                type="text"
+                id="approvefy-field-2"
+                name="firstName"
+                data-field-type="first_name"
+                data-text-format="text"
+                data-field-label="First Name"
+                data-step="1"
+                placeholder="Prénom"
+                 required
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-3">Nom de famille <span class="required">*</span></label><input
+                type="text"
+                id="approvefy-field-3"
+                name="lastName"
+                data-field-type="last_name"
+                data-text-format="text"
+                data-field-label="Last Name"
+                data-step="1"
+                placeholder="Nom de famille"
+                 required
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-4">E-mail <span class="required">*</span></label><input
+                type="email"
+                id="approvefy-field-4"
+                name="email"
+                data-field-type="email"
+                data-text-format="text"
+                data-field-label="Email"
+                data-step="1"
+                placeholder="E-mail"
+                 required
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="custom-registration-form-phone-5">Numéro de téléphone <span class="required">*</span></label><div class="custom-phone-field" data-approvefy-phone-field data-approvefy-phone-enhance>
+                <div class="custom-phone-wrapper">
+                  <label class="ap-sr-only" for="custom-registration-form-phone-cc-5">Select country</label>
+                  <select
+                    id="custom-registration-form-phone-cc-5"
+                    class="custom-phone-country-select"
+                    name="phoneCountryIso"
+                    data-approvefy-phone-country
+                    data-unique="phone-cc-5"
+                    aria-label="Select country"
+                    autocomplete="country"
+                  >
+                    <option value="AF" data-dial="+93">🇦🇫 +93 — Afghanistan</option>
+<option value="AL" data-dial="+355">🇦🇱 +355 — Albania</option>
+<option value="DZ" data-dial="+213">🇩🇿 +213 — Algeria</option>
+<option value="AD" data-dial="+376">🇦🇩 +376 — Andorra</option>
+<option value="AO" data-dial="+244">🇦🇴 +244 — Angola</option>
+<option value="AG" data-dial="+1268">🇦🇬 +1268 — Antigua</option>
+<option value="AR" data-dial="+54">🇦🇷 +54 — Argentina</option>
+<option value="AM" data-dial="+374">🇦🇲 +374 — Armenia</option>
+<option value="AU" data-dial="+61">🇦🇺 +61 — Australia</option>
+<option value="AT" data-dial="+43">🇦🇹 +43 — Austria</option>
+<option value="AZ" data-dial="+994">🇦🇿 +994 — Azerbaijan</option>
+<option value="BS" data-dial="+1242">🇧🇸 +1242 — Bahamas</option>
+<option value="BH" data-dial="+973">🇧🇭 +973 — Bahrain</option>
+<option value="BD" data-dial="+880">🇧🇩 +880 — Bangladesh</option>
+<option value="BB" data-dial="+1246">🇧🇧 +1246 — Barbados</option>
+<option value="BY" data-dial="+375">🇧🇾 +375 — Belarus</option>
+<option value="BE" data-dial="+32">🇧🇪 +32 — Belgium</option>
+<option value="BZ" data-dial="+501">🇧🇿 +501 — Belize</option>
+<option value="BJ" data-dial="+229">🇧🇯 +229 — Benin</option>
+<option value="BT" data-dial="+975">🇧🇹 +975 — Bhutan</option>
+<option value="BO" data-dial="+591">🇧🇴 +591 — Bolivia</option>
+<option value="BA" data-dial="+387">🇧🇦 +387 — Bosnia</option>
+<option value="BW" data-dial="+267">🇧🇼 +267 — Botswana</option>
+<option value="BR" data-dial="+55">🇧🇷 +55 — Brazil</option>
+<option value="BN" data-dial="+673">🇧🇳 +673 — Brunei</option>
+<option value="BG" data-dial="+359">🇧🇬 +359 — Bulgaria</option>
+<option value="BF" data-dial="+226">🇧🇫 +226 — Burkina Faso</option>
+<option value="BI" data-dial="+257">🇧🇮 +257 — Burundi</option>
+<option value="KH" data-dial="+855">🇰🇭 +855 — Cambodia</option>
+<option value="CM" data-dial="+237">🇨🇲 +237 — Cameroon</option>
+<option value="CA" data-dial="+1">🇨🇦 +1 — Canada</option>
+<option value="CV" data-dial="+238">🇨🇻 +238 — Cape Verde</option>
+<option value="CF" data-dial="+236">🇨🇫 +236 — Central African Rep</option>
+<option value="TD" data-dial="+235">🇹🇩 +235 — Chad</option>
+<option value="CL" data-dial="+56">🇨🇱 +56 — Chile</option>
+<option value="CN" data-dial="+86">🇨🇳 +86 — China</option>
+<option value="CO" data-dial="+57">🇨🇴 +57 — Colombia</option>
+<option value="KM" data-dial="+269">🇰🇲 +269 — Comoros</option>
+<option value="CG" data-dial="+242">🇨🇬 +242 — Congo</option>
+<option value="CD" data-dial="+243">🇨🇩 +243 — DR Congo</option>
+<option value="CR" data-dial="+506">🇨🇷 +506 — Costa Rica</option>
+<option value="CI" data-dial="+225">🇨🇮 +225 — Ivory Coast</option>
+<option value="HR" data-dial="+385">🇭🇷 +385 — Croatia</option>
+<option value="CU" data-dial="+53">🇨🇺 +53 — Cuba</option>
+<option value="CY" data-dial="+357">🇨🇾 +357 — Cyprus</option>
+<option value="CZ" data-dial="+420">🇨🇿 +420 — Czech Republic</option>
+<option value="DK" data-dial="+45">🇩🇰 +45 — Denmark</option>
+<option value="DJ" data-dial="+253">🇩🇯 +253 — Djibouti</option>
+<option value="DM" data-dial="+1767">🇩🇲 +1767 — Dominica</option>
+<option value="DO" data-dial="+1809">🇩🇴 +1809 — Dominican Rep</option>
+<option value="EC" data-dial="+593">🇪🇨 +593 — Ecuador</option>
+<option value="EG" data-dial="+20">🇪🇬 +20 — Egypt</option>
+<option value="SV" data-dial="+503">🇸🇻 +503 — El Salvador</option>
+<option value="GQ" data-dial="+240">🇬🇶 +240 — Equatorial Guinea</option>
+<option value="ER" data-dial="+291">🇪🇷 +291 — Eritrea</option>
+<option value="EE" data-dial="+372">🇪🇪 +372 — Estonia</option>
+<option value="SZ" data-dial="+268">🇸🇿 +268 — Eswatini</option>
+<option value="ET" data-dial="+251">🇪🇹 +251 — Ethiopia</option>
+<option value="FJ" data-dial="+679">🇫🇯 +679 — Fiji</option>
+<option value="FI" data-dial="+358">🇫🇮 +358 — Finland</option>
+<option value="FR" data-dial="+33">🇫🇷 +33 — France</option>
+<option value="GA" data-dial="+241">🇬🇦 +241 — Gabon</option>
+<option value="GM" data-dial="+220">🇬🇲 +220 — Gambia</option>
+<option value="GE" data-dial="+995">🇬🇪 +995 — Georgia</option>
+<option value="DE" data-dial="+49">🇩🇪 +49 — Germany</option>
+<option value="GH" data-dial="+233">🇬🇭 +233 — Ghana</option>
+<option value="GR" data-dial="+30">🇬🇷 +30 — Greece</option>
+<option value="GD" data-dial="+1473">🇬🇩 +1473 — Grenada</option>
+<option value="GT" data-dial="+502">🇬🇹 +502 — Guatemala</option>
+<option value="GN" data-dial="+224">🇬🇳 +224 — Guinea</option>
+<option value="GW" data-dial="+245">🇬🇼 +245 — Guinea-Bissau</option>
+<option value="GY" data-dial="+592">🇬🇾 +592 — Guyana</option>
+<option value="HT" data-dial="+509">🇭🇹 +509 — Haiti</option>
+<option value="HN" data-dial="+504">🇭🇳 +504 — Honduras</option>
+<option value="HK" data-dial="+852">🇭🇰 +852 — Hong Kong</option>
+<option value="HU" data-dial="+36">🇭🇺 +36 — Hungary</option>
+<option value="IS" data-dial="+354">🇮🇸 +354 — Iceland</option>
+<option value="IN" data-dial="+91">🇮🇳 +91 — India</option>
+<option value="ID" data-dial="+62">🇮🇩 +62 — Indonesia</option>
+<option value="IR" data-dial="+98">🇮🇷 +98 — Iran</option>
+<option value="IQ" data-dial="+964">🇮🇶 +964 — Iraq</option>
+<option value="IE" data-dial="+353">🇮🇪 +353 — Ireland</option>
+<option value="IL" data-dial="+972">🇮🇱 +972 — Israel</option>
+<option value="IT" data-dial="+39">🇮🇹 +39 — Italy</option>
+<option value="JM" data-dial="+1876">🇯🇲 +1876 — Jamaica</option>
+<option value="JP" data-dial="+81">🇯🇵 +81 — Japan</option>
+<option value="JO" data-dial="+962">🇯🇴 +962 — Jordan</option>
+<option value="KZ" data-dial="+7">🇰🇿 +7 — Kazakhstan</option>
+<option value="KE" data-dial="+254">🇰🇪 +254 — Kenya</option>
+<option value="KI" data-dial="+686">🇰🇮 +686 — Kiribati</option>
+<option value="KP" data-dial="+850">🇰🇵 +850 — North Korea</option>
+<option value="KR" data-dial="+82">🇰🇷 +82 — South Korea</option>
+<option value="KW" data-dial="+965">🇰🇼 +965 — Kuwait</option>
+<option value="KG" data-dial="+996">🇰🇬 +996 — Kyrgyzstan</option>
+<option value="LA" data-dial="+856">🇱🇦 +856 — Laos</option>
+<option value="LV" data-dial="+371">🇱🇻 +371 — Latvia</option>
+<option value="LB" data-dial="+961">🇱🇧 +961 — Lebanon</option>
+<option value="LS" data-dial="+266">🇱🇸 +266 — Lesotho</option>
+<option value="LR" data-dial="+231">🇱🇷 +231 — Liberia</option>
+<option value="LY" data-dial="+218">🇱🇾 +218 — Libya</option>
+<option value="LI" data-dial="+423">🇱🇮 +423 — Liechtenstein</option>
+<option value="LT" data-dial="+370">🇱🇹 +370 — Lithuania</option>
+<option value="LU" data-dial="+352">🇱🇺 +352 — Luxembourg</option>
+<option value="MO" data-dial="+853">🇲🇴 +853 — Macau</option>
+<option value="MG" data-dial="+261">🇲🇬 +261 — Madagascar</option>
+<option value="MW" data-dial="+265">🇲🇼 +265 — Malawi</option>
+<option value="MY" data-dial="+60">🇲🇾 +60 — Malaysia</option>
+<option value="MV" data-dial="+960">🇲🇻 +960 — Maldives</option>
+<option value="ML" data-dial="+223">🇲🇱 +223 — Mali</option>
+<option value="MT" data-dial="+356">🇲🇹 +356 — Malta</option>
+<option value="MH" data-dial="+692">🇲🇭 +692 — Marshall Islands</option>
+<option value="MR" data-dial="+222">🇲🇷 +222 — Mauritania</option>
+<option value="MU" data-dial="+230">🇲🇺 +230 — Mauritius</option>
+<option value="MX" data-dial="+52">🇲🇽 +52 — Mexico</option>
+<option value="FM" data-dial="+691">🇫🇲 +691 — Micronesia</option>
+<option value="MD" data-dial="+373">🇲🇩 +373 — Moldova</option>
+<option value="MC" data-dial="+377">🇲🇨 +377 — Monaco</option>
+<option value="MN" data-dial="+976">🇲🇳 +976 — Mongolia</option>
+<option value="ME" data-dial="+382">🇲🇪 +382 — Montenegro</option>
+<option value="MA" data-dial="+212">🇲🇦 +212 — Morocco</option>
+<option value="MZ" data-dial="+258">🇲🇿 +258 — Mozambique</option>
+<option value="MM" data-dial="+95">🇲🇲 +95 — Myanmar</option>
+<option value="NA" data-dial="+264">🇳🇦 +264 — Namibia</option>
+<option value="NR" data-dial="+674">🇳🇷 +674 — Nauru</option>
+<option value="NP" data-dial="+977">🇳🇵 +977 — Nepal</option>
+<option value="NL" data-dial="+31">🇳🇱 +31 — Netherlands</option>
+<option value="NZ" data-dial="+64">🇳🇿 +64 — New Zealand</option>
+<option value="NI" data-dial="+505">🇳🇮 +505 — Nicaragua</option>
+<option value="NE" data-dial="+227">🇳🇪 +227 — Niger</option>
+<option value="NG" data-dial="+234">🇳🇬 +234 — Nigeria</option>
+<option value="MK" data-dial="+389">🇲🇰 +389 — North Macedonia</option>
+<option value="NO" data-dial="+47">🇳🇴 +47 — Norway</option>
+<option value="OM" data-dial="+968">🇴🇲 +968 — Oman</option>
+<option value="PK" data-dial="+92">🇵🇰 +92 — Pakistan</option>
+<option value="PW" data-dial="+680">🇵🇼 +680 — Palau</option>
+<option value="PA" data-dial="+507">🇵🇦 +507 — Panama</option>
+<option value="PG" data-dial="+675">🇵🇬 +675 — Papua New Guinea</option>
+<option value="PY" data-dial="+595">🇵🇾 +595 — Paraguay</option>
+<option value="PE" data-dial="+51">🇵🇪 +51 — Peru</option>
+<option value="PH" data-dial="+63">🇵🇭 +63 — Philippines</option>
+<option value="PL" data-dial="+48">🇵🇱 +48 — Poland</option>
+<option value="PT" data-dial="+351">🇵🇹 +351 — Portugal</option>
+<option value="PR" data-dial="+1787">🇵🇷 +1787 — Puerto Rico</option>
+<option value="QA" data-dial="+974">🇶🇦 +974 — Qatar</option>
+<option value="RO" data-dial="+40">🇷🇴 +40 — Romania</option>
+<option value="RU" data-dial="+7">🇷🇺 +7 — Russia</option>
+<option value="RW" data-dial="+250">🇷🇼 +250 — Rwanda</option>
+<option value="KN" data-dial="+1869">🇰🇳 +1869 — Saint Kitts</option>
+<option value="LC" data-dial="+1758">🇱🇨 +1758 — Saint Lucia</option>
+<option value="VC" data-dial="+1784">🇻🇨 +1784 — Saint Vincent</option>
+<option value="WS" data-dial="+685">🇼🇸 +685 — Samoa</option>
+<option value="SM" data-dial="+378">🇸🇲 +378 — San Marino</option>
+<option value="ST" data-dial="+239">🇸🇹 +239 — Sao Tome</option>
+<option value="SA" data-dial="+966">🇸🇦 +966 — Saudi Arabia</option>
+<option value="SN" data-dial="+221">🇸🇳 +221 — Senegal</option>
+<option value="RS" data-dial="+381">🇷🇸 +381 — Serbia</option>
+<option value="SC" data-dial="+248">🇸🇨 +248 — Seychelles</option>
+<option value="SL" data-dial="+232">🇸🇱 +232 — Sierra Leone</option>
+<option value="SG" data-dial="+65">🇸🇬 +65 — Singapore</option>
+<option value="SK" data-dial="+421">🇸🇰 +421 — Slovakia</option>
+<option value="SI" data-dial="+386">🇸🇮 +386 — Slovenia</option>
+<option value="SB" data-dial="+677">🇸🇧 +677 — Solomon Islands</option>
+<option value="SO" data-dial="+252">🇸🇴 +252 — Somalia</option>
+<option value="ZA" data-dial="+27">🇿🇦 +27 — South Africa</option>
+<option value="SS" data-dial="+211">🇸🇸 +211 — South Sudan</option>
+<option value="ES" data-dial="+34">🇪🇸 +34 — Spain</option>
+<option value="LK" data-dial="+94">🇱🇰 +94 — Sri Lanka</option>
+<option value="SD" data-dial="+249">🇸🇩 +249 — Sudan</option>
+<option value="SR" data-dial="+597">🇸🇷 +597 — Suriname</option>
+<option value="SE" data-dial="+46">🇸🇪 +46 — Sweden</option>
+<option value="CH" data-dial="+41">🇨🇭 +41 — Switzerland</option>
+<option value="SY" data-dial="+963">🇸🇾 +963 — Syria</option>
+<option value="TW" data-dial="+886">🇹🇼 +886 — Taiwan</option>
+<option value="TJ" data-dial="+992">🇹🇯 +992 — Tajikistan</option>
+<option value="TZ" data-dial="+255">🇹🇿 +255 — Tanzania</option>
+<option value="TH" data-dial="+66">🇹🇭 +66 — Thailand</option>
+<option value="TL" data-dial="+670">🇹🇱 +670 — Timor-Leste</option>
+<option value="TG" data-dial="+228">🇹🇬 +228 — Togo</option>
+<option value="TO" data-dial="+676">🇹🇴 +676 — Tonga</option>
+<option value="TT" data-dial="+1868">🇹🇹 +1868 — Trinidad</option>
+<option value="TN" data-dial="+216">🇹🇳 +216 — Tunisia</option>
+<option value="TR" data-dial="+90">🇹🇷 +90 — Turkey</option>
+<option value="TM" data-dial="+993">🇹🇲 +993 — Turkmenistan</option>
+<option value="TV" data-dial="+688">🇹🇻 +688 — Tuvalu</option>
+<option value="UG" data-dial="+256">🇺🇬 +256 — Uganda</option>
+<option value="UA" data-dial="+380">🇺🇦 +380 — Ukraine</option>
+<option value="AE" data-dial="+971">🇦🇪 +971 — UAE</option>
+<option value="GB" data-dial="+44">🇬🇧 +44 — United Kingdom</option>
+<option value="US" data-dial="+1" selected>🇺🇸 +1 — United States</option>
+<option value="UY" data-dial="+598">🇺🇾 +598 — Uruguay</option>
+<option value="UZ" data-dial="+998">🇺🇿 +998 — Uzbekistan</option>
+<option value="VU" data-dial="+678">🇻🇺 +678 — Vanuatu</option>
+<option value="VA" data-dial="+379">🇻🇦 +379 — Vatican</option>
+<option value="VE" data-dial="+58">🇻🇪 +58 — Venezuela</option>
+<option value="VN" data-dial="+84">🇻🇳 +84 — Vietnam</option>
+<option value="YE" data-dial="+967">🇾🇪 +967 — Yemen</option>
+<option value="ZM" data-dial="+260">🇿🇲 +260 — Zambia</option>
+<option value="ZW" data-dial="+263">🇿🇼 +263 — Zimbabwe</option>
+<option value="XK" data-dial="+383">+383 — Kosovo</option>
+
+                  </select>
+                  <input type="hidden" name="phoneCountryCode" value="+1" data-approvefy-phone-dial>
+                  <input
+                    type="tel"
+                    id="custom-registration-form-phone-5"
+                    name="phone"
+                    data-field-type="phone"
+                    data-field-label="Phone"
+                    data-step="1"
+                    data-phone-country="US"
+                    placeholder="Numéro de téléphone"
+                     required
+                  >
+                </div>
+              </div>
+              <div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>
+            </div><div class="custom-form-field field-w-100">
+              <label for="approvefy-field-6">Numéro de TVA</label><input
+                type="text"
+                id="approvefy-field-6"
+                name="taxId"
+                data-field-type="tax_id"
+                data-text-format="text"
+                data-field-label="Tax ID"
+                data-step="1"
+                placeholder="Numéro de TVA"
+                
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div></div>
+
+            <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" data-approvefy-submit disabled aria-disabled="true">
+        <span id="btn-text">Soumettre</span>
+        <span id="btn-loading" class="custom-btn-loading" style="display:none;">
+          <span class="custom-btn-spinner" aria-hidden="true"></span>
+          <span>Traitement en cours...</span>
+        </span>
+      </button>
+      <div class="custom-message approvefy-form-footer-message" id="custom-message"></div>
+    </form>
+  </div>
+  <script type="application/json" id="approvefy-storefront-snapshot-evidence-block" data-approvefy-storefront-snapshot>
+    {"schemaVersion":1,"revision":"1796513059781","formId":"cmx9cp2rt0000uxqc0vifgco0","formType":"company","heading":"B2B Company","description":"Please fill out the information below to register your company. Your application will be reviewed by our team.","submitButtonText":"Submit","headingKey":"b2b_company_heading","descriptionKey":"b2b_company_description","submitBuiltin":true,"fields":[{"type":"company","label":"Company Name","required":true,"enabled":true,"width":"100","step":1,"sortKey":"4970d61b-1911-4c2e-9502-ff6f9fdf1819"},{"type":"company_id","label":"Company ID","required":false,"enabled":true,"width":"100","step":1,"sortKey":"1181be01-3d98-479a-a17a-91efc8e7bf5c"},{"type":"first_name","label":"First Name","required":true,"enabled":true,"width":"100","step":1,"sortKey":"4eaf06ce-36c6-4738-9888-f1f04676aabc"},{"type":"last_name","label":"Last Name","required":true,"enabled":true,"width":"100","step":1,"sortKey":"c3b2d287-ac76-439e-b618-d947c39158ae"},{"type":"email","label":"Email","required":true,"enabled":true,"width":"100","step":1,"sortKey":"565ad752-db67-4ded-a19d-56e4a94fcd8c"},{"type":"phone","label":"Phone","required":true,"enabled":true,"width":"100","step":1,"sortKey":"d16a6663-1b9a-43b9-bf39-2e242937f9e4"},{"type":"tax_id","label":"Tax ID","required":false,"enabled":true,"width":"100","step":1,"sortKey":"2399d2a4-a695-4623-8e8e-07fdc4e0fb72"}],"appearanceMode":"custom","appearanceCss":"/* Auto-generated from Settings — do not edit manually */\n#custom-registration-container,\n.approvefy-registration#custom-registration-container,\n[data-approvefy-registration-block] #custom-registration-container {\n  --approvefy-font-family: inherit;\n  --approvefy-card-bg: #ffffff;\n  --approvefy-card-text: #111827;\n  --approvefy-heading-color: #111827;\n  --approvefy-secondary-text: #6b7280;\n  --approvefy-label-color: #0f172a;\n  --approvefy-input-text: #0f172a;\n  --approvefy-input-bg: #ffffff;\n  --approvefy-input-border: #d1d5db;\n  --approvefy-primary-button-bg: #111827;\n  --approvefy-primary-button-text: #ffffff;\n  --approvefy-accent-color: #003128;\n  --approvefy-error-color: #dc2626;\n  --approvefy-success-color: #16a34a;\n  --approvefy-form-max-width: 700px;\n  --approvefy-form-align-margin-inline: auto;\n  --approvefy-form-align-text: left;\n  --approvefy-card-border: #e2e8f0;\n  --approvefy-card-border-width: 1px;\n  --approvefy-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.08);\n  --approvefy-card-radius: 12px;\n  --approvefy-card-padding: 32px;\n  --approvefy-field-gap: 16px;\n  --approvefy-grid-gap: 16px;\n  --approvefy-base-font-size: 14px;\n  --approvefy-title-font-size: 28px;\n  --approvefy-desc-font-size: 15px;\n  --approvefy-label-font-size: 15px;\n  --approvefy-input-font-size: 15px;\n  --approvefy-button-font-size: 15px;\n  --approvefy-input-radius: 8px;\n  --approvefy-input-height: 42px;\n  --approvefy-input-border-width: 1px;\n  --approvefy-button-radius: 10px;\n  --approvefy-button-height: 44px;\n  --approvefy-choice-control-size: 16px;\n  --approvefy-choice-gap: 8px;\n  --approvefy-title-text-align: left;\n  --approvefy-title-text-align-mobile: center;\n  --approvefy-desc-text-align: left;\n  --approvefy-desc-text-align-mobile: center;\n}\n#custom-registration-container,\n#custom-registration-container input,\n#custom-registration-container select,\n#custom-registration-container textarea,\n#custom-registration-container button {\n  font-size: 14px;\n}\n#custom-registration-container {\n  background: var(--approvefy-card-bg);\n  color: var(--approvefy-card-text);\n  padding: var(--approvefy-card-padding);\n  border-radius: var(--approvefy-card-radius);\n  box-shadow: var(--approvefy-card-shadow);\n  border: var(--approvefy-card-border-width) solid var(--approvefy-card-border);\n}\n#custom-registration-container .approvefy-form-title,\n#custom-registration-container h2.approvefy-form-title,\n#custom-registration-container h2 {\n  color: var(--approvefy-heading-color);\n  font-size: var(--approvefy-title-font-size);\n  text-align: var(--approvefy-title-text-align);\n}\n\n#custom-registration-container .approvefy-form-description,\n#custom-registration-container .form-description {\n  font-size: var(--approvefy-desc-font-size);\n  color: var(--approvefy-secondary-text);\n  text-align: var(--approvefy-desc-text-align);\n}\n\n@media (max-width: 749px) {\n  #custom-registration-container .approvefy-form-title,\n  #custom-registration-container h2.approvefy-form-title,\n  #custom-registration-container h2 {\n    text-align: var(--approvefy-title-text-align-mobile);\n  }\n\n  #custom-registration-container .approvefy-form-description,\n  #custom-registration-container .form-description {\n    text-align: var(--approvefy-desc-text-align-mobile);\n  }\n}\n\n#custom-registration-container .custom-form-field > label {\n  font-size: var(--approvefy-label-font-size);\n  color: var(--approvefy-label-color);\n}\n\n#custom-registration-container .custom-form-field .custom-help-text {\n  color: var(--approvefy-secondary-text);\n}\n\n#custom-registration-form .form-fields-grid {\n  gap: var(--approvefy-grid-gap);\n}\n\n#custom-registration-form .custom-form-field input:not([type=\"radio\"]):not([type=\"checkbox\"]),\n#custom-registration-form .custom-form-field textarea,\n#custom-registration-form .custom-form-field select,\n#custom-registration-form .custom-select-trigger,\n#custom-registration-form .custom-country-select-trigger {\n  font-size: var(--approvefy-input-font-size);\n  min-height: var(--approvefy-input-height);\n  color: var(--approvefy-input-text);\n  background: var(--approvefy-input-bg);\n  border-color: var(--approvefy-input-border);\n  border-width: var(--approvefy-input-border-width);\n  border-radius: var(--approvefy-input-radius);\n}\n\n#custom-registration-container .custom-submit-btn,\n#custom-registration-container .custom-next-btn,\n#custom-registration-container .custom-prev-btn {\n  font-size: var(--approvefy-button-font-size);\n  min-height: var(--approvefy-button-height);\n  border-radius: var(--approvefy-button-radius);\n  width: 100%;\n}\n#custom-registration-container .custom-submit-btn,\n#custom-registration-container .custom-next-btn {\n  background: var(--approvefy-primary-button-bg);\n  color: var(--approvefy-primary-button-text);\n  border: 1px solid transparent;\n}\n\n\n#custom-registration-form .custom-phone-wrapper {\n  border-radius: var(--approvefy-input-radius);\n  border-color: var(--approvefy-input-border);\n  background: var(--approvefy-input-bg);\n}\n\n#custom-registration-form .custom-form-field input:not([type=\"radio\"]):not([type=\"checkbox\"]):focus,\n#custom-registration-form .custom-form-field select:focus,\n#custom-registration-form .custom-date-input-wrap:focus-within {\n  border-color: var(--approvefy-accent-color);\n  box-shadow: 0 0 0 3px rgba(0, 49, 40, 0.25);\n}\n\n#custom-registration-container .custom-radio-item input[type=\"radio\"]:checked {\n  border-color: var(--approvefy-accent-color);\n  background-image: radial-gradient(circle at center, var(--approvefy-accent-color) 35%, transparent 36%);\n}\n#custom-registration-container .custom-checkbox-item input[type=\"checkbox\"]:checked {\n  border-color: var(--approvefy-accent-color);\n  background: var(--approvefy-accent-color);\n}\n\n#custom-registration-container .custom-form-field .required,\n#custom-registration-container .custom-field-error,\n#custom-registration-container .custom-checkbox-error,\n#custom-registration-container .custom-phone-error,\n#custom-registration-container .custom-file-upload-error {\n  color: var(--approvefy-error-color);\n}\n\n#custom-registration-container .custom-message.error {\n  background: rgba(220, 38, 38, 0.12);\n  color: var(--approvefy-error-color);\n  border: 1px solid rgba(220, 38, 38, 0.4);\n}\n\n#custom-registration-container .approvefy-approved-card__accent,\n#custom-registration-container .approvefy-success-card {\n  --approvefy-success-accent: var(--approvefy-success-color);\n}\n\n\n/* Appearance template: clean */\n#custom-registration-container {\n  border-radius: var(--approvefy-card-radius);\n  border: 1px solid rgba(24, 24, 27, 0.08);\n  box-shadow:\n    0 1px 2px rgba(15, 23, 42, 0.04),\n    0 20px 50px -18px rgba(15, 23, 42, 0.1);\n}\n#custom-registration-container .custom-submit-btn {\n  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.12);\n}\n\n#custom-registration-container .custom-submit-btn {\n  transition: transform 0.18s ease, box-shadow 0.2s ease, opacity 0.2s ease;\n}\n#custom-registration-container .custom-submit-btn:hover {\n  transform: translateY(-1px);\n}\n","defaultLanguage":"en","languages":["en","fr","de","es","it","nl","pl","pt","si"],"translations":{"en":{"submit":"Submit","processing":"Processing...","phone_placeholder":"Phone number","enter_phone":"Enter your phone number","address_placeholder":"Enter your address","state_placeholder":"State or province","zip_placeholder":"Zip or postal code","select_placeholder":"Select...","no_country_found":"No country found","email":"Email","create_your_account":"Create Your Account","form_description":"Please fill out the information below to create your account. Your registration will be reviewed by our team.","b2b_company_heading":"B2B Company","b2b_company_description":"Please fill out the information below to register your company. Your application will be reviewed by our team.","registration_pending_heading":"Your registration has been submitted successfully.","registration_pending_message":"Your account is currently pending approval. Please check your email for updates and further instructions.","first_name":"First Name","last_name":"Last Name","phone":"Phone Number","company":"Company Name","company_id":"Company ID","tax_id":"Tax ID","address":"Address","city":"City","state":"State / Province","country":"Country","zip_code":"Zip / Postal Code","company_tax_information":"Company Tax Information"},"fr":{"submit":"Soumettre","processing":"Traitement en cours...","phone_placeholder":"Numéro de téléphone","enter_phone":"Saisissez votre numéro de téléphone","address_placeholder":"Saisissez votre adresse","state_placeholder":"État ou province","zip_placeholder":"Code postal","select_placeholder":"Sélectionner...","no_country_found":"Aucun pays trouvé","email":"E-mail","create_your_account":"Créez votre compte","form_description":"Veuillez remplir les informations ci-dessous. Votre inscription sera examinée par notre équipe.","b2b_company_heading":"Entreprise B2B","b2b_company_description":"Veuillez remplir les informations ci-dessous pour enregistrer votre entreprise. Votre demande sera examinée par notre équipe.","registration_pending_heading":"Inscription envoyée","registration_pending_message":"Votre inscription a été envoyée et est en attente d'approbation.","first_name":"Prénom","last_name":"Nom de famille","phone":"Numéro de téléphone","company":"Nom de l'entreprise","company_id":"ID entreprise","tax_id":"Numéro de TVA","address":"Adresse","city":"Ville","state":"État / Région","country":"Pays","zip_code":"Code postal","company_tax_information":"Informations fiscales de l'entreprise"},"de":{"submit":"Absenden","processing":"Wird verarbeitet...","phone_placeholder":"Telefonnummer","enter_phone":"Telefonnummer eingeben","address_placeholder":"Adresse eingeben","state_placeholder":"Bundesland oder Region","zip_placeholder":"PLZ","select_placeholder":"Auswählen...","no_country_found":"Kein Land gefunden","email":"E-Mail","create_your_account":"Erstellen Sie Ihr Konto","form_description":"Bitte füllen Sie die folgenden Informationen aus. Ihre Registrierung wird von unserem Team geprüft.","b2b_company_heading":"B2B-Unternehmen","b2b_company_description":"Bitte füllen Sie die folgenden Informationen aus, um Ihr Unternehmen zu registrieren. Ihre Anfrage wird von unserem Team geprüft.","registration_pending_heading":"Registrierung eingereicht","registration_pending_message":"Ihre Registrierung wurde eingereicht und wartet auf Genehmigung.","first_name":"Vorname","last_name":"Nachname","phone":"Telefonnummer","company":"Firmenname","company_id":"Firmen-ID","tax_id":"Steuer-ID","address":"Adresse","city":"Stadt","state":"Bundesland / Region","country":"Land","zip_code":"PLZ / Postleitzahl","company_tax_information":"Unternehmenssteuerinformationen"},"es":{"submit":"Enviar","processing":"Procesando...","phone_placeholder":"Número de teléfono","enter_phone":"Introduzca su número de teléfono","address_placeholder":"Introduzca su dirección","state_placeholder":"Estado o provincia","zip_placeholder":"Código postal","select_placeholder":"Seleccionar...","no_country_found":"Ningún país encontrado","email":"Correo electrónico","create_your_account":"Cree su cuenta","form_description":"Complete la información a continuación. Nuestro equipo revisará su registro.","b2b_company_heading":"Empresa B2B","b2b_company_description":"Complete la información siguiente para registrar su empresa. Su solicitud será revisada por nuestro equipo.","registration_pending_heading":"Registro enviado","registration_pending_message":"Su registro ha sido enviado y está pendiente de aprobación.","first_name":"Nombre","last_name":"Apellido","phone":"Número de teléfono","company":"Nombre de la empresa","company_id":"ID de empresa","tax_id":"NIF / CIF","address":"Dirección","city":"Ciudad","state":"Estado / Provincia","country":"País","zip_code":"Código postal","company_tax_information":"Información fiscal de la empresa"},"it":{"submit":"Invia","processing":"Elaborazione...","phone_placeholder":"Numero di telefono","enter_phone":"Inserisci il tuo numero di telefono","address_placeholder":"Inserisci il tuo indirizzo","state_placeholder":"Stato o provincia","zip_placeholder":"CAP","select_placeholder":"Seleziona...","no_country_found":"Nessun paese trovato","email":"Email","create_your_account":"Crea il tuo account","form_description":"Compila le informazioni qui sotto. La registrazione sarà esaminata dal nostro team.","b2b_company_heading":"Azienda B2B","b2b_company_description":"Compila le informazioni seguenti per registrare la tua azienda. La richiesta sarà esaminata dal nostro team.","registration_pending_heading":"Registrazione inviata","registration_pending_message":"La registrazione è stata inviata ed è in attesa di approvazione.","first_name":"Nome","last_name":"Cognome","phone":"Numero di telefono","company":"Nome azienda","company_id":"ID azienda","tax_id":"Partita IVA / Codice fiscale","address":"Indirizzo","city":"Città","state":"Stato / Provincia","country":"Paese","zip_code":"CAP","company_tax_information":"Informazioni fiscali dell'azienda"},"nl":{"submit":"Verzenden","processing":"Verwerken...","phone_placeholder":"Telefoonnummer","enter_phone":"Voer uw telefoonnummer in","address_placeholder":"Voer uw adres in","state_placeholder":"Provincie of regio","zip_placeholder":"Postcode","select_placeholder":"Selecteer...","no_country_found":"Geen land gevonden","email":"E-mail","create_your_account":"Maak uw account","form_description":"Vul de onderstaande gegevens in. Uw registratie wordt door ons team beoordeeld.","b2b_company_heading":"B2B-bedrijf","b2b_company_description":"Vul de onderstaande gegevens in om uw bedrijf te registreren. Uw aanvraag wordt door ons team beoordeeld.","registration_pending_heading":"Registratie verzonden","registration_pending_message":"Uw registratie is verzonden en wacht op goedkeuring.","first_name":"Voornaam","last_name":"Achternaam","phone":"Telefoonnummer","company":"Bedrijfsnaam","company_id":"Bedrijfs-ID","tax_id":"BTW-nummer","address":"Adres","city":"Plaats","state":"Provincie / Regio","country":"Land","zip_code":"Postcode","company_tax_information":"Bedrijfsbelastinggegevens"},"pl":{"submit":"Wyślij","processing":"Przetwarzanie...","phone_placeholder":"Numer telefonu","enter_phone":"Wprowadź swój numer telefonu","address_placeholder":"Wprowadź swój adres","state_placeholder":"Województwo lub region","zip_placeholder":"Kod pocztowy","select_placeholder":"Wybierz...","no_country_found":"Nie znaleziono kraju","email":"E-mail","create_your_account":"Utwórz swoje konto","form_description":"Wypełnij poniższe informacje. Twoja rejestracja zostanie sprawdzona przez nasz zespół.","b2b_company_heading":"Firma B2B","b2b_company_description":"Wypełnij poniższe informacje, aby zarejestrować firmę. Twoje zgłoszenie zostanie sprawdzone przez nasz zespół.","registration_pending_heading":"Rejestracja wysłana","registration_pending_message":"Twoja rejestracja została wysłana i oczekuje na zatwierdzenie.","first_name":"Imię","last_name":"Nazwisko","phone":"Numer telefonu","company":"Nazwa firmy","company_id":"ID firmy","tax_id":"NIP / REGON","address":"Adres","city":"Miasto","state":"Województwo / Region","country":"Kraj","zip_code":"Kod pocztowy","company_tax_information":"Informacje podatkowe firmy"},"pt":{"submit":"Enviar","processing":"A processar...","phone_placeholder":"Número de telefone","enter_phone":"Introduza o seu número de telefone","address_placeholder":"Introduza o seu endereço","state_placeholder":"Estado ou província","zip_placeholder":"Código postal","select_placeholder":"Selecionar...","no_country_found":"Nenhum país encontrado","email":"E-mail","create_your_account":"Crie a sua conta","form_description":"Preencha as informações abaixo. O seu registo será analisado pela nossa equipa.","b2b_company_heading":"Empresa B2B","b2b_company_description":"Preencha as informações abaixo para registar a sua empresa. O seu pedido será analisado pela nossa equipa.","registration_pending_heading":"Registo enviado","registration_pending_message":"O seu registo foi enviado e está pendente de aprovação.","first_name":"Nome","last_name":"Sobrenome","phone":"Número de telefone","company":"Nome da empresa","company_id":"ID da empresa","tax_id":"NIF","address":"Endereço","city":"Cidade","state":"Estado / Província","country":"País","zip_code":"Código postal","company_tax_information":"Informações fiscais da empresa"},"si":{"submit":"Submit","processing":"Processing...","phone_placeholder":"Phone number","enter_phone":"Enter your phone number","address_placeholder":"Enter your address","state_placeholder":"State or province","zip_placeholder":"Zip or postal code","select_placeholder":"Select...","no_country_found":"No country found","email":"Email","create_your_account":"Create Your Account","form_description":"Please fill out the information below to create your account. Your registration will be reviewed by our team.","b2b_company_heading":"B2B Company","b2b_company_description":"Please fill out the information below to register your company. Your application will be reviewed by our team.","registration_pending_heading":"Your registration has been submitted successfully.","registration_pending_message":"Your account is currently pending approval. Please check your email for updates and further instructions.","first_name":"First Name","last_name":"Last Name","phone":"Phone Number","company":"Company Name","company_id":"Company ID","tax_id":"Tax ID","address":"Address","city":"City","state":"State / Province","country":"Country","zip_code":"Zip / Postal Code","company_tax_information":"Company Tax Information"}},"messages":{"pendingTitle":"Your registration has been submitted successfully.","pendingMessage":"Your account is currently pending approval. Please check your email for updates and further instructions.","successMessage":"Registration successful! Your account is pending approval. You will receive an email once approved."},"showAuthTabs":false}
+  </script>

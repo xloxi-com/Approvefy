@@ -97,10 +97,6 @@ export function resolveShopifyThemePushCommand(): {
   return { executable: "shopify", baseArgs: [], useShell: true };
 }
 
-export function hasThemeAccessPassword(): boolean {
-  return !!process.env.SHOPIFY_CLI_THEME_TOKEN?.trim();
-}
-
 /** Theme Access app password only — never pass OAuth session tokens to Shopify CLI. */
 export function resolveThemeCliPassword(): string | undefined {
   return process.env.SHOPIFY_CLI_THEME_TOKEN?.trim() || undefined;

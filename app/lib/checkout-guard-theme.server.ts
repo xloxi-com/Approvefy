@@ -3,6 +3,7 @@ import {
   type CheckoutGuardMetafieldValue,
 } from "./checkout-guard-metafield.server";
 import { putThemeAssetViaRest } from "./theme-rest-asset.server";
+import { liquidStringExpression, serializeJsonForLiquidInlineScript } from "./theme-liquid-serialize.server";
 import {
   getMainThemeId,
   readThemeFile,
@@ -44,9 +45,9 @@ function ensureCheckoutGuardInclude(liquid: string): string {
   return `${INCLUDE_BLOCK}${stripped}`;
 }
 
-function enabledSnippet(payload: CheckoutGuardMetafieldValue): string {
-  const json = JSON.stringify(payload);
-  const approvedTag = JSON.stringify(payload.approvedTag || "status:approved");
+export function enabledSnippet(payload: CheckoutGuardMetafieldValue): string {
+  const json = serializeJsonForLiquidInlineScript(payload);
+  const approvedTag = liquidStringExpression(payload.approvedTag || "status:approved");
   return `{% comment %}Approvefy checkout / Buy it now guard. Follows shop.metafields.approvefy.checkout_guard.{% endcomment %}
 {% liquid
   assign approvefy_guard = shop.metafields.approvefy.checkout_guard.value
@@ -108,9 +109,10 @@ shopify-accelerated-checkout-button {
 }
 </style>
 <script>
-window.__APPROVEFY_CHECKOUT_GUARD__ = ${json};
-window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ = true;
 (function () {
+  try { if (window.Shopify && window.Shopify.designMode) return; } catch (eDm) {}
+  window.__APPROVEFY_CHECKOUT_GUARD__ = ${json};
+  window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ = true;
   if (window.__approvefyEarlyCheckoutGuard) return;
   window.__approvefyEarlyCheckoutGuard = true;
   var g = window.__APPROVEFY_CHECKOUT_GUARD__ || {};
@@ -160,11 +162,19 @@ window.__APPROVEFY_CHECKOUT_GUARD_INJECTED__ = true;
   }
   function go() {
     if (!dest) return;
-    if (dest.indexOf('http://') === 0 || dest.indexOf('https://') === 0) {
-      window.location.href = dest;
+    var trimmed = String(dest).trim();
+    if (!trimmed || trimmed.indexOf('//') === 0 || trimmed.indexOf('/\\\\') === 0) return;
+    if (trimmed.indexOf('http://') === 0 || trimmed.indexOf('https://') === 0) {
+      try {
+        var parsedDest = new URL(trimmed);
+        if (parsedDest.protocol === 'https:' || parsedDest.protocol === 'http:') {
+          window.location.href = parsedDest.href;
+        }
+      } catch (_err) {}
       return;
     }
-    window.location.href = dest.indexOf('/') === 0 ? dest : '/' + dest;
+    if (trimmed.indexOf(':') !== -1 && trimmed.indexOf('/') !== 0) return;
+    window.location.href = trimmed.indexOf('/') === 0 ? trimmed : '/' + trimmed;
   }
   function showModal() {
     if (typeof window.__approvefyHandleCheckoutIntercept === 'function') {

@@ -1,0 +1,429 @@
+{
+  "shop": "test-kqnmlfaz.myshopify.com",
+  "apiVersion": "2026-10",
+  "at": "2026-12-08T00:13:18.810Z",
+  "counts": {
+    "PASS": 43,
+    "FAIL": 0,
+    "BLOCKED": 2,
+    "NOT_VERIFIED": 0,
+    "total": 45
+  },
+  "blockers": [
+    {
+      "code": "PCD_EMAIL_SELECT",
+      "message": "Email field SELECT blocked on development app"
+    },
+    {
+      "code": "PCD_PHONE_SELECT",
+      "message": "Phone field SELECT blocked on development app"
+    }
+  ],
+  "matrix": [
+    {
+      "field": "admin_ui.pcd_badge.first_name",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.last_name",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.email",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.phone",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.address",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.city",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.state",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.zip_code",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.pcd_badge.country",
+      "submittedValue": "Protected",
+      "dbPersistence": "helper=true",
+      "shopifyDestination": "Form Builder Protected badge",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "admin_ui.native_dest.first_name",
+      "submittedValue": "Shopify Customer → firstName",
+      "dbPersistence": "Shopify Customer → firstName (on approval).",
+      "shopifyDestination": "read-only native destination copy",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "export.password_internal",
+      "submittedValue": "password keys hidden",
+      "dbPersistence": "true",
+      "shopifyDestination": "Approvefy-only / never export",
+      "graphqlReadback": "n/a (STATIC)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "store.capabilities",
+      "submittedValue": "B2B probe",
+      "dbPersistence": "{\"plan\":\"Basic\",\"accounts\":\"NEW_CUSTOMER_ACCOUNTS\",\"b2bCompaniesAccessible\":true}",
+      "shopifyDestination": "Company API when accessible",
+      "graphqlReadback": "{\"b2bOk\":true}",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.db.first_name",
+      "submittedValue": "ApprovefyP20",
+      "dbPersistence": "ApprovefyP20",
+      "shopifyDestination": "Customer.firstName",
+      "graphqlReadback": "(pending approval)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.db.phone_e164",
+      "submittedValue": "+14155550192",
+      "dbPersistence": "+14155550192",
+      "shopifyDestination": "Customer.phone",
+      "graphqlReadback": "(pending approval)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.db.file_storage_ref",
+      "submittedValue": "storage://b2b-uploads/test-kqnmlfaz.myshopify.com/phase20/1796688758992/synthetic-doc.pdf",
+      "dbPersistence": "storage://b2b-uploads/test-kqnmlfaz.myshopify.com/phase20/1796688758992/synthetic-doc.pdf",
+      "shopifyDestination": "Approvefy private storage only",
+      "graphqlReadback": "n/a (never Shopify Files)",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.db.approvefy_only",
+      "submittedValue": "stay-in-approvefy",
+      "dbPersistence": "stay-in-approvefy",
+      "shopifyDestination": "Approvefy-only (no metafield mapping)",
+      "graphqlReadback": "must remain in Registration.customData only",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.approval.lifecycle",
+      "submittedValue": "approved",
+      "dbPersistence": "approved",
+      "shopifyDestination": "Customer create/update + tags",
+      "graphqlReadback": "gid://shopify/Customer/10194085543983",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.pcd.registration_preserved",
+      "submittedValue": "approvefy-p20-ws-1796688758992@example.com",
+      "dbPersistence": "approvefy-p20-ws-1796688758992@example.com",
+      "shopifyDestination": "Registration row retained regardless of Shopify PCD",
+      "graphqlReadback": "n/a",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.first_name",
+      "submittedValue": "ApprovefyP20",
+      "dbPersistence": "ApprovefyP20",
+      "shopifyDestination": "Customer.firstName",
+      "graphqlReadback": "ApprovefyP20",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.last_name",
+      "submittedValue": "Ws758992",
+      "dbPersistence": "Ws758992",
+      "shopifyDestination": "Customer.lastName",
+      "graphqlReadback": "Ws758992",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.address1",
+      "submittedValue": "300 Synthetic Lane",
+      "dbPersistence": "300 Synthetic Lane",
+      "shopifyDestination": "MailingAddress.address1",
+      "graphqlReadback": "300 Synthetic Lane",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.address.company",
+      "submittedValue": "Approvefy P20 Wholesale 1796688758992",
+      "dbPersistence": "Approvefy P20 Wholesale 1796688758992",
+      "shopifyDestination": "MailingAddress.company",
+      "graphqlReadback": "Approvefy P20 Wholesale 1796688758992",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.approved_tag",
+      "submittedValue": "status:approved",
+      "dbPersistence": "approved",
+      "shopifyDestination": "Customer.tags",
+      "graphqlReadback": "[\"status:approved\"]",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.shopify.email",
+      "submittedValue": "approvefy-p20-ws-1796688758992@example.com",
+      "dbPersistence": "approvefy-p20-ws-1796688758992@example.com",
+      "shopifyDestination": "Customer.email",
+      "graphqlReadback": "(PCD — email SELECT blocked)",
+      "result": "BLOCKED",
+      "notes": "BLOCKED — Shopify PCD permission (Level 2 Email). Registration preserved."
+    },
+    {
+      "field": "wholesale.shopify.phone",
+      "submittedValue": "+14155550192",
+      "dbPersistence": "+14155550192",
+      "shopifyDestination": "Customer.phone (E.164)",
+      "graphqlReadback": "(PCD — phone SELECT blocked)",
+      "result": "BLOCKED",
+      "notes": "BLOCKED — Shopify PCD permission (Level 2 Phone). Registration.phone retained."
+    },
+    {
+      "field": "wholesale.metafield.text",
+      "submittedValue": "p20-wholesale-note",
+      "dbPersistence": "custom_note in customData",
+      "shopifyDestination": "Customer metafield approvefy_qa.p20_note_1796688758992",
+      "graphqlReadback": "p20-wholesale-note",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.metafield.url",
+      "submittedValue": "https://example.com/p20-wholesale",
+      "dbPersistence": "custom_url in customData",
+      "shopifyDestination": "Customer metafield approvefy_qa.p20_url_1796688758992",
+      "graphqlReadback": "https://example.com/p20-wholesale",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.metafield.number",
+      "submittedValue": "42",
+      "dbPersistence": "custom_number in customData",
+      "shopifyDestination": "Customer metafield approvefy_qa.p20_num_1796688758992",
+      "graphqlReadback": "42",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.newsletter.email_opt_in",
+      "submittedValue": "SUBSCRIBED",
+      "dbPersistence": "true",
+      "shopifyDestination": "Customer email marketing consent",
+      "graphqlReadback": "SUBSCRIBED",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "wholesale.newsletter.sms_no_opt_in",
+      "submittedValue": "unchanged / not UNSUBSCRIBED forced",
+      "dbPersistence": "false",
+      "shopifyDestination": "explicit_opt_in_only — never push UNSUBSCRIBED on approval",
+      "graphqlReadback": "NOT_SUBSCRIBED",
+      "result": "PASS",
+      "notes": "Unchecked SMS must not overwrite existing consent with UNSUBSCRIBED on approval"
+    },
+    {
+      "field": "wholesale.approval.retry_idempotent",
+      "submittedValue": "still approved; no duplicate customer",
+      "dbPersistence": "gid://shopify/Customer/10194085543983",
+      "shopifyDestination": "approveCustomer",
+      "graphqlReadback": "Rejected or already approved customers cannot be approved again. They would need to register again to be approved.",
+      "result": "PASS",
+      "notes": "Rejected or already approved customers cannot be approved again. They would need to register again to be approved."
+    },
+    {
+      "field": "newsletter.no_opt_in.lifecycle",
+      "submittedValue": "approved",
+      "dbPersistence": "approved",
+      "shopifyDestination": "Customer (no marketing write for unchecked)",
+      "graphqlReadback": "gid://shopify/Customer/10194085773359",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.approval.lifecycle",
+      "submittedValue": "approved + company/location",
+      "dbPersistence": "{\"status\":\"approved\",\"companyId\":\"gid://shopify/Company/20637483055\",\"locationId\":\"gid://shopify/CompanyLocation/248618090543\"}",
+      "shopifyDestination": "Company + CompanyLocation + Customer",
+      "graphqlReadback": "ok",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.shopify.name",
+      "submittedValue": "Approvefy P20 Company 1796688758992",
+      "dbPersistence": "Approvefy P20 Company 1796688758992",
+      "shopifyDestination": "Company.name",
+      "graphqlReadback": "Approvefy P20 Company 1796688758992",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.shopify.externalId",
+      "submittedValue": "AFY-P20-1796688758992",
+      "dbPersistence": "AFY-P20-1796688758992",
+      "shopifyDestination": "Company.externalId",
+      "graphqlReadback": "AFY-P20-1796688758992",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.location.address1",
+      "submittedValue": "400 Synthetic Parkway",
+      "dbPersistence": "400 Synthetic Parkway",
+      "shopifyDestination": "CompanyLocation shippingAddress",
+      "graphqlReadback": "400 Synthetic Parkway",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.location.taxRegistrationId",
+      "submittedValue": "VAT-P20-001",
+      "dbPersistence": "VAT-P20-001",
+      "shopifyDestination": "companyLocationTaxSettingsUpdate.taxRegistrationId",
+      "graphqlReadback": "VAT-P20-001",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.location.taxExempt_not_auto",
+      "submittedValue": "false (collect_tax)",
+      "dbPersistence": "b2bTaxSetting=collect_tax",
+      "shopifyDestination": "taxExempt must NOT follow taxRegistrationId alone",
+      "graphqlReadback": "false",
+      "result": "PASS",
+      "notes": "Never auto tax-exempt merely because tax registration supplied"
+    },
+    {
+      "field": "company.location.metafield",
+      "submittedValue": "p20-location-ok",
+      "dbPersistence": "direct set",
+      "shopifyDestination": "CompanyLocation metafield",
+      "graphqlReadback": "p20-location-ok",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "company.metafield",
+      "submittedValue": "p20-company-ok",
+      "dbPersistence": "direct set",
+      "shopifyDestination": "Company metafield",
+      "graphqlReadback": "p20-company-ok",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "edge.empty_optional_fields",
+      "submittedValue": "phone/tax/address empty",
+      "dbPersistence": "{\"status\":\"approved\",\"phone\":null,\"taxId\":null}",
+      "shopifyDestination": "Company create without optional address/tax",
+      "graphqlReadback": "gid://shopify/Company/20637515823",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "security.cross_tenant_rejection",
+      "submittedValue": "other-tenant registration must not approve on test-kqnmlfaz",
+      "dbPersistence": "pending",
+      "shopifyDestination": "tenant-scoped approveCustomer",
+      "graphqlReadback": "Registration not found. This customer may have been removed.",
+      "result": "PASS",
+      "notes": ""
+    },
+    {
+      "field": "edge.duplicate_mapping_destinations",
+      "submittedValue": "Form Builder rejects duplicate namespace.key owner",
+      "dbPersistence": "save validation in app.form-builder.tsx",
+      "shopifyDestination": "Customer/Company/Location metafield",
+      "graphqlReadback": "STATIC",
+      "result": "PASS",
+      "notes": "Covered by Form Builder save guard + phase19/phase06 tests"
+    },
+    {
+      "field": "edge.hidden_conditional_no_shopify_write",
+      "submittedValue": "SHOULD_NOT_SYNC",
+      "dbPersistence": "present in customData for audit only",
+      "shopifyDestination": "no metafield mapping entry",
+      "graphqlReadback": "not written to Shopify metafields",
+      "result": "PASS",
+      "notes": "Metafield sync skips unmapped + CONDITIONAL_HIDDEN (phase19/STATIC)"
+    },
+    {
+      "field": "edge.multi_step_approval",
+      "submittedValue": "approved",
+      "dbPersistence": "approved",
+      "shopifyDestination": "Customer + address",
+      "graphqlReadback": "gid://shopify/Customer/10194086756399",
+      "result": "PASS",
+      "notes": ""
+    }
+  ]
+}

@@ -1,27 +1,23 @@
 /**
- * Company Tax Information editor — Shopify Polaris disclosure rows.
+ * Company Tax Information editor — Shopify Polaris web components with modal editing.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Badge,
-  BlockStack,
-  Box,
-  Button,
-  Checkbox,
-  Collapsible,
-  Divider,
-  FormLayout,
-  InlineStack,
-  Select,
-  TextField,
-} from "@shopify/polaris";
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  DeleteIcon,
-  PlusCircleIcon,
-} from "@shopify/polaris-icons";
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { TEXT_FORMAT_OPTIONS } from "../lib/text-format";
 import {
   COMPANY_TAX_FIELD_TYPE_OPTIONS,
@@ -37,57 +33,96 @@ import {
   type CompanyTaxInformationConfig,
   type CompanyTaxShopifyMapping,
 } from "../lib/company-tax-information";
+import {
+  readPolarisCheckboxChecked,
+  readPolarisFieldValue,
+} from "../lib/polaris-field-events";
 
 type CountryOption = { label: string; value: string };
 
-function DisclosureRow({
-  id,
-  open,
+type OverlayModalElement = HTMLElement & {
+  showOverlay?: () => void;
+  hideOverlay?: () => void;
+};
+
+function SortableTaxFieldRow({
+  fieldId,
   title,
-  badge,
-  onToggle,
-  actions,
+  subtitle,
+  isEditing,
+  onEdit,
+  onDelete,
   children,
 }: {
-  id: string;
-  open: boolean;
+  fieldId: string;
   title: string;
-  badge?: string;
-  onToggle: () => void;
-  actions?: ReactNode;
+  subtitle?: string;
+  isEditing: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
   children?: ReactNode;
 }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: fieldId,
+  });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : 1,
+  };
   return (
-    <Box borderWidth="025" borderColor="border" borderRadius="200" overflowX="hidden" overflowY="hidden">
-      <Box paddingInline="200" paddingBlock="100">
-        <InlineStack align="space-between" blockAlign="center" wrap={false} gap="200">
-          <InlineStack gap="200" blockAlign="center" wrap={false}>
-            <Button
-              variant="plain"
-              onClick={onToggle}
-              textAlign="start"
-              disclosure={open ? "up" : "down"}
-              accessibilityLabel={open ? `Collapse ${title}` : `Expand ${title}`}
-            >
-              {title}
-            </Button>
-            {badge ? <Badge size="small">{badge}</Badge> : null}
-          </InlineStack>
-          {actions ? (
-            <InlineStack gap="0" blockAlign="center" wrap={false}>
-              {actions}
-            </InlineStack>
-          ) : null}
-        </InlineStack>
-      </Box>
-      <Collapsible open={open} id={id}>
-        {children ? (
-          <Box padding="300" borderBlockStartWidth="025" borderColor="border" background="bg-surface-secondary">
-            {children}
-          </Box>
+    <div ref={setNodeRef} style={style}>
+      <s-box border="base" borderRadius="base" overflow="hidden">
+        <s-box paddingInline="small" paddingBlock="small-200">
+          <s-stack
+            direction="inline"
+            justifyContent="space-between"
+            alignItems="center"
+            gap="small-200"
+          >
+            <s-stack direction="inline" gap="small" alignItems="center">
+              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- drag handle from @dnd-kit */}
+              <div
+                {...attributes}
+                {...listeners}
+                aria-label="Drag to reorder field"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                <s-icon type="drag-handle" color="subdued" />
+              </div>
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-text type="strong">{title}</s-text>
+                {subtitle ? <s-badge tone="neutral">{subtitle}</s-badge> : null}
+              </s-stack>
+            </s-stack>
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <s-button
+                variant="tertiary"
+                icon={isEditing ? "check" : "edit"}
+                onClick={onEdit}
+                accessibilityLabel={isEditing ? `Done editing ${title}` : `Edit ${title}`}
+              />
+              <s-button
+                variant="tertiary"
+                tone="critical"
+                icon="delete"
+                onClick={onDelete}
+                accessibilityLabel={`Delete ${title}`}
+              />
+            </s-stack>
+          </s-stack>
+        </s-box>
+        {isEditing && children ? (
+          <>
+            <s-divider />
+            <s-box padding="small" background="subdued">
+              {children}
+            </s-box>
+          </>
         ) : null}
-      </Collapsible>
-    </Box>
+      </s-box>
+    </div>
   );
 }
 
@@ -103,50 +138,57 @@ export function CompanyTaxInformationEditor({
   onChange: (next: CompanyTaxInformationConfig) => void;
 }) {
   const safe = useMemo(() => sanitizeCompanyTaxInformationConfig(config), [config]);
-  const [openCountry, setOpenCountry] = useState<string | null>(
-    () => safe.countries[0]?.countryCode ?? null,
+  const [editingCountryCode, setEditingCountryCode] = useState<string | null>(null);
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
+  const modalRef = useRef<OverlayModalElement | null>(null);
+
+  const editingCountry = useMemo(
+    () => safe.countries.find((c) => c.countryCode === editingCountryCode) ?? null,
+    [safe.countries, editingCountryCode],
   );
-  const [openFieldId, setOpenFieldId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = modalRef.current;
+    if (!el) return;
+    if (editingCountry) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [editingCountry]);
 
   const configuredCodes = useMemo(
     () => new Set(safe.countries.map((c) => c.countryCode)),
     [safe.countries],
   );
 
-  const addCountryOptions = useMemo(
-    () => [
-      { label: "Add country…", value: "" },
-      ...countryOptions.filter((o) => o.value && !configuredCodes.has(o.value)),
-    ],
-    [countryOptions, configuredCodes],
-  );
+  const addCountryOptions = useMemo(() => {
+    const rest = countryOptions.filter((o) => !configuredCodes.has(normalizeCountryCode(o.value)));
+    return [{ label: "Add country…", value: "" }, ...rest];
+  }, [countryOptions, configuredCodes]);
 
-  const update = (partial: Partial<CompanyTaxInformationConfig>) => {
-    onChange(sanitizeCompanyTaxInformationConfig({ ...safe, ...partial }));
+  const update = (patch: Partial<CompanyTaxInformationConfig>) => {
+    onChange(sanitizeCompanyTaxInformationConfig({ ...safe, ...patch }));
   };
 
-  const updateAddress = (partial: Partial<CompanyTaxInformationConfig["address"]>) => {
-    const nextAddress = { ...safe.address, ...partial };
-    // Country always lives in this element; Show Address only toggles street fields.
-    nextAddress.countrySource = "internal";
-    update({ address: nextAddress });
+  const updateAddress = (patch: Partial<CompanyTaxInformationConfig["address"]>) => {
+    update({ address: { ...safe.address, ...patch } });
   };
 
-  const setCountries = (countries: CompanyTaxCountryConfig[]) => update({ countries });
+  const setCountries = (countries: CompanyTaxCountryConfig[]) => {
+    update({ countries });
+  };
 
-  const addCountry = (code: string) => {
-    const countryCode = normalizeCountryCode(code);
+  const addCountry = (rawCode: string) => {
+    const countryCode = normalizeCountryCode(rawCode);
     if (!countryCode || configuredCodes.has(countryCode)) return;
     setCountries([...safe.countries, { countryCode, fields: [] }]);
-    setOpenCountry(countryCode);
-    setOpenFieldId(null);
+    setEditingCountryCode(countryCode);
+    setEditingFieldId(null);
   };
 
   const removeCountry = (countryCode: string) => {
     setCountries(safe.countries.filter((c) => c.countryCode !== countryCode));
-    if (openCountry === countryCode) {
-      setOpenCountry(null);
-      setOpenFieldId(null);
+    if (editingCountryCode === countryCode) {
+      setEditingCountryCode(null);
+      setEditingFieldId(null);
     }
   };
 
@@ -161,8 +203,7 @@ export function CompanyTaxInformationEditor({
     if (!country) return;
     const next = createEmptyCompanyTaxCustomField();
     updateCountryFields(countryCode, [...country.fields, next]);
-    setOpenCountry(countryCode);
-    setOpenFieldId(next.id);
+    setEditingFieldId(next.id);
   };
 
   const updateField = (
@@ -179,7 +220,6 @@ export function CompanyTaxInformationEditor({
         const next = { ...f, ...patch };
         if (patch.label !== undefined) {
           next.key = deriveInternalKeyFromLabel(patch.label);
-          // Keep metafield key aligned when it was empty or still matched the old key.
           if (
             !sanitizeInternalKey(f.metafieldKey) ||
             sanitizeInternalKey(f.metafieldKey) === sanitizeInternalKey(f.key)
@@ -205,24 +245,28 @@ export function CompanyTaxInformationEditor({
       countryCode,
       country.fields.filter((f) => f.id !== fieldId),
     );
-    if (openFieldId === fieldId) setOpenFieldId(null);
+    if (editingFieldId === fieldId) setEditingFieldId(null);
   };
 
-  const moveField = (countryCode: string, fieldId: string, dir: -1 | 1) => {
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 5 },
+    }),
+  );
+
+  const handleFieldDragEnd = (countryCode: string, event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
     const country = safe.countries.find((c) => c.countryCode === countryCode);
     if (!country) return;
-    const idx = country.fields.findIndex((f) => f.id === fieldId);
-    const nextIdx = idx + dir;
-    if (idx < 0 || nextIdx < 0 || nextIdx >= country.fields.length) return;
-    const fields = [...country.fields];
-    const [row] = fields.splice(idx, 1);
-    fields.splice(nextIdx, 0, row);
-    updateCountryFields(countryCode, fields);
+    const oldIndex = country.fields.findIndex((f) => f.id === active.id);
+    const newIndex = country.fields.findIndex((f) => f.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    updateCountryFields(countryCode, arrayMove(country.fields, oldIndex, newIndex));
   };
 
   const countryLabel = (code: string) => {
     const label = countryOptions.find((o) => o.value === code)?.label || code;
-    // Options may already be "Netherlands (NL)" — avoid "Netherlands (NL) (NL)".
     return label.includes(`(${code})`) ? label : `${label} (${code})`;
   };
 
@@ -249,198 +293,306 @@ export function CompanyTaxInformationEditor({
   };
 
   return (
-    <BlockStack gap="300">
-      <Checkbox
-        label="Show Company"
-        checked={safe.showCompany !== false}
-        onChange={(val) => update({ showCompany: val })}
-        helpText="Company name (needed to approve)"
-      />
-      <Checkbox
-        label="Show Address"
-        checked={safe.address.enabled}
-        onChange={(val) => updateAddress({ enabled: val })}
-        helpText={
-          safe.address.enabled
-            ? "ON: Address + Country"
-            : "OFF: Country only"
-        }
-      />
-      <Checkbox
-        label="Show all countries"
-        checked={safe.address.showAllCountries === true}
-        onChange={(val) => updateAddress({ showAllCountries: val })}
-        helpText="OFF = Markets only · ON = worldwide"
-      />
+    <s-query-container>
+      <s-stack direction="block" gap="small">
+        <s-stack direction="inline" gap="base" alignItems="center">
+          <s-checkbox
+            label="Show Company"
+            checked={safe.showCompany !== false}
+            onChange={(e) =>
+              update({
+                showCompany: readPolarisCheckboxChecked(e),
+              })
+            }
+          />
+          <s-checkbox
+            label="Show Address"
+            checked={safe.address.enabled}
+            onChange={(e) =>
+              updateAddress({
+                enabled: readPolarisCheckboxChecked(e),
+              })
+            }
+          />
+          <s-checkbox
+            label="All countries"
+            checked={safe.address.showAllCountries === true}
+            onChange={(e) =>
+              updateAddress({
+                showAllCountries: readPolarisCheckboxChecked(e),
+              })
+            }
+          />
+        </s-stack>
 
-      <Divider />
+        <s-divider />
 
-      <Select
-        label={`Countries (${safe.countries.length})`}
-        options={addCountryOptions}
-        value=""
-        onChange={(val) => {
-          if (val) addCountry(val);
+        <s-select
+          label={`Countries (${safe.countries.length})`}
+          value=""
+          onChange={(e) => {
+            const val = readPolarisFieldValue(e);
+            if (val) {
+              addCountry(val);
+              const target = e.currentTarget as unknown as { value?: string } | null;
+              if (target) target.value = "";
+            }
+          }}
+        >
+          {addCountryOptions.map((opt) => (
+            <s-option key={opt.value} value={opt.value}>
+              {opt.label}
+            </s-option>
+          ))}
+        </s-select>
+
+        {safe.countries.length > 0 && (
+          <s-stack direction="block" gap="small-200">
+            {safe.countries.map((country) => (
+              <s-box
+                key={country.countryCode}
+                border="base"
+                borderRadius="base"
+                paddingInline="small"
+                paddingBlock="small-200"
+              >
+                <s-stack
+                  direction="inline"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap="small-200"
+                >
+                  <s-stack direction="inline" gap="small-200" alignItems="center">
+                    <s-text type="strong">{countryLabel(country.countryCode)}</s-text>
+                    <s-badge tone="neutral">{country.fields.length}</s-badge>
+                  </s-stack>
+                  <s-stack direction="inline" gap="small-200" alignItems="center">
+                    <s-button
+                      variant="tertiary"
+                      icon="edit"
+                      onClick={() => {
+                        setEditingCountryCode(country.countryCode);
+                        setEditingFieldId(null);
+                      }}
+                      accessibilityLabel={`Edit ${countryLabel(country.countryCode)}`}
+                    />
+                    <s-button
+                      variant="tertiary"
+                      tone="critical"
+                      icon="delete"
+                      onClick={() => removeCountry(country.countryCode)}
+                      accessibilityLabel={`Remove ${country.countryCode}`}
+                    />
+                  </s-stack>
+                </s-stack>
+              </s-box>
+            ))}
+          </s-stack>
+        )}
+      </s-stack>
+
+      <s-modal
+        id="cti-country-edit-modal"
+        ref={(el) => {
+          modalRef.current = el as OverlayModalElement | null;
         }}
-      />
-
-      <BlockStack gap="200">
-        {safe.countries.map((country) => {
-          const countryOpen = openCountry === country.countryCode;
-          return (
-            <DisclosureRow
-              key={country.countryCode}
-              id={`cti-country-${country.countryCode}`}
-              open={countryOpen}
-              title={countryLabel(country.countryCode)}
-              badge={String(country.fields.length)}
-              onToggle={() => {
-                setOpenCountry((prev) =>
-                  prev === country.countryCode ? null : country.countryCode,
-                );
-                setOpenFieldId(null);
-              }}
-              actions={
-                <Button
-                  variant="plain"
-                  tone="critical"
-                  icon={DeleteIcon}
-                  onClick={() => removeCountry(country.countryCode)}
-                  accessibilityLabel={`Remove ${country.countryCode}`}
-                />
-              }
-            >
-              <BlockStack gap="200">
-                {country.fields.map((field, fieldIndex) => {
-                  const fieldOpen = openFieldId === field.id;
-                  return (
-                    <DisclosureRow
-                      key={field.id}
-                      id={`cti-field-${field.id}`}
-                      open={fieldOpen}
-                      title={`${field.label || `Field ${fieldIndex + 1}`}${field.required ? " *" : ""}`}
-                      onToggle={() =>
-                        setOpenFieldId((prev) => (prev === field.id ? null : field.id))
-                      }
-                      actions={
-                        <>
-                          <Button
-                            variant="plain"
-                            icon={ArrowUpIcon}
-                            disabled={fieldIndex === 0}
-                            onClick={() => moveField(country.countryCode, field.id, -1)}
-                            accessibilityLabel="Move up"
-                          />
-                          <Button
-                            variant="plain"
-                            icon={ArrowDownIcon}
-                            disabled={fieldIndex === country.fields.length - 1}
-                            onClick={() => moveField(country.countryCode, field.id, 1)}
-                            accessibilityLabel="Move down"
-                          />
-                          <Button
-                            variant="plain"
-                            tone="critical"
-                            icon={DeleteIcon}
-                            onClick={() => removeField(country.countryCode, field.id)}
-                            accessibilityLabel="Delete field"
-                          />
-                        </>
-                      }
-                    >
-                      <FormLayout>
-                        <TextField
-                          label="Label"
-                          value={field.label}
-                          onChange={(val) =>
-                            updateField(country.countryCode, field.id, { label: val })
-                          }
-                          autoComplete="off"
-                        />
-                        <FormLayout.Group>
-                          <Select
-                            label="Type"
-                            options={COMPANY_TAX_FIELD_TYPE_OPTIONS}
-                            value={field.type}
-                            onChange={(val) =>
-                              updateField(country.countryCode, field.id, {
-                                type: val as CompanyTaxCustomField["type"],
-                              })
-                            }
-                          />
-                          <Select
-                            label="Validation"
-                            options={TEXT_FORMAT_OPTIONS}
-                            value={field.textFormat ?? "text"}
-                            onChange={(val) =>
-                              updateField(country.countryCode, field.id, {
-                                textFormat: val,
-                              })
-                            }
-                            disabled={field.type === "number"}
-                          />
-                        </FormLayout.Group>
-                        <Select
-                          label="Shopify"
-                          options={shopifyMappingOptionsForField(
-                            country,
-                            field.id,
-                            field.shopifyMapping,
-                          )}
-                          value={field.shopifyMapping}
-                          onChange={(val) =>
-                            updateField(country.countryCode, field.id, {
-                              shopifyMapping:
-                                val as CompanyTaxCustomField["shopifyMapping"],
-                            })
-                          }
-                        />
-                        {field.shopifyMapping === "company_metafield" ? (
-                          <FormLayout.Group>
-                            <TextField
-                              label="Namespace"
-                              value={field.metafieldNamespace ?? "custom"}
-                              onChange={(val) =>
-                                updateField(country.countryCode, field.id, {
-                                  metafieldNamespace: val,
-                                })
-                              }
-                              autoComplete="off"
-                            />
-                            <TextField
-                              label="Metafield key"
-                              value={field.metafieldKey ?? field.key}
-                              onChange={(val) =>
-                                updateField(country.countryCode, field.id, {
-                                  metafieldKey: sanitizeInternalKey(val),
-                                })
-                              }
-                              autoComplete="off"
-                            />
-                          </FormLayout.Group>
-                        ) : null}
-                        <Checkbox
-                          label="Required"
-                          checked={field.required}
-                          onChange={(val) =>
-                            updateField(country.countryCode, field.id, {
-                              required: val,
-                            })
-                          }
-                        />
-                      </FormLayout>
-                    </DisclosureRow>
-                  );
-                })}
-
-                <Button icon={PlusCircleIcon} onClick={() => addField(country.countryCode)}>
+        heading={editingCountry ? countryLabel(editingCountry.countryCode) : "Tax fields"}
+        onHide={() => {
+          setEditingCountryCode(null);
+          setEditingFieldId(null);
+        }}
+      >
+        {editingCountry ? (
+          <s-query-container>
+            <s-stack direction="block" gap="base">
+              <s-stack
+                direction="inline"
+                justifyContent="space-between"
+                alignItems="center"
+              >
+                <s-text color="subdued">
+                  Drag to reorder fields or click edit to configure.
+                </s-text>
+                <s-button
+                  variant="secondary"
+                  icon="plus"
+                  onClick={() => addField(editingCountry.countryCode)}
+                >
                   Add field
-                </Button>
-              </BlockStack>
-            </DisclosureRow>
-          );
-        })}
-      </BlockStack>
-    </BlockStack>
+                </s-button>
+              </s-stack>
+
+              {editingCountry.fields.length === 0 ? (
+                <s-paragraph color="subdued">
+                  No tax fields yet. Click Add field to create one.
+                </s-paragraph>
+              ) : (
+                <s-stack direction="block" gap="small-200">
+                  <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={(event) => handleFieldDragEnd(editingCountry.countryCode, event)}
+                  >
+                    <SortableContext
+                      items={editingCountry.fields.map((f) => f.id)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      {editingCountry.fields.map((field, fieldIndex) => (
+                        <SortableTaxFieldRow
+                          key={field.id}
+                          fieldId={field.id}
+                          title={`${field.label || `Field ${fieldIndex + 1}`}${field.required ? " *" : ""}`}
+                          subtitle={field.type}
+                          isEditing={editingFieldId === field.id}
+                          onEdit={() =>
+                            setEditingFieldId((prev) => (prev === field.id ? null : field.id))
+                          }
+                          onDelete={() => removeField(editingCountry.countryCode, field.id)}
+                        >
+                          <s-stack direction="block" gap="small">
+                            <s-grid
+                              gridTemplateColumns="@container (inline-size > 360px) 1fr 1fr, 1fr"
+                              gap="small"
+                            >
+                              <s-text-field
+                                label="Label"
+                                value={field.label}
+                                onInput={(e) => {
+                                  const label = readPolarisFieldValue(e);
+                                  updateField(editingCountry.countryCode, field.id, { label });
+                                }}
+                                autocomplete="off"
+                              />
+                              <s-select
+                                label="Type"
+                                value={field.type}
+                                onChange={(e) => {
+                                  const type = readPolarisFieldValue(
+                                    e,
+                                  ) as CompanyTaxCustomField["type"];
+                                  if (!type) return;
+                                  updateField(editingCountry.countryCode, field.id, { type });
+                                }}
+                              >
+                                {COMPANY_TAX_FIELD_TYPE_OPTIONS.map((opt) => (
+                                  <s-option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-grid>
+                            <s-grid
+                              gridTemplateColumns="@container (inline-size > 360px) 1fr 1fr, 1fr"
+                              gap="small"
+                            >
+                              <s-select
+                                label="Validation"
+                                value={field.textFormat ?? "text"}
+                                onChange={(e) => {
+                                  const textFormat = readPolarisFieldValue(e);
+                                  if (!textFormat) return;
+                                  updateField(editingCountry.countryCode, field.id, {
+                                    textFormat,
+                                  });
+                                }}
+                                disabled={field.type === "number"}
+                              >
+                                {TEXT_FORMAT_OPTIONS.map((opt) => (
+                                  <s-option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                              <s-select
+                                label="Shopify"
+                                value={field.shopifyMapping}
+                                onChange={(e) => {
+                                  const shopifyMapping = readPolarisFieldValue(
+                                    e,
+                                  ) as CompanyTaxCustomField["shopifyMapping"];
+                                  if (!shopifyMapping) return;
+                                  updateField(editingCountry.countryCode, field.id, {
+                                    shopifyMapping,
+                                  });
+                                }}
+                              >
+                                {shopifyMappingOptionsForField(
+                                  editingCountry,
+                                  field.id,
+                                  field.shopifyMapping,
+                                ).map((opt) => (
+                                  <s-option
+                                    key={opt.value}
+                                    value={opt.value}
+                                    disabled={opt.disabled}
+                                  >
+                                    {opt.label}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-grid>
+                            {field.shopifyMapping === "company_metafield" ? (
+                              <s-grid
+                                gridTemplateColumns="@container (inline-size > 360px) 1fr 1fr, 1fr"
+                                gap="small"
+                              >
+                                <s-text-field
+                                  label="Namespace"
+                                  value={field.metafieldNamespace ?? "custom"}
+                                  onInput={(e) => {
+                                    const metafieldNamespace = readPolarisFieldValue(e);
+                                    updateField(editingCountry.countryCode, field.id, {
+                                      metafieldNamespace,
+                                    });
+                                  }}
+                                  autocomplete="off"
+                                />
+                                <s-text-field
+                                  label="Metafield key"
+                                  value={field.metafieldKey ?? field.key}
+                                  onInput={(e) => {
+                                    const metafieldKey = sanitizeInternalKey(
+                                      readPolarisFieldValue(e),
+                                    );
+                                    updateField(editingCountry.countryCode, field.id, {
+                                      metafieldKey,
+                                    });
+                                  }}
+                                  autocomplete="off"
+                                />
+                              </s-grid>
+                            ) : null}
+                            <s-checkbox
+                              label="Required"
+                              checked={field.required}
+                              onChange={(e) => {
+                                const required = readPolarisCheckboxChecked(e);
+                                updateField(editingCountry.countryCode, field.id, { required });
+                              }}
+                            />
+                          </s-stack>
+                        </SortableTaxFieldRow>
+                      ))}
+                    </SortableContext>
+                  </DndContext>
+                </s-stack>
+              )}
+            </s-stack>
+          </s-query-container>
+        ) : null}
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          commandFor="cti-country-edit-modal"
+          command="--hide"
+          onClick={() => {
+            setEditingCountryCode(null);
+            setEditingFieldId(null);
+          }}
+        >
+          Done
+        </s-button>
+      </s-modal>
+    </s-query-container>
   );
 }

@@ -1,7 +1,23 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
+import {
+    REGISTRATION_ABUSE_GENERIC_ERROR,
+    REGISTRATION_HONEYPOT_FIELD,
+    REGISTRATION_RENDERED_AT_FIELD,
+    RequestBodyTooLargeError,
+    assertContentLengthAllowed,
+    evaluateRegistrationHoneypot,
+    parseRegistrationFormData,
+    parseRenderedAtField,
+} from "../lib/registration-abuse";
+import {
+    checkRegisterEmailRateLimit,
+    checkRegisterShopRateLimit,
+} from "../lib/rate-limit-durable.server";
+import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
@@ -10,7 +26,6 @@ import {
     checkPhoneExists,
     approveCustomer,
     verifyShopifyCustomerOwnsEmail,
-    findShopifyCustomerGidByEmailIfUnique,
     addPendingStatusTagToShopifyCustomer,
     addCustomerTagsToShopifyCustomer,
     getApprovedTags,
@@ -19,12 +34,29 @@ import {
     reconcileLinkedPendingRegistrationFromShopifyTags,
     shopifyCustomerHasAnyConfiguredApprovalTag,
 } from "../models/approval.server";
-import { getRegistrationAfterSubmitSettings } from "../lib/customer-approval-settings.server"; 
+import { getRegistrationAfterSubmitSettings } from "../lib/customer-approval-settings.server";
+import {
+    approvalDecisionAuditMeta,
+    evaluateAutomaticApprovalRules,
+    type AutomaticApprovalDecision,
+} from "../lib/automatic-approval-rules";
+import { appendApprovalAuditLog } from "../lib/approval-audit.server";
+
 import { uploadFileToSupabase } from "../lib/supabase.server";
+import {
+    claimVerifiedIntentsInTx,
+    isDirectUploadEnabled,
+    loadVerifiedIntentsForClaim,
+    type ClaimableIntent,
+} from "../lib/upload-intent.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sanitizeRegistrationRedirectForResponse } from "../lib/safe-registration-redirect";
-import { normalizeRegistrationPhone, validateStoredRegistrationPhone } from "../lib/registration-phone";
+import {
+  ensureE164RegistrationPhone,
+  normalizeRegistrationPhone,
+  validateStoredRegistrationPhone,
+} from "../lib/registration-phone";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
@@ -42,6 +74,7 @@ import {
     normalizeFormCustomerTagsFromDb,
     stashFormCustomerTagsInCustomData,
     stashFormTypeInCustomData,
+    stashFormIdInCustomData,
     mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags.server";
 import {
@@ -62,77 +95,23 @@ import {
     getMarketingOptIns,
     stashMarketingOptInsInCustomData,
 } from "../lib/marketing-consent";
-
-type CoreFieldRequirements = {
-    firstName: boolean;
-    lastName: boolean;
-    email: boolean;
-    phone: boolean;
-    company: boolean;
-    companyId: boolean;
-    taxId: boolean;
-    /** True when a storefront-enabled password field is required. */
-    password: boolean;
-};
-
-function normalizeFieldType(value: unknown): string {
-    return String(value ?? "").trim().toLowerCase().replace(/\s+/g, "_");
-}
-
-function fieldStorefrontEnabled(raw: unknown): boolean {
-    if (raw === false || raw === 0) return false;
-    if (typeof raw === "string") {
-        const s = raw.trim().toLowerCase();
-        if (s === "false" || s === "0" || s === "off" || s === "no") return false;
-    }
-    return true;
-}
-
-function getCoreFieldRequirementsFromConfig(fields: unknown): CoreFieldRequirements {
-    const req: CoreFieldRequirements = {
-        firstName: true,
-        lastName: true,
-        email: true,
-        phone: false,
-        company: false,
-        companyId: false,
-        taxId: false,
-        password: false,
-    };
-    if (!Array.isArray(fields) || fields.length === 0) return req;
-
-    const byType = new Map<string, { required: boolean; enabled: boolean }>();
-    for (const field of fields) {
-        if (!field || typeof field !== "object") continue;
-        const obj = field as Record<string, unknown>;
-        const type = normalizeFieldType(obj.type);
-        if (!type) continue;
-        byType.set(type, {
-            required: obj.required === true,
-            // Match storefront: if a password field exists in the form config, it is shown and submitted.
-            enabled: type === "password" ? true : fieldStorefrontEnabled(obj.enabled),
-        });
-    }
-
-    const resolveRequired = (types: string[], fallback: boolean): boolean => {
-        for (const t of types) {
-            const field = byType.get(t);
-            if (!field) continue;
-            return field.enabled && field.required;
-        }
-        return fallback;
-    };
-
-    req.firstName = resolveRequired(["first_name", "firstname"], true);
-    req.lastName = resolveRequired(["last_name", "lastname"], true);
-    req.email = resolveRequired(["email"], true);
-    req.phone = resolveRequired(["phone"], false);
-    req.company = resolveRequired(["company"], false);
-    req.companyId = resolveRequired(["company_id"], false);
-    req.taxId = resolveRequired(["tax_id"], false);
-    req.password = resolveRequired(["password"], false);
-    return req;
-}
+import {
+    buildConditionalValueMap,
+    evaluateAllVisibility,
+    isFieldApplicable,
+    normalizeFieldTypeKey,
+    resolveFieldKey,
+} from "../lib/conditional-logic";
+import {
+    evaluateFieldValidation,
+    fieldValidationForPersistence,
+} from "../lib/field-validation";
+import { getCustomFieldSubmitName } from "../lib/custom-field-translations";
+import {
+    asConditionalFields,
+    getCoreFieldRequirementsFromConfig,
+    stripHiddenCustomFieldValues,
+} from "../lib/registration-validation";
 
 function buildGeneratedRegistrationEmail(shop: string): string {
     const shopPart = String(shop || "store")
@@ -143,27 +122,6 @@ function buildGeneratedRegistrationEmail(shop: string): string {
     const stamp = Date.now().toString(36);
     const rand = randomBytes(4).toString("hex");
     return `no-email+${shopPart}-${stamp}-${rand}@approvefy.local`;
-}
-
-let cachedRegEncryptionKey: Buffer | null = null;
-let cachedRegEncryptionSecret: string | null = null;
-
-function getEncryptionKey(): Buffer {
-    const secret = process.env.SHOPIFY_API_SECRET || "fallback-secret-key";
-    if (cachedRegEncryptionKey && cachedRegEncryptionSecret === secret) {
-        return cachedRegEncryptionKey;
-    }
-    cachedRegEncryptionSecret = secret;
-    cachedRegEncryptionKey = scryptSync(secret, "b2b-pwd-salt", 32);
-    return cachedRegEncryptionKey;
-}
-
-function encryptPassword(password: string): string {
-    const iv = randomBytes(16);
-    const cipher = createCipheriv("aes-256-cbc", getEncryptionKey(), iv);
-    let encrypted = cipher.update(password, "utf-8", "hex");
-    encrypted += cipher.final("hex");
-    return `enc:${iv.toString("hex")}:${encrypted}`;
 }
 
 const registerJsonHeaders = {
@@ -213,6 +171,53 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
 
         const shop = session?.shop || "";
+        if (!shop) {
+            return new Response(
+                JSON.stringify({ error: "Unauthorized store context" }),
+                {
+                    status: 403,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                    },
+                }
+            );
+        }
+
+        // Early Content-Length advisory (actual streamed limit enforced in parseRegistrationFormData).
+        const bodyGate = assertContentLengthAllowed(request.headers.get("content-length"));
+        if (!bodyGate.ok) {
+            return new Response(JSON.stringify({ error: bodyGate.error }), {
+                status: bodyGate.status,
+                headers: {
+                    "Content-Type": "application/json",
+                    "Cache-Control": "private, no-store",
+                },
+            });
+        }
+
+        // Coarse shop rate limit BEFORE body parse / high-cardinality email buckets.
+        // Forgeable XFF network labels are intentionally NOT used as durable dimensions.
+        const shopRate = await checkRegisterShopRateLimit({ shop });
+        if (!shopRate.allowed) {
+            const status = shopRate.reason === "unavailable" ? 503 : 429;
+            return new Response(
+                JSON.stringify({
+                    error:
+                        status === 503
+                            ? "Registration temporarily unavailable. Please try again shortly."
+                            : "Too many registration attempts. Please try again shortly.",
+                }),
+                {
+                    status,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                        "Retry-After": String(shopRate.retryAfterSeconds || 30),
+                    },
+                }
+            );
+        }
 
         if (shop && !(await shopHasActiveAppSubscription(admin, shop))) {
             return new Response(
@@ -230,7 +235,39 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
         }
 
-        const formData = await request.formData();
+        let formData: FormData;
+        try {
+            formData = await parseRegistrationFormData(request);
+        } catch (err) {
+            if (err instanceof RequestBodyTooLargeError) {
+                return new Response(JSON.stringify({ error: err.message }), {
+                    status: 413,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                    },
+                });
+            }
+            throw err;
+        }
+
+        // Lightweight honeypot — filled trap means bot; no DB/Shopify/email/Flow side effects.
+        const honeypot = evaluateRegistrationHoneypot(formData.get(REGISTRATION_HONEYPOT_FIELD));
+        if (!honeypot.ok) {
+            return new Response(
+                JSON.stringify({ error: REGISTRATION_ABUSE_GENERIC_ERROR }),
+                {
+                    status: 400,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                    },
+                },
+            );
+        }
+        // Soft timing field is recorded for diagnostics only; never sole reject reason.
+        void parseRenderedAtField(formData.get(REGISTRATION_RENDERED_AT_FIELD));
+
         const formIdRawEarly = formData.get("formId");
         const formIdEarly = typeof formIdRawEarly === "string" ? formIdRawEarly.trim() : "";
 
@@ -293,7 +330,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const lastName = typeof lastNameRaw === "string" ? lastNameRaw.trim() : "";
         const passwordRaw = formData.get("password");
         const password = typeof passwordRaw === "string" ? passwordRaw.trim() : "";
-        const phone = normalizeRegistrationPhone((formData.get("phone") as string) || "");
+        const phone = ensureE164RegistrationPhone(
+          normalizeRegistrationPhone((formData.get("phone") as string) || ""),
+        );
         const company = formData.get("company") as string || "";
         const companyIdRaw = formData.get("companyId");
         const companyId = typeof companyIdRaw === "string" ? companyIdRaw.trim() : "";
@@ -305,8 +344,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const zipCode = (formData.get("zipCode") as string) || "";
         const country = (formData.get("country") as string) || "";
         const language = (formData.get("language") as string) || "";
-        const formIdRaw = formData.get("formId");
-        const formId = typeof formIdRaw === "string" ? formIdRaw.trim() : "";
+
+        // Per-email durable rate limit (HMAC) — only after shop limit passed.
+        const emailRate = await checkRegisterEmailRateLimit({ shop, email });
+        if (!emailRate.allowed) {
+            const status = emailRate.reason === "unavailable" ? 503 : 429;
+            return new Response(
+                JSON.stringify({
+                    error:
+                        status === 503
+                            ? "Registration temporarily unavailable. Please try again shortly."
+                            : "Too many registration attempts. Please try again shortly.",
+                }),
+                {
+                    status,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                        "Retry-After": String(emailRate.retryAfterSeconds || 30),
+                    },
+                },
+            );
+        }
 
         const formConfig = formConfigRow
             ? {
@@ -317,18 +376,27 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : null;
         const resolvedFormType = (formConfig?.formType ?? "wholesale").trim().toLowerCase();
         const isCompanyRegistrationForm = resolvedFormType === "company";
-        // Same as wholesale: persist password when the company form includes a password field.
-        const registrationPassword = password;
+        // Phase 06 Password Policy: NEVER persist passwords for New Customer Accounts, Disabled,
+        // or Unknown account versions — discard unexpected password inputs silently without logging.
+        const customerAccountsVersion = await readPersistedCustomerAccountsVersion(shop);
+        const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
+        // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
+        void password;
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
+        const directUploadOn = isDirectUploadEnabled();
+        const attemptTokenRaw = formData.get("afy_attempt_token");
+        const attemptToken =
+            typeof attemptTokenRaw === "string" ? attemptTokenRaw.trim() : "";
 
         // Extract custom fields from Form Builder (custom_*)
-        const customFields: Record<string, string> = {};
+        let customFields: Record<string, string> = {};
         const seenKeys = new Set<string>();
-        type ParsedFile = { name?: string; type?: string; size?: number; data?: string };
+        type ParsedFile = { name?: string; type?: string; size?: number; data?: string; intentId?: string };
         type FileFieldUpload = { key: string; isArray: boolean; files: ParsedFile[] };
         const fileFieldsToUpload: FileFieldUpload[] = [];
+        const directIntentRefs: { key: string; isArray: boolean; intentIds: string[] }[] = [];
 
         for (const [key] of formData.entries()) {
             if (typeof key !== "string" || seenKeys.has(key)) continue;
@@ -349,6 +417,46 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     try {
                         const parsed = JSON.parse(value);
                         const items = (Array.isArray(parsed) ? parsed : [parsed]) as ParsedFile[];
+                        // Phase 13H.2 — verified upload intent references (no base64 / no client paths).
+                        const intentItems = items.filter(
+                            (f) =>
+                                f &&
+                                typeof f.intentId === "string" &&
+                                f.intentId.startsWith("ui_") &&
+                                f.data == null,
+                        );
+                        if (directUploadOn && intentItems.length > 0) {
+                            // Reject forged storage URLs / object paths mixed into the payload.
+                            for (const item of items) {
+                                if (!item || typeof item !== "object") continue;
+                                const rec = item as Record<string, unknown>;
+                                if (
+                                    typeof rec.url === "string" ||
+                                    typeof rec.objectPath === "string" ||
+                                    typeof rec.storagePath === "string" ||
+                                    typeof rec.bucket === "string"
+                                ) {
+                                    return new Response(
+                                        JSON.stringify({
+                                            error: "Invalid file upload reference.",
+                                        }),
+                                        {
+                                            status: 400,
+                                            headers: {
+                                                "Content-Type": "application/json",
+                                                "Access-Control-Allow-Origin": "*",
+                                            },
+                                        },
+                                    );
+                                }
+                            }
+                            directIntentRefs.push({
+                                key,
+                                isArray: Array.isArray(parsed),
+                                intentIds: intentItems.map((f) => String(f.intentId)),
+                            });
+                            isFileField = true;
+                        } else {
                         const fileItems = items.filter(
                             (f) => f && f.data != null && f.type && f.size != null
                         );
@@ -379,6 +487,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             });
                             isFileField = true;
                         }
+                        }
                     } catch {
                         // Not JSON — treat as regular string
                     }
@@ -390,7 +499,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
         }
 
-        if (fileFieldsToUpload.length > 0 && !planAllowsFileUpload(merchantPlan)) {
+        if (directIntentRefs.length > 0 && !directUploadOn) {
+            return new Response(
+                JSON.stringify({ error: "Direct upload is not enabled for this shop." }),
+                {
+                    status: 403,
+                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                },
+            );
+        }
+        if (directIntentRefs.length > 0 && !attemptToken) {
+            return new Response(
+                JSON.stringify({ error: "Missing registration attempt credential for file uploads." }),
+                {
+                    status: 401,
+                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                },
+            );
+        }
+
+        if (
+            (fileFieldsToUpload.length > 0 || directIntentRefs.length > 0) &&
+            !planAllowsFileUpload(merchantPlan)
+        ) {
             return new Response(
                 JSON.stringify({
                     error:
@@ -403,6 +534,43 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
         }
 
+        let pendingClaimIntents: ClaimableIntent[] = [];
+        let pendingClaimAttemptId = "";
+        if (directIntentRefs.length > 0) {
+            const allIntentIds = directIntentRefs.flatMap((r) => r.intentIds);
+            const loaded = await loadVerifiedIntentsForClaim({
+                shop,
+                formId: submittedFormId || formConfigRow?.id || "",
+                attemptToken,
+                intentIds: allIntentIds,
+            });
+            if (!loaded.ok) {
+                return new Response(JSON.stringify({ error: loaded.error }), {
+                    status: loaded.status,
+                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                });
+            }
+            pendingClaimIntents = loaded.intents;
+            pendingClaimAttemptId = loaded.attemptId;
+            // Map intents into customFields placeholders; final storage:// refs applied after claim.
+            const byId = new Map(pendingClaimIntents.map((i) => [i.id, i]));
+            for (const ref of directIntentRefs) {
+                const processed = ref.intentIds
+                    .map((id) => byId.get(id))
+                    .filter((x): x is ClaimableIntent => !!x)
+                    .map((i) => ({
+                        name: i.originalFilename,
+                        type: i.verifiedMimeType,
+                        size: i.verifiedByteSize,
+                        intentId: i.id,
+                        url: `storage://${i.bucket}/${i.objectPath}`,
+                    }));
+                if (processed.length > 0) {
+                    customFields[ref.key] = JSON.stringify(ref.isArray ? processed : processed[0]);
+                }
+            }
+        }
+
         if (fileFieldsToUpload.length > 0) {
             const flat = fileFieldsToUpload.flatMap((field) =>
                 field.files.map((file) => ({ field, file }))
@@ -413,7 +581,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         ? file.data!.split(",")[1]
                         : file.data!;
                     const buffer = Buffer.from(base64Data, "base64");
-                    return uploadFileToSupabase(buffer, file.name || "upload", file.type!);
+                    return uploadFileToSupabase(buffer, file.name || "upload", file.type!, { shop });
                 })
             );
 
@@ -449,15 +617,68 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         const formFields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
         const storefrontFields = filterFieldsForFormType(formFields, resolvedFormType);
+        const payloadForConditions: Record<string, unknown> = {
+            email,
+            firstName,
+            lastName,
+            phone,
+            company,
+            companyId,
+            taxId,
+            password,
+            address,
+            city,
+            state,
+            zipCode,
+            country,
+            ...customFields,
+        };
+        const conditionalValues = buildConditionalValueMap(
+            asConditionalFields(storefrontFields),
+            payloadForConditions,
+        );
+        // Never trust client visibility — strip values for fields that should be hidden.
+        customFields = stripHiddenCustomFieldValues(
+            storefrontFields,
+            customFields,
+            conditionalValues,
+        );
+        // Phase 13H.2 — do not claim uploads for fields stripped as inapplicable/hidden.
+        if (pendingClaimIntents.length > 0) {
+            const remainingKeys = new Set(Object.keys(customFields));
+            const keptIntentIds = new Set<string>();
+            for (const [key, raw] of Object.entries(customFields)) {
+                if (!remainingKeys.has(key) || typeof raw !== "string") continue;
+                if (!raw.startsWith("{") && !raw.startsWith("[")) continue;
+                try {
+                    const parsed = JSON.parse(raw) as unknown;
+                    const items = Array.isArray(parsed) ? parsed : [parsed];
+                    for (const item of items) {
+                        if (
+                            item &&
+                            typeof item === "object" &&
+                            typeof (item as { intentId?: string }).intentId === "string"
+                        ) {
+                            keptIntentIds.add((item as { intentId: string }).intentId);
+                        }
+                    }
+                } catch {
+                    /* ignore */
+                }
+            }
+            pendingClaimIntents = pendingClaimIntents.filter((i) => keptIntentIds.has(i.id));
+        }
         const customFieldsNote = buildRegistrationStoredNoteJson(
             storefrontFields as Parameters<typeof buildRegistrationStoredNoteJson>[0],
             customFields,
-            isCompanyRegistrationForm
-                ? { companyId: companyId || undefined, taxId: taxId || undefined }
-                : undefined,
+            /* Persist submitted IDs for notes/metafields on all form types (not B2B-only). */
+            {
+                companyId: companyId || undefined,
+                taxId: taxId || undefined,
+            },
         );
         const formCustomerTags = normalizeFormCustomerTagsFromDb(formConfig?.customerTags);
-        const coreReq = getCoreFieldRequirementsFromConfig(storefrontFields);
+        const coreReq = getCoreFieldRequirementsFromConfig(storefrontFields, conditionalValues);
         const missingRequired: string[] = [];
         if (coreReq.email && !email) missingRequired.push("email");
         if (coreReq.firstName && !firstName) missingRequired.push("firstName");
@@ -466,7 +687,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.company && !company.trim()) missingRequired.push("company");
         if (coreReq.companyId && !companyId) missingRequired.push("companyId");
         if (coreReq.taxId && !taxId) missingRequired.push("taxId");
-        if (coreReq.password && !password) missingRequired.push("password");
+        if (allowRegistrationPassword && coreReq.password && !password) missingRequired.push("password");
 
         // Validate required core fields from storefront form config.
         if (missingRequired.length > 0) {
@@ -502,6 +723,109 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
+        // Phase 07: authoritative advanced field validation (ignore client rules / visibility).
+        {
+            const metas = asConditionalFields(storefrontFields);
+            const visibility = evaluateAllVisibility(metas, conditionalValues);
+            const builtinSubmit: Record<string, unknown> = {
+                email,
+                firstName,
+                lastName,
+                phone,
+                company,
+                companyId,
+                taxId,
+                address,
+                city,
+                state,
+                zipCode,
+                country,
+                ...customFields,
+            };
+            for (let fi = 0; fi < storefrontFields.length; fi++) {
+                const rawField = storefrontFields[fi];
+                if (!rawField || typeof rawField !== "object") continue;
+                const field = rawField as Record<string, unknown>;
+                const type = normalizeFieldTypeKey(field.type);
+                const meta = metas.find((m) => resolveFieldKey(m) === resolveFieldKey({
+                    type,
+                    sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+                    translationKey: typeof field.translationKey === "string" ? field.translationKey : null,
+                    label: typeof field.label === "string" ? field.label : null,
+                }));
+                const applicable = meta
+                    ? isFieldApplicable(meta, metas, conditionalValues, visibility)
+                    : field.enabled !== false;
+                if (!applicable) continue;
+
+                const validation = fieldValidationForPersistence(field.validation);
+                if (!validation && type !== "checkbox") continue;
+
+                const submitName =
+                    type === "email"
+                        ? "email"
+                        : type === "first_name"
+                          ? "firstName"
+                          : type === "last_name"
+                            ? "lastName"
+                            : type === "phone"
+                              ? "phone"
+                              : type === "company"
+                                ? "company"
+                                : type === "company_id"
+                                  ? "companyId"
+                                  : type === "tax_id"
+                                    ? "taxId"
+                                    : type === "address"
+                                      ? "address"
+                                      : type === "city"
+                                        ? "city"
+                                        : type === "state"
+                                          ? "state"
+                                          : type === "zip_code"
+                                            ? "zipCode"
+                                            : type === "country"
+                                              ? "country"
+                                              : getCustomFieldSubmitName(field, fi) ||
+                                                resolveFieldKey({
+                                                  type,
+                                                  sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+                                                  translationKey:
+                                                    typeof field.translationKey === "string"
+                                                      ? field.translationKey
+                                                      : null,
+                                                  label: typeof field.label === "string" ? field.label : null,
+                                                });
+
+                const rawVal = builtinSubmit[submitName];
+                const result = evaluateFieldValidation(validation, rawVal, {
+                    fieldType: type,
+                    required: field.required === true,
+                    textFormat: typeof field.textFormat === "string" ? field.textFormat : undefined,
+                    minRequired:
+                        typeof field.minRequired === "number" ? field.minRequired : undefined,
+                    options: Array.isArray(field.options) ? field.options : undefined,
+                    applicable: true,
+                });
+                if (!result.ok) {
+                    return new Response(
+                        JSON.stringify({
+                            error: result.issues[0]?.message || "Validation failed",
+                            field: submitName,
+                            rule: result.issues[0]?.ruleType,
+                        }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+            }
+        }
+
         // When any address field is filled, country is required
         const hasAnyAddressField = [address, city, state, zipCode].some((v) => typeof v === "string" && v.trim() !== "");
         const countryTrimmed = typeof country === "string" ? country.trim() : "";
@@ -520,17 +844,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const hasUserEmail = !!email;
         const persistedEmail = hasUserEmail ? email : buildGeneratedRegistrationEmail(shop);
 
-        const loggedInIdRaw = formData.get("loggedInShopifyCustomerId");
-        const loggedInIdStr = typeof loggedInIdRaw === "string" ? loggedInIdRaw.trim() : "";
-        // Only trust duplicate exemptions when the storefront proved the logged-in customer owns this email.
-        // Inferred / Admin lookup GIDs must not count: otherwise a guest can "match" an approved account and resubmit as success.
+        // Security: Derive logged-in customer identity EXCLUSIVELY from Shopify App Proxy's
+        // HMAC-signed `logged_in_customer_id` parameter — NEVER trust client-submitted form fields.
+        const proxyUrl = new URL(request.url);
+        const signedLoggedInCustomerId = (proxyUrl.searchParams.get("logged_in_customer_id") || "").trim();
+        const loggedInIdStr = /^\d{1,20}$/.test(signedLoggedInCustomerId)
+            ? signedLoggedInCustomerId
+            : "";
+        // Only trust duplicate exemptions and registration updates when Shopify App Proxy proved
+        // the logged-in customer owns this email. Unauthenticated guests MUST NOT overwrite existing rows.
         let verifiedShopifyOwnerGid: string | null = null;
         if (loggedInIdStr && hasUserEmail) {
             verifiedShopifyOwnerGid = await verifyShopifyCustomerOwnsEmail(admin, loggedInIdStr, email);
-        }
-        let linkedCustomerGid: string | null = verifiedShopifyOwnerGid;
-        if (!linkedCustomerGid && hasUserEmail) {
-            linkedCustomerGid = await findShopifyCustomerGidByEmailIfUnique(admin, email);
         }
         // Fetch status alongside id/customerId so we don't re-query the same rows below.
         const existingRows = hasUserEmail
@@ -540,12 +865,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                   select: { id: true, customerId: true, status: true },
               })
             : [];
-        const existingOwners = Array.from(
-            new Set(existingRows.map((r) => (r.customerId || "").trim()).filter(Boolean))
-        );
-        const inferredOwnerGid: string | null =
-            !linkedCustomerGid && existingOwners.length === 1 ? existingOwners[0] : null;
-        const ownerForWrite = linkedCustomerGid || inferredOwnerGid;
+        // Only a cryptographically verified Shopify customer owner may update an existing pending row.
+        const ownerForWrite = verifiedShopifyOwnerGid;
 
         const registrationSettingsPromise = shop
             ? getRegistrationAfterSubmitSettings(shop)
@@ -555,6 +876,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                   redirectUrl: "",
                   successMessage:
                       "Registration successful! Your account is pending approval. You will receive an email once approved.",
+                  automaticApprovalRules: null as unknown,
               });
 
         // Email + phone duplicate checks are independent — run in parallel when both apply.
@@ -693,10 +1015,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (zipCode) mergedCustomData.zipCode = zipCode;
         if (country) mergedCustomData.country = country;
         if (language) mergedCustomData.language = language;
-        if (resolvedFormType === "company") {
-            if (companyId) mergedCustomData.companyId = companyId;
-            if (taxId) mergedCustomData.taxId = taxId;
-        }
+        /* Always retain submitted company/tax IDs for notes + customer metafield mapping.
+         * B2B Company.externalId / Location.taxRegistrationId still only apply on company forms. */
+        if (companyId) mergedCustomData.companyId = companyId;
+        if (taxId) mergedCustomData.taxId = taxId;
 
         // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping.
         const ctiConfig = findCompanyTaxConfigInFields(storefrontFields);
@@ -749,22 +1071,146 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         stashFormCustomerTagsInCustomData(mergedCustomData, formCustomerTags);
         stashFormTypeInCustomData(mergedCustomData, resolvedFormType);
+        if (submittedFormId) {
+            stashFormIdInCustomData(mergedCustomData, submittedFormId);
+        }
         // Stable flags for approve-time Shopify email / SMS / WhatsApp marketing sync.
         stashMarketingOptInsInCustomData(mergedCustomData, getMarketingOptIns(mergedCustomData));
+        // Phase 06 customer metafield plan snapshot (revision-safe; not exposed on storefront).
+        try {
+            const { stampCustomerMetafieldPlanOnCustomData } = await import(
+                "../lib/customer-metafield-sync.server"
+            );
+            stampCustomerMetafieldPlanOnCustomData(
+                mergedCustomData as Record<string, unknown>,
+                storefrontFields as Array<Record<string, unknown>>,
+                submittedFormId || null,
+            );
+        } catch (planErr) {
+            console.warn("[api.register] customer metafield plan stamp skipped:", planErr);
+        }
 
         const companyTrimmed = typeof company === "string" ? company.trim() : "";
 
-        let approvalMode = registrationSettings.approvalMode;
+        // Never trust client-provided approval outcomes / mode overrides.
+        const configuredApprovalMode = registrationSettings.approvalMode;
         let afterSubmit = registrationSettings.afterSubmit;
         let redirectUrl = registrationSettings.redirectUrl;
         let successMessage = registrationSettings.successMessage;
 
+        // Phase 17 — customer opt-out of automated approval (legal/significant effects).
+        // Accept form field or already-stashed customData; never treat as marketing consent.
+        const {
+          AUTO_APPROVAL_OPT_OUT_CUSTOM_DATA_KEY,
+          registrationOptedOutOfAutoApproval,
+        } = await import("../lib/privacy-settings");
+        const optOutRaw = formData.get(AUTO_APPROVAL_OPT_OUT_CUSTOM_DATA_KEY);
+        const customerOptedOutOfAutoApproval =
+          optOutRaw === "1" ||
+          optOutRaw === "true" ||
+          optOutRaw === "on" ||
+          optOutRaw === "yes" ||
+          registrationOptedOutOfAutoApproval(customFields) ||
+          registrationOptedOutOfAutoApproval(mergedCustomData);
+        if (customerOptedOutOfAutoApproval) {
+            mergedCustomData[AUTO_APPROVAL_OPT_OUT_CUSTOM_DATA_KEY] = "true";
+        }
+
+        let automaticApprovalDecision: AutomaticApprovalDecision = evaluateAutomaticApprovalRules(
+            null,
+            { valuesByFieldKey: {} },
+            { approvalMode: configuredApprovalMode === "auto" ? "auto" : configuredApprovalMode === "conditional" ? "conditional" : "manual" },
+        );
+
+        if (configuredApprovalMode === "conditional") {
+            const fieldsByKey: Record<string, { type: string; sortKey?: string | null; translationKey?: string | null; label?: string | null; enabled?: boolean | null }> = {};
+            const visibilityByFieldKey: Record<string, boolean> = {};
+            const metasForRules = asConditionalFields(storefrontFields);
+            const visMap = evaluateAllVisibility(metasForRules, conditionalValues);
+            for (const meta of metasForRules) {
+                const key = resolveFieldKey(meta);
+                if (!key) continue;
+                fieldsByKey[key] = {
+                    type: normalizeFieldTypeKey(meta.type),
+                    sortKey: meta.sortKey,
+                    translationKey: meta.translationKey,
+                    label: meta.label,
+                    enabled: true,
+                };
+                visibilityByFieldKey[key] = visMap.get(key) !== false;
+            }
+            automaticApprovalDecision = evaluateAutomaticApprovalRules(
+                registrationSettings.automaticApprovalRules,
+                {
+                    country,
+                    email: hasUserEmail ? email : null,
+                    company: companyTrimmed || null,
+                    taxId: taxId || null,
+                    valuesByFieldKey: { ...conditionalValues },
+                    visibilityByFieldKey,
+                    fieldsByKey,
+                },
+                { approvalMode: "conditional" },
+            );
+        }
+
+        // Effective pipeline mode: reuse existing approveCustomer path only when eligible.
+        let approvalMode: "auto" | "manual" =
+            configuredApprovalMode === "auto" ||
+            (configuredApprovalMode === "conditional" &&
+                automaticApprovalDecision.outcome === "approve")
+                ? "auto"
+                : "manual";
+
         if (approvalMode === "auto" && !hasUserEmail) {
             approvalMode = "manual";
+            if (configuredApprovalMode === "conditional") {
+                automaticApprovalDecision = {
+                    ...automaticApprovalDecision,
+                    outcome: "pending",
+                    reasonCode: "email_required_for_auto",
+                };
+            }
+        }
+
+        if (customerOptedOutOfAutoApproval && approvalMode === "auto") {
+            approvalMode = "manual";
+            automaticApprovalDecision = {
+                ...automaticApprovalDecision,
+                outcome: "pending",
+                reasonCode: "customer_opted_out_auto_approval",
+            };
         }
 
         // Save or update registration (logged-in Shopify customer re-applying: update pending row + link customerId for tag-only approval)
         let registration: Awaited<ReturnType<typeof saveRegistration>> = null;
+        const enqueueReapplySubmitted = async (
+            registrationId: string,
+            previousStatus: string | null | undefined,
+            customData: unknown,
+        ) => {
+            const prev = (previousStatus || "").toLowerCase();
+            if (prev !== "denied" && prev !== "approved") return;
+            try {
+                const {
+                    enqueueFlowOutboxForCurrentStatus,
+                    scheduleFlowOutboxDrainBestEffort,
+                } = await import("../lib/shopify-flow-outbox.server");
+                await enqueueFlowOutboxForCurrentStatus({
+                    shop,
+                    registrationId,
+                    kind: "submitted",
+                    fromStatus: prev,
+                    toStatus: "pending",
+                    approvalMethod: "storefront_registration",
+                    customData,
+                    actorType: "system",
+                });
+                scheduleFlowOutboxDrainBestEffort({ shop, limit: 5 });
+            } catch (flowErr) {
+                console.warn("[FlowOutbox] re-apply submitted enqueue skipped:", flowErr);
+            }
+        };
         if (ownerForWrite) {
             const existingRow = await prisma.registration.findFirst({
                 where: {
@@ -773,7 +1219,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     OR: [{ customerId: null }, { customerId: ownerForWrite }],
                 },
                 orderBy: { updatedAt: "desc" },
-                select: { id: true, customerId: true },
+                select: { id: true, customerId: true, status: true },
             });
             if (existingRow) {
                 const ecid = existingRow.customerId?.trim() || null;
@@ -789,8 +1235,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     );
                 }
                 try {
-                    registration = await prisma.registration.update({
-                        where: { id: existingRow.id },
+                    const updatedExisting = await prisma.registration.updateMany({
+                        where: { id: existingRow.id, shop },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -799,7 +1245,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
+                            // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -808,13 +1254,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             customerId: ownerForWrite,
                         },
                     });
+                    if (updatedExisting.count > 0) {
+                        registration = await prisma.registration.findFirst({
+                            where: { id: existingRow.id, shop },
+                        });
+                        await enqueueReapplySubmitted(
+                            existingRow.id,
+                            existingRow.status,
+                            Object.keys(mergedCustomData).length > 0 ? mergedCustomData : null,
+                        );
+                    }
                 } catch (updErr) {
                     console.error("Update registration (override) failed:", updErr);
                     registration = null;
                 }
             }
         }
-        if (!registration) {
+        // Only a cryptographically verified Shopify customer owner may merge/overwrite an existing row.
+        // Unauthenticated guests MUST NOT overwrite existing registration rows by email.
+        if (!registration && ownerForWrite) {
             const orphan = await prisma.registration.findFirst({
                 where: {
                     shop,
@@ -823,12 +1281,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: { in: ["pending", "denied", "approved"] },
                 },
                 orderBy: { updatedAt: "desc" },
-                select: { id: true },
+                select: { id: true, status: true },
             });
             if (orphan) {
                 try {
-                    registration = await prisma.registration.update({
-                        where: { id: orphan.id },
+                    const updatedOrphan = await prisma.registration.updateMany({
+                        where: { id: orphan.id, shop },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -837,7 +1295,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
+                            // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -846,22 +1304,31 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             customerId: ownerForWrite,
                         },
                     });
+                    if (updatedOrphan.count > 0) {
+                        registration = await prisma.registration.findFirst({
+                            where: { id: orphan.id, shop },
+                        });
+                        await enqueueReapplySubmitted(
+                            orphan.id,
+                            orphan.status,
+                            Object.keys(mergedCustomData).length > 0 ? mergedCustomData : null,
+                        );
+                    }
                 } catch (orphErr) {
                     console.error("Orphan registration merge failed:", orphErr);
                     registration = null;
                 }
             }
         }
-        if (!registration && existingRows.length > 0) {
+        if (!registration && ownerForWrite && existingRows.length > 0) {
             try {
                 const fallbackRow = existingRows.find((r) => {
                     const cid = (r.customerId || "").trim();
-                    if (!cid) return true;
-                    return !!ownerForWrite && cid === ownerForWrite;
+                    return !cid || cid === ownerForWrite;
                 });
                 if (fallbackRow) {
-                    registration = await prisma.registration.update({
-                        where: { id: fallbackRow.id },
+                    const updatedFallback = await prisma.registration.updateMany({
+                        where: { id: fallbackRow.id, shop },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -870,7 +1337,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             lastName,
                             phone: phone || null,
                             company: companyTrimmed || null,
-                            ...(registrationPassword ? { passwordHash: encryptPassword(registrationPassword) } : {}),
+                            // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
                             customData:
                                 Object.keys(mergedCustomData).length > 0
                                     ? (mergedCustomData as Prisma.InputJsonValue)
@@ -879,6 +1346,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             customerId: ownerForWrite,
                         },
                     });
+                    if (updatedFallback.count > 0) {
+                        registration = await prisma.registration.findFirst({
+                            where: { id: fallbackRow.id, shop },
+                        });
+                        await enqueueReapplySubmitted(
+                            fallbackRow.id,
+                            fallbackRow.status,
+                            Object.keys(mergedCustomData).length > 0 ? mergedCustomData : null,
+                        );
+                    }
                 }
             } catch (fallbackErr) {
                 console.error("Fallback registration override failed:", fallbackErr);
@@ -886,17 +1363,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
         if (!registration) {
-            registration = await saveRegistration(shop, {
-                email: persistedEmail,
-                firstName,
-                lastName,
-                phone: phone || undefined,
-                note: customFieldsNote,
-                company: companyTrimmed || undefined,
-                passwordHash: registrationPassword ? encryptPassword(registrationPassword) : undefined,
-                customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
-                customerId: ownerForWrite || undefined,
-            });
+            registration = await saveRegistration(
+                shop,
+                {
+                    email: persistedEmail,
+                    firstName,
+                    lastName,
+                    phone: phone || undefined,
+                    note: customFieldsNote,
+                    company: companyTrimmed || undefined,
+                    // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
+                    passwordHash: undefined,
+                    customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
+                    customerId: ownerForWrite || undefined,
+                },
+                {
+                    // Auto-approve delivers submitted → approved in order via awaitPriorSubmitted.
+                    flowEmitMode: approvalMode === "auto" ? "queue-only" : "schedule",
+                },
+            );
         }
 
         if (!registration) {
@@ -909,6 +1394,109 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     "Access-Control-Allow-Origin": "*"
                 }
             });
+        }
+
+        // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows.
+        // Short DB transaction only (no Storage I/O / Shopify API inside).
+        if (pendingClaimIntents.length > 0 && pendingClaimAttemptId) {
+            const registrationId = registration.id;
+            const intentIds = pendingClaimIntents.map((i) => i.id);
+            try {
+                await prisma.$transaction(async (tx) => {
+                    const claimed = await claimVerifiedIntentsInTx(tx, {
+                        shop,
+                        registrationId,
+                        intentIds,
+                        attemptId: pendingClaimAttemptId,
+                    });
+                    if (!claimed.ok) {
+                        throw new Error(claimed.error);
+                    }
+                    for (const intent of pendingClaimIntents) {
+                        await tx.registrationFile.create({
+                            data: {
+                                shop,
+                                registrationId,
+                                fieldKey: intent.fieldKey,
+                                storageProvider: process.env.APPROVEFY_LOCAL_STORAGE_DIR?.trim()
+                                    ? "local_private"
+                                    : "supabase_private",
+                                bucket: intent.bucket,
+                                objectPath: intent.objectPath,
+                                originalFilename: intent.originalFilename,
+                                mimeType: intent.verifiedMimeType,
+                                byteSize: intent.verifiedByteSize,
+                                sha256: intent.sha256,
+                                migrationStatus: "active",
+                            },
+                        });
+                    }
+                });
+            } catch (claimErr) {
+                console.error(
+                    "[api.register] direct-upload claim failed:",
+                    claimErr instanceof Error ? claimErr.message : "error",
+                );
+                // Prefer not leaving a registration that advertised required docs but failed claim.
+                try {
+                    await prisma.registrationFile.deleteMany({
+                        where: { shop, registrationId },
+                    });
+                    await prisma.registration.deleteMany({
+                        where: { id: registrationId, shop, status: "pending" },
+                    });
+                } catch {
+                    /* best-effort compensation */
+                }
+                return new Response(
+                    JSON.stringify({
+                        error: "Failed to attach uploaded documents. Please retry registration.",
+                    }),
+                    {
+                        status: 409,
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    },
+                );
+            }
+        }
+
+        // Phase 13F.2 — optional session funnel attribution (never blocks registration).
+        try {
+            const { attributeAnalyticsSubmission, readAnalyticsSessionKeyFromFormData } = await import(
+                "../lib/registration-analytics-session.server"
+            );
+            void attributeAnalyticsSubmission({
+                shop,
+                formId: submittedFormId || null,
+                sessionKeyRaw: readAnalyticsSessionKeyFromFormData(formData),
+                registrationId: registration.id,
+            });
+        } catch (analyticsAttrErr) {
+            console.warn(
+                "[api.register] analytics attribution skipped:",
+                analyticsAttrErr instanceof Error ? analyticsAttrErr.message : "error",
+            );
+        }
+
+        if (configuredApprovalMode === "conditional") {
+            try {
+                await appendApprovalAuditLog({
+                    shop,
+                    registrationId: registration.id,
+                    operationId: `auto_rules_eval_${registration.id}`,
+                    eventType: "automatic_approval_rules_evaluated",
+                    previousState: "pending",
+                    newState: approvalMode === "auto" ? "approved_eligible" : "pending",
+                    outcome: automaticApprovalDecision.outcome === "approve" ? "succeeded" : "skipped",
+                    actorType: "auto_approval",
+                    metadata: approvalDecisionAuditMeta(automaticApprovalDecision),
+                });
+            } catch (auditErr) {
+                console.warn("[api.register] automatic approval rules audit skipped:", auditErr);
+            }
         }
 
         if (ownerForWrite && approvalMode !== "auto") {
@@ -929,6 +1517,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         if (approvalMode === "auto") {
             let activationUrl: string | null | undefined;
+            let notificationAlreadyHandled = false;
             const shopAccessToken =
                 (session && typeof session.accessToken === "string" && session.accessToken.trim()) ||
                 (await getOfflineAccessTokenForShop(shop)) ||
@@ -948,32 +1537,51 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     "db-" + registration.id,
                     shop,
                     shopAccessToken,
-                    { approvedTags },
+                    {
+                        approvedTags,
+                        actorType: "auto_approval",
+                        flowApprovalMethod: "automatic",
+                        sendNotification: isCompanyRegistrationForm && hasUserEmail,
+                    },
                 );
                 activationUrl = approved.activationUrl;
+                notificationAlreadyHandled = approved.notificationHandled === true;
             } catch (e) {
                 console.error("Auto-approval failed:", e);
-                let repaired = await reconcilePendingRegistrationRow(
-                    admin!,
-                    shop,
-                    registration.id,
-                    persistedEmail,
-                    shopAccessToken,
-                );
-                if (!repaired) {
-                    repaired = await reconcileLinkedPendingRegistrationFromShopifyTags(
+                try {
+                    const { scheduleFlowOutboxDrainBestEffort } = await import(
+                        "../lib/shopify-flow-outbox.server"
+                    );
+                    // Submitted outbox row already persisted atomically; drain without blocking.
+                    scheduleFlowOutboxDrainBestEffort({ shop, limit: 5 });
+                } catch {
+                    /* Flow must never break registration */
+                }
+                let repaired = false;
+                // Phase 04: NEVER reconcile B2B company registrations as approved via email/tag fallback.
+                if (!isCompanyRegistrationForm) {
+                    repaired = await reconcilePendingRegistrationRow(
                         admin!,
                         shop,
                         registration.id,
+                        persistedEmail,
+                        shopAccessToken,
                     );
-                }
-                if (!repaired) {
-                    const row = await prisma.registration.findUnique({
-                        where: { id: registration.id },
-                        select: { status: true },
-                    });
-                    if ((row?.status || "").toLowerCase() === "approved") {
-                        repaired = true;
+                    if (!repaired) {
+                        repaired = await reconcileLinkedPendingRegistrationFromShopifyTags(
+                            admin!,
+                            shop,
+                            registration.id,
+                        );
+                    }
+                    if (!repaired) {
+                        const row = await prisma.registration.findUnique({
+                            where: { id: registration.id },
+                            select: { status: true },
+                        });
+                        if ((row?.status || "").toLowerCase() === "approved") {
+                            repaired = true;
+                        }
                     }
                 }
                 if (!repaired) {
@@ -1009,10 +1617,33 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 console.warn(
                     "[api.register] Auto-approval reconciled after error: registration marked approved.",
                 );
+                try {
+                    const {
+                        enqueueFlowOutboxForCurrentStatus,
+                        scheduleFlowOutboxDrainBestEffort,
+                    } = await import("../lib/shopify-flow-outbox.server");
+                    const repairedRow = await prisma.registration.findFirst({
+                        where: { id: registration.id, shop },
+                        select: { customerId: true, customData: true },
+                    });
+                    await enqueueFlowOutboxForCurrentStatus({
+                        shop,
+                        registrationId: registration.id,
+                        kind: "approved",
+                        fromStatus: "pending",
+                        toStatus: "approved",
+                        approvalMethod: "automatic",
+                        customerGidOrId: repairedRow?.customerId,
+                        customData: repairedRow?.customData,
+                        actorType: "auto_approval",
+                    });
+                    scheduleFlowOutboxDrainBestEffort({ shop, limit: 8 });
+                } catch {
+                    /* Flow must never break registration */
+                }
             }
-            // If approveCustomer returned without throwing but the row stayed pending, try full reconcile once
-            // (email + linked customer with approved tag).
-            {
+            // Non-company legacy registrations: if DB stayed pending, reconcile once.
+            if (!isCompanyRegistrationForm) {
                 const latest = await prisma.registration.findUnique({
                     where: { id: registration.id },
                     select: { status: true },
@@ -1039,8 +1670,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     }
                 }
             }
-            // Approval email is best-effort — fire after response path; never block the HTTP reply.
-            if (hasUserEmail && email?.trim()) {
+            // Approval email is best-effort — skip if verified company engine already dispatched it (no duplicates!).
+            if (!notificationAlreadyHandled && hasUserEmail && email?.trim()) {
                 void (async () => {
                     try {
                         const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
@@ -1072,6 +1703,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             message: successMessage,
             registrationId: registration.id,
             approved: wasAutoApproved,
+            // Storefront only needs approved vs pending; never expose rule payloads.
             approvalMode: wasAutoApproved ? "auto" : "manual",
             afterSubmit,
             redirectUrl: afterSubmit === "redirect" ? redirectUrl : undefined,
@@ -1080,20 +1712,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             status: 200,
             headers: {
                 "Content-Type": "application/json",
-                "Access-Control-Allow-Origin": "*"
+                "Cache-Control": "private, no-store",
             }
         });
 
     } catch (error) {
-        console.error("Customer registration error:", error);
+        console.error("Customer registration error:", error instanceof Error ? error.message : "Unknown error");
         return new Response(JSON.stringify({
-            error: "Internal server error",
-            message: error instanceof Error ? error.message : "Unknown error"
+            error: "Registration failed. Please try again.",
         }), {
             status: 400,
             headers: {
                 "Content-Type": "application/json",
-                "Access-Control-Allow-Origin": "*"
+                "Cache-Control": "private, no-store",
             }
         });
     }

@@ -1,0 +1,238 @@
+/**
+ * Phase 15 — Email branding controls (now embedded in unified notification editor).
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+import { loadTsModule } from "../lib/load-ts.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+
+const brandingUi = read("app/components/email-templates/EmailBrandingFields.tsx");
+const workspace = read("app/components/email-templates/EmailCustomizerWorkspace.tsx");
+const preview = read("app/components/email-templates/EmailLivePreview.tsx");
+const logoServer = await loadTsModule("app/lib/email-branding-logo.server.ts");
+const layouts = await loadTsModule("app/lib/email-v2/layouts.ts");
+const render = await loadTsModule("app/lib/email-v2/render-email.ts");
+const resolve = await loadTsModule("app/lib/email-v2/resolve-content.ts");
+const branding = await loadTsModule("app/lib/email-v2/branding.ts");
+
+test("exactly five layout options via accessible s-select dropdown", () => {
+  assert.equal(layouts.EMAIL_LAYOUTS.length, 5);
+  assert.match(brandingUi, /<s-select/);
+  assert.match(brandingUi, /name="emailLayout"/);
+  assert.match(brandingUi, /label=\{copy\.layoutHeading\}/);
+  assert.match(brandingUi, /value=\{branding\.layoutId\}/);
+  assert.match(brandingUi, /isEmailLayoutId\(next\)/);
+  assert.match(brandingUi, /selectLayout\(next\)/);
+  assert.match(brandingUi, /EMAIL_LAYOUTS\.map/);
+  assert.match(brandingUi, /<s-option/);
+  for (const id of layouts.EMAIL_LAYOUT_IDS) {
+    assert.match(brandingUi, new RegExp(`value=\\{layout\\.id\\}|value="${id}"|LAYOUT_NAME`));
+  }
+  assert.doesNotMatch(brandingUi, /<s-clickable/);
+  assert.doesNotMatch(brandingUi, /borderColor=\{selected/);
+  assert.doesNotMatch(brandingUi, /LAYOUT_DESCRIPTION/);
+  assert.doesNotMatch(brandingUi, /repeat\(5, minmax\(0, 1fr\)\)/);
+});
+
+test("single live preview updates from draft with desktop and mobile modes", () => {
+  assert.doesNotMatch(preview, /thumbnail/);
+  assert.doesNotMatch(brandingUi, /thumbnail/);
+  assert.match(preview, /widthMode/);
+  assert.match(preview, /allow-same-origin/);
+  assert.match(preview, /isCustomHtml \? "" : "allow-same-origin"/);
+  assert.doesNotMatch(preview, /allow-scripts/);
+  assert.match(preview, /scrolling=\{isCustomHtml \? "yes" : "no"\}/);
+  assert.match(preview, /overflow: isCustomHtml \? "auto" : "hidden"/);
+  assert.match(preview, /renderEmailHtml/);
+  assert.match(preview, /measureEmailPreviewDocument/);
+  assert.match(preview, /ResizeObserver/);
+  assert.match(preview, /IntersectionObserver/);
+  assert.match(preview, /contentHeight/);
+  assert.match(preview, /marginInline:\s*"auto"/);
+  assert.match(preview, /frameWidth/);
+  assert.doesNotMatch(preview, /\b(500|720|760|800)px\b/);
+  assert.doesNotMatch(preview, /height:\s*(500|600|720|760|800)\b/);
+  // Preview lives once on the unified workspace (right column), not inside branding fields.
+  assert.match(workspace, /widthMode=\{previewWidth\}/);
+  assert.match(workspace, /setPreviewWidth\("desktop"\)/);
+  assert.match(workspace, /setPreviewWidth\("mobile"\)/);
+  assert.match(workspace, /<s-section[\s\S]*accessibilityLabel=\{copy\.preview\}/);
+  // Avoid s-button-group here — Polaris collapses secondary-actions into an overflow menu.
+  assert.doesNotMatch(workspace, /<s-button-group[\s\S]*icon="desktop"/);
+  assert.match(
+    workspace,
+    /<s-stack direction="inline"[\s\S]*icon="desktop"[\s\S]*icon="mobile"/,
+  );
+  assert.match(workspace, /accessibilityLabel=\{copy\.desktop\}/);
+  assert.match(workspace, /accessibilityLabel=\{copy\.mobile\}/);
+  assert.doesNotMatch(
+    workspace,
+    /icon="desktop"[\s\S]*?>[\s\S]*?\{copy\.desktop\}[\s\S]*?<\/s-button>/,
+  );
+  assert.doesNotMatch(
+    workspace,
+    /icon="mobile"[\s\S]*?>[\s\S]*?\{copy\.mobile\}[\s\S]*?<\/s-button>/,
+  );
+  assert.match(workspace, /background="subdued"[\s\S]*padding="base"/);
+  assert.match(workspace, /EmailLivePreview/);
+  assert.doesNotMatch(brandingUi, /EmailLivePreview|previewFullSize/);
+  assert.doesNotMatch(brandingUi, /logoHeading|<s-drop-zone|logoMode|logoUpload|logoUseUrl/);
+  const inlinePreviews = workspace.match(/<EmailLivePreview[\s\S]*?\/>/g) || [];
+  assert.equal(inlinePreviews.length, 1);
+});
+
+test("layout selection updates draft only; save bar and no auto-send preserved", () => {
+  assert.match(brandingUi, /selectLayout/);
+  assert.match(workspace, /applyEmailBranding|commitBranding/);
+  assert.doesNotMatch(brandingUi, /sendApprovalEmail|sendRejectionEmail|sendMailViaSmtp/);
+  assert.doesNotMatch(brandingUi, /fetcher\.submit/);
+  const settings = read("app/routes/app.settings.tsx");
+  assert.doesNotMatch(settings, /EmailBrandingPanel/);
+  assert.match(workspace, /AppSaveBar|ui-save-bar|SaveBar/);
+});
+
+test("branding fields have no logo upload/URL UI; colors remain; no more-branding disclosure", () => {
+  assert.doesNotMatch(brandingUi, /<s-drop-zone/);
+  assert.doesNotMatch(brandingUi, /logoMode|logoUpload|logoUseUrl|logoRemove|logoHeading/);
+  assert.doesNotMatch(brandingUi, /\/app\/api\/email-branding-logo/);
+  assert.match(brandingUi, /backgroundColor/);
+  assert.match(brandingUi, /buttonTextColor/);
+  assert.match(brandingUi, /brandName/);
+  assert.doesNotMatch(brandingUi, /moreBranding/);
+  assert.doesNotMatch(brandingUi, /<details>/);
+  // Saved logoUrl is still preserved on layout/reset paths.
+  assert.match(brandingUi, /logoUrl:\s*branding\.logoUrl/);
+});
+
+const SAMPLE_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAYUlEQVRYhe2SQQkAQRDDKqIiTk78q1kR9wgDhQhIQ9OP00Q36AagV+wuxF2iG3QD0Ct2F+Iu0Q26AegVuwtxl+gG3QD0it2FuEt0g24AesXuQtwlukE3AL1idyHuEt3gJw9PyWA9JCpIwAAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test("logo upload validates size, magic bytes, and dimensions; rejects oversized", async () => {
+  const ok = await logoServer.validateEmailBrandingLogoBuffer(SAMPLE_PNG, "image/png");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value.mime, "image/png");
+
+  const oversized = Buffer.alloc(1_000_001, 0x00);
+  oversized[0] = 0xff;
+  oversized[1] = 0xd8;
+  oversized[2] = 0xff;
+  const big = await logoServer.validateEmailBrandingLogoBuffer(oversized, "image/jpeg");
+  assert.equal(big.ok, false);
+  assert.match(big.error, /1 MB/i);
+
+  const fake = Buffer.from("%PDF-1.4 disguised");
+  const bad = await logoServer.validateEmailBrandingLogoBuffer(fake, "image/png");
+  assert.equal(bad.ok, false);
+});
+
+test("logo storage is tenant-scoped, uses opaque ids, and does not use registration bucket", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "afy-email-logo-"));
+  const prev = process.env.APPROVEFY_LOCAL_STORAGE_DIR;
+  const prevUrl = process.env.SHOPIFY_APP_URL;
+  process.env.APPROVEFY_LOCAL_STORAGE_DIR = tmp;
+  process.env.SHOPIFY_APP_URL = "https://staging.example.test";
+  try {
+    const png = SAMPLE_PNG;
+    const shopA = "alpha-logo.myshopify.com";
+    const shopB = "beta-logo.myshopify.com";
+    const a = await logoServer.storeEmailBrandingLogo({
+      shop: shopA,
+      buffer: png,
+      declaredMime: "image/png",
+    });
+    assert.equal(a.ok, true);
+    assert.match(a.publicUrl, /^https:\/\/staging\.example\.test\/api\/email-branding-logo\/[a-f0-9]{16}\/[a-f0-9]{32}\.png$/);
+    assert.match(a.objectPath, /^tenants\/[a-f0-9]{16}\/logos\/[a-f0-9]{32}\.png$/);
+    assert.doesNotMatch(a.objectPath, /registrations|b2b-uploads/);
+
+    const hashA = logoServer.shopHashForEmailBranding(shopA);
+    const hashB = logoServer.shopHashForEmailBranding(shopB);
+    assert.notEqual(hashA, hashB);
+
+    const fileId = a.publicUrl.split("/").pop();
+    const readOk = logoServer.readEmailBrandingLogoFile(hashA, fileId);
+    assert.equal(readOk.ok, true);
+    const cross = logoServer.readEmailBrandingLogoFile(hashB, fileId);
+    assert.equal(cross.ok, false);
+
+    const uploadRoute = read("app/routes/app.api.email-branding-logo.tsx");
+    assert.match(uploadRoute, /authenticate\.admin/);
+    assert.match(uploadRoute, /410/);
+    assert.doesNotMatch(uploadRoute, /storeEmailBrandingLogo/);
+    assert.doesNotMatch(uploadRoute, /sendApprovalEmail|sendRejectionEmail|sendMailViaSmtp/);
+    const publicRoute = read("app/routes/api.email-branding-logo.$shopHash.$fileId.tsx");
+    assert.match(publicRoute, /readEmailBrandingLogoFile/);
+    assert.doesNotMatch(publicRoute, /DEFAULT_BUCKET|registrations\//);
+  } finally {
+    if (prev === undefined) delete process.env.APPROVEFY_LOCAL_STORAGE_DIR;
+    else process.env.APPROVEFY_LOCAL_STORAGE_DIR = prev;
+    if (prevUrl === undefined) delete process.env.SHOPIFY_APP_URL;
+    else process.env.SHOPIFY_APP_URL = prevUrl;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("safe logo URL validation, saved layout restoration, and renderer still share one engine", () => {
+  const good = branding.brandingFromLayout("minimal", {
+    shopName: "Northwind",
+    logoUrl: "https://cdn.example.com/logo.png",
+  });
+  assert.equal(branding.validateEmailBranding(good), null);
+  assert.match(branding.validateEmailBranding({ ...good, logoUrl: "http://insecure.example/logo.png" }), /https/i);
+
+  const saved = branding.applyEmailBranding({}, branding.brandingFromLayout("corporate", { shopName: "Northwind" }));
+  const restored = branding.resolveEmailBranding(saved, { shopName: "Northwind" });
+  assert.equal(restored.layoutId, "corporate");
+
+  const draft = branding.applyEmailBranding(saved, { ...restored, layoutId: "bold" });
+  assert.equal(branding.resolveEmailBranding(draft, { shopName: "Northwind" }).layoutId, "bold");
+  assert.equal(branding.resolveEmailBranding(saved, { shopName: "Northwind" }).layoutId, "corporate");
+
+  for (const id of layouts.EMAIL_LAYOUT_IDS) {
+    const cas = branding.applyEmailBranding({}, branding.brandingFromLayout(id, { shopName: "Northwind" }));
+    const model = resolve.resolveEmailRenderModel(
+      "approval",
+      cas,
+      null,
+      { shopName: "Northwind", logoUrl: "", primaryColor: "", contactEmail: "", shopUrl: "", secondaryColor: "", slogan: "" },
+      { locale: "en" },
+    );
+    const html = render.renderEmailHtml(model);
+    assert.match(html, /<table/i);
+    assert.match(html, /Account approved|approved/i);
+    assert.match(render.renderEmailText(model), /Northwind/);
+  }
+});
+
+test("storefront assets unchanged by branding UI work", () => {
+  const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
+  const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
+  assert.equal(js.length, 186704);
+  assert.equal(css.length, 50276);
+  assert.equal(zlib.gzipSync(js).length, 52695);
+  assert.ok(zlib.gzipSync(css).length >= 8500);
+});
+
+test("management i18n includes layout and preview strings", () => {
+  const src = read("app/lib/email-management-ui-i18n.ts");
+  assert.match(src, /layoutHeading:/);
+  assert.match(src, /previewFullSize:/);
+  assert.match(src, /desktop:/);
+  assert.match(src, /mobile:/);
+  assert.match(src, /brandingSharedNotice:/);
+  assert.match(src, /contentTab:/);
+  assert.match(src, /brandingTab:/);
+  for (const lang of ["fr", "de", "es", "it", "nl", "pl", "pt"]) {
+    assert.match(src, new RegExp(`${lang}:\\s*\\{[\\s\\S]*?layoutHeading:`));
+    assert.match(src, new RegExp(`${lang}:\\s*\\{[\\s\\S]*?previewFullSize:`));
+  }
+});

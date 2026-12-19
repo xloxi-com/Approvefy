@@ -1,0 +1,7 @@
+Environment variables loaded from .env
+Prisma schema loaded from prisma\schema.prisma
+Datasource "db": PostgreSQL database "approvefy_v2_staging", schema "public" at "127.0.0.1:55433"
+
+35 migrations found in prisma/migrations
+
+Database schema is up to date!

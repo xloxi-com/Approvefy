@@ -4,7 +4,6 @@
  */
 import { isInternalRegistrationNoteKey } from "./form-customer-tags";
 
-const MAX_PLAIN_LENGTH = 800;
 const FILE_PLACEHOLDER = "[File attached]";
 
 /** Returns true if the value looks like a file upload JSON (single object or array). */
@@ -67,90 +66,6 @@ function shortenFileUploadValue(value: unknown): string {
     return FILE_PLACEHOLDER;
   }
   return value;
-}
-
-/** Parsed file-upload JSON from customData (e.g. image with base64 data) */
-export type FileUploadValue =
-  | { kind: "image"; dataUrl: string; fileName: string; mimeType: string }
-  | { kind: "pdf"; dataUrl: string; fileName: string; mimeType: string }
-  | { kind: "file"; dataUrl: string; fileName: string; mimeType: string }
-  | null;
-
-function parseOneFileUpload(obj: unknown): FileUploadValue {
-  if (!obj || typeof obj !== "object" || !("data" in obj)) return null;
-  const parsed = obj as Record<string, unknown>;
-  const data = parsed.data;
-  const name = (parsed.name as string) || "file";
-  const type = (parsed.type as string) || "";
-  if (typeof data !== "string" || !/^data:([^;]+);base64,/.test(data)) return null;
-  const isImage = /^image\//.test(type) || /^data:image\//.test(data);
-  const isPdf = type === "application/pdf" || /^data:application\/pdf/.test(data);
-  if (isImage) {
-    return { kind: "image", dataUrl: data, fileName: name, mimeType: type || "image/png" };
-  }
-  if (isPdf) {
-    return { kind: "pdf", dataUrl: data, fileName: name, mimeType: type || "application/pdf" };
-  }
-  return { kind: "file", dataUrl: data, fileName: name, mimeType: type };
-}
-
-/**
- * If the value is a file-upload JSON (e.g. from Doc Upload) with image data,
- * returns info for showing a preview. Otherwise returns null.
- */
-export function parseFileUploadValue(value: unknown): FileUploadValue {
-  if (typeof value !== "string" || !value.trim()) return null;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (Array.isArray(parsed)) return null;
-    return parseOneFileUpload(parsed);
-  } catch {
-    // not JSON or invalid
-  }
-  return null;
-}
-
-/**
- * Parses customData value that may be a single file-upload object or an array of file-upload objects.
- * Returns a single FileUploadValue, an array of FileUploadValue, or null.
- */
-export function parseFileUploadValueOrArray(value: unknown): FileUploadValue | FileUploadValue[] | null {
-  if (typeof value !== "string" || !value.trim()) return null;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (Array.isArray(parsed)) {
-      const arr = (parsed as unknown[])
-        .map((item) => parseOneFileUpload(item))
-        .filter((v): v is NonNullable<FileUploadValue> => v != null);
-      return arr.length > 0 ? arr : null;
-    }
-    return parseOneFileUpload(parsed);
-  } catch {
-    // not JSON or invalid
-  }
-  return null;
-}
-
-export function formatNoteForDisplay(note: string | null | undefined): string {
-  if (note == null || note === "") return "";
-
-  try {
-    const parsed = JSON.parse(note) as Record<string, unknown>;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const cleaned: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(parsed)) {
-        cleaned[key] = typeof value === "string" ? shortenFileUploadValue(value) : value;
-      }
-      return JSON.stringify(cleaned, null, 2);
-    }
-  } catch {
-    // not JSON
-  }
-
-  if (note.length > MAX_PLAIN_LENGTH) {
-    return note.slice(0, MAX_PLAIN_LENGTH) + "\n… (truncated)";
-  }
-  return note;
 }
 
 /** Known key -> readable label for Shopify customer note (custom fields only). */

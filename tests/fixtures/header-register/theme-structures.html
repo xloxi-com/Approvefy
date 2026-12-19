@@ -1,0 +1,59 @@
+<!-- Representative header action structures for contract documentation.
+     Not executed in a browser here — used as source fixtures for placement tests. -->
+
+<!-- Dawn-like -->
+<header class="header">
+  <div class="header__icons" style="display:flex">
+    <a href="/search">Search</a>
+    <shopify-account></shopify-account>
+    <!-- Register would insert here as flex item -->
+    <a class="header__icon--cart" href="/cart">Cart</a>
+  </div>
+</header>
+
+<!-- Horizon-like -->
+<header-component>
+  <div class="header-actions" style="display:flex">
+    <shopify-account></shopify-account>
+    <a href="/cart" id="cart-icon-bubble">Cart</a>
+  </div>
+</header-component>
+
+<!-- Separate desktop / mobile -->
+<header class="header header--desktop">
+  <div class="header__icons" style="display:flex">
+    <shopify-account></shopify-account>
+    <a href="/cart">Cart</a>
+  </div>
+</header>
+<header class="header header--mobile">
+  <div class="header__icons" style="display:flex">
+    <shopify-account></shopify-account>
+    <a href="/cart">Cart</a>
+  </div>
+</header>
+
+<!-- Unsupported: absolute-stacked icons (no flex/grid parent) -->
+<header class="site-header">
+  <div class="icon-stack" style="display:block; position:relative">
+    <shopify-account style="position:absolute"></shopify-account>
+    <a href="/cart" style="position:absolute">Cart</a>
+  </div>
+</header>
+
+<!-- Merchant Theme App Block present — auto-inject must skip -->
+<header>
+  <div class="header__icons" style="display:flex">
+    <shopify-account></shopify-account>
+    <a data-approvefy-header-register-block href="/pages/customer-registration">Register</a>
+    <a href="/cart">Cart</a>
+  </div>
+</header>
+
+<!-- RTL flex -->
+<header dir="rtl">
+  <div class="header__icons" style="display:flex">
+    <shopify-account></shopify-account>
+    <a href="/cart">Cart</a>
+  </div>
+</header>

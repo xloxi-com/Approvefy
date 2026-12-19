@@ -1,0 +1,43 @@
+<!--
+  Hyper-like header account fixture (FoxEcom Hyper v1.4+ / New customer accounts).
+  Evidence: https://docs.foxecom.com/hyper-theme/pages-global-sections/header/new-customer-accounts-component
+  Runtime evidence on test-kqnmlfaz: Hyper theme role=DEMO; published MAIN Horizon also uses
+  <shopify-account> in snippets/header-actions.liquid. Approvefy must fail closed — never hide
+  or Shadow-DOM-manipulate shopify-account; Register via Header Register app block.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hyper-like account header fixture</title>
+  </head>
+  <body>
+    <header class="header header--hyper" data-approvefy-fixture="hyper-header">
+      <div class="header__wrapper">
+        <a class="header__logo" href="/">Store</a>
+        <div class="header__icons header-actions" style="display: flex; gap: 12px; align-items: center">
+          <a class="header__icon header__icon--search" href="/search" aria-label="Search">Search</a>
+          <!-- Hyper v1.4+: native Shopify account component (Sign in / create account sheet) -->
+          <shopify-account menu="customer-account-main-menu">
+            <span slot="signed-out-avatar" class="account-button__text">Sign in / Register</span>
+          </shopify-account>
+          <a class="header__icon header__icon--cart" href="/cart" aria-label="Cart">Cart</a>
+        </div>
+      </div>
+      <!-- Mobile drawer mirror (same native component class of control) -->
+      <div class="header__drawer" hidden>
+        <shopify-account menu="customer-account-main-menu"></shopify-account>
+      </div>
+    </header>
+
+    <!-- Traditional Dawn-like control for contrast fixtures (not present in Hyper guest path) -->
+    <template id="approvefy-traditional-account-control">
+      <header class="header header--traditional">
+        <div class="header__icons" style="display: flex">
+          <a class="header__icon header__icon--account" href="/account">Account</a>
+          <a class="header__icon header__icon--cart" href="/cart">Cart</a>
+        </div>
+      </header>
+    </template>
+  </body>
+</html>

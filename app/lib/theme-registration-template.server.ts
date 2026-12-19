@@ -1,10 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  REGISTRATION_PAGE_HANDLE,
-  REGISTRATION_PAGE_INTRO,
-  REGISTRATION_PAGE_TITLE,
-} from "./registration-page.constants";
+import { REGISTRATION_PAGE_HANDLE } from "./registration-page.constants";
 import {
   blockTypeMatchesApprovefyBlock,
   REGISTRATION_FORM_BLOCK_HANDLE,
@@ -316,13 +312,12 @@ function ensureAppsSectionWithRegistrationForm(
 
 function registrationFormBlockPayload(blockType?: string | null): {
   type: string;
-  settings: { heading: string; description: string; form_id: string };
+  settings: { form_id: string };
 } {
+  // Form copy comes from Form Builder / storefront_form snapshot — empty Form ID = default form.
   return {
     type: registrationFormBlockType(blockType),
     settings: {
-      heading: REGISTRATION_PAGE_TITLE,
-      description: REGISTRATION_PAGE_INTRO,
       form_id: "",
     },
   };
@@ -736,10 +731,6 @@ export function isThemeFileWriteCurrentlyDenied(): boolean {
   return isThemeFileWriteKnownDenied();
 }
 
-export function clearThemeFileWriteAccessDeniedCache(): void {
-  themeWriteDeniedUntilMs = 0;
-}
-
 export async function upsertThemeFileByFilename(
   admin: AdminGraphqlClient,
   themeId: string,
@@ -1026,14 +1017,6 @@ export async function prepareCustomerRegistrationPageForAppsDeepLink(
     );
     return empty;
   }
-}
-
-/** @deprecated Use prepareCustomerRegistrationPageForAppsDeepLink */
-export async function ensureRegistrationPageThemeTemplateShell(
-  admin: AdminGraphqlClient,
-): Promise<{ templateExists: boolean }> {
-  const result = await prepareCustomerRegistrationPageForAppsDeepLink(admin);
-  return { templateExists: result.templateExists };
 }
 
 export type InstallRegistrationFormOnPageResult = {

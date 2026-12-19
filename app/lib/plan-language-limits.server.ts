@@ -27,6 +27,8 @@ function sanitizeLanguageOptions(options: Array<{ code?: string; name?: string }
   });
 }
 
+const SOURCES_PACK = "_sources";
+
 function sanitizeFormTranslations(input: unknown): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
   if (!input || typeof input !== "object" || Array.isArray(input)) return out;
@@ -39,6 +41,15 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
     if (!out[core.code]) out[core.code] = {};
   }
   return out;
+}
+
+function preserveSourcesPack(
+  original: Record<string, Record<string, string>>,
+  next: Record<string, Record<string, string>>,
+): Record<string, Record<string, string>> {
+  const sources = original[SOURCES_PACK];
+  if (!sources || typeof sources !== "object") return next;
+  return { ...next, [SOURCES_PACK]: sources };
 }
 
 /** Normalize language + translation settings for the shop's effective billing tier. */
@@ -63,7 +74,10 @@ export function applyPlanLanguageLimitsForShop(
     return {
       defaultLanguage: "en",
       languageOptions: [{ code: "en", name: "English" }],
-      formTranslations: sanitizeFormTranslations({ en: enBlock }),
+      formTranslations: preserveSourcesPack(
+        formTranslations,
+        sanitizeFormTranslations({ en: enBlock }),
+      ),
     };
   }
 
@@ -74,18 +88,21 @@ export function applyPlanLanguageLimitsForShop(
     const trimmedTranslations: Record<string, Record<string, string>> = {};
     for (const [k, v] of Object.entries(formTranslations)) {
       const c = normalizeLangCode(k);
-      if (allowed.has(c)) trimmedTranslations[c] = v;
+      if (c === SOURCES_PACK || allowed.has(c)) trimmedTranslations[c] = v;
     }
     return {
       defaultLanguage: allowed.has(defaultNorm) ? defaultNorm : "en",
       languageOptions: coreOptions.length > 0 ? coreOptions : [{ code: "en", name: "English" }],
-      formTranslations: sanitizeFormTranslations(trimmedTranslations),
+      formTranslations: preserveSourcesPack(
+        formTranslations,
+        sanitizeFormTranslations(trimmedTranslations),
+      ),
     };
   }
 
   return {
     defaultLanguage: normalizeLangCode(input.defaultLanguage) || "en",
     languageOptions,
-    formTranslations,
+    formTranslations: preserveSourcesPack(formTranslations, formTranslations),
   };
 }

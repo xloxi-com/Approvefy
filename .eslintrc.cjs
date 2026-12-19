@@ -19,7 +19,8 @@ module.exports = {
     commonjs: true,
     es6: true,
   },
-  ignorePatterns: ["!**/.server", "!**/.client"],
+  // Storefront scripts are linted from extensions-src/; the extension copies are minified build output.
+  ignorePatterns: ["!**/.server", "!**/.client", "extensions/registration-form/assets/*.js"],
 
   // Base config
   extends: ["eslint:recommended"],
@@ -78,6 +79,10 @@ module.exports = {
         "plugin:import/recommended",
         "plugin:import/typescript",
       ],
+      rules: {
+        // `_`-prefixed parameters are kept on purpose for call-site compatibility.
+        "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
+      },
     },
 
     // Node

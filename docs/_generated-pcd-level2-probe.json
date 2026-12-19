@@ -1,0 +1,112 @@
+{
+  "shop": "test-kqnmlfaz.myshopify.com",
+  "apiVersion": "2026-10",
+  "at": "2026-12-08T08:53:37.573Z",
+  "shopDomain": "test-kqnmlfaz.myshopify.com",
+  "appTitle": "Approvefy",
+  "errorCount": 3,
+  "allErrors": [
+    {
+      "field": "email",
+      "message": "This app is not approved to use the email field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+      "path": "customer.email",
+      "code": "ACCESS_DENIED"
+    },
+    {
+      "field": "phone",
+      "message": "This app is not approved to use the phone field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+      "path": "customer.phone",
+      "code": "ACCESS_DENIED"
+    },
+    {
+      "field": "email",
+      "message": "This app is not approved to use the emailAddress field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+      "path": "customer.defaultEmailAddress.emailAddress",
+      "code": "ACCESS_DENIED"
+    }
+  ],
+  "matrix": [
+    {
+      "id": "probe.customer_selected",
+      "status": "PASS",
+      "notes": "Synthetic/dev customer GID selected (id redacted in logs)",
+      "customerIdSuffix": "10189888454703"
+    },
+    {
+      "id": "pcd.level2.name",
+      "status": "PASS",
+      "readable": true,
+      "redacted": {
+        "present": true,
+        "sample": "A…(21)"
+      },
+      "errors": []
+    },
+    {
+      "id": "pcd.level2.email",
+      "status": "BLOCKED",
+      "readable": false,
+      "redacted": {
+        "present": false,
+        "sample": null
+      },
+      "errors": [
+        {
+          "field": "email",
+          "message": "This app is not approved to use the email field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+          "path": "customer.email",
+          "code": "ACCESS_DENIED"
+        },
+        {
+          "field": "email",
+          "message": "This app is not approved to use the emailAddress field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+          "path": "customer.defaultEmailAddress.emailAddress",
+          "code": "ACCESS_DENIED"
+        }
+      ]
+    },
+    {
+      "id": "pcd.level2.phone",
+      "status": "BLOCKED",
+      "readable": false,
+      "redacted": {
+        "present": false,
+        "sample": null
+      },
+      "errors": [
+        {
+          "field": "phone",
+          "message": "This app is not approved to use the phone field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+          "path": "customer.phone",
+          "code": "ACCESS_DENIED"
+        }
+      ]
+    },
+    {
+      "id": "pcd.level2.address",
+      "status": "PASS",
+      "readable": true,
+      "redacted": {
+        "present": true,
+        "sample": "1 A…10"
+      },
+      "errors": []
+    },
+    {
+      "id": "pcd.customer_object_access",
+      "status": "PASS",
+      "notes": "Customer object readable"
+    },
+    {
+      "id": "pcd.control.tags_readable",
+      "status": "PASS",
+      "tagCount": 2
+    }
+  ],
+  "counts": {
+    "PASS": 5,
+    "FAIL": 0,
+    "BLOCKED": 2,
+    "NOT_VERIFIED": 0
+  }
+}

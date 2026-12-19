@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "shopify": {
+      "source": "shopify/shopify-ai-toolkit",
+      "sourceType": "github",
+      "skillPath": "skills/shopify/SKILL.md",
+      "computedHash": "0889faee4550ab02ea4d545e74467747d056b6af1e50115bbeb4eb49142e052f"
+    },
+    "ucp": {
+      "source": "shopify/shopify-ai-toolkit",
+      "sourceType": "github",
+      "skillPath": "skills/ucp/SKILL.md",
+      "computedHash": "0c9342b315d462ce4ac0453cad8c2cd326df3d27b266ec665d6bf639128e17a8"
+    }
+  }
+}

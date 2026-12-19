@@ -1,0 +1,23 @@
+{
+  "buyerJourney": { "step": "CHECKOUT_COMPLETION" },
+  "cart": {
+    "buyerIdentity": {
+      "isAuthenticated": true,
+      "customer": {
+        "id": "gid://shopify/Customer/2001",
+        "hasAnyTag": true,
+        "approvalGrants": null
+      },
+      "purchasingCompany": {
+        "company": { "id": "gid://shopify/Company/3001" },
+        "contact": { "id": "gid://shopify/CompanyContact/5001" },
+        "location": { "id": "gid://shopify/CompanyLocation/4001" }
+      }
+    }
+  },
+  "validation": {
+    "config": {
+      "value": "{malformed json"
+    }
+  }
+}

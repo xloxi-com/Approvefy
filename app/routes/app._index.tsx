@@ -1,37 +1,30 @@
-import { Suspense, useCallback, useEffect, useId, useRef, useState, memo, type ReactNode } from "react";
+/**
+ * App Home — Shopify Polaris web components only.
+ * Layout: metrics row, numbered setup steps, recommended apps, help footer.
+ */
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
+import {
+  formatHomeUiString,
+  getHomeAdminUiStrings,
+} from "../lib/home-admin-ui-i18n";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Await, useFetcher, useLoaderData, useNavigate, Link, useRevalidator } from "react-router";
+import { Await, useFetcher, useLoaderData, useRevalidator, useSearchParams } from "react-router";
+import { APP_URL } from "../lib/app-constants";
 import {
-  Page,
-  Text,
-  Card,
-  BlockStack,
-  Button,
-  Box,
-  InlineStack,
-  Icon,
-  ProgressBar,
-  Banner,
-  Layout,
-  Badge,
-  InlineGrid,
-  Divider,
-  Toast,
-} from "@shopify/polaris";
-import {
-  CheckCircleIcon,
-  ViewIcon,
-  ThemeEditIcon,
-  PageIcon,
-  FormsIcon,
-  SettingsIcon,
-  RefreshIcon,
-  ClipboardIcon,
-} from "@shopify/polaris-icons";
-import { APP_DISPLAY_NAME, APP_URL } from "../lib/app-constants";
-import { REGISTRATION_PAGE_HANDLE } from "../lib/registration-page.constants";
-import { parseThemeExtensionSetupStatus } from "../lib/theme-extension-setup-status";
+  isRegistrationPageSetupComplete,
+  parseThemeExtensionSetupStatus,
+} from "../lib/theme-extension-setup-status";
 import { openThemeEditorUrl } from "../lib/open-theme-editor.client";
+import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
 
 export async function loader(args: LoaderFunctionArgs) {
   const { loader: homeLoader } = await import("../lib/home-route.server");
@@ -52,227 +45,227 @@ type ShopifyAppHome = {
 type HomeAnalytics = {
   total?: number;
   pending?: number;
+  approved?: number;
   denied?: number;
 } | null;
 
 const SETUP_TUTORIAL_URL = "https://youtu.be/HH3PXhFb0Iw";
 
-function countsFromAnalytics(analytics: HomeAnalytics): {
-  pending: number;
-  approved: number;
-  rejected: number;
-  total: number;
-} {
+const FEATURED_APPS = [
+  {
+    name: "Offrefy",
+    href: "https://apps.shopify.com/offrefy?surface_intra_position=1&surface_type=partners&surface_version=simplified",
+    icon: "https://cdn.shopify.com/app-store/listing_images/5bc674730835cd4d44ce63b0da5cbd59/icon/COO84cWe2pUDEAE=.png",
+    price: "Free plan available",
+    description: "Quantity breaks and volume discounts at checkout.",
+  },
+  {
+    name: "Billoxi",
+    href: "https://apps.shopify.com/billoxi?surface_intra_position=3&surface_type=partners&surface_version=simplified",
+    icon: "https://cdn.shopify.com/app-store/listing_images/565c4664a7b842ddeabe5a2dbea1b308/icon/CJris-yljJYDEAE=.png",
+    price: "From $9.99/month",
+    description: "Branded invoices, packing slips and credit notes.",
+  },
+] as const;
+
+function countsFromAnalytics(analytics: HomeAnalytics) {
   if (!analytics) {
-    return { pending: 0, approved: 0, rejected: 0, total: 0 };
+    return { pending: 0, approved: 0, total: 0 };
   }
   const total = analytics.total ?? 0;
   const pending = analytics.pending ?? 0;
   const denied = analytics.denied ?? 0;
-  const approved = Math.max(0, total - pending - denied);
-  return { pending, approved, rejected: denied, total };
+  const approved =
+    typeof analytics.approved === "number"
+      ? analytics.approved
+      : Math.max(0, total - pending - denied);
+  return { pending, approved, total };
 }
 
-const MetricCard = memo(function MetricCard({
+function MetricCell({
   label,
   value,
-  tone,
+  href,
+  badge,
 }: {
   label: string;
-  value: number | string;
-  tone?: "caution" | "success" | "critical" | "subdued";
+  value: string | number;
+  href: string;
+  badge?: ReactNode;
 }) {
   return (
-    <Card>
-      <BlockStack gap="200">
-        <Text as="p" variant="bodySm" tone="subdued">
-          {label}
-        </Text>
-        <Text as="p" variant="headingLg" tone={tone}>
-          {value}
-        </Text>
-      </BlockStack>
-    </Card>
+    <s-section padding="none" accessibilityLabel={label}>
+      <s-clickable href={href} padding="base" borderRadius="base">
+        <s-stack gap="small-300">
+          <s-heading>{label}</s-heading>
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text type="strong">{value}</s-text>
+            {badge}
+          </s-stack>
+        </s-stack>
+      </s-clickable>
+    </s-section>
   );
-});
+}
 
-const MetricsRow = memo(function MetricsRow({
+function MetricsSection({
   analytics,
-  formsCount,
+  customersHref,
+  ui,
+  homeUi,
 }: {
   analytics: HomeAnalytics;
-  formsCount: number;
+  customersHref: string;
+  ui: ReturnType<typeof useAdminUiStrings>;
+  homeUi: ReturnType<typeof getHomeAdminUiStrings>;
 }) {
   const { pending, approved, total } = countsFromAnalytics(analytics);
   const loading = analytics == null;
+  const v = (n: number) => (loading ? "—" : n);
 
   return (
-    <InlineGrid columns={{ xs: 2, sm: 2, md: 4 }} gap="400">
-      <MetricCard label="Registrations" value={loading ? "—" : total} />
-      <MetricCard label="Pending" value={loading ? "—" : pending} tone="caution" />
-      <MetricCard label="Approved" value={loading ? "—" : approved} tone="success" />
-      <MetricCard label="Forms" value={formsCount} />
-    </InlineGrid>
+    <s-grid
+      gap="base"
+      gridTemplateColumns="@container (inline-size <= 480px) 1fr, 1fr 1fr 1fr"
+    >
+      <MetricCell label={ui.registrations} value={v(total)} href={customersHref} />
+      <MetricCell
+        label={ui.pending}
+        value={v(pending)}
+        href={customersHref}
+        badge={
+          !loading && pending > 0 ? (
+            <s-badge tone="warning" size="base" color="base">
+              {homeUi.reviewBadge}
+            </s-badge>
+          ) : undefined
+        }
+      />
+      <MetricCell label={ui.approved} value={v(approved)} href={customersHref} />
+    </s-grid>
   );
-});
+}
 
-function SetupStep({
-  step,
-  icon,
+function StepRow({
   title,
-  description,
+  detail,
   complete,
-  optional,
-  actions,
-  footer,
+  current,
+  action,
+  doneLabel,
+  nextLabel,
 }: {
-  step: number;
-  icon: typeof ThemeEditIcon;
   title: string;
-  description: ReactNode;
-  complete?: boolean;
-  optional?: boolean;
-  actions: ReactNode;
-  footer?: ReactNode;
+  detail: string;
+  complete: boolean;
+  current: boolean;
+  action: ReactNode;
+  doneLabel: string;
+  nextLabel: string;
 }) {
   return (
-    <Card padding="0">
-      <Box padding="500">
-        <BlockStack gap="400">
-          <InlineStack align="space-between" blockAlign="start" wrap gap="300">
-            <InlineStack gap="400" blockAlign="start" wrap={false}>
-              <Box
-                minWidth="36px"
-                minHeight="36px"
-                borderRadius="full"
-                background={complete ? "bg-fill-success-secondary" : "bg-surface-secondary"}
-                padding="200"
-              >
-                <InlineStack align="center" blockAlign="center">
-                  {complete ? (
-                    <Icon source={CheckCircleIcon} tone="success" accessibilityLabel="Completed" />
-                  ) : (
-                    <Icon source={icon} tone="subdued" accessibilityLabel="" />
-                  )}
-                </InlineStack>
-              </Box>
-              <BlockStack gap="100">
-                <InlineStack gap="200" blockAlign="center" wrap>
-                  <Text as="span" variant="bodySm" tone="subdued">
-                    Step {step}
-                  </Text>
-                  {complete ? (
-                    <Badge tone="success">Done</Badge>
-                  ) : optional ? (
-                    <Badge tone="info">Required</Badge>
-                  ) : (
-                    <Badge tone="attention">To do</Badge>
-                  )}
-                </InlineStack>
-                <Text as="h3" variant="headingSm">
-                  {title}
-                </Text>
-              </BlockStack>
-            </InlineStack>
-          </InlineStack>
-          {typeof description === "string" ? (
-            <Text as="p" variant="bodyMd" tone="subdued">
-              {description}
-            </Text>
-          ) : (
-            description
-          )}
-          <InlineStack gap="300" wrap blockAlign="center">
-            {actions}
-          </InlineStack>
-        </BlockStack>
-      </Box>
-      {footer ? (
-        <Box
-          background="bg-surface-secondary"
-          paddingInline="500"
-          paddingBlock="300"
-          borderBlockStartWidth="025"
-          borderColor="border"
-        >
-          {footer}
-        </Box>
-      ) : null}
-    </Card>
+    <s-grid gridTemplateColumns="auto 1fr auto" gap="base" alignItems="center">
+      <s-icon
+        type={complete ? "check-circle" : "circle"}
+        tone={complete ? "success" : "neutral"}
+        color={complete ? "base" : "subdued"}
+      />
+      <s-stack gap="small-300">
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          <s-heading>{title}</s-heading>
+          {complete ? (
+            <s-badge tone="success" size="base" color="base">
+              {doneLabel}
+            </s-badge>
+          ) : current ? (
+            <s-badge tone="info" size="base" color="base">
+              {nextLabel}
+            </s-badge>
+          ) : null}
+        </s-stack>
+        <s-paragraph color="subdued">{detail}</s-paragraph>
+      </s-stack>
+      {action}
+    </s-grid>
   );
 }
 
 export default function Index() {
   const {
     themeEditorUrl,
-    storefrontUrl,
-    formsCount,
     formReviewed,
     settingsSaved,
     dbUnavailable,
     setupTasksTotal,
     analytics,
     billingPending,
+    dpaAccepted,
+    dpaVersion,
     registrationPagePath,
     registrationPageThemeEditorUrl,
     registrationPageStorefrontUrl,
+    registrationPageExists,
     registrationPagePublished,
+    registrationPageUsesDedicatedTemplate,
+    registrationPageTemplateExists,
     registrationFormOnDefaultPage,
     appEmbedEnabled,
     registrationFormBlockOnPage,
     themeSetupCheckAvailable,
+    themeSupportsJsonTemplates,
   } = useLoaderData<typeof loader>();
-  const navigate = useNavigate();
+
+  const adminUi = useAdminUiStrings();
+  const adminUiLanguage = useAdminUiLanguage();
+  const homeUi = useMemo(
+    () => getHomeAdminUiStrings(adminUiLanguage),
+    [adminUiLanguage],
+  );
+
   const revalidator = useRevalidator();
+  const [searchParams] = useSearchParams();
   const appEmbedFetcher = useFetcher<typeof action>();
   const registrationFetcher = useFetcher<typeof action>();
   const setupRefreshFetcher = useFetcher<typeof action>();
+
   const pendingAppEmbedOpenRef = useRef(false);
   const lastRegistrationResultRef = useRef<unknown>(null);
   const lastRegistrationSubmitIntentRef = useRef<string | null>(null);
-  /** Prevents opening a second theme-editor tab after we already opened one on click. */
   const registrationEditorOpenedRef = useRef(false);
   const lastSetupRefreshDataRef = useRef<unknown>(null);
+  const lastSetupReloadAtRef = useRef(0);
+
   const [appEmbedNotice, setAppEmbedNotice] = useState<string | null>(null);
   const [registrationNotice, setRegistrationNotice] = useState<string | null>(null);
-  const [copiedTemplateNameToast, setCopiedTemplateNameToast] = useState(false);
-  const progressLabelId = useId();
+  const [dismissedApps, setDismissedApps] = useState<string[]>([]);
 
-  const copyTemplateName = useCallback(() => {
-    void navigator.clipboard.writeText(REGISTRATION_PAGE_HANDLE).then(
-      () => setCopiedTemplateNameToast(true),
-      () => {
-        try {
-          const el = document.createElement("textarea");
-          el.value = REGISTRATION_PAGE_HANDLE;
-          document.body.appendChild(el);
-          el.select();
-          document.execCommand("copy");
-          document.body.removeChild(el);
-          setCopiedTemplateNameToast(true);
-        } catch {
-          /* ignore */
-        }
-      },
-    );
-  }, []);
-
-  type LiveSetupStatus = {
+  const [liveSetup, setLiveSetup] = useState<{
     appEmbedEnabled: boolean;
     registrationFormBlockOnPage: boolean;
     registrationFormOnDefaultPage: boolean;
     themeSetupCheckAvailable: boolean;
+    themeSupportsJsonTemplates: boolean;
+    registrationPageExists: boolean;
     registrationPagePublished: boolean;
+    registrationPageUsesDedicatedTemplate: boolean;
+    registrationPageTemplateExists: boolean;
     registrationPageThemeEditorUrl: string;
     registrationPageStorefrontUrl: string;
-  };
+  } | null>(null);
 
-  const [liveSetup, setLiveSetup] = useState<LiveSetupStatus | null>(null);
   const [extensionSetup, setExtensionSetup] = useState({
     appEmbedEnabled: false,
     registrationFormBlockOnPage: false,
     loaded: false,
   });
+
+  const nav = useCallback(
+    (path: string) => mergeEmbedParamsForAppPath(path, searchParams),
+    [searchParams],
+  );
+  const customersHref = nav("/app/customers");
+  const formsHref = nav("/app/form-config");
+  const settingsHref = nav("/app/settings");
 
   const refreshExtensionSetup = useCallback(async () => {
     try {
@@ -297,60 +290,87 @@ export default function Index() {
     liveSetup?.registrationFormOnDefaultPage ?? registrationFormOnDefaultPage;
   const effectiveThemeSetupCheckAvailable =
     liveSetup?.themeSetupCheckAvailable ?? themeSetupCheckAvailable;
+  const effectiveThemeSupportsJsonTemplates =
+    liveSetup?.themeSupportsJsonTemplates ?? themeSupportsJsonTemplates;
+  const effectiveRegistrationPageExists =
+    liveSetup?.registrationPageExists ?? registrationPageExists;
   const effectiveRegistrationPagePublished =
     liveSetup?.registrationPagePublished ?? registrationPagePublished;
+  const effectiveRegistrationPageUsesDedicatedTemplate =
+    liveSetup?.registrationPageUsesDedicatedTemplate ?? registrationPageUsesDedicatedTemplate;
+  const effectiveRegistrationPageTemplateExists =
+    liveSetup?.registrationPageTemplateExists ?? registrationPageTemplateExists;
   const effectiveRegistrationPageThemeEditorUrl =
     liveSetup?.registrationPageThemeEditorUrl || registrationPageThemeEditorUrl;
   const effectiveRegistrationPageStorefrontUrl =
     liveSetup?.registrationPageStorefrontUrl || registrationPageStorefrontUrl;
 
-  const serverAppEmbedDone =
-    effectiveThemeSetupCheckAvailable && effectiveAppEmbedEnabled;
-  const clientAppEmbedDone =
-    extensionSetup.loaded && extensionSetup.appEmbedEnabled;
-  const appEmbedDone = serverAppEmbedDone || clientAppEmbedDone;
-
-  const serverRegistrationFormDone =
-    effectiveThemeSetupCheckAvailable && effectiveRegistrationFormBlockOnPage;
-  const clientRegistrationFormDone =
-    extensionSetup.loaded && extensionSetup.registrationFormBlockOnPage;
-  const registrationPageFormDone = serverRegistrationFormDone || clientRegistrationFormDone;
+  const appEmbedDone =
+    (effectiveThemeSetupCheckAvailable && effectiveAppEmbedEnabled) ||
+    (extensionSetup.loaded && extensionSetup.appEmbedEnabled);
+  const registrationPageFormDone = isRegistrationPageSetupComplete({
+    pageExists: effectiveRegistrationPageExists,
+    pageUsesDedicatedTemplate: effectiveRegistrationPageUsesDedicatedTemplate,
+    templateFileExists: effectiveRegistrationPageTemplateExists,
+    blockOnTemplate: effectiveRegistrationFormBlockOnPage,
+    themeCheckAvailable: effectiveThemeSetupCheckAvailable,
+    extensionBlockActive: extensionSetup.loaded && extensionSetup.registrationFormBlockOnPage,
+  });
   const formDone = formReviewed;
   const settingsDone = settingsSaved;
 
   const setupTasksComplete =
-    (appEmbedDone ? 1 : 0) +
-    (registrationPageFormDone ? 1 : 0) +
-    (formDone ? 1 : 0) +
-    (settingsDone ? 1 : 0);
-
-  const progressPercent = setupTasksTotal
-    ? Math.min(100, Math.round((100 * setupTasksComplete) / setupTasksTotal))
-    : 0;
+    Number(appEmbedDone) +
+    Number(registrationPageFormDone) +
+    Number(formDone) +
+    Number(settingsDone);
+  const setupComplete = setupTasksComplete >= setupTasksTotal;
+  const nextStepIndex = [appEmbedDone, registrationPageFormDone, formDone, settingsDone].indexOf(
+    false,
+  );
 
   const setupRefreshing = setupRefreshFetcher.state !== "idle";
+
+  const registrationBusyIntent =
+    registrationFetcher.state !== "idle"
+      ? String(
+          registrationFetcher.formData?.get("intent") ??
+            lastRegistrationSubmitIntentRef.current ??
+            "",
+        )
+      : null;
+
+  const reloadSetupStatus = useCallback(() => {
+    if (setupRefreshFetcher.state !== "idle") return;
+    void refreshExtensionSetup();
+    // A successful POST fetcher already revalidates the page loaders.
+    setupRefreshFetcher.submit({ intent: "refresh-setup" }, { method: "post" });
+  }, [setupRefreshFetcher, refreshExtensionSetup]);
+
+  const enableAppEmbed = useCallback(() => {
+    setAppEmbedNotice(null);
+    pendingAppEmbedOpenRef.current = true;
+    if (themeEditorUrl) openThemeEditorUrl(themeEditorUrl);
+    appEmbedFetcher.submit({ intent: "enable-app-embed" }, { method: "post" });
+  }, [appEmbedFetcher, themeEditorUrl]);
+
+  const submitCreateRegistrationTemplate = useCallback(() => {
+    if (registrationFetcher.state !== "idle") return;
+    setRegistrationNotice(homeUi.regPreparing);
+    lastRegistrationResultRef.current = null;
+    lastRegistrationSubmitIntentRef.current = "create-registration-template";
+    registrationEditorOpenedRef.current = false;
+    registrationFetcher.submit({ intent: "create-registration-template" }, { method: "post" });
+  }, [registrationFetcher, homeUi.regPreparing]);
 
   useEffect(() => {
     void refreshExtensionSetup();
   }, [refreshExtensionSetup]);
 
-  const lastSetupReloadAtRef = useRef(0);
-
-  const reloadSetupStatus = useCallback(() => {
-    void refreshExtensionSetup();
-    setupRefreshFetcher.submit({ intent: "refresh-setup" }, { method: "post" });
-    revalidator.revalidate();
-  }, [setupRefreshFetcher, refreshExtensionSetup, revalidator]);
-
   useEffect(() => {
     if (setupRefreshFetcher.state !== "idle") return;
     const result = setupRefreshFetcher.data;
-    if (
-      !result ||
-      !("intent" in result) ||
-      result.intent !== "refresh-setup" ||
-      !result.ok
-    ) {
+    if (!result || !("intent" in result) || result.intent !== "refresh-setup" || !result.ok) {
       return;
     }
     if (lastSetupRefreshDataRef.current === result) return;
@@ -360,7 +380,11 @@ export default function Index() {
       registrationFormBlockOnPage: result.registrationFormBlockOnPage,
       registrationFormOnDefaultPage: result.registrationFormOnDefaultPage,
       themeSetupCheckAvailable: result.themeSetupCheckAvailable,
+      themeSupportsJsonTemplates: result.themeSupportsJsonTemplates,
+      registrationPageExists: result.registrationPageExists,
       registrationPagePublished: result.registrationPagePublished,
+      registrationPageUsesDedicatedTemplate: result.registrationPageUsesDedicatedTemplate,
+      registrationPageTemplateExists: result.registrationPageTemplateExists,
       registrationPageThemeEditorUrl: result.registrationPageThemeEditorUrl,
       registrationPageStorefrontUrl: result.registrationPageStorefrontUrl,
     });
@@ -388,28 +412,16 @@ export default function Index() {
     };
   }, [reloadSetupStatus]);
 
-  const enableAppEmbed = useCallback(() => {
-    setAppEmbedNotice(null);
-    pendingAppEmbedOpenRef.current = true;
-    // Open editor on the click gesture so the tab isn't blocked; API runs in parallel.
-    if (themeEditorUrl) {
-      openThemeEditorUrl(themeEditorUrl);
-    }
-    appEmbedFetcher.submit({ intent: "enable-app-embed" }, { method: "post" });
-  }, [appEmbedFetcher, themeEditorUrl]);
-
   useEffect(() => {
     if (!pendingAppEmbedOpenRef.current) return;
     if (appEmbedFetcher.state !== "idle") return;
-
     pendingAppEmbedOpenRef.current = false;
 
     if (!appEmbedFetcher.data?.ok || appEmbedFetcher.data.intent !== "enable-app-embed") {
-      setAppEmbedNotice("Couldn't enable app embed. Refresh and try again.");
+      setAppEmbedNotice(homeUi.appEmbedFailed);
       return;
     }
 
-    // Optimistic UI only — skip heavy refresh-setup + full revalidate (was making the button feel stuck).
     if (appEmbedFetcher.data.savedViaApi) {
       setLiveSetup((prev) => ({
         appEmbedEnabled: true,
@@ -418,90 +430,82 @@ export default function Index() {
         registrationFormOnDefaultPage:
           prev?.registrationFormOnDefaultPage ?? effectiveRegistrationFormOnDefaultPage,
         themeSetupCheckAvailable: true,
+        themeSupportsJsonTemplates:
+          prev?.themeSupportsJsonTemplates ?? effectiveThemeSupportsJsonTemplates,
+        registrationPageExists:
+          prev?.registrationPageExists ?? effectiveRegistrationPageExists,
         registrationPagePublished:
           prev?.registrationPagePublished ?? effectiveRegistrationPagePublished,
+        registrationPageUsesDedicatedTemplate:
+          prev?.registrationPageUsesDedicatedTemplate ??
+          effectiveRegistrationPageUsesDedicatedTemplate,
+        registrationPageTemplateExists:
+          prev?.registrationPageTemplateExists ?? effectiveRegistrationPageTemplateExists,
         registrationPageThemeEditorUrl:
           prev?.registrationPageThemeEditorUrl || effectiveRegistrationPageThemeEditorUrl,
         registrationPageStorefrontUrl:
           prev?.registrationPageStorefrontUrl || effectiveRegistrationPageStorefrontUrl,
       }));
-      setAppEmbedNotice("App embed enabled.");
+      setAppEmbedNotice(homeUi.appEmbedOk);
       void refreshExtensionSetup();
       return;
     }
 
-    setAppEmbedNotice(
-      "Theme editor opened. Turn on Approvefy under App embeds and click Save.",
-    );
-  }, [appEmbedFetcher.state, appEmbedFetcher.data, refreshExtensionSetup, effectiveRegistrationFormBlockOnPage, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl]);
-
-  const submitCreateRegistrationTemplate = useCallback(() => {
-    setRegistrationNotice(null);
-    setRegistrationNotice("Setting up registration page…");
-    lastRegistrationResultRef.current = null;
-    lastRegistrationSubmitIntentRef.current = "create-registration-template";
-    registrationEditorOpenedRef.current = false;
-    // Wait for page + template + form block, then open one theme editor tab.
-    registrationFetcher.submit({ intent: "create-registration-template" }, { method: "post" });
-  }, [registrationFetcher]);
-
-  const submitAddRegistrationForm = useCallback(() => {
-    setRegistrationNotice(null);
-    setRegistrationNotice("Adding registration form…");
-    lastRegistrationResultRef.current = null;
-    lastRegistrationSubmitIntentRef.current = "add-registration-form";
-    registrationFetcher.submit({ intent: "add-registration-form" }, { method: "post" });
-  }, [registrationFetcher]);
-
-  const registrationBusyIntent =
-    registrationFetcher.state !== "idle"
-      ? String(
-          registrationFetcher.formData?.get("intent") ??
-            lastRegistrationSubmitIntentRef.current ??
-            "",
-        )
-      : null;
+    setAppEmbedNotice(homeUi.appEmbedEditorHint);
+  }, [
+    appEmbedFetcher.state,
+    appEmbedFetcher.data,
+    homeUi.appEmbedFailed,
+    homeUi.appEmbedOk,
+    homeUi.appEmbedEditorHint,
+    refreshExtensionSetup,
+    effectiveRegistrationFormBlockOnPage,
+    effectiveRegistrationFormOnDefaultPage,
+    effectiveThemeSupportsJsonTemplates,
+    effectiveRegistrationPageExists,
+    effectiveRegistrationPagePublished,
+    effectiveRegistrationPageUsesDedicatedTemplate,
+    effectiveRegistrationPageTemplateExists,
+    effectiveRegistrationPageThemeEditorUrl,
+    effectiveRegistrationPageStorefrontUrl,
+  ]);
 
   useEffect(() => {
     if (registrationFetcher.state !== "idle") return;
-
     const result = registrationFetcher.data;
     if (!result || result === lastRegistrationResultRef.current) return;
     lastRegistrationResultRef.current = result;
-
     if (!("intent" in result)) return;
 
     if (
       result.ok &&
-      (result.intent === "create-registration-template" || result.intent === "add-registration-form") &&
-      "blockOnTemplate" in result &&
-      result.blockOnTemplate
+      (result.intent === "create-registration-template" ||
+        result.intent === "add-registration-form") &&
+      "formSavedViaApi" in result &&
+      result.formSavedViaApi === true &&
+      result.pageExists &&
+      result.templateExists &&
+      !result.needsEditorSave
     ) {
-      setExtensionSetup((prev) => ({
-        ...prev,
-        registrationFormBlockOnPage: true,
-        loaded: true,
-      }));
       setLiveSetup((prev) => ({
         appEmbedEnabled: prev?.appEmbedEnabled ?? effectiveAppEmbedEnabled,
         registrationFormBlockOnPage: true,
         registrationFormOnDefaultPage:
           prev?.registrationFormOnDefaultPage ?? effectiveRegistrationFormOnDefaultPage,
         themeSetupCheckAvailable: true,
+        themeSupportsJsonTemplates:
+          prev?.themeSupportsJsonTemplates ?? effectiveThemeSupportsJsonTemplates,
+        registrationPageExists: true,
         registrationPagePublished:
           ("pagePublished" in result && result.pagePublished) ||
           prev?.registrationPagePublished ||
           effectiveRegistrationPagePublished,
+        registrationPageUsesDedicatedTemplate: true,
+        registrationPageTemplateExists: true,
         registrationPageThemeEditorUrl:
           prev?.registrationPageThemeEditorUrl || effectiveRegistrationPageThemeEditorUrl,
         registrationPageStorefrontUrl:
           prev?.registrationPageStorefrontUrl || effectiveRegistrationPageStorefrontUrl,
-      }));
-    } else if (result.ok && result.intent === "create-registration-template" && "blockOnTemplate" in result) {
-      setExtensionSetup((prev) => ({
-        ...prev,
-        registrationFormBlockOnPage: prev.registrationFormBlockOnPage || result.blockOnTemplate === true,
-        loaded: true,
       }));
     }
 
@@ -510,404 +514,395 @@ export default function Index() {
     });
 
     if (!result.ok) {
-      setRegistrationNotice("Setup failed. Refresh and try again.");
+      setRegistrationNotice(homeUi.regFailed);
       return;
     }
 
     if (result.intent === "create-registration-template") {
       if (!result.pageExists) {
-        setRegistrationNotice("Couldn't create the page. Check Pages permissions.");
+        setRegistrationNotice(homeUi.regPageFailed);
         return;
       }
-
-      // One tab only — open after setup finishes with the correct deep link.
       if (result.openUrl && !registrationEditorOpenedRef.current) {
         openThemeEditorUrl(result.openUrl);
         registrationEditorOpenedRef.current = true;
       }
-
       if (result.needsManualTemplate) {
         setRegistrationNotice(
-          `Page ready at ${registrationPagePath}. Theme editor opened — create a new template and name it exactly "customer-registration", then add Registration Form under Apps, then click Save.`,
+          formatHomeUiString(homeUi.regPageReady, { path: registrationPagePath }),
         );
         return;
       }
-
       if ("blockOnTemplate" in result && result.blockOnTemplate) {
         setRegistrationNotice(
-          `${"pageCreated" in result && result.pageCreated ? "Page created. " : ""}Template & Registration Form ready. Click Save in the theme editor.`,
+          `${"pageCreated" in result && result.pageCreated ? homeUi.pageCreated : ""}${homeUi.regTemplateReady}`,
         );
         return;
       }
-
       setRegistrationNotice(
-        `${"pageCreated" in result && result.pageCreated ? "Page created. " : ""}Theme editor opened with Registration Form ready to add. Click Save.`,
+        `${"pageCreated" in result && result.pageCreated ? homeUi.pageCreated : ""}${homeUi.regEditorSave}`,
       );
     }
 
     if (result.intent === "add-registration-form") {
-      if (result.openUrl) {
-        openThemeEditorUrl(result.openUrl);
-      }
+      if (result.openUrl) openThemeEditorUrl(result.openUrl);
       if (result.needsManualTemplate) {
-        setRegistrationNotice("Create the template in the theme editor, then try again.");
+        setRegistrationNotice(homeUi.regManualTemplate);
         return;
       }
-      if (
-        result.blockOnTemplate &&
-        "savedViaApi" in result &&
-        result.savedViaApi
-      ) {
-        setRegistrationNotice("Form added. Review in the theme editor.");
+      if (result.blockOnTemplate && "savedViaApi" in result && result.savedViaApi) {
+        setRegistrationNotice(homeUi.regFormAdded);
         return;
       }
       if (result.needsEditorSave) {
-        setRegistrationNotice("Theme editor opened. Click Save to publish the form.");
+        setRegistrationNotice(homeUi.regPublish);
         return;
       }
       if (result.blockOnTemplate) {
-        setRegistrationNotice("Form is already on the registration page.");
+        setRegistrationNotice(homeUi.regAlreadyThere);
         return;
       }
-      setRegistrationNotice("Theme editor opened.");
+      setRegistrationNotice(homeUi.regEditorOpened);
     }
-  }, [registrationFetcher.state, registrationFetcher.data, refreshExtensionSetup, effectiveAppEmbedEnabled, effectiveRegistrationFormOnDefaultPage, effectiveRegistrationPagePublished, effectiveRegistrationPageThemeEditorUrl, effectiveRegistrationPageStorefrontUrl, registrationPageThemeEditorUrl, themeEditorUrl, registrationPagePath]);
+  }, [
+    registrationFetcher.state,
+    registrationFetcher.data,
+    homeUi,
+    refreshExtensionSetup,
+    effectiveAppEmbedEnabled,
+    effectiveRegistrationFormOnDefaultPage,
+    effectiveThemeSupportsJsonTemplates,
+    effectiveRegistrationPagePublished,
+    effectiveRegistrationPageThemeEditorUrl,
+    effectiveRegistrationPageStorefrontUrl,
+    registrationPagePath,
+  ]);
+
+  const banner = (() => {
+    if (dbUnavailable) {
+      return (
+        <s-banner tone="critical" heading={homeUi.bannerDbHeading}>
+          {homeUi.bannerDbBody}
+        </s-banner>
+      );
+    }
+    if (billingPending) {
+      return (
+        <s-banner tone="info" heading={adminUi.activatingPlan}>
+          {homeUi.bannerActivatingBody}
+        </s-banner>
+      );
+    }
+    if (dpaAccepted === false) {
+      return (
+        <s-banner tone="warning" heading="Merchant data processing agreement">
+          Please review and accept the Merchant Data Processing Agreement (version{" "}
+          {dpaVersion || "current"}) under Settings → Legal. Acceptance is recorded for your shop
+          only and is never applied automatically.{" "}
+          <s-link
+            href={(() => {
+              const legalParams = new URLSearchParams(searchParams);
+              legalParams.set("section", "legal");
+              return mergeEmbedParamsForAppPath("/app/settings", legalParams);
+            })()}
+          >
+            Open Settings → Legal
+          </s-link>
+        </s-banner>
+      );
+    }
+    if (effectiveThemeSetupCheckAvailable && !effectiveThemeSupportsJsonTemplates) {
+      return (
+        <s-banner tone="warning" heading={adminUi.incompatibleTheme}>
+          {homeUi.bannerIncompatibleBody}
+        </s-banner>
+      );
+    }
+    if (effectiveRegistrationFormOnDefaultPage) {
+      return (
+        <s-banner tone="warning" heading={adminUi.formOnWrongPage}>
+          {homeUi.bannerFormWrongBody}
+        </s-banner>
+      );
+    }
+    if (appEmbedNotice) {
+      return (
+        <s-banner tone={appEmbedNotice === homeUi.appEmbedFailed ? "warning" : "success"}
+          heading={adminUi.appEmbed}
+          dismissible
+          onDismiss={() => setAppEmbedNotice(null)}
+        >
+          {appEmbedNotice}
+        </s-banner>
+      );
+    }
+    if (registrationNotice) {
+      return (
+        <s-banner tone={
+            registrationNotice === homeUi.regFailed ||
+            registrationNotice === homeUi.regPageFailed ||
+            registrationNotice === homeUi.regManualTemplate
+              ? "warning"
+              : "success"
+          }
+          heading={adminUi.registrationPage}
+          dismissible
+          onDismiss={() => setRegistrationNotice(null)}
+        >
+          {registrationNotice}
+        </s-banner>
+      );
+    }
+    if (!effectiveThemeSetupCheckAvailable && !extensionSetup.loaded) {
+      return (
+        <s-banner tone="info" heading={adminUi.themeStatusUnavailable}>
+          {homeUi.bannerThemeStatusBody}
+        </s-banner>
+      );
+    }
+    return null;
+  })();
 
   return (
-    <Page
-      title={APP_DISPLAY_NAME}
-      subtitle="B2B registration and approvals"
-      primaryAction={{
-        content: "Customers",
-        onAction: () => navigate("/app/customers"),
-      }}
-      secondaryActions={[
-        { content: "Form Builder", onAction: () => navigate("/app/form-config") },
-        { content: "Settings", onAction: () => navigate("/app/settings") },
-        { content: "Support", url: APP_URL, external: true },
-      ]}
-    >
-      <Layout>
-        {billingPending && (
-          <Layout.Section>
-            <Banner tone="info" title="Activating plan">
-              Confirming your subscription. This page will refresh shortly.
-            </Banner>
-          </Layout.Section>
-        )}
+    <s-page heading={adminUi.home} inlineSize="base">
+      <s-button slot="primary-action" variant="primary" href={customersHref}>
+        {adminUi.customers}
+      </s-button>
+      <s-button slot="secondary-actions" href={formsHref}>
+        {adminUi.formBuilder}
+      </s-button>
+      <s-button slot="secondary-actions" href={settingsHref}>
+        {adminUi.settings}
+      </s-button>
 
-        {dbUnavailable && (
-          <Layout.Section>
-            <Banner tone="critical" title="Database unavailable">
-              <p style={{ margin: 0 }}>
-                Setup data couldn&apos;t load. Check{" "}
-                <Text as="span" variant="bodyMd" fontWeight="semibold">
-                  DATABASE_URL
-                </Text>{" "}
-                and{" "}
-                <Text as="span" variant="bodyMd" fontWeight="semibold">
-                  DIRECT_URL
-                </Text>
-                , then redeploy.
-              </p>
-            </Banner>
-          </Layout.Section>
-        )}
+      {banner}
 
-        <Layout.Section>
-          <Suspense
-            fallback={
-              <InlineGrid columns={{ xs: 2, sm: 2, md: 4 }} gap="400">
-                {[1, 2, 3, 4].map((n) => (
-                  <Card key={n}>
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      Loading…
-                    </Text>
-                  </Card>
-                ))}
-              </InlineGrid>
-            }
-          >
-            <Await
-              resolve={analytics}
-              errorElement={
-                <MetricsRow analytics={null} formsCount={formsCount} />
-              }
-            >
-              {(resolved) => <MetricsRow analytics={resolved} formsCount={formsCount} />}
-            </Await>
-          </Suspense>
-        </Layout.Section>
-
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              <BlockStack gap="200">
-                <Text as="h2" variant="headingMd">
-                  Getting started
-                </Text>
-                <Text as="p" variant="bodyMd" tone="subdued">
-                  Finish these steps to publish your registration form.
-                </Text>
-              </BlockStack>
-              <Divider />
-              <InlineStack align="space-between" blockAlign="center" wrap gap="300">
-                <Text id={progressLabelId} as="span" variant="bodySm" fontWeight="medium">
-                  {setupTasksComplete} of {setupTasksTotal} steps done
-                </Text>
-                <InlineStack gap="200" blockAlign="center" wrap={false}>
-                  <Text as="span" variant="bodySm" tone="subdued">
-                    {progressPercent}%
-                  </Text>
-                  <Button
-                    icon={RefreshIcon}
-                    variant="plain"
-                    accessibilityLabel="Reload setup status"
-                    onClick={reloadSetupStatus}
-                    loading={setupRefreshing}
-                    disabled={setupRefreshing}
-                  />
-                </InlineStack>
-              </InlineStack>
-              <ProgressBar
-                progress={progressPercent}
-                tone="primary"
-                size="small"
-                ariaLabelledBy={progressLabelId}
-              />
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-
-        <Layout.Section>
-          <BlockStack gap="400">
-            {effectiveRegistrationFormOnDefaultPage && (
-              <Banner tone="warning" title="Form on wrong template">
-                Registration Form is on <Text as="span" variant="bodyMd" fontWeight="semibold">Default page</Text>.
-                Remove it there (Template → Apps → Registration Form), click Save, then run{" "}
-                <Text as="span" variant="bodyMd" fontWeight="semibold">
-                  Set up registration page
-                </Text>.
-              </Banner>
-            )}
-            {appEmbedNotice ? (
-              <Banner
-                tone={appEmbedNotice.includes("Couldn't") ? "warning" : "success"}
-                title="App embed"
-                onDismiss={() => setAppEmbedNotice(null)}
-              >
-                <p style={{ margin: 0 }}>{appEmbedNotice}</p>
-              </Banner>
-            ) : null}
-            {registrationNotice ? (
-              <Banner
-                tone={registrationNotice.includes("Couldn't") || registrationNotice.includes("failed") ? "warning" : "success"}
-                title="Registration page"
-                onDismiss={() => setRegistrationNotice(null)}
-              >
-                <p style={{ margin: 0 }}>{registrationNotice}</p>
-              </Banner>
-            ) : null}
-            {!effectiveThemeSetupCheckAvailable && !extensionSetup.loaded && (
-              <Banner tone="info" title="Theme status unavailable">
-                Couldn&apos;t read theme files. Re-open the app, approve permissions, and refresh.
-              </Banner>
-            )}
-            <SetupStep
-              step={1}
-              icon={ThemeEditIcon}
-              title="Enable app embed"
-              description="Turn on Approvefy under Theme settings → App embeds, then click Save."
-              complete={appEmbedDone}
-              optional={!appEmbedDone}
-              actions={
-                <>
-                  {appEmbedDone ? (
-                    <Button url={themeEditorUrl} variant="secondary" external>
-                      Open theme editor
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={enableAppEmbed}
-                      loading={appEmbedFetcher.state !== "idle"}
-                      variant="primary"
-                    >
-                      Enable app embed
-                    </Button>
-                  )}
-                  <Button
-                    url={effectiveRegistrationPageStorefrontUrl || `${storefrontUrl}${registrationPagePath}`}
-                    variant="secondary"
-                    external
-                  >
-                    Preview store
-                  </Button>
-                </>
-              }
-              footer={
-                <InlineStack align="space-between" blockAlign="center" gap="400" wrap>
-                  <Text as="span" variant="bodySm" tone="subdued">
-                    Required on every page
-                  </Text>
-                  <Button variant="plain" icon={ViewIcon} url={SETUP_TUTORIAL_URL} external>
-                    Tutorial
-                  </Button>
-                </InlineStack>
-              }
+      <Suspense
+        fallback={
+          <s-section padding="base" accessibilityLabel={adminUi.loading}>
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-spinner accessibilityLabel={adminUi.loading} />
+              <s-text color="subdued">{adminUi.loadingEllipsis}</s-text>
+            </s-stack>
+          </s-section>
+        }
+      >
+        <Await
+          resolve={analytics}
+          errorElement={
+            <MetricsSection
+              analytics={null}
+              customersHref={customersHref}
+              ui={adminUi}
+              homeUi={homeUi}
             />
-
-            <SetupStep
-              step={2}
-              icon={PageIcon}
-              title="Add form to page"
-              description={
-                <BlockStack gap="300">
-                  <Text as="p" variant="bodyMd" tone="subdued">
-                    Click <Text as="span" fontWeight="semibold">Set up registration page</Text>, then{" "}
-                    <Text as="span" fontWeight="semibold">Save</Text> in the theme editor.
-                  </Text>
-                  <BlockStack gap="200">
-                    <InlineStack gap="200" blockAlign="start" wrap={false}>
-                      <Text as="span" variant="bodyMd" fontWeight="semibold">
-                        1.
-                      </Text>
-                      <Text as="span" variant="bodyMd" tone="subdued">
-                        Create page <Text as="span" fontWeight="semibold">{registrationPagePath}</Text>
-                      </Text>
-                    </InlineStack>
-                    <InlineStack gap="200" blockAlign="center" wrap>
-                      <Text as="span" variant="bodyMd" fontWeight="semibold">
-                        2.
-                      </Text>
-                      <Text as="span" variant="bodyMd" tone="subdued">
-                        Create template
-                      </Text>
-                      <InlineStack gap="100" blockAlign="center" wrap={false}>
-                        <Text as="span" variant="bodyMd" fontWeight="semibold">
-                          {REGISTRATION_PAGE_HANDLE}
-                        </Text>
-                        <Button
-                          variant="plain"
-                          icon={ClipboardIcon}
-                          accessibilityLabel={`Copy template name ${REGISTRATION_PAGE_HANDLE}`}
-                          onClick={copyTemplateName}
-                        />
-                      </InlineStack>
-                    </InlineStack>
-                    <InlineStack gap="200" blockAlign="start" wrap={false}>
-                      <Text as="span" variant="bodyMd" fontWeight="semibold">
-                        3.
-                      </Text>
-                      <Text as="span" variant="bodyMd" tone="subdued">
-                        Add <Text as="span" fontWeight="semibold">Registration Form</Text> under Apps
-                      </Text>
-                    </InlineStack>
-                    <InlineStack gap="200" blockAlign="start" wrap={false}>
-                      <Text as="span" variant="bodyMd" fontWeight="semibold">
-                        4.
-                      </Text>
-                      <Text as="span" variant="bodyMd" tone="subdued">
-                        Click <Text as="span" fontWeight="semibold">Save</Text> in the theme editor
-                      </Text>
-                    </InlineStack>
-                  </BlockStack>
-                </BlockStack>
-              }
-              complete={registrationPageFormDone}
-              optional={!registrationPageFormDone}
-              actions={
-                <>
-                  {registrationPageFormDone ? (
-                    <Button
-                      url={effectiveRegistrationPageThemeEditorUrl || themeEditorUrl}
-                      variant="secondary"
-                      external
-                    >
-                      Open in theme editor
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={submitCreateRegistrationTemplate}
-                      loading={registrationBusyIntent === "create-registration-template"}
-                      variant="primary"
-                    >
-                      Set up registration page
-                    </Button>
-                  )}
-                  {effectiveRegistrationPageStorefrontUrl && effectiveRegistrationPagePublished ? (
-                    <Button url={effectiveRegistrationPageStorefrontUrl} variant="secondary" external>
-                      Preview page
-                    </Button>
-                  ) : null}
-                </>
-              }
+          }
+        >
+          {(resolved) => (
+            <MetricsSection
+              analytics={resolved}
+              customersHref={customersHref}
+              ui={adminUi}
+              homeUi={homeUi}
             />
+          )}
+        </Await>
+      </Suspense>
 
-            <SetupStep
-              step={3}
-              icon={FormsIcon}
-              title="Review registration form"
-              description="Open Form Builder, review the default form, and save to complete this step."
-              complete={formDone}
-              actions={
-                <Link to="/app/form-config" prefetch="render">
-                  <Button variant={formDone ? "secondary" : "primary"}>
-                    {formDone ? "Form Builder" : "Open Form Builder"}
-                  </Button>
-                </Link>
-              }
-            />
-
-            <SetupStep
-              step={4}
-              icon={SettingsIcon}
-              title="Configure settings"
-              description="Languages, form style, approvals, email, and storefront messages. Save once to finish."
-              complete={settingsDone}
-              actions={
-                <Link to="/app/settings" prefetch="render">
-                  <Button variant={settingsDone ? "secondary" : "primary"}>
-                    {settingsDone ? "Settings" : "Open Settings"}
-                  </Button>
-                </Link>
-              }
-            />
-          </BlockStack>
-        </Layout.Section>
-
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="300">
-              <Text as="h2" variant="headingSm">
-                Quick links
-              </Text>
-              <InlineStack gap="400" wrap>
-                <Button variant="plain" onClick={() => navigate("/app/customers")}>
-                  Customers
-                </Button>
-                <Button variant="plain" onClick={() => navigate("/app/form-config")}>
-                  Form Builder
-                </Button>
-                <Button variant="plain" onClick={() => navigate("/app/settings")}>
-                  Settings
-                </Button>
-                <Button variant="plain" url={APP_URL} external>
-                  Support
-                </Button>
-                <Button variant="plain" url={SETUP_TUTORIAL_URL} external>
-                  Docs
-                </Button>
-              </InlineStack>
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-      </Layout>
-      {copiedTemplateNameToast ? (
-        <Toast
-          content={`Copied "${REGISTRATION_PAGE_HANDLE}"`}
-          onDismiss={() => setCopiedTemplateNameToast(false)}
+      <s-section
+        heading={adminUi.getStarted}
+        subheading={
+          setupComplete ? homeUi.getStartedComplete : homeUi.getStartedIncomplete
+        }
+      >
+        <s-badge
+          slot="supplemental"
+          tone={setupComplete ? "success" : "info"}
+          size="base"
+          color="base"
+        >
+          {formatHomeUiString(homeUi.setupProgress, {
+            done: setupTasksComplete,
+            total: setupTasksTotal,
+          })}
+        </s-badge>
+        <s-button
+          slot="secondary-actions"
+          type="button"
+          accessibilityLabel={homeUi.refreshStatusAria}
+          variant="tertiary"
+          tone="neutral"
+          icon="refresh"
+          loading={setupRefreshing}
+          disabled={setupRefreshing}
+          onClick={reloadSetupStatus}
         />
-      ) : null}
-    </Page>
+
+        <s-stack gap="base">
+          <StepRow
+            title={homeUi.step1Title}
+            detail={homeUi.step1Detail}
+            complete={appEmbedDone}
+            current={nextStepIndex === 0}
+            doneLabel={homeUi.doneBadge}
+            nextLabel={homeUi.nextBadge}
+            action={
+              appEmbedDone ? (
+                <s-button href={themeEditorUrl} target="_blank" variant="tertiary">
+                  {homeUi.themeEditor}
+                </s-button>
+              ) : (
+                <s-button
+                  type="button"
+                  variant="primary"
+                  loading={appEmbedFetcher.state !== "idle"}
+                  onClick={enableAppEmbed}
+                >
+                  {homeUi.enable}
+                </s-button>
+              )
+            }
+          />
+          <s-divider />
+          <StepRow
+            title={homeUi.step2Title}
+            detail={
+              registrationBusyIntent === "create-registration-template"
+                ? homeUi.step2Preparing
+                : homeUi.step2Detail
+            }
+            complete={registrationPageFormDone}
+            current={nextStepIndex === 1}
+            doneLabel={homeUi.doneBadge}
+            nextLabel={homeUi.nextBadge}
+            action={
+              registrationPageFormDone ? (
+                <s-button
+                  href={effectiveRegistrationPageThemeEditorUrl || themeEditorUrl}
+                  target="_blank"
+                  variant="tertiary"
+                >
+                  {homeUi.themeEditor}
+                </s-button>
+              ) : (
+                <s-button
+                  type="button"
+                  variant="primary"
+                  loading={registrationBusyIntent === "create-registration-template"}
+                  disabled={registrationBusyIntent === "create-registration-template"}
+                  onClick={submitCreateRegistrationTemplate}
+                >
+                  {homeUi.setUp}
+                </s-button>
+              )
+            }
+          />
+          <s-divider />
+          <StepRow
+            title={homeUi.step3Title}
+            detail={homeUi.step3Detail}
+            complete={formDone}
+            current={nextStepIndex === 2}
+            doneLabel={homeUi.doneBadge}
+            nextLabel={homeUi.nextBadge}
+            action={
+              <s-button href={formsHref} variant={formDone ? "tertiary" : "primary"}>
+                {formDone ? adminUi.formBuilder : homeUi.open}
+              </s-button>
+            }
+          />
+          <s-divider />
+          <StepRow
+            title={homeUi.step4Title}
+            detail={homeUi.step4Detail}
+            complete={settingsDone}
+            current={nextStepIndex === 3}
+            doneLabel={homeUi.doneBadge}
+            nextLabel={homeUi.nextBadge}
+            action={
+              <s-button href={settingsHref} variant={settingsDone ? "tertiary" : "primary"}>
+                {settingsDone ? adminUi.settings : homeUi.open}
+              </s-button>
+            }
+          />
+        </s-stack>
+      </s-section>
+
+      {(() => {
+        const visibleApps = FEATURED_APPS.filter((app) => !dismissedApps.includes(app.name));
+        if (visibleApps.length === 0) return null;
+        return (
+          <s-stack gap="small-200">
+            <s-heading>{homeUi.recommendedApps}</s-heading>
+            <s-grid
+              gridTemplateColumns={
+                visibleApps.length === 1
+                  ? "1fr"
+                  : "@container (inline-size <= 600px) 1fr, 1fr 1fr"
+              }
+              gap="base"
+            >
+              {visibleApps.map((app) => (
+                <s-section key={app.href} padding="base">
+                  <s-stack gap="base">
+                    <s-grid
+                      gridTemplateColumns="auto 1fr auto"
+                      gap="small-200"
+                      alignItems="start"
+                    >
+                      <s-thumbnail
+                        size="small"
+                        src={app.icon}
+                        alt={`${app.name} icon`}
+                      />
+                      <s-stack gap="none">
+                        <s-heading>{app.name}</s-heading>
+                        <s-text color="subdued">{app.price}</s-text>
+                      </s-stack>
+                      <s-button
+                        type="button"
+                        accessibilityLabel={formatHomeUiString(homeUi.dismissApp, {
+                          name: app.name,
+                        })}
+                        variant="tertiary"
+                        tone="neutral"
+                        icon="x"
+                        onClick={() =>
+                          setDismissedApps((prev) => [...prev, app.name])
+                        }
+                      />
+                    </s-grid>
+                    <s-paragraph color="subdued">{app.description}</s-paragraph>
+                    <s-stack direction="inline">
+                      <s-button
+                        href={app.href}
+                        target="_blank"
+                        variant="secondary"
+                      >
+                        {homeUi.viewApp}
+                      </s-button>
+                    </s-stack>
+                  </s-stack>
+                </s-section>
+              ))}
+            </s-grid>
+          </s-stack>
+        );
+      })()}
+
+      <s-stack alignItems="center" paddingBlock="base">
+        <s-paragraph color="subdued">
+          {homeUi.needHelp}{" "}
+          <s-link href={SETUP_TUTORIAL_URL} target="_blank">
+            {homeUi.watchSetupVideo}
+          </s-link>{" "}
+          or{" "}
+          <s-link href={APP_URL} target="_blank">
+            {homeUi.contactSupport}
+          </s-link>
+          .
+        </s-paragraph>
+      </s-stack>
+    </s-page>
   );
 }

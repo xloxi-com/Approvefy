@@ -10,21 +10,6 @@ export const SHOPIFY_COMPANY_ID_KEY = "_shopifyCompanyId";
 export const SHOPIFY_COMPANY_LOCATION_ID_KEY = "_shopifyCompanyLocationId";
 export const SHOPIFY_COMPANY_CONTACT_ID_KEY = "_shopifyCompanyContactId";
 
-export const B2B_COMPANY_INTERNAL_CUSTOM_DATA_KEYS = new Set<string>([
-    B2B_PAYMENT_TERMS_TEMPLATE_ID_KEY,
-    B2B_EDITABLE_SHIPPING_ADDRESS_KEY,
-    B2B_CHECKOUT_TO_DRAFT_KEY,
-    B2B_TAX_SETTING_KEY,
-    B2B_TAX_EXEMPT_KEY,
-    SHOPIFY_COMPANY_ID_KEY,
-    SHOPIFY_COMPANY_LOCATION_ID_KEY,
-    SHOPIFY_COMPANY_CONTACT_ID_KEY,
-    // Legacy keys written before underscore-prefixed internal storage.
-    "shopifyCompanyId",
-    "shopifyCompanyLocationId",
-    "shopifyCompanyContactId",
-]);
-
 export type B2bTaxSetting = "collect_tax" | "collect_unless_exemptions" | "dont_collect_tax";
 
 const B2B_TAX_SETTING_VALUES = new Set<B2bTaxSetting>([
@@ -193,10 +178,6 @@ export const B2B_TAX_SETTING_OPTIONS: { label: string; value: B2bTaxSetting }[] 
     { label: "Collect tax unless exemptions apply", value: "collect_unless_exemptions" },
     { label: "Don't collect tax", value: "dont_collect_tax" },
 ];
-
-export function isB2bCompanyInternalCustomDataKey(key: string): boolean {
-    return B2B_COMPANY_INTERNAL_CUSTOM_DATA_KEYS.has(key);
-}
 
 /** Move legacy unprefixed Shopify ID keys to internal storage and remove from merchant-visible customData. */
 export function normalizeB2bInternalCustomDataKeys(customData: Record<string, unknown>): void {

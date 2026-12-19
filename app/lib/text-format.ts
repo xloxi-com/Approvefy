@@ -1,5 +1,7 @@
 /** Text field format validation options (form builder + storefront + API). */
 
+import { getCustomFieldSubmitName } from "./custom-field-translations";
+
 export const TEXT_FORMAT_SAMPLES: Record<string, string> = {
     text: "Hello!",
     numbers: "12345",
@@ -53,11 +55,6 @@ export function validateTextFormatValue(value: string, formatKey: string): boole
     const pattern = TEXT_FORMAT_PATTERN[fmt];
     if (!pattern) return true;
     return pattern.test(value);
-}
-
-export function getTextFormatLabel(formatKey: string): string {
-    const fmt = normalizeTextFormat(formatKey);
-    return TEXT_FORMAT_OPTIONS.find((o) => o.value === fmt)?.label ?? "Text";
 }
 
 export function getTextFormatHelp(formatKey: string): string {
@@ -132,12 +129,13 @@ function getEnabledFormFields(fields: unknown[]): unknown[] {
 
 function resolveSubmittedFieldKey(field: Record<string, unknown>, enabledIndex: number): string {
     const type = normalizeFieldType(field.type);
-    return (
-        BACKEND_FIELD_KEY_MAP[type] ||
-        `custom_${String(field.label || "")
-            .toLowerCase()
-            .replace(/\s+/g, "_")}_${enabledIndex}`
-    );
+    if (BACKEND_FIELD_KEY_MAP[type]) return BACKEND_FIELD_KEY_MAP[type];
+    // Prefer persistent translationKey (custom_field_…) over label+index.
+    const stable = getCustomFieldSubmitName(field, enabledIndex);
+    if (stable) return stable;
+    return `custom_${String(field.label || "")
+        .toLowerCase()
+        .replace(/\s+/g, "_")}_${enabledIndex}`;
 }
 
 /** Map submitted field keys to textFormat from form config (custom_* and core text fields). */

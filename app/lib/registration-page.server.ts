@@ -8,7 +8,6 @@ import {
   ensureRegistrationPageThemeTemplate,
   isThemeFileWriteCurrentlyDenied,
   readRegistrationPageTemplateOnMainTheme,
-  REGISTRATION_APPS_SECTION_ID,
   REGISTRATION_PAGE_TEMPLATE,
 } from "./theme-registration-template.server";
 import { buildAppEmbedThemeEditorUrl, ensureAppEmbedEnabled } from "./theme-app-embed.server";
@@ -52,11 +51,24 @@ function storeHandleFromShop(shop: string): string {
   return shop.replace(/\.myshopify\.com$/i, "");
 }
 
-function buildThemeEditorBaseUrl(shop: string): string {
-  const storeHandle = storeHandleFromShop(shop);
-  // Always use the live theme — numeric IDs from GraphQL can be stale and cause
-  // "The specified theme does not exist" in the theme editor.
-  return `https://admin.shopify.com/store/${storeHandle}/themes/current/editor`;
+function normalizeShopDomain(shop: string): string {
+  const cleaned = (shop || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (!cleaned) return "";
+  return cleaned.includes(".") ? cleaned : `${cleaned}.myshopify.com`;
+}
+
+function extractNumericThemeId(themeGid?: string | null): string | null {
+  const raw = (themeGid || "").trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return raw;
+  const match = /\/(\d+)$/.exec(raw);
+  return match ? match[1] : null;
+}
+
+function buildThemeEditorBaseUrl(shop: string, themeGid?: string | null): string {
+  const normalizedShop = normalizeShopDomain(shop);
+  const themeSegment = extractNumericThemeId(themeGid) ?? "current";
+  return `https://${normalizedShop}/admin/themes/${themeSegment}/editor`;
 }
 
 /** Theme editor deep link: Customer Registration page only — never Default page (Privacy Choices, etc.). */
@@ -72,11 +84,11 @@ export function buildRegistrationPageThemeEditorUrl(
     forceAddAppsBlock?: boolean;
     /** Existing Apps section key from template JSON — prefer over newAppsSection */
     appsSectionId?: string | null;
-    /** @deprecated Ignored — URLs always target themes/current */
+    /** Published (MAIN) theme GID or numeric ID; falls back to "current" */
     themeGid?: string | null;
   },
 ): string {
-  const base = buildThemeEditorBaseUrl(shop);
+  const base = buildThemeEditorBaseUrl(shop, opts?.themeGid);
   const apiKey = (process.env.SHOPIFY_API_KEY || "").trim();
   const params: string[] = [];
   const templateReady = opts?.templateExists === true;
@@ -111,23 +123,6 @@ export function buildRegistrationPageThemeEditorUrl(
   return `${base}?${params.join("&")}`;
 }
 
-/** Find the Apps section key in a page template JSON (for deep-link target=sectionId:…). */
-export function findAppsSectionIdInTemplateJson(raw: string | null | undefined): string | null {
-  if (!raw?.trim()) return null;
-  try {
-    const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, "").trim();
-    const parsed = JSON.parse(stripped) as {
-      sections?: Record<string, { type?: string }>;
-    };
-    for (const [key, section] of Object.entries(parsed.sections ?? {})) {
-      if (section?.type === "apps") return key;
-    }
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
-
 /** Theme editor preview for Customer Registration — only targets customer-registration template when it exists on the theme. */
 export function buildRegistrationPagePreviewThemeEditorUrl(
   shop: string,
@@ -137,11 +132,6 @@ export function buildRegistrationPagePreviewThemeEditorUrl(
     pageExists: true,
     templateExists: opts?.templateExists === true,
   });
-}
-
-/** @deprecated Use buildRegistrationPagePreviewThemeEditorUrl */
-export function buildDefaultPageRegistrationThemeEditorUrl(shop: string): string {
-  return buildRegistrationPagePreviewThemeEditorUrl(shop);
 }
 
 export function registrationStorefrontUrl(shop: string): string {
@@ -340,18 +330,6 @@ export async function createCustomerRegistrationPageViaAdminApi(
   };
 }
 
-async function createRegistrationPage(
-  admin: AdminGraphqlClient,
-  isPublished: boolean,
-  opts?: { useDedicatedTemplate?: boolean },
-): Promise<boolean> {
-  const result = await createCustomerRegistrationPageViaAdminApi(admin, {
-    isPublished,
-    useDedicatedTemplate: opts?.useDedicatedTemplate,
-  });
-  return result.ok;
-}
-
 export async function isRegistrationPageRedirectEnabled(shop: string): Promise<boolean> {
   if (!shop) return false;
   const row = await prisma.appSettings.findUnique({
@@ -362,15 +340,115 @@ export async function isRegistrationPageRedirectEnabled(shop: string): Promise<b
   return parsed.redirectSignInLinksToFormPage !== false;
 }
 
-/** Publish or unpublish the auto-created registration page (unpublished = 404 on storefront). */
+/**
+ * True when a relative storefront path targets Approvefy's Customer Registration page.
+ * Locale prefixes (/en, /fr) are ignored for comparison.
+ */
+export function pathTargetsRegistrationPage(pathnameOrUrl: string | null | undefined): boolean {
+  const raw = String(pathnameOrUrl || "").trim();
+  if (!raw) return false;
+  let pathOnly = raw.split(/[?#]/)[0] || "/";
+  try {
+    if (/^https?:\/\//i.test(pathOnly) || pathOnly.startsWith("//")) {
+      pathOnly = new URL(pathOnly.startsWith("//") ? `https:${pathOnly}` : pathOnly).pathname || "/";
+    }
+  } catch {
+    return false;
+  }
+  const stripped = pathOnly
+    .replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/|$)/i, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  const expected = REGISTRATION_PAGE_PATH.replace(/\/+$/, "").toLowerCase();
+  return stripped === expected || stripped.endsWith(expected);
+}
+
+export type RegistrationPageDestinationStatus = {
+  path: string;
+  targetsRegistrationPage: boolean;
+  pageExists: boolean;
+  pagePublished: boolean;
+  templateSuffix: string | null;
+  ok: boolean;
+  warning: string | null;
+};
+
+/**
+ * Validate a merchant destination path against the live Customer Registration page.
+ * Does not create or mutate pages — read-only status for Settings warnings.
+ */
+export async function inspectRegistrationPageDestination(
+  admin: AdminGraphqlClient,
+  destinationPath: string,
+  shop?: string,
+): Promise<RegistrationPageDestinationStatus> {
+  const path = String(destinationPath || "").trim() || REGISTRATION_PAGE_PATH;
+  const targetsRegistrationPage = pathTargetsRegistrationPage(path);
+  if (!targetsRegistrationPage) {
+    return {
+      path,
+      targetsRegistrationPage: false,
+      pageExists: false,
+      pagePublished: false,
+      templateSuffix: null,
+      ok: true,
+      warning: null,
+    };
+  }
+  const page = await findRegistrationPage(admin, shop);
+  if (!page?.id) {
+    return {
+      path,
+      targetsRegistrationPage: true,
+      pageExists: false,
+      pagePublished: false,
+      templateSuffix: null,
+      ok: false,
+      warning:
+        "The Customer Registration page is missing. Create it from the app home (Set up registration page), or choose a different post-login destination.",
+    };
+  }
+  if (!page.isPublished) {
+    return {
+      path,
+      targetsRegistrationPage: true,
+      pageExists: true,
+      pagePublished: false,
+      templateSuffix: page.templateSuffix,
+      ok: false,
+      warning:
+        "The Customer Registration page is unpublished, so the storefront shows Page not found (404). Publish it in Shopify admin (Online Store → Pages) or save Settings after this app republishes it. Account-icon redirect does not control page visibility.",
+    };
+  }
+  return {
+    path,
+    targetsRegistrationPage: true,
+    pageExists: true,
+    pagePublished: true,
+    templateSuffix: page.templateSuffix,
+    ok: true,
+    warning: null,
+  };
+}
+
+/**
+ * Publish or unpublish ONLY the Approvefy Customer Registration page (`handle: customer-registration`).
+ * Never touches unrelated merchant pages.
+ *
+ * Availability is independent of account-icon redirect and guest-checkout redirect toggles.
+ * Default (when `published` is omitted) is to keep the page published.
+ */
 export async function syncRegistrationPageStorefrontVisibility(
   admin: AdminGraphqlClient,
   shop: string,
-  published?: boolean,
+  published: boolean = true,
 ): Promise<void> {
-  const isPublished = published ?? (await isRegistrationPageRedirectEnabled(shop));
+  void shop;
+  const isPublished = published === true;
   const existing = await findRegistrationPage(admin);
   if (!existing?.id) return;
+  if (existing.handle?.toLowerCase() !== REGISTRATION_PAGE_HANDLE) return;
+  if (existing.isPublished === isPublished) return;
 
   const res = await admin.graphql(
     `#graphql
@@ -398,7 +476,9 @@ export async function syncRegistrationPageStorefrontVisibility(
   const userErrors = json.data?.pageUpdate?.userErrors ?? [];
   if (userErrors.length > 0) {
     console.warn("[RegistrationPage] pageUpdate visibility userErrors:", userErrors);
+    return;
   }
+  invalidateRegistrationPageCache(shop);
 }
 
 /** Assign the dedicated registration page template suffix on the Shopify page resource. */
@@ -546,8 +626,8 @@ export async function ensureRegistrationStorefrontPage(
   let blockOnTemplate = false;
   try {
     await syncRegistrationPageRedirectSettings(shop);
-    const redirectEnabled = await isRegistrationPageRedirectEnabled(shop);
-    const shouldPublish = redirectEnabled;
+    // Page availability is independent of account-icon / guest-checkout redirect toggles.
+    // Never unpublish the Customer Registration page from those settings (unpublished = storefront 404).
     const themeToken = await resolveThemeWriteAccessToken(shop, opts?.accessToken);
     const themeQuick = opts?.installSetup === true && !isServerlessRuntime();
 
@@ -595,9 +675,10 @@ export async function ensureRegistrationStorefrontPage(
       pagePublished = existing?.isPublished === true;
     }
 
-    if (pageExists && !shouldPublish && pagePublished) {
-      await syncRegistrationPageStorefrontVisibility(admin, shop, false);
-      const existing = await findRegistrationPage(admin);
+    // If the page exists but was left unpublished (legacy account-icon coupling), republish it.
+    if (pageExists && !pagePublished) {
+      await syncRegistrationPageStorefrontVisibility(admin, shop, true);
+      const existing = await findRegistrationPage(admin, shop);
       pagePublished = existing?.isPublished === true;
     }
   } catch (error) {
@@ -609,6 +690,7 @@ export async function ensureRegistrationStorefrontPage(
     registrationFormBlockOnPage: false,
     registrationFormOnDefaultPage: false,
     registrationPageTemplateExists: false,
+    themeSupportsJsonTemplates: true,
     mainThemeId: null,
     themeCheckAvailable: false,
   };
@@ -661,11 +743,13 @@ type RegistrationPageTemplateSetup = {
   pageExists: boolean;
   pagePublished: boolean;
   pageCreated: boolean;
+  pageUsesDedicatedTemplate: boolean;
   templateExists: boolean;
   templateCreated: boolean;
   blockOnTemplate: boolean;
   needsManualTemplate: boolean;
   themeFileWriteAccessDenied: boolean;
+  mainThemeId: string | null;
 };
 
 /**
@@ -683,9 +767,9 @@ async function ensureRegistrationPageAndTemplateForSetup(
   opts?: { accessToken?: string },
 ): Promise<RegistrationPageTemplateSetup> {
   // Parallel cheap reads (do not clear write-denied cache — keeps repeat clicks fast).
-  const [, shouldPublish, verified, pageInitial] = await Promise.all([
+  // Page publish state is independent of redirectSignInLinksToFormPage.
+  const [, verified, pageInitial] = await Promise.all([
     syncRegistrationPageRedirectSettings(shop),
-    isRegistrationPageRedirectEnabled(shop),
     readRegistrationPageTemplateOnMainTheme(admin),
     findRegistrationPage(admin, shop),
   ]);
@@ -696,7 +780,7 @@ async function ensureRegistrationPageAndTemplateForSetup(
   // --- 1) Page ---
   if (!page) {
     const createResult = await createCustomerRegistrationPageViaAdminApi(admin, {
-      isPublished: shouldPublish,
+      isPublished: true,
       useDedicatedTemplate: false,
     });
     if (createResult.created && createResult.pageId && createResult.handle) {
@@ -704,7 +788,7 @@ async function ensureRegistrationPageAndTemplateForSetup(
       page = {
         id: createResult.pageId,
         handle: createResult.handle,
-        isPublished: shouldPublish,
+        isPublished: true,
         templateSuffix: null,
       };
       invalidateRegistrationPageCache(shop);
@@ -718,13 +802,13 @@ async function ensureRegistrationPageAndTemplateForSetup(
     }
   }
 
-  // --- 2) Template + Registration Form block (skip when theme writes already denied) ---
+  // --- 2) Template (create ONLY if missing; never overwrite an existing customized template) ---
   let templateExists = !!verified.raw?.trim();
   let blockOnTemplate = verified.blockOnTemplate;
   let templateCreated = false;
   let themeFileWriteAccessDenied = isThemeFileWriteCurrentlyDenied();
 
-  if ((!templateExists || !blockOnTemplate) && !themeFileWriteAccessDenied) {
+  if (!templateExists && !themeFileWriteAccessDenied) {
     const write = await createCustomerRegistrationPageTemplate(admin, shop, {
       accessToken: opts?.accessToken,
       quick: true,
@@ -735,13 +819,21 @@ async function ensureRegistrationPageAndTemplateForSetup(
     themeFileWriteAccessDenied = write.themeFileWriteAccessDenied;
   }
 
-  // --- 3) Suffix / publish in background (don't block the button) ---
-  if (page && templateExists) {
-    void syncRegistrationPageTemplateSuffix(admin).catch((err) => {
+  // --- 3) Assign dedicated template suffix when template exists ---
+  let pageUsesDedicatedTemplate =
+    page?.templateSuffix?.toLowerCase() === REGISTRATION_PAGE_HANDLE;
+  if (page && templateExists && !pageUsesDedicatedTemplate) {
+    try {
+      const suffixUpdated = await syncRegistrationPageTemplateSuffix(admin);
+      if (suffixUpdated) {
+        page = { ...page, templateSuffix: REGISTRATION_PAGE_HANDLE };
+        pageUsesDedicatedTemplate = true;
+      }
+    } catch (err) {
       console.warn("[RegistrationPage] syncRegistrationPageTemplateSuffix failed:", err);
-    });
+    }
   }
-  if (page && shouldPublish && !page.isPublished) {
+  if (page && !page.isPublished) {
     void syncRegistrationPageStorefrontVisibility(admin, shop, true).catch((err) => {
       console.warn("[RegistrationPage] syncRegistrationPageStorefrontVisibility failed:", err);
     });
@@ -752,11 +844,13 @@ async function ensureRegistrationPageAndTemplateForSetup(
     pageExists: !!page,
     pagePublished: page?.isPublished === true,
     pageCreated,
+    pageUsesDedicatedTemplate,
     templateExists,
     templateCreated,
     blockOnTemplate,
     needsManualTemplate: !templateExists,
     themeFileWriteAccessDenied,
+    mainThemeId: verified.themeId ?? null,
   };
 }
 
@@ -845,41 +939,6 @@ export async function runAddRegistrationFormSetup(
       needsEditorSave: false,
     };
   }
-}
-
-/** Ensures the Customer Registration Shopify page exists and is published (setup / Create template). */
-async function ensureRegistrationStorefrontPageResource(
-  admin: AdminGraphqlClient,
-  shop: string,
-): Promise<{ pageExists: boolean; pagePublished: boolean; pageCreated: boolean }> {
-  let page = await findRegistrationPage(admin);
-  if (page?.isPublished) {
-    return { pageExists: true, pagePublished: true, pageCreated: false };
-  }
-
-  let pageCreated = false;
-
-  if (!page) {
-    if (await createRegistrationPage(admin, true, { useDedicatedTemplate: false })) {
-      pageCreated = true;
-    }
-    page = await findRegistrationPage(admin);
-  }
-
-  if (!page) {
-    return { pageExists: false, pagePublished: false, pageCreated: false };
-  }
-
-  if (!page.isPublished) {
-    await syncRegistrationPageStorefrontVisibility(admin, shop, true);
-    page = await findRegistrationPage(admin);
-  }
-
-  return {
-    pageExists: !!page,
-    pagePublished: page?.isPublished === true,
-    pageCreated,
-  };
 }
 
 export type CreateCustomerRegistrationPageWithAppEmbedResult = {
@@ -986,10 +1045,6 @@ export async function createCustomerRegistrationPageWithAppEmbed(
   }
 }
 
-/** Alias for {@link createCustomerRegistrationPageWithAppEmbed}. */
-export const createCustomerRegistrationPageAndEnableAppEmbed =
-  createCustomerRegistrationPageWithAppEmbed;
-
 /** Setup for "Set up registration page" — page + template + Registration Form + editor Save deep link. */
 export async function runCreateRegistrationTemplateSetup(
   admin: AdminGraphqlClient,
@@ -1009,20 +1064,6 @@ export async function runCreateRegistrationTemplateSetup(
 }> {
   const buildPreviewThemeEditorUrl = (hasTemplate: boolean) =>
     buildRegistrationPagePreviewThemeEditorUrl(shop, { templateExists: hasTemplate });
-
-  const buildEditorUrl = (opts: {
-    templateExists: boolean;
-    blockOnTemplate: boolean;
-    forceAddAppsBlock?: boolean;
-    appsSectionId?: string | null;
-  }) =>
-    buildRegistrationPageThemeEditorUrl(shop, {
-      pageExists: true,
-      templateExists: opts.templateExists,
-      blockOnTemplate: opts.blockOnTemplate,
-      forceAddAppsBlock: opts.forceAddAppsBlock,
-      appsSectionId: opts.appsSectionId,
-    });
 
   const failure = {
     pageExists: false,
@@ -1060,14 +1101,14 @@ export async function runCreateRegistrationTemplateSetup(
     const blockOnTemplate = setup.blockOnTemplate;
     const savedViaApi = setup.templateCreated;
     const needsManualTemplate = !templateExists;
-    const appsSectionId = REGISTRATION_APPS_SECTION_ID;
 
     const themeEditorUrl = templateExists
-      ? buildEditorUrl({
+      ? buildRegistrationPageThemeEditorUrl(shop, {
+          pageExists: true,
           templateExists: true,
           blockOnTemplate,
           forceAddAppsBlock: !blockOnTemplate,
-          appsSectionId: !blockOnTemplate ? appsSectionId : null,
+          themeGid: setup.mainThemeId,
         })
       : buildPreviewThemeEditorUrl(false);
 
@@ -1078,9 +1119,9 @@ export async function runCreateRegistrationTemplateSetup(
       templateExists,
       blockOnTemplate,
       savedViaApi,
-      formSavedViaApi: blockOnTemplate,
+      formSavedViaApi: savedViaApi && blockOnTemplate,
       needsManualTemplate,
-      needsEditorSave: true,
+      needsEditorSave: !blockOnTemplate || !savedViaApi,
       themeEditorUrl,
     };
   } catch (error) {

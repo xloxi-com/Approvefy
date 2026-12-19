@@ -1,0 +1,44 @@
+[[extensions]]
+name = "Registration rejected"
+handle = "approvefy-registration-rejected"
+type = "flow_trigger"
+uid = "7f17057e-0c8f-7005-a815-1ff2484fa4c7a2874499"
+description = "Fires after an Approvefy registration is successfully rejected (manual or bulk)."
+
+[settings]
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form name"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form type"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration status"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Previous status"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Approval method"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event timestamp"

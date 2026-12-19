@@ -178,31 +178,6 @@ export function stashMarketingOptInsInCustomData(
     else delete customData[MARKETING_WHATSAPP_CUSTOM_DATA_KEY];
 }
 
-export function isMarketingConsentCustomDataKey(key: string): boolean {
-    return (
-        key === MARKETING_EMAIL_CUSTOM_DATA_KEY ||
-        key === MARKETING_SMS_CUSTOM_DATA_KEY ||
-        key === MARKETING_WHATSAPP_CUSTOM_DATA_KEY
-    );
-}
-
-export function hasAnyMarketingOptIn(customData: unknown): boolean {
-    const o = getMarketingOptIns(customData);
-    return o.email || o.sms || o.whatsapp;
-}
-
-/** Labels for the three newsletter checkboxes (options[0..2] or defaults). */
-export function resolveNewsletterOptionLabels(options: unknown): [string, string, string] {
-    const list = Array.isArray(options)
-        ? options.map((o) => String(o ?? "").trim()).filter(Boolean)
-        : [];
-    return [
-        list[0] || DEFAULT_NEWSLETTER_OPTION_LABELS[0],
-        list[1] || DEFAULT_NEWSLETTER_OPTION_LABELS[1],
-        list[2] || DEFAULT_NEWSLETTER_OPTION_LABELS[2],
-    ];
-}
-
 /** Per-channel show/hide for newsletter field (default: all enabled). */
 export type NewsletterChannelEnabled = {
     email: boolean;
@@ -237,10 +212,6 @@ export function normalizeNewsletterChannelEnabled(raw: unknown): NewsletterChann
         sms: readChannelEnabledFlag(o.sms, true),
         whatsapp: readChannelEnabledFlag(o.whatsapp, true),
     };
-}
-
-export function isNewsletterChannelEnabled(raw: unknown, channel: MarketingChannel): boolean {
-    return normalizeNewsletterChannelEnabled(raw)[channel];
 }
 
 export const DEFAULT_NEWSLETTER_CHANNEL_ORDER: MarketingChannel[] = [

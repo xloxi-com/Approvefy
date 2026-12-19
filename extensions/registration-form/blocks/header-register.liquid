@@ -1,0 +1,74 @@
+{%- comment -%}
+  Merchant-placed Register control for OS 2.0 headers.
+  Destination prefers Admin checkout_guard metafield; legacy theme path/label/style
+  still apply when present in saved theme JSON after schema cleanup.
+{%- endcomment -%}
+{%- liquid
+  assign href = ''
+  assign guard = nil
+  if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.checkout_guard != blank
+    assign guard = shop.metafields.approvefy.checkout_guard.value
+  endif
+  if guard == blank and app and app.metafields
+    if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].checkout_guard != blank
+      assign guard = app.metafields['$app:approvefy'].checkout_guard.value
+    elsif app.metafields.approvefy != blank and app.metafields.approvefy.checkout_guard != blank
+      assign guard = app.metafields.approvefy.checkout_guard.value
+    endif
+  endif
+  if guard != blank and guard.guestCheckoutRedirectUrl != blank
+    assign href = guard.guestCheckoutRedirectUrl | strip
+  endif
+  if href == blank
+    assign href = block.settings.registration_path | default: '' | strip
+  endif
+  if href == blank
+    assign approvefy_reg_page = pages['customer-registration']
+    if approvefy_reg_page != blank and approvefy_reg_page.url != blank
+      assign href = approvefy_reg_page.url
+    else
+      assign href = '/pages/customer-registration'
+    endif
+  endif
+
+  # Legacy Theme Editor label/style (schema removed) still win when saved in theme JSON.
+  assign label = block.settings.label | default: '' | strip
+  assign label_locked = false
+  if label != blank
+    assign label_locked = true
+  else
+    assign label = 'Register'
+  endif
+  assign style = block.settings.style | default: 'auto'
+  assign klass = 'approvefy-account-register-alt approvefy-account-register-alt--auto'
+  if style == 'icon'
+    assign klass = 'approvefy-account-register-alt approvefy-account-register-alt--icon'
+  elsif style == 'text'
+    assign klass = 'approvefy-account-register-alt approvefy-account-register-alt--force-text'
+  endif
+-%}
+<a
+  class="{{ klass }}"
+  href="{{ href }}"
+  aria-label="{{ label | escape }}"
+  data-approvefy-header-register-block
+  {% if label_locked %}data-approvefy-label-locked="1"{% endif %}
+  {{ block.shopify_attributes }}
+>
+  <span class="approvefy-account-register-alt__text">{{ label | escape }}</span>
+  <svg class="approvefy-account-register-alt__icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 12a4.8 4.8 0 1 0 0-9.6 4.8 4.8 0 0 0 0 9.6zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8V20.4h19.2V19.2c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
+</a>
+{% schema %}
+{
+  "name": "Header Register link",
+  "target": "section",
+  "stylesheet": "header-register.css",
+  "enabled_on": { "groups": ["header"] },
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Links to your Approvefy registration page from Store settings. Appearance inherits the theme. Automatic header Register links are skipped while this block is present."
+    }
+  ]
+}
+{% endschema %}

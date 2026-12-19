@@ -6,4 +6,6 @@ port = 8099
 [commands]
 # Prisma generate can hit EPERM on Windows when engine file is locked; continue safely.
 predev = "node scripts/prisma-generate-safe.cjs"
-dev = "npx prisma migrate deploy && npm exec react-router dev"
+# Isolated V2 preview: restore bridge env (Shopify CLI does not forward APPROVEFY_*/DATABASE_URL),
+# then fail-closed safety guard (localhost mode) + React Router. No auto migrations.
+dev = "node scripts/staging/web-dev.cjs"

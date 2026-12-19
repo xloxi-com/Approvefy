@@ -30,6 +30,8 @@ export const CACHE_TTL = {
   ensureRegistrationDone: 5 * 60_000,
   /** Skip re-running full install setup when already completed recently */
   installSetupDone: 15 * 60_000,
+  /** Skip re-checking / publishing public storefront form snapshot */
+  storefrontFormSnapshot: 120_000,
   /** Distinct form types configured for a shop (customer list filter) */
   formTypes: 120_000,
   /** Approved customer tags from AppSettings */
@@ -56,11 +58,4 @@ export function setCache(key: string, value: unknown, ttlMs: number): void {
 
 export function invalidateCache(key: string): void {
   store.delete(key);
-}
-
-export function invalidateShopCache(shop: string): void {
-  const prefix = `${(shop || "").trim().toLowerCase()}:`;
-  for (const key of store.keys()) {
-    if (key.startsWith(prefix)) store.delete(key);
-  }
 }

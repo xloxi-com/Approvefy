@@ -78,8 +78,3 @@ export async function resolveMerchantPlanForAdmin(
 
   return getMerchantPlanForShop(shop);
 }
-
-export function allowMerchantPlanDevSelector(): boolean {
-  const v = process.env.ALLOW_MERCHANT_PLAN_DEV_SELECTOR?.trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes";
-}

@@ -18,3 +18,8 @@ handle = "registration-form"
   file = "blocks/registration-form.liquid"
   target = "section"
 
+  [[extensions.blocks]]
+  name = "Header Register link"
+  file = "blocks/header-register.liquid"
+  target = "section"
+

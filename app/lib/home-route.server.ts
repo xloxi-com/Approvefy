@@ -38,6 +38,7 @@ const EMPTY_THEME_SETUP = {
   registrationFormBlockOnPage: false,
   registrationFormOnDefaultPage: false,
   registrationPageTemplateExists: false,
+  themeSupportsJsonTemplates: true,
   mainThemeId: null as string | null,
   themeCheckAvailable: false,
 };
@@ -60,6 +61,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let registrationPageStorefrontUrl = "";
   let registrationPageExists = false;
   let registrationPagePublished = false;
+  let registrationPageUsesDedicatedTemplate = false;
   let registrationPageTemplateExists = false;
   let registrationThemeTemplateFileExists = false;
   let registrationStorefrontReady = false;
@@ -67,6 +69,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let appEmbedEnabled = false;
   let registrationFormBlockOnPage = false;
   let themeSetupCheckAvailable = false;
+  let themeSupportsJsonTemplates = true;
   let registrationNeedsManualTemplate = false;
 
   let appSettingsRow: { customerApprovalSettings: unknown } | null = null;
@@ -169,12 +172,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     registrationPageStorefrontUrl = registrationStorefrontUrl(shop);
     registrationPageExists = pageExists;
     registrationPagePublished = pagePublished;
+    registrationPageUsesDedicatedTemplate =
+      existingPage?.templateSuffix?.toLowerCase() === REGISTRATION_PAGE_HANDLE;
     registrationThemeTemplateFileExists = templateFileExists;
     registrationPageTemplateExists = registrationThemeTemplateFileExists;
     registrationFormOnDefaultPage = themeSetup.registrationFormOnDefaultPage;
     appEmbedEnabled = themeSetup.appEmbedEnabled;
     registrationFormBlockOnPage = blockOnTemplate;
     themeSetupCheckAvailable = themeSetup.themeCheckAvailable;
+    themeSupportsJsonTemplates = themeSetup.themeSupportsJsonTemplates;
     registrationNeedsManualTemplate =
       !registrationStorefrontReady && !registrationThemeTemplateFileExists;
 
@@ -199,6 +205,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     },
   );
 
+  let dpaAccepted = false;
+  let dpaVersion = "";
+  try {
+    const { getMerchantDpaAcceptanceStatus, CURRENT_DPA_VERSION } = await import(
+      "./merchant-agreement.server"
+    );
+    dpaVersion = CURRENT_DPA_VERSION;
+    const dpa = await getMerchantDpaAcceptanceStatus(shop);
+    dpaAccepted = dpa.accepted;
+  } catch {
+    dpaAccepted = false;
+  }
+
   return data(
     {
       themeEditorUrl,
@@ -210,12 +229,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       setupTasksTotal,
       analytics: analyticsPromise,
       billingPending,
+      dpaAccepted,
+      dpaVersion,
       registrationPagePath: REGISTRATION_PAGE_PATH,
       registrationPageThemeEditorUrl,
       registrationPageStorefrontUrl,
       registrationPageCreated,
       registrationPageExists,
       registrationPagePublished,
+      registrationPageUsesDedicatedTemplate,
       registrationPageTemplateExists,
       registrationThemeTemplateFileExists,
       registrationStorefrontReady,
@@ -223,6 +245,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       appEmbedEnabled,
       registrationFormBlockOnPage,
       themeSetupCheckAvailable,
+      themeSupportsJsonTemplates,
       registrationNeedsManualTemplate,
     },
     { headers: { "Server-Timing": `db;dur=${dbMs}` } },
@@ -244,6 +267,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     ]);
     const pageExists = !!existingPage;
     const pagePublished = existingPage?.isPublished === true;
+    const pageUsesDedicatedTemplate =
+      existingPage?.templateSuffix?.toLowerCase() === REGISTRATION_PAGE_HANDLE;
     const templateFileExists = themeSetup.registrationPageTemplateExists;
     const blockOnTemplate = themeSetup.registrationFormBlockOnPage;
     return data({
@@ -253,7 +278,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       registrationFormBlockOnPage: blockOnTemplate,
       registrationFormOnDefaultPage: themeSetup.registrationFormOnDefaultPage,
       themeSetupCheckAvailable: themeSetup.themeCheckAvailable,
+      themeSupportsJsonTemplates: themeSetup.themeSupportsJsonTemplates,
+      registrationPageExists: pageExists,
       registrationPagePublished: pagePublished,
+      registrationPageUsesDedicatedTemplate: pageUsesDedicatedTemplate,
+      registrationPageTemplateExists: templateFileExists,
       registrationPageThemeEditorUrl: buildRegistrationPageThemeEditorUrl(shop, {
         pageExists,
         templateExists: templateFileExists,

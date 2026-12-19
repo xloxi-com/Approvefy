@@ -1,4 +1,13 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
+import type { AdminUiStrings } from "../lib/admin-ui-i18n";
+import {
+  formatCustomersUiString,
+  formTypeDisplayLabel,
+  getCustomersAdminUiStrings,
+  localizeApprovalBadge,
+  type CustomersAdminUiStrings,
+} from "../lib/customers-admin-ui-i18n";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import {
   data,
@@ -6,45 +15,12 @@ import {
   useSubmit,
   useFetcher,
   useNavigate,
-  Link,
   useNavigation,
+  useSearchParams,
 } from "react-router";
-import {
-  Page,
-  Layout,
-  Text,
-  Card,
-  Badge,
-  BlockStack,
-  TextField,
-  EmptyState,
-  Toast,
-  IndexTable,
-  useIndexResourceState,
-  Tabs,
-  Banner,
-  Link as PolarisLink,
-  Modal,
-  Popover,
-  Button,
-  Checkbox,
-  Box,
-  DatePicker,
-  ChoiceList,
-  Pagination,
-  Select,
-  InlineStack,
-  Icon,
-} from "@shopify/polaris";
-import {
-  LayoutColumns2Icon,
-  EditIcon,
-  DeleteIcon,
-  CheckIcon,
-  SearchIcon,
-  RefreshIcon,
-} from "@shopify/polaris-icons";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
 import { getAnalytics, invalidateAnalyticsCache } from "../models/registration-analytics.server";
 import {
   getCustomers,
@@ -60,13 +36,18 @@ import {
   shouldRunAutoApprovalListReconcile,
 } from "../models/approval.server";
 import { getCustomDataLabelsForShopWithAdmin } from "../lib/form-config-labels.server";
-import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
-import { AnalyticsHeader } from "../components/AnalyticsHeader";
-import { formatNoteForDisplay } from "../lib/format-note";
-
+import {
+  describeApprovalStatusForAdmin,
+  sanitizeDiagnosticMessage,
+} from "../lib/b2b-approval-state";
+import {
+  reconcileCompanyRegistration,
+  syncPendingCheckoutGrantOutbox,
+} from "../lib/b2b-approval-engine.server";
+import { planCustomerDashboardRowActions } from "../lib/customer-list-row-actions";
 interface Customer {
   registrationId: string;
   id: string;
@@ -78,14 +59,14 @@ interface Customer {
   formType: string;
   tags: string[];
   createdAt: string;
-}
-
-function formTypeDisplayLabel(value: string | null | undefined): string {
-  const v = String(value || "wholesale").trim().toLowerCase();
-  if (v === "multi_step") return "Multi-step form";
-  if (v === "company") return "B2B company";
-  if (v === "wholesale") return "Wholesale registration form";
-  return value?.trim() || "Wholesale registration form";
+  updatedAt?: string;
+  approvalState?: string | null;
+  approvalError?: string | null;
+  approvalVerifiedAt?: string | null;
+  approvalLeaseExpiresAt?: string | null;
+  shopifyCompanyId?: string | null;
+  shopifyCompanyLocationId?: string | null;
+  shopifyCompanyContactId?: string | null;
 }
 
 function normalizeFormTypeFilter(
@@ -101,16 +82,15 @@ function normalizeFormTypeFilter(
   return "all";
 }
 
-function formTypeFilterButtonLabel(value: string): string {
-  if (value === "all") return "Form type";
-  return formTypeDisplayLabel(value);
-}
-
-function buildFormTypeFilterChoices(availableFormTypes: readonly string[]) {
+function buildFormTypeFilterChoices(
+  availableFormTypes: readonly string[],
+  custUi: CustomersAdminUiStrings,
+  adminUi: AdminUiStrings,
+) {
   return [
-    { label: "All form types", value: "all" },
+    { label: adminUi.allFormTypes, value: "all" },
     ...availableFormTypes.map((value) => ({
-      label: formTypeDisplayLabel(value),
+      label: formTypeDisplayLabel(value, custUi),
       value,
     })),
   ];
@@ -118,32 +98,56 @@ function buildFormTypeFilterChoices(availableFormTypes: readonly string[]) {
 
 type CustomerDeleteMode = "shopify" | "app" | "both";
 
-function deleteModeConfirmSummary(mode: CustomerDeleteMode, count: number): string {
-  const who = count === 1 ? "this customer" : `${count} selected customers`;
+function deleteModeConfirmSummary(
+  mode: CustomerDeleteMode,
+  count: number,
+  custUi: CustomersAdminUiStrings,
+): string {
+  const who =
+    count === 1
+      ? custUi.thisCustomer
+      : formatCustomersUiString(custUi.selectedCustomers, { count });
+  const vars = { who };
   switch (mode) {
     case "shopify":
-      return `Remove ${who} from Shopify customers and Companies only. App records will remain.`;
+      return formatCustomersUiString(custUi.deleteSummaryShopify, vars);
     case "app":
-      return `Remove ${who} from the app database only. Shopify customers and Companies will remain.`;
+      return formatCustomersUiString(custUi.deleteSummaryApp, vars);
     case "both":
-      return `Permanently remove ${who} from Shopify customers, Companies, and the app. This cannot be undone.`;
+      return formatCustomersUiString(custUi.deleteSummaryBoth, vars);
     default:
       return "";
   }
 }
 
-const COLUMN_KEYS = ["name", "email", "company", "phone", "formType", "status", "dateJoin", "action"] as const;
+const COLUMN_KEYS = [
+  "name",
+  "email",
+  "company",
+  "phone",
+  "formType",
+  "status",
+  "dateJoin",
+  "dateUpdated",
+  "action",
+] as const;
 type ColumnKey = (typeof COLUMN_KEYS)[number];
-const COLUMN_LABELS: Record<ColumnKey, string> = {
-  name: "Customer name",
-  email: "Email",
-  company: "Company",
-  phone: "Phone",
-  formType: "Form type",
-  status: "Status",
-  dateJoin: "Date Join",
-  action: "Action",
-};
+function columnLabels(
+  adminUi: AdminUiStrings,
+  custUi: CustomersAdminUiStrings,
+): Record<ColumnKey, string> {
+  return {
+    name: custUi.customerName,
+    email: adminUi.email,
+    company: adminUi.company,
+    phone: adminUi.phone,
+    formType: custUi.formType,
+    status: adminUi.status,
+    dateJoin: custUi.dateJoin,
+    dateUpdated: custUi.dateUpdated,
+    action: custUi.action,
+  };
+}
 const DEFAULT_COLUMNS: Record<ColumnKey, boolean> = {
   name: true,
   email: true,
@@ -152,6 +156,7 @@ const DEFAULT_COLUMNS: Record<ColumnKey, boolean> = {
   formType: true,
   status: true,
   dateJoin: true,
+  dateUpdated: true,
   action: true,
 };
 const DEFAULT_COLUMN_ORDER: ColumnKey[] = [...COLUMN_KEYS];
@@ -159,13 +164,18 @@ const STORAGE_KEY = "b2b-customer-approvals-columns";
 
 type DatePreset = "today" | "yesterday" | "last7" | "last30" | "custom";
 
-const DATE_PRESET_CHOICES: Array<{ label: string; value: DatePreset }> = [
-  { label: "Today", value: "today" },
-  { label: "Yesterday", value: "yesterday" },
-  { label: "Last 7 days", value: "last7" },
-  { label: "Last 30 days", value: "last30" },
-  { label: "Select date", value: "custom" },
-];
+function datePresetChoices(
+  adminUi: AdminUiStrings,
+  custUi: CustomersAdminUiStrings,
+): Array<{ label: string; value: DatePreset }> {
+  return [
+    { label: custUi.today, value: "today" },
+    { label: custUi.yesterday, value: "yesterday" },
+    { label: adminUi.last7Days, value: "last7" },
+    { label: adminUi.last30Days, value: "last30" },
+    { label: custUi.selectDate, value: "custom" },
+  ];
+}
 
 function startOfLocalDay(d = new Date()): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -229,19 +239,26 @@ function detectDatePreset(from: string, to: string): DatePreset | "" {
   return "custom";
 }
 
-function dateFilterButtonLabel(from: string, to: string): string {
+function dateFilterButtonLabel(
+  from: string,
+  to: string,
+  adminUi: AdminUiStrings,
+  custUi: CustomersAdminUiStrings,
+): string {
   const preset = detectDatePreset(from, to);
-  if (preset === "today") return "Today";
-  if (preset === "yesterday") return "Yesterday";
-  if (preset === "last7") return "Last 7 days";
-  if (preset === "last30") return "Last 30 days";
+  if (preset === "today") return custUi.today;
+  if (preset === "yesterday") return custUi.yesterday;
+  if (preset === "last7") return adminUi.last7Days;
+  if (preset === "last30") return adminUi.last30Days;
   if (from && to) {
     if (from === to) return formatDisplayDate(from);
     return `${formatDisplayDate(from)} – ${formatDisplayDate(to)}`;
   }
-  if (from) return `From ${formatDisplayDate(from)}`;
-  if (to) return `To ${formatDisplayDate(to)}`;
-  return "Date filter";
+  if (from) {
+    return formatCustomersUiString(custUi.dateFrom, { date: formatDisplayDate(from) });
+  }
+  if (to) return formatCustomersUiString(custUi.dateTo, { date: formatDisplayDate(to) });
+  return custUi.dateFilter;
 }
 
 function normalizeColumnOrder(raw: unknown): ColumnKey[] {
@@ -273,9 +290,6 @@ function loadColumnPrefs(): { visible: Record<ColumnKey, boolean>; order: Column
         // New format: { visible: {...}, order: [...] }
         if (obj.visible && typeof obj.visible === "object" && !Array.isArray(obj.visible)) {
           const rawVisible = obj.visible as Record<string, unknown>;
-          if ("edit" in rawVisible && !("action" in rawVisible)) {
-            rawVisible.action = rawVisible.edit;
-          }
           const visible: Record<ColumnKey, boolean> = { ...DEFAULT_COLUMNS };
           for (const key of COLUMN_KEYS) {
             if (typeof rawVisible[key] === "boolean") {
@@ -288,9 +302,6 @@ function loadColumnPrefs(): { visible: Record<ColumnKey, boolean>; order: Column
 
         // Legacy format: { name: true, email: true, ... }
         const legacy = obj as Record<string, unknown>;
-        if ("edit" in legacy && !("action" in legacy)) {
-          legacy.action = legacy.edit;
-        }
         const visible: Record<ColumnKey, boolean> = { ...DEFAULT_COLUMNS };
         for (const key of COLUMN_KEYS) {
           if (typeof legacy[key] === "boolean") {
@@ -321,16 +332,8 @@ function saveColumnPrefs(visible: Record<ColumnKey, boolean>, order: ColumnKey[]
   }
 }
 
-const PAGE_SIZE_OPTIONS = ["25", "50", "100", "200", "all"] as const;
-const ALL_LIMIT = 10000;
-
-function parseLimitParam(value: string | null): { limitParam: string; pageSize: number } {
-  const allowed = new Set(PAGE_SIZE_OPTIONS);
-  const param = (value || "").toLowerCase().trim();
-  const limitParam = allowed.has(param as (typeof PAGE_SIZE_OPTIONS)[number]) ? param : "25";
-  const pageSize = limitParam === "all" ? ALL_LIMIT : parseInt(limitParam, 10);
-  return { limitParam: limitParam === "all" ? "all" : limitParam, pageSize };
-}
+/** Fixed page size — no per-page UI. */
+const PAGE_SIZE = 100;
 
 export function shouldRevalidate({
   currentUrl,
@@ -364,7 +367,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
   const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
-  const { limitParam, pageSize } = parseLimitParam(url.searchParams.get("limit"));
+  const pageSize = PAGE_SIZE;
   const cursor = url.searchParams.get("cursor") || "";
   const direction = url.searchParams.get("dir") === "prev" ? "backward" as const : "forward" as const;
 
@@ -486,7 +489,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       to,
       page,
       pageSize,
-      limitParam,
       totalCount: customersData.totalCount,
     },
     { headers: { "Server-Timing": `db;dur=${dbMs}` } }
@@ -506,7 +508,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!customerIds.length) {
     return {
       success: false,
-      error: "No customers selected. Please select one or more customers from the list.",
+      errorKey: "noSelection" as const,
       count: 0,
       actionType,
       activationUrl: null,
@@ -519,7 +521,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   let shopName = "Store";
   let shopEmail = "";
-  if (actionType === "DENY" || actionType === "APPROVE") {
+  if (
+    actionType === "DENY" ||
+    actionType === "RETRY_REVOCATION" ||
+    actionType === "APPROVE" ||
+    actionType === "RETRY_APPROVAL" ||
+    actionType === "RETRY_GRANT_SYNC"
+  ) {
     const meta = await getShopNameAndEmail(admin, session.shop);
     shopName = meta.shopName;
     shopEmail = meta.shopEmail;
@@ -527,69 +535,282 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   let approvedTags: string[] = [];
   let customDataLabels: Record<string, string> = {};
-  if (actionType === "APPROVE") {
+  if (actionType === "APPROVE" || actionType === "RETRY_APPROVAL") {
     [approvedTags, customDataLabels] = await Promise.all([
       getApprovedTags(session.shop),
       getCustomDataLabelsForShopWithAdmin(session.shop, admin),
     ]);
   }
 
+  let notice: string | null = null;
   for (const id of customerIds) {
     try {
-      if (actionType === "APPROVE") {
-        const { activationUrl } = await approveCustomer(admin, id, session.shop, session.accessToken ?? "", {
+      if (actionType === "APPROVE" || actionType === "RETRY_APPROVAL") {
+        const approveRes = await approveCustomer(admin, id, session.shop, session.accessToken ?? "", {
           approvedTags,
           customDataLabels,
+          actorType: "merchant_admin",
+          flowApprovalMethod: customerIds.length > 1 ? "bulk" : "manual",
+          sendNotification: true,
         });
+        const activationUrl = approveRes.activationUrl;
         if (activationUrl) lastActivationUrl = activationUrl;
-        // Email is non-blocking: DB + Shopify state is committed; merchant should not
-        // wait on SMTP RTT (often 1–3s) before the toast renders. Errors are logged
-        // and reported via a .catch handler so the promise never goes "unhandled".
-        const shopForEmail = session.shop;
-        getCustomerNotificationRecipient(admin, shopForEmail, id)
-          .then(async (recipient) => {
-            if (!recipient.email) return;
-            return sendApprovalEmail(shopForEmail, recipient.email, {
-              shopName,
-              shopEmail,
-              customerFirstName: recipient.firstName ?? undefined,
-              activationUrl: activationUrl ?? undefined,
-            });
-          })
-          .catch((err) => console.error("[Approve] Email send failed:", err));
-      } else if (actionType === "DENY") {
-        await denyCustomer(admin, id);
-        const shopForEmail = session.shop;
-        getCustomerNotificationRecipient(admin, shopForEmail, id)
-          .then((recipient) => {
-            if (!recipient.email) return;
-            return sendRejectionEmail(shopForEmail, recipient.email, { shopName, shopEmail });
-          })
-          .catch((err) => console.error("[Deny] Email send failed:", err));
+        // Skip duplicate email if the verified company engine already dispatched post-commit email.
+        if (!approveRes.notificationHandled) {
+          const shopForEmail = session.shop;
+          getCustomerNotificationRecipient(admin, shopForEmail, id)
+            .then(async (recipient) => {
+              if (!recipient.email) return;
+              return sendApprovalEmail(shopForEmail, recipient.email, {
+                shopName,
+                shopEmail,
+                customerFirstName: recipient.firstName ?? undefined,
+                activationUrl: activationUrl ?? undefined,
+              });
+            })
+            .catch((err) => console.error("[Approve] Email send failed:", err));
+        }
+      } else if (actionType === "RETRY_GRANT_SYNC") {
+        const registrationId = id.startsWith("db-")
+          ? id.slice(3)
+          : String(formData.get("registrationId") || "").trim();
+        if (!registrationId) {
+          throw new Error("Registration identifier is required to retry checkout grant sync.");
+        }
+        const grantRes = await syncPendingCheckoutGrantOutbox(admin, {
+          shop: session.shop,
+          registrationId,
+          actorType: "merchant_admin",
+          actorId: session.id ?? "merchant-admin",
+          shopName,
+          shopEmail,
+          sendNotification: true,
+        });
+        if (!grantRes.ok) {
+          throw new Error(
+            sanitizeDiagnosticMessage(grantRes.safeError || "") ||
+              "Checkout grant sync recovery failed.",
+          );
+        }
+        notice = grantRes.recovered
+          ? "Checkout grant synchronized and approval finalized."
+          : notice;
+      } else if (actionType === "DENY" || actionType === "RETRY_REVOCATION") {
+        const denyRes = await denyCustomer(admin, id, session.shop, {
+          actorType: "merchant_admin",
+          flowApprovalMethod: customerIds.length > 1 ? "bulk" : "manual",
+          sendNotification: true,
+        });
+        if (denyRes.safeNotice) {
+          notice = denyRes.safeNotice;
+        }
+        if (!denyRes.notificationHandled) {
+          const shopForEmail = session.shop;
+          getCustomerNotificationRecipient(admin, shopForEmail, id)
+            .then((recipient) => {
+              if (!recipient.email) return;
+              return sendRejectionEmail(shopForEmail, recipient.email, { shopName, shopEmail });
+            })
+            .catch((err) => console.error("[Deny] Email send failed:", err));
+        }
+      } else if (actionType === "REFRESH_VERIFICATION") {
+        const regId = id.startsWith("db-") ? id.slice(3) : String(formData.get("registrationId") || "").trim();
+        if (!regId) {
+          throw new Error("Registration identifier is required to refresh verification.");
+        }
+        const rec = await reconcileCompanyRegistration(admin, {
+          shop: session.shop,
+          registrationId: regId,
+          actorType: "merchant_admin",
+          persistFindings: true,
+        });
+        notice = rec.safeSummary;
       } else if (actionType === "DELETE") {
         const deleteMode = (formData.get("deleteMode") as "shopify" | "app" | "both") || "both";
-        await deleteCustomer(admin, id, deleteMode);
+        await deleteCustomer(admin, id, deleteMode, session.shop);
       }
       successCount++;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const rawMessage = error instanceof Error ? error.message : String(error);
       console.error(`Error processing customer ${id}:`, error);
-      errors.push(message);
+      errors.push(sanitizeDiagnosticMessage(rawMessage) || "");
     }
   }
 
-  const firstError = errors.length > 0 ? errors[0] : null;
+  const firstError = errors.find((message) => message.trim().length > 0) ?? null;
   if (successCount > 0) {
     invalidateAnalyticsCache(session.shop);
   }
   return {
-    success: errors.length === 0,
-    error: firstError ?? null,
+    // Partial bulk success still surfaces a success toast when any row succeeded.
+    success: successCount > 0 || errors.length === 0,
+    partial: successCount > 0 && errors.length > 0,
+    error: firstError,
+    errorKey:
+      errors.length > 0 && !firstError
+        ? ("operationFailed" as const)
+        : firstError
+          ? undefined
+          : undefined,
+    notice,
     count: successCount,
     actionType,
     activationUrl: lastActivationUrl,
   };
 };
+
+type OverlayModalElement = HTMLElement & {
+  showOverlay?: () => void;
+  hideOverlay?: () => void;
+};
+
+type ChoiceListElement = HTMLElement & { values?: string[] };
+
+function readChoiceListValues(event: Event): string[] {
+  const el = event.currentTarget as ChoiceListElement;
+  return Array.isArray(el.values) ? el.values : [];
+}
+
+function readFieldValue(event: Event): string {
+  const el = event.currentTarget as HTMLInputElement & { value?: string };
+  return el.value ?? "";
+}
+
+function CustomerMetricCell({
+  label,
+  value,
+  accessibilityLabel,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  accessibilityLabel: string;
+  onClick: () => void;
+}) {
+  // Official App Home Metrics card cell: s-clickable + s-heading + s-text.
+  return (
+    <s-clickable
+      paddingBlock="small-400"
+      paddingInline="small-100"
+      borderRadius="base"
+      accessibilityLabel={accessibilityLabel}
+      onClick={onClick}
+    >
+      <s-grid gap="small-300">
+        <s-heading>{label}</s-heading>
+        <s-text type="strong">{value}</s-text>
+      </s-grid>
+    </s-clickable>
+  );
+}
+
+function CustomersMetricsSection({
+  total,
+  pending,
+  approved,
+  denied,
+  onSelectStatus,
+  adminUi,
+  custUi,
+}: {
+  total: number;
+  pending: number;
+  approved: number;
+  denied: number;
+  onSelectStatus: (status: "all" | "pending" | "approved" | "denied") => void;
+  adminUi: AdminUiStrings;
+  custUi: CustomersAdminUiStrings;
+}) {
+  // Official Polaris App Home Metrics card composition (one s-section block).
+  return (
+    <s-query-container>
+      <s-section padding="base" accessibilityLabel={custUi.metricsAria}>
+        <s-grid
+          gap="small"
+          gridTemplateColumns="@container (inline-size <= 400px) 1fr, 1fr auto 1fr auto 1fr auto 1fr"
+        >
+          <CustomerMetricCell
+            label={custUi.total}
+            value={total}
+            accessibilityLabel={custUi.showAll}
+            onClick={() => onSelectStatus("all")}
+          />
+          <s-divider direction="block" />
+          <CustomerMetricCell
+            label={adminUi.pending}
+            value={pending}
+            accessibilityLabel={custUi.showPending}
+            onClick={() => onSelectStatus("pending")}
+          />
+          <s-divider direction="block" />
+          <CustomerMetricCell
+            label={adminUi.approved}
+            value={approved}
+            accessibilityLabel={custUi.showApproved}
+            onClick={() => onSelectStatus("approved")}
+          />
+          <s-divider direction="block" />
+          <CustomerMetricCell
+            label={adminUi.rejected}
+            value={denied}
+            accessibilityLabel={custUi.showRejected}
+            onClick={() => onSelectStatus("denied")}
+          />
+        </s-grid>
+      </s-section>
+    </s-query-container>
+  );
+}
+
+function DeleteModeChoices({
+  count,
+  onPick,
+  custUi,
+}: {
+  count: number;
+  onPick: (mode: CustomerDeleteMode) => void;
+  custUi: CustomersAdminUiStrings;
+}) {
+  const who =
+    count === 1
+      ? custUi.thisCustomer
+      : formatCustomersUiString(custUi.selectedCustomers, { count });
+  return (
+    <s-stack gap="base">
+      <s-paragraph>
+        {formatCustomersUiString(custUi.deleteHowPrompt, { who })}
+      </s-paragraph>
+      <s-stack gap="small-200">
+        <s-button type="button" variant="secondary" onClick={() => onPick("shopify")}>
+          {custUi.deleteShopifyOnly}
+        </s-button>
+        <s-text color="subdued">{custUi.deleteShopifyOnlyHelp}</s-text>
+        <s-button type="button" variant="secondary" onClick={() => onPick("app")}>
+          {custUi.deleteAppOnly}
+        </s-button>
+        <s-text color="subdued">{custUi.deleteAppOnlyHelp}</s-text>
+        <s-button type="button" tone="critical" onClick={() => onPick("both")}>
+          {custUi.deleteBoth}
+        </s-button>
+        <s-text color="subdued">{custUi.deleteBothHelp}</s-text>
+      </s-stack>
+    </s-stack>
+  );
+}
+
+const STATUS_TAB_VALUES = ["all", "pending", "approved", "denied"] as const;
+
+function statusTabLabels(adminUi: AdminUiStrings): Record<
+  (typeof STATUS_TAB_VALUES)[number],
+  string
+> {
+  return {
+    all: adminUi.all,
+    pending: adminUi.pending,
+    approved: adminUi.approved,
+    denied: adminUi.rejected,
+  };
+}
 
 export default function Index() {
   const {
@@ -604,14 +825,36 @@ export default function Index() {
     to: initialTo,
     page: initialPage,
     pageSize,
-    limitParam: initialLimitParam,
     totalCount,
   } = useLoaderData<typeof loader>();
+  const adminUi = useAdminUiStrings();
+  const adminUiLanguage = useAdminUiLanguage();
+  const custUi = useMemo(
+    () => getCustomersAdminUiStrings(adminUiLanguage),
+    [adminUiLanguage],
+  );
+  const tabLabels = useMemo(() => statusTabLabels(adminUi), [adminUi]);
+  const labels = useMemo(() => columnLabels(adminUi, custUi), [adminUi, custUi]);
+  const datePresets = useMemo(
+    () => datePresetChoices(adminUi, custUi),
+    [adminUi, custUi],
+  );
   const mutationFetcher = useFetcher<typeof action>();
   const actionData = mutationFetcher.data;
   const submit = useSubmit();
   const navigate = useNavigate();
   const navigation = useNavigation();
+  const shopify = useAppBridge();
+  const [searchParams] = useSearchParams();
+  const nav = useCallback(
+    (path: string) => mergeEmbedParamsForAppPath(path, searchParams),
+    [searchParams],
+  );
+
+  const bulkDeleteModalRef = useRef<OverlayModalElement | null>(null);
+  const singleDeleteModalRef = useRef<OverlayModalElement | null>(null);
+  const denyModalRef = useRef<OverlayModalElement | null>(null);
+  const exportModalRef = useRef<OverlayModalElement | null>(null);
   const mutationInFlight =
     mutationFetcher.state === "submitting" ||
     (mutationFetcher.state === "loading" && mutationFetcher.formMethod === "POST");
@@ -631,33 +874,25 @@ export default function Index() {
   const [showToast, setShowToast] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showDenyModal, setShowDenyModal] = useState(false);
-  const [detailCustomerId, setDetailCustomerId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
   const [columnOrder, setColumnOrder] = useState<ColumnKey[]>(DEFAULT_COLUMN_ORDER);
-  const [editColumnsOpen, setEditColumnsOpen] = useState(false);
-  const [draggingColumn, setDraggingColumn] = useState<ColumnKey | null>(null);
   const [fromDate, setFromDate] = useState(initialFrom || "");
   const [toDate, setToDate] = useState(initialTo || "");
   const [formTypeFilter, setFormTypeFilter] = useState(() =>
     normalizeFormTypeFilter(initialFormType, availableFormTypes),
   );
-  const [formTypeFilterOpen, setFormTypeFilterOpen] = useState(false);
-  const formTypeFilterChoices = buildFormTypeFilterChoices(availableFormTypes);
+  const formTypeFilterChoices = buildFormTypeFilterChoices(
+    availableFormTypes,
+    custUi,
+    adminUi,
+  );
   const showFormTypeFilter = availableFormTypes.length > 1;
-  const [dateFilterOpen, setDateFilterOpen] = useState(false);
   const [datePresetSelection, setDatePresetSelection] = useState<DatePreset | "">(() =>
     detectDatePreset(initialFrom || "", initialTo || ""),
   );
   const [draftFromDate, setDraftFromDate] = useState(initialFrom || "");
   const [draftToDate, setDraftToDate] = useState(initialTo || "");
-  const [datePickerMonth, setDatePickerMonth] = useState(() => {
-    const base = parseLocalDate(initialFrom || initialTo);
-    return base ? base.getMonth() : new Date().getMonth();
-  });
-  const [datePickerYear, setDatePickerYear] = useState(() => {
-    const base = parseLocalDate(initialFrom || initialTo);
-    return base ? base.getFullYear() : new Date().getFullYear();
-  });
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportScope, setExportScope] = useState<"current" | "all" | "selected">("all");
   const [singleDeleteCustomerId, setSingleDeleteCustomerId] = useState<string | null>(null);
@@ -668,12 +903,29 @@ export default function Index() {
   const pendingMutationIdsRef = useRef<string[]>([]);
   const [statusOverrides, setStatusOverrides] = useState<Record<string, "approved" | "denied">>({});
   const [mutationTarget, setMutationTarget] = useState<{
-    actionType: "APPROVE" | "DENY" | "DELETE";
+    actionType:
+      | "APPROVE"
+      | "RETRY_APPROVAL"
+      | "RETRY_GRANT_SYNC"
+      | "DENY"
+      | "RETRY_REVOCATION"
+      | "REFRESH_VERIFICATION"
+      | "DELETE";
     ids: string[];
   } | null>(null);
 
   const isCustomerMutationPending = useCallback(
-    (customerId: string, actionType?: "APPROVE" | "DENY" | "DELETE") => {
+    (
+      customerId: string,
+      actionType?:
+        | "APPROVE"
+        | "RETRY_APPROVAL"
+        | "RETRY_GRANT_SYNC"
+        | "DENY"
+        | "RETRY_REVOCATION"
+        | "REFRESH_VERIFICATION"
+        | "DELETE",
+    ) => {
       if (mutationFetcher.state === "idle" || !mutationTarget) return false;
       if (actionType && mutationTarget.actionType !== actionType) return false;
       return mutationTarget.ids.includes(customerId);
@@ -685,37 +937,76 @@ export default function Index() {
     setStatusOverrides({});
   }, [customers]);
 
+  // Keep local filter controls in sync with loader URL state (back/forward, shared links).
+  useEffect(() => {
+    setSearchValue(initialQuery);
+    setFromDate(initialFrom || "");
+    setToDate(initialTo || "");
+    setDraftFromDate(initialFrom || "");
+    setDraftToDate(initialTo || "");
+    setDatePresetSelection(detectDatePreset(initialFrom || "", initialTo || ""));
+    setFormTypeFilter(normalizeFormTypeFilter(initialFormType, availableFormTypes));
+    switch (initialStatus) {
+      case "pending":
+        setSelectedTab(1);
+        break;
+      case "approved":
+        setSelectedTab(2);
+        break;
+      case "denied":
+        setSelectedTab(3);
+        break;
+      default:
+        setSelectedTab(0);
+    }
+  }, [
+    initialQuery,
+    initialStatus,
+    initialFrom,
+    initialTo,
+    initialFormType,
+    availableFormTypes,
+  ]);
+
   useEffect(() => {
     const prefs = loadColumnPrefs();
     setVisibleColumns(prefs.visible);
     setColumnOrder(prefs.order);
   }, []);
-  const customerDetailFetcher = useFetcher<{
-    firstName?: string;
-    lastName?: string;
-    email?: string;
-    phone?: string | null;
-    company?: string | null;
-    status?: string;
-    customData?: Record<string, unknown> | null;
-    note?: string | null;
-    createdAt?: string;
-    reviewedAt?: string | null;
-    reviewedBy?: string | null;
-    error?: string;
-  }>();
 
-  useEffect(() => {
-    if (!detailCustomerId) return;
-    customerDetailFetcher.load(`/app/customers/${encodeURIComponent(detailCustomerId)}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when selected row changes; fetcher stable from useFetcher
-  }, [detailCustomerId]);
+  const selectedResources = useMemo(() => [...selectedIds], [selectedIds]);
 
-  useEffect(() => {
-    if (detailCustomerId && customerDetailFetcher.data?.error) {
-      setDetailCustomerId(null);
-    }
-  }, [detailCustomerId, customerDetailFetcher.data?.error]);
+  const pageCustomerIds = useMemo(
+    () => (customers as Customer[]).map((c) => c.id),
+    [customers],
+  );
+  const allPageSelected =
+    pageCustomerIds.length > 0 && pageCustomerIds.every((id) => selectedIds.has(id));
+  const somePageSelected =
+    pageCustomerIds.some((id) => selectedIds.has(id)) && !allPageSelected;
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const toggleRowSelected = useCallback((id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const handleSelectAllOnPage = useCallback(
+    (checked: boolean) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (checked) pageCustomerIds.forEach((id) => next.add(id));
+        else pageCustomerIds.forEach((id) => next.delete(id));
+        return next;
+      });
+    },
+    [pageCustomerIds],
+  );
 
   useEffect(() => {
     if (mutationFetcher.state !== "idle") return;
@@ -743,17 +1034,33 @@ export default function Index() {
     }
   }, [mutationFetcher.state, mutationFetcher.data]);
 
-  const resourceName = {
-    singular: "customer",
-    plural: "customers",
-  };
+  useEffect(() => {
+    const el = bulkDeleteModalRef.current;
+    if (!el) return;
+    if (showDeleteModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showDeleteModal, bulkDeleteStep]);
 
-  const {
-    selectedResources,
-    allResourcesSelected,
-    handleSelectionChange,
-    clearSelection,
-  } = useIndexResourceState(customers as unknown as { [key: string]: unknown }[]);
+  useEffect(() => {
+    const el = singleDeleteModalRef.current;
+    if (!el) return;
+    if (singleDeleteCustomerId) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [singleDeleteCustomerId, singleDeleteStep]);
+
+  useEffect(() => {
+    const el = denyModalRef.current;
+    if (!el) return;
+    if (showDenyModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showDenyModal]);
+
+  useEffect(() => {
+    const el = exportModalRef.current;
+    if (!el) return;
+    if (showExportModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showExportModal]);
 
   const lastCustomerIdsKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -778,7 +1085,6 @@ export default function Index() {
       from?: string;
       to?: string;
       page?: number;
-      limit?: string;
       cursor?: string | null;
       dir?: string | null;
       sync?: boolean;
@@ -797,20 +1103,14 @@ export default function Index() {
       if (overrides.to !== undefined) formData.set("to", overrides.to);
       else if (toDate) formData.set("to", toDate);
       formData.set("page", String(overrides.page ?? initialPage));
-      formData.set("limit", overrides.limit ?? initialLimitParam);
+      formData.set("limit", String(PAGE_SIZE));
       if (overrides.cursor) formData.set("cursor", overrides.cursor);
       if (overrides.dir) formData.set("dir", overrides.dir);
       if (overrides.sync) formData.set("sync", "1");
       return formData;
     },
-    [searchValue, selectedTab, formTypeFilter, availableFormTypes, fromDate, toDate, initialPage, initialLimitParam]
+    [searchValue, selectedTab, formTypeFilter, availableFormTypes, fromDate, toDate, initialPage]
   );
-
-  const handleReload = useCallback(() => {
-    const formData = buildListFormData({ sync: true });
-    formData.set("_r", String(Date.now()));
-    submit(formData, { method: "get", action: "/app/customers" });
-  }, [buildListFormData, submit]);
 
   const handleTabChange = useCallback(
     (selectedTabIndex: number) => {
@@ -836,24 +1136,16 @@ export default function Index() {
     [buildListFormData, submit]
   );
 
-  const handleMonthChange = useCallback((month: number, year: number) => {
-    setDatePickerMonth(month);
-    setDatePickerYear(year);
-  }, []);
-
-  const openDateFilter = useCallback(() => {
+  const syncDateFilterDraft = useCallback(() => {
     const preset = detectDatePreset(fromDate, toDate);
     setDatePresetSelection(preset);
     setDraftFromDate(fromDate);
     setDraftToDate(toDate);
-    const base = parseLocalDate(fromDate || toDate) || startOfLocalDay();
-    setDatePickerMonth(base.getMonth());
-    setDatePickerYear(base.getFullYear());
-    setDateFilterOpen(true);
   }, [fromDate, toDate]);
 
   const handleDatePresetChange = useCallback(
-    (selected: string[]) => {
+    (event: Event) => {
+      const selected = readChoiceListValues(event);
       const preset = (selected[0] || "") as DatePreset | "";
       if (!preset) return;
 
@@ -864,9 +1156,6 @@ export default function Index() {
         const nextTo = toDate || fromDate || today;
         setDraftFromDate(nextFrom);
         setDraftToDate(nextTo);
-        const base = parseLocalDate(nextFrom) || startOfLocalDay();
-        setDatePickerMonth(base.getMonth());
-        setDatePickerYear(base.getFullYear());
         return;
       }
 
@@ -876,24 +1165,17 @@ export default function Index() {
       setToDate(range.to);
       setDraftFromDate(range.from);
       setDraftToDate(range.to);
-      setDateFilterOpen(false);
       const formData = buildListFormData({ from: range.from, to: range.to, page: 1 });
       submit(formData, { method: "get", action: "/app/customers" });
     },
     [buildListFormData, fromDate, submit, toDate],
   );
 
-  const handleCustomDateChange = useCallback((range: { start: Date; end: Date }) => {
-    setDraftFromDate(toLocalDateString(range.start));
-    setDraftToDate(toLocalDateString(range.end));
-  }, []);
-
   const handleApplyCustomDateFilter = useCallback(() => {
     if (!draftFromDate || !draftToDate) return;
     setFromDate(draftFromDate);
     setToDate(draftToDate);
     setDatePresetSelection("custom");
-    setDateFilterOpen(false);
     const formData = buildListFormData({ from: draftFromDate, to: draftToDate, page: 1 });
     submit(formData, { method: "get", action: "/app/customers" });
   }, [buildListFormData, draftFromDate, draftToDate, submit]);
@@ -904,16 +1186,15 @@ export default function Index() {
     setDraftFromDate("");
     setDraftToDate("");
     setDatePresetSelection("");
-    setDateFilterOpen(false);
     const formData = buildListFormData({ from: "", to: "", page: 1 });
     submit(formData, { method: "get", action: "/app/customers" });
   }, [buildListFormData, submit]);
 
   const handleFormTypeFilterChange = useCallback(
-    (selected: string[]) => {
+    (event: Event) => {
+      const selected = readChoiceListValues(event);
       const value = normalizeFormTypeFilter(selected[0], availableFormTypes);
       setFormTypeFilter(value);
-      setFormTypeFilterOpen(false);
       const formData = buildListFormData({ formType: value, page: 1 });
       submit(formData, { method: "get", action: "/app/customers" });
     },
@@ -962,14 +1243,6 @@ export default function Index() {
     submit(formData, { method: "get", action: "/app/customers" });
   }, [initialPage, pageSize, totalCount, customers, buildListFormData, submit]);
 
-  const handlePageSizeChange = useCallback(
-    (value: string) => {
-      const formData = buildListFormData({ limit: value, page: 1 });
-      submit(formData, { method: "get", action: "/app/customers" });
-    },
-    [buildListFormData, submit]
-  );
-
   const handleExportCsv = useCallback(
     async (scope: "current" | "all" | "selected") => {
       const params = new URLSearchParams();
@@ -991,6 +1264,7 @@ export default function Index() {
         const res = await fetch(url, { method: "GET", credentials: "include" });
         const contentType = res.headers.get("Content-Type") || "";
         if (!res.ok || !contentType.includes("text/csv")) {
+          shopify.toast.show(custUi.exportFailed, { isError: true });
           return;
         }
         const blob = await res.blob();
@@ -1005,42 +1279,54 @@ export default function Index() {
         document.body.removeChild(a);
         URL.revokeObjectURL(a.href);
       } catch {
-        /* ignore */
+        shopify.toast.show(custUi.exportFailed, { isError: true });
       }
     },
-    [searchValue, selectedTab, formTypeFilter, showFormTypeFilter, fromDate, toDate, selectedResources, customers]
+    [
+      searchValue,
+      selectedTab,
+      formTypeFilter,
+      showFormTypeFilter,
+      fromDate,
+      toDate,
+      selectedResources,
+      customers,
+      shopify,
+      custUi.exportFailed,
+    ]
   );
 
   const handleExportModalExport = useCallback(() => {
     handleExportCsv(exportScope);
   }, [handleExportCsv, exportScope]);
 
-  const toggleColumn = useCallback((key: ColumnKey) => {
-    setVisibleColumns((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
+  const visibleColumnValues = useMemo(
+    () => COLUMN_KEYS.filter((key) => key !== "action" && visibleColumns[key]),
+    [visibleColumns],
+  );
+
+  const handleColumnsChoiceChange = useCallback(
+    (event: Event) => {
+      const selected = new Set(readChoiceListValues(event));
+      selected.add("name");
+      selected.add("action");
+      const next: Record<ColumnKey, boolean> = { ...DEFAULT_COLUMNS };
+      for (const key of COLUMN_KEYS) {
+        next[key] = key === "action" ? true : selected.has(key);
+      }
+      setVisibleColumns(next);
       saveColumnPrefs(next, columnOrder);
-      return next;
-    });
-  }, [columnOrder]);
+    },
+    [columnOrder],
+  );
 
-  const moveColumn = useCallback((dragKey: ColumnKey, targetKey: ColumnKey) => {
-    if (dragKey === targetKey) return;
-    setColumnOrder((prev) => {
-      const from = prev.indexOf(dragKey);
-      const to = prev.indexOf(targetKey);
-      if (from < 0 || to < 0) return prev;
-      const next = [...prev];
-      next.splice(from, 1);
-      next.splice(to, 0, dragKey);
-      saveColumnPrefs(visibleColumns, next);
-      return next;
-    });
-  }, [visibleColumns]);
-
-  const handleResetColumnOrder = useCallback(() => {
-    setColumnOrder([...DEFAULT_COLUMN_ORDER]);
-    saveColumnPrefs(visibleColumns, [...DEFAULT_COLUMN_ORDER]);
-  }, [visibleColumns]);
+  const handleResetColumns = useCallback(() => {
+    const next = { ...DEFAULT_COLUMNS };
+    const order = [...DEFAULT_COLUMN_ORDER];
+    setVisibleColumns(next);
+    setColumnOrder(order);
+    saveColumnPrefs(next, order);
+  }, []);
 
   const handleBulkAction = (actionType: "APPROVE" | "DENY" | "DELETE") => {
     if (actionType === "DELETE") {
@@ -1100,7 +1386,7 @@ export default function Index() {
       setMutationTarget({ actionType: "APPROVE", ids: [id] });
       mutationFetcher.submit(formData, { method: "post" });
     },
-    [mutationFetcher]
+    [mutationFetcher],
   );
 
   const handleSingleDeleteConfirm = useCallback(
@@ -1115,36 +1401,63 @@ export default function Index() {
       formData.append("customerIds[]", singleDeleteCustomerId);
       mutationFetcher.submit(formData, { method: "post" });
     },
-    [singleDeleteCustomerId, mutationFetcher]
+    [singleDeleteCustomerId, mutationFetcher],
   );
 
   const denyMsg =
-    actionData?.actionType === "DENY"
-      ? `Successfully rejected ${actionData?.count ?? 0} customer(s).`
+    actionData?.actionType === "DENY" || actionData?.actionType === "RETRY_REVOCATION"
+      ? formatCustomersUiString(custUi.toastDenied, { count: actionData?.count ?? 0 })
       : "";
   const activationUrl =
     actionData && "activationUrl" in actionData
       ? (actionData as { activationUrl?: string | null }).activationUrl
       : null;
+  const actionNotice =
+    actionData && "notice" in actionData
+      ? (actionData as { notice?: string | null }).notice
+      : null;
+  const actionErrorMessage =
+    actionData &&
+    "errorKey" in actionData &&
+    actionData.errorKey === "noSelection"
+      ? custUi.noSelectionError
+      : actionData &&
+          "errorKey" in actionData &&
+          actionData.errorKey === "operationFailed"
+        ? custUi.operationFailed
+        : actionData?.error
+          ? actionData.error
+          : null;
   const toastMessage =
-    actionData?.error
-      ? actionData.error
-      : actionData?.actionType === "APPROVE"
+    actionErrorMessage
+      ? actionErrorMessage
+      : actionData?.actionType === "APPROVE" || actionData?.actionType === "RETRY_APPROVAL"
         ? activationUrl
-          ? `Approved ${actionData?.count ?? 0} customer(s). They should open the customer login link from the approval email to access their Shopify customer account.`
-          : `Approved ${actionData?.count ?? 0} customer(s).`
-        : actionData?.actionType === "DELETE"
-          ? `Successfully deleted ${actionData?.count ?? 0} customer(s).`
-          : actionData?.actionType === "DENY"
-            ? denyMsg
-            : "";
-  const toastMarkup = showToast ? (
-    <Toast
-      content={toastMessage}
-      onDismiss={() => setShowToast(false)}
-      error={!!actionData?.error}
-    />
-  ) : null;
+          ? formatCustomersUiString(custUi.toastApprovedLogin, {
+              count: actionData?.count ?? 0,
+            })
+          : formatCustomersUiString(custUi.toastApproved, { count: actionData?.count ?? 0 })
+        : actionData?.actionType === "RETRY_GRANT_SYNC"
+          ? actionNotice || custUi.toastGrantSync
+          : actionData?.actionType === "REFRESH_VERIFICATION"
+            ? actionNotice || custUi.toastVerification
+            : actionData?.actionType === "DELETE"
+              ? formatCustomersUiString(custUi.toastDeleted, { count: actionData?.count ?? 0 })
+              : actionData?.actionType === "DENY" || actionData?.actionType === "RETRY_REVOCATION"
+                ? actionNotice || denyMsg
+                : "";
+
+  useEffect(() => {
+    if (!showToast) return;
+    if (!toastMessage) {
+      setShowToast(false);
+      return;
+    }
+    shopify.toast.show(toastMessage, {
+      isError: Boolean(actionErrorMessage || actionData?.error),
+    });
+    setShowToast(false);
+  }, [showToast, toastMessage, shopify, actionData?.error, actionErrorMessage]);
 
   const allSelectedAreApproved =
     selectedResources.length > 0 &&
@@ -1153,191 +1466,646 @@ export default function Index() {
       return c?.tags?.includes("status:approved") === true;
     });
 
-  const promotedBulkActions = [
-    {
-      content: "Approve",
-      onAction: () => handleBulkAction("APPROVE"),
-      loading: mutationTarget?.actionType === "APPROVE" && mutationFetcher.state !== "idle",
-      disabled: mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "APPROVE",
-    },
-    {
-      content: "Reject",
-      onAction: () => handleBulkAction("DENY"),
-      disabled: allSelectedAreApproved || (mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "DENY"),
-      loading: mutationTarget?.actionType === "DENY" && mutationFetcher.state !== "idle",
-    },
-    {
-      content: "Delete customers",
-      onAction: () => handleBulkAction("DELETE"),
-      disabled: mutationFetcher.state !== "idle" && mutationTarget?.actionType !== "DELETE",
-      loading: mutationTarget?.actionType === "DELETE" && mutationFetcher.state !== "idle",
-    },
-  ];
+  const bulkApproveLoading =
+    mutationTarget?.actionType === "APPROVE" && mutationFetcher.state !== "idle";
+  const bulkDenyLoading = mutationTarget?.actionType === "DENY" && mutationFetcher.state !== "idle";
+  const bulkDeleteLoading = mutationTarget?.actionType === "DELETE" && mutationFetcher.state !== "idle";
+  const bulkBusy = mutationFetcher.state !== "idle";
 
-  const emptyStateMarkup = !customers.length ? (
-    <EmptyState
-      heading="No customers found"
-      action={{ content: "Reset filters", onAction: handleResetAllFilters }}
-      image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
-    >
-      <p>Try changing your search or filters.</p>
-    </EmptyState>
-  ) : null;
+  const orderedVisibleColumns = columnOrder.filter((k) =>
+    k === "action" ? true : visibleColumns[k],
+  );
+  const tableColumns =
+    orderedVisibleColumns.length > 0 ? orderedVisibleColumns : (["name", "action"] as ColumnKey[]);
 
-  const tabs = [
-    {
-      id: "all-customers",
-      content: "All Customers",
-      panelID: "all-customers-content",
+  const hasNextPage = initialPage * pageSize < totalCount;
+
+  const handleExportScopeChange = useCallback((event: Event) => {
+    const selected = readChoiceListValues(event);
+    const next = (selected[0] as "current" | "all" | "selected") || "all";
+    setExportScope(next);
+  }, []);
+
+  const renderCell = (customer: Customer, columnKey: ColumnKey, detailHref: string) => {
+    const {
+      id,
+      firstName,
+      lastName,
+      email,
+      company,
+      phone,
+      formType,
+      tags,
+      createdAt,
+      updatedAt,
+      approvalState,
+      approvalError,
+      approvalLeaseExpiresAt,
+    } = customer;
+    const statusOverride = statusOverrides[id];
+    const effectiveTags = statusOverride ? [`status:${statusOverride}`] : tags;
+    const isApproved = effectiveTags.includes("status:approved");
+    const isDenied = effectiveTags.includes("status:denied");
+    const effectiveStatus = isApproved ? "approved" : isDenied ? "denied" : "pending";
+    const statusDesc = describeApprovalStatusForAdmin({
+      status: effectiveStatus,
+      approvalState: statusOverride
+        ? statusOverride === "approved"
+          ? "verified_approved"
+          : "revocation_completed"
+        : approvalState,
+      approvalError,
+      approvalLeaseExpiresAt,
+      isCompanyRegistration: formType === "company",
+    });
+    const isApprovingRow = isCustomerMutationPending(id, "APPROVE");
+    const rowActionLocked = bulkBusy || statusDesc.isOperationActive;
+    const displayName = `${firstName} ${lastName}`.trim() || email;
+
+    switch (columnKey) {
+      case "name":
+        return (
+          <s-link href={detailHref}>
+            <s-text type="strong">{displayName}</s-text>
+          </s-link>
+        );
+      case "email":
+        return <s-text>{email}</s-text>;
+      case "company":
+        return <s-text>{company?.trim() ? company : "—"}</s-text>;
+      case "phone":
+        return <s-text>{phone?.trim() ? phone : "—"}</s-text>;
+      case "formType":
+        return <s-text>{formTypeDisplayLabel(formType, custUi)}</s-text>;
+      case "status":
+        return (
+          <s-stack gap="small-400">
+            <s-badge tone={statusDesc.badgeTone}>
+              {localizeApprovalBadge(statusDesc.badgeLabel, custUi)}
+            </s-badge>
+            {statusDesc.safeErrorMessage && !isApproved ? (
+              <s-text>{statusDesc.safeErrorMessage.slice(0, 90)}</s-text>
+            ) : null}
+          </s-stack>
+        );
+      case "dateJoin":
+        return <s-text>{formatDisplayDate(createdAt)}</s-text>;
+      case "dateUpdated":
+        return <s-text>{formatDisplayDate(updatedAt || createdAt)}</s-text>;
+      case "action": {
+        const rowActions = planCustomerDashboardRowActions({
+          canApprove: statusDesc.canApprove,
+          rowActionLocked,
+        });
+        return (
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            {rowActions.map((action) => {
+              const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+              if (action.kind === "edit") {
+                return (
+                  <s-button
+                    key={action.kind}
+                    type="button"
+                    variant="tertiary"
+                    icon="edit"
+                    accessibilityLabel={custUi.editCustomer}
+                    disabled={action.disabled}
+                    onClick={(e) => {
+                      stop(e);
+                      navigate(detailHref);
+                    }}
+                  />
+                );
+              }
+              if (action.kind === "delete") {
+                return (
+                  <s-button
+                    key={action.kind}
+                    type="button"
+                    variant="tertiary"
+                    icon="delete"
+                    accessibilityLabel={custUi.deleteCustomerAria}
+                    disabled={action.disabled}
+                    onClick={(e) => {
+                      stop(e);
+                      setSingleDeleteCustomerId(id);
+                      setSingleDeleteStep("choose");
+                      setSingleDeletePendingMode(null);
+                    }}
+                  />
+                );
+              }
+              return (
+                <s-button
+                  key={action.kind}
+                  type="button"
+                  variant="tertiary"
+                  icon="check"
+                  accessibilityLabel={
+                    isApprovingRow ? custUi.approvingCustomer : custUi.approveCustomerAria
+                  }
+                  loading={isApprovingRow}
+                  disabled={action.disabled}
+                  onClick={(e) => {
+                    stop(e);
+                    if (!statusDesc.canApprove) return;
+                    handleSingleApprove(id);
+                  }}
+                />
+              );
+            })}
+          </s-stack>
+        );
+      }
+      default:
+        return null;
+    }
+  };
+
+  const statusFilterValue = STATUS_TAB_VALUES[selectedTab] ?? "all";
+  const dataColumns = tableColumns.filter((key) => key !== "name");
+  const hasStatusFilter = statusFilterValue !== "all";
+  const hasFormTypeApplied = showFormTypeFilter && formTypeFilter !== "all";
+  const hasDateFilter = Boolean(fromDate || toDate);
+  const hasSearchFilter = Boolean(searchValue.trim());
+  const hasAppliedFilters =
+    hasStatusFilter || hasFormTypeApplied || hasDateFilter || hasSearchFilter;
+  const activeFilterCount =
+    Number(hasStatusFilter) + Number(hasFormTypeApplied) + Number(hasDateFilter);
+  const filterButtonLabel =
+    activeFilterCount > 0
+      ? formatCustomersUiString(custUi.filterWithCount, { count: activeFilterCount })
+      : custUi.filterLabel;
+
+  const handleStatusChoiceChange = useCallback(
+    (event: Event) => {
+      const selected = readChoiceListValues(event);
+      const next = (selected[0] || "all") as (typeof STATUS_TAB_VALUES)[number];
+      const index = STATUS_TAB_VALUES.indexOf(next);
+      handleTabChange(index < 0 ? 0 : index);
     },
-    {
-      id: "pending-customers",
-      content: "Pending",
-      accessibilityLabel: "Pending customers",
-      panelID: "pending-customers-content",
-    },
-    {
-      id: "approved-customers",
-      content: "Approved",
-      panelID: "approved-customers-content",
-    },
-    {
-      id: "denied-customers",
-      content: "Rejected",
-      panelID: "denied-customers-content",
-    },
-  ];
+    [handleTabChange],
+  );
+
+  const handleClearSearchFilter = useCallback(() => {
+    handleSearchChange("");
+  }, [handleSearchChange]);
+
+  const handleClearFormTypeFilter = useCallback(() => {
+    setFormTypeFilter("all");
+    const formData = buildListFormData({ formType: "all", page: 1 });
+    submit(formData, { method: "get", action: "/app/customers" });
+  }, [buildListFormData, submit]);
 
   return (
-    <>
-      <Modal
-        open={showDeleteModal}
-        onClose={() => {
-          setShowDeleteModal(false);
-          setBulkDeleteStep("choose");
-          setBulkDeletePendingMode(null);
+  <s-page heading={adminUi.pageHeading} inlineSize="large">
+      <s-button
+        slot="secondary-actions"
+        type="button"
+        variant="secondary"
+        icon="export"
+        onClick={() => {
+          setExportScope("all");
+          setShowExportModal(true);
         }}
-        title={bulkDeleteStep === "confirm" ? "Confirm delete" : "Delete customers"}
       >
-        <Modal.Section>
-          {bulkDeleteStep === "choose" ? (
-            <BlockStack gap="400">
-              <Text as="p">
-                How do you want to delete {selectedResources.length} selected customer(s)?
-              </Text>
-              <BlockStack gap="300">
-                <button
+        {adminUi.exportLabel}
+      </s-button>
+
+      {actionErrorMessage ? (
+        <s-banner tone="critical" heading={custUi.actionFailed} dismissible>
+          {actionErrorMessage}
+        </s-banner>
+      ) : null}
+
+      {actionData?.success && actionData?.actionType === "APPROVE" && activationUrl ? (
+        <s-banner tone="info" heading={custUi.customerLogin} dismissible>
+          <s-paragraph>{custUi.customerLoginBody}</s-paragraph>
+          <s-link href={activationUrl} target="_blank">
+            {activationUrl}
+          </s-link>
+        </s-banner>
+      ) : null}
+
+      {error ? (
+        <s-banner tone="critical" heading={adminUi.error}>
+          {error}
+        </s-banner>
+      ) : null}
+
+      {selectedResources.length === 0 && hasAppliedFilters ? (
+        <s-stack direction="inline" gap="small-200">
+          {hasSearchFilter ? (
+            <s-clickable-chip
+              removable
+              accessibilityLabel={custUi.removeSearchFilterAria}
+              onRemove={handleClearSearchFilter}
+            >
+              Search: {searchValue}
+            </s-clickable-chip>
+          ) : null}
+          {hasStatusFilter ? (
+            <s-clickable-chip
+              removable
+              accessibilityLabel={custUi.removeStatusFilterAria}
+              onRemove={() => handleTabChange(0)}
+            >
+              Status: {tabLabels[statusFilterValue]}
+            </s-clickable-chip>
+          ) : null}
+          {hasFormTypeApplied ? (
+            <s-clickable-chip
+              removable
+              accessibilityLabel={custUi.removeFormTypeFilterAria}
+              onRemove={handleClearFormTypeFilter}
+            >
+              Form type: {formTypeDisplayLabel(formTypeFilter, custUi)}
+            </s-clickable-chip>
+          ) : null}
+          {hasDateFilter ? (
+            <s-clickable-chip
+              removable
+              accessibilityLabel={custUi.removeDateFilterAria}
+              onRemove={handleClearDateFilter}
+            >
+              Date: {dateFilterButtonLabel(fromDate, toDate, adminUi, custUi)}
+            </s-clickable-chip>
+          ) : null}
+          <s-button type="button" variant="tertiary" onClick={handleResetAllFilters}>
+            {custUi.clearAllFilters}
+          </s-button>
+        </s-stack>
+      ) : null}
+
+      <s-stack gap="small">
+        <CustomersMetricsSection
+          total={analytics.total}
+          pending={analytics.pending}
+          approved={analytics.approved}
+          denied={analytics.denied}
+          adminUi={adminUi}
+          custUi={custUi}
+          onSelectStatus={(status) => {
+            const index = STATUS_TAB_VALUES.indexOf(status);
+            handleTabChange(index < 0 ? 0 : index);
+          }}
+        />
+        <s-section padding="none" accessibilityLabel={custUi.customersTableAria}>
+        <s-table
+          paginate
+          loading={reloadInFlight || mutationInFlight}
+          hasPreviousPage={initialPage > 1}
+          hasNextPage={hasNextPage}
+          onPreviousPage={() => handlePaginationPrevious()}
+          onNextPage={() => handlePaginationNext()}
+        >
+          {/* Official Index table: bulk bar replaces filters while rows are selected. */}
+          {selectedResources.length > 0 ? (
+            <s-box slot="filters" padding="small" background="strong">
+              {/* Keep count + actions together on the left (marked bulk area). */}
+              <s-stack direction="inline" gap="base" alignItems="center">
+                <s-text type="strong">
+                  {formatCustomersUiString(custUi.selectedCount, {
+                    count: selectedResources.length,
+                  })}
+                </s-text>
+                <s-button
                   type="button"
-                  onClick={() => {
-                    setBulkDeletePendingMode("shopify");
-                    setBulkDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#ffffff",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                  }}
+                  variant="primary"
+                  icon="check-circle"
+                  loading={bulkApproveLoading}
+                  disabled={bulkBusy && !bulkApproveLoading}
+                  onClick={() => handleBulkAction("APPROVE")}
                 >
-                  <strong>Delete from Shopify only</strong>
-                  <br />
-                  <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from Shopify customers and Companies. App records will remain.
-                  </span>
-                </button>
-                <button
+                  {adminUi.approve}
+                </s-button>
+                <s-button
                   type="button"
-                  onClick={() => {
-                    setBulkDeletePendingMode("app");
-                    setBulkDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#ffffff",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                  }}
+                  variant="secondary"
+                  icon="x-circle"
+                  tone="critical"
+                  loading={bulkDenyLoading}
+                  disabled={bulkBusy && !bulkDenyLoading}
+                  onClick={() => handleBulkAction("DENY")}
                 >
-                  <strong>Delete from App server only</strong>
-                  <br />
-                  <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from app database. Shopify customers and Companies will remain.
-                  </span>
-                </button>
-                <button
+                  {allSelectedAreApproved ? custUi.revokeApproval : custUi.rejectRevoke}
+                </s-button>
+                <s-button
                   type="button"
-                  onClick={() => {
-                    setBulkDeletePendingMode("both");
-                    setBulkDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#fee2e2",
-                    border: "1px solid #ef4444",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                    color: "#991b1b",
-                  }}
+                  variant="secondary"
+                  icon="delete"
+                  tone="critical"
+                  loading={bulkDeleteLoading}
+                  disabled={bulkBusy && !bulkDeleteLoading}
+                  onClick={() => handleBulkAction("DELETE")}
                 >
-                  <strong>Delete from Both</strong>
-                  <br />
-                  <span style={{ fontSize: "13px" }}>
-                    Remove from Shopify customers, Companies, and app database. This cannot be undone.
-                  </span>
-                </button>
-              </BlockStack>
-              <div style={{ textAlign: "right", marginTop: "4px" }}>
-                <button
+                  {adminUi.delete}
+                </s-button>
+                <s-button
                   type="button"
-                  onClick={() => {
+                  variant="tertiary"
+                  icon="x"
+                  disabled={bulkBusy}
+                  onClick={clearSelection}
+                >
+                  {custUi.clearSelection}
+                </s-button>
+              </s-stack>
+            </s-box>
+          ) : (
+            <s-grid
+              slot="filters"
+              gap="small-200"
+              gridTemplateColumns="1fr auto"
+            >
+              <s-search-field
+                label={custUi.searchCustomers}
+                name="customerSearch"
+                value={searchValue}
+                placeholder={custUi.searchPlaceholderAll}
+                labelAccessibilityVisibility="exclusive"
+                onInput={(e) => handleSearchChange(readFieldValue(e))}
+                onChange={(e) => handleSearchChange(readFieldValue(e))}
+              />
+              <s-stack direction="inline" gap="small-100">
+                <s-button
+                  type="button"
+                  variant="secondary"
+                  commandFor="customer-filters-popover"
+                  command="--toggle"
+                  accessibilityLabel={filterButtonLabel}
+                  onClick={syncDateFilterDraft}
+                >
+                  {filterButtonLabel}
+                </s-button>
+                <s-popover id="customer-filters-popover" inlineSize="280px">
+                  <s-box padding="base">
+                    <s-stack gap="base">
+                      <s-choice-list
+                        label={adminUi.statusFilter}
+                        name="statusFilter"
+                        values={[statusFilterValue]}
+                        onChange={handleStatusChoiceChange}
+                      >
+                        {STATUS_TAB_VALUES.map((status) => (
+                          <s-choice key={status} value={status}>
+                            {tabLabels[status]}
+                          </s-choice>
+                        ))}
+                      </s-choice-list>
+                      {showFormTypeFilter ? (
+                        <s-choice-list
+                          label={custUi.formType}
+                          name="formTypeFilter"
+                          values={[formTypeFilter]}
+                          onChange={handleFormTypeFilterChange}
+                        >
+                          {formTypeFilterChoices.map((choice) => (
+                            <s-choice key={choice.value} value={choice.value}>
+                              {choice.label}
+                            </s-choice>
+                          ))}
+                        </s-choice-list>
+                      ) : null}
+                      <s-choice-list
+                        label={custUi.dateJoin}
+                        name="datePreset"
+                        values={datePresetSelection ? [datePresetSelection] : []}
+                        onChange={handleDatePresetChange}
+                      >
+                        {datePresets.map((choice) => (
+                          <s-choice key={choice.value} value={choice.value}>
+                            {choice.label}
+                          </s-choice>
+                        ))}
+                      </s-choice-list>
+                      {datePresetSelection === "custom" ? (
+                        <s-stack gap="small-200">
+                          <s-date-field
+                            label={custUi.fromLabel}
+                            name="fromDate"
+                            value={draftFromDate}
+                            onChange={(e) => setDraftFromDate(readFieldValue(e))}
+                          />
+                          <s-date-field
+                            label={custUi.toLabel}
+                            name="toDate"
+                            value={draftToDate}
+                            onChange={(e) => setDraftToDate(readFieldValue(e))}
+                          />
+                          <s-button
+                            type="button"
+                            variant="primary"
+                            disabled={!draftFromDate || !draftToDate}
+                            onClick={handleApplyCustomDateFilter}
+                          >
+                            {custUi.applyDates}
+                          </s-button>
+                        </s-stack>
+                      ) : null}
+                      <s-stack direction="inline" gap="base">
+                        <s-button
+                          type="button"
+                          variant="primary"
+                          commandFor="customer-filters-popover"
+                          command="--hide"
+                        >
+                          {custUi.done}
+                        </s-button>
+                        <s-button
+                          type="button"
+                          commandFor="customer-filters-popover"
+                          command="--hide"
+                          onClick={handleResetAllFilters}
+                        >
+                          {custUi.clear}
+                        </s-button>
+                      </s-stack>
+                    </s-stack>
+                  </s-box>
+                </s-popover>
+                <s-button
+                  type="button"
+                  variant="secondary"
+                  icon="layout-columns-2"
+                  commandFor="edit-columns-popover"
+                  command="--toggle"
+                  accessibilityLabel={custUi.editColumnsAria}
+                />
+                <s-popover id="edit-columns-popover" inlineSize="280px">
+                  <s-box padding="base">
+                    <s-stack gap="small-200">
+                      <s-heading>{custUi.chooseColumns}</s-heading>
+                      <s-choice-list
+                        label={custUi.selectColumnsAria}
+                        name="customerColumns"
+                        multiple
+                        labelAccessibilityVisibility="exclusive"
+                        values={[...visibleColumnValues]}
+                        onChange={handleColumnsChoiceChange}
+                      >
+                        {DEFAULT_COLUMN_ORDER.filter((key) => key !== "action").map((key) => (
+                          <s-choice key={key} value={key}>
+                            {labels[key]}
+                          </s-choice>
+                        ))}
+                      </s-choice-list>
+                      <s-stack direction="inline" gap="base">
+                        <s-button
+                          type="button"
+                          variant="primary"
+                          commandFor="edit-columns-popover"
+                          command="--hide"
+                        >
+                          {adminUi.save}
+                        </s-button>
+                        <s-button type="button" onClick={handleResetColumns}>
+                          {adminUi.reset}
+                        </s-button>
+                      </s-stack>
+                    </s-stack>
+                  </s-box>
+                </s-popover>
+              </s-stack>
+            </s-grid>
+          )}
+
+          {customers.length === 0 ? (
+            <s-empty-state heading={adminUi.noCustomers}>
+              <s-text slot="subheading">{custUi.emptyTryFilters}</s-text>
+              <s-button slot="primary-action" variant="primary" onClick={handleResetAllFilters}>
+                {custUi.resetFilters}
+              </s-button>
+            </s-empty-state>
+          ) : (
+            <>
+              <s-table-header-row>
+                <s-table-header listSlot="primary">
+                  <s-stack direction="inline" gap="small" alignItems="center">
+                    <s-checkbox
+                      label={custUi.selectAllOnPage}
+                      labelAccessibilityVisibility="exclusive"
+                      checked={allPageSelected}
+                      indeterminate={somePageSelected}
+                      onChange={(e) => {
+                        const checked = Boolean(
+                          (e.currentTarget as unknown as { checked?: boolean }).checked,
+                        );
+                        handleSelectAllOnPage(checked);
+                      }}
+                    />
+                    <s-text>{custUi.customerHeader}</s-text>
+                  </s-stack>
+                </s-table-header>
+                {dataColumns.map((key) => (
+                  <s-table-header
+                    key={key}
+                    listSlot={
+                      key === "status"
+                        ? "secondary"
+                        : key === "action"
+                          ? "inline"
+                          : "labeled"
+                    }
+                  >
+                    {labels[key]}
+                  </s-table-header>
+                ))}
+              </s-table-header-row>
+              <s-table-body>
+                {(customers as Customer[]).map((customer) => {
+                  const detailHref = nav(`/app/customers/${encodeURIComponent(customer.id)}`);
+                  const rowSelected = selectedIds.has(customer.id);
+                  const isApprovingRow = isCustomerMutationPending(customer.id, "APPROVE");
+                  const checkboxId = `customer-select-${customer.id}`;
+                  const displayName =
+                    `${customer.firstName} ${customer.lastName}`.trim() || customer.email;
+                  return (
+                    <s-table-row key={customer.id}>
+                      <s-table-cell>
+                        <s-stack direction="inline" gap="small" alignItems="center">
+                          <s-checkbox
+                            id={checkboxId}
+                            label={`Select ${displayName}`}
+                            labelAccessibilityVisibility="exclusive"
+                            checked={rowSelected}
+                            disabled={isApprovingRow}
+                            onChange={(e) => {
+                              const checked = Boolean(
+                                (e.currentTarget as unknown as { checked?: boolean }).checked,
+                              );
+                              toggleRowSelected(customer.id, checked);
+                            }}
+                          />
+                          <s-link href={detailHref}>{displayName}</s-link>
+                        </s-stack>
+                      </s-table-cell>
+                      {dataColumns.map((columnKey) => (
+                        <s-table-cell key={`${customer.id}-${columnKey}`}>
+                          {renderCell(customer, columnKey, detailHref)}
+                        </s-table-cell>
+                      ))}
+                    </s-table-row>
+                  );
+                })}
+              </s-table-body>
+            </>
+          )}
+        </s-table>
+        </s-section>
+      </s-stack>
+
+      <s-modal
+        id="bulk-delete-modal"
+        ref={(el) => {
+          bulkDeleteModalRef.current = el as OverlayModalElement | null;
+        }}
+        heading={
+          bulkDeleteStep === "confirm" ? custUi.confirmDelete : custUi.deleteCustomers
+        }
+        onHide={() => {
                     setShowDeleteModal(false);
                     setBulkDeleteStep("choose");
                     setBulkDeletePendingMode(null);
                   }}
-                  style={{
-                    padding: "8px 20px",
-                    background: "#f1f1f1",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "6px",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </BlockStack>
-          ) : (
-            <BlockStack gap="400">
-              <Text as="p" fontWeight="semibold">
-                Are you sure you want to delete {selectedResources.length} selected customer(s)?
-              </Text>
+      >
+        {bulkDeleteStep === "choose" ? (
+          <DeleteModeChoices
+            count={selectedResources.length}
+            custUi={custUi}
+            onPick={(mode) => {
+              setBulkDeletePendingMode(mode);
+              setBulkDeleteStep("confirm");
+            }}
+          />
+        ) : (
+          <s-stack gap="base">
+            <s-text type="strong">
+                {formatCustomersUiString(custUi.bulkDeleteConfirm, {
+                  count: selectedResources.length,
+                })}
+            </s-text>
               {bulkDeletePendingMode ? (
-                <Text as="p" tone="subdued">
-                  {deleteModeConfirmSummary(bulkDeletePendingMode, selectedResources.length)}
-                </Text>
+              <s-text color="subdued">
+                  {deleteModeConfirmSummary(
+                    bulkDeletePendingMode,
+                    selectedResources.length,
+                    custUi,
+                  )}
+              </s-text>
               ) : null}
-              <InlineStack gap="300" align="end">
-                <Button
+            <s-stack direction="inline" gap="small-200">
+              <s-button
+                type="button"
                   onClick={() => {
                     setBulkDeleteStep("choose");
                     setBulkDeletePendingMode(null);
                   }}
                 >
-                  Back
-                </Button>
-                <Button
+                  {adminUi.back}
+              </s-button>
+              <s-button
+                type="button"
                   variant="primary"
                   tone="critical"
                   disabled={!bulkDeletePendingMode}
@@ -1345,751 +2113,129 @@ export default function Index() {
                     if (bulkDeletePendingMode) handleConfirmDelete(bulkDeletePendingMode);
                   }}
                 >
-                  Confirm delete
-                </Button>
-              </InlineStack>
-            </BlockStack>
-          )}
-        </Modal.Section>
-      </Modal>
+                  {custUi.confirmDelete}
+              </s-button>
+            </s-stack>
+          </s-stack>
+        )}
+      </s-modal>
 
-      <Modal
-        open={singleDeleteCustomerId !== null}
-        onClose={() => {
+      <s-modal
+        id="single-delete-modal"
+        ref={(el) => {
+          singleDeleteModalRef.current = el as OverlayModalElement | null;
+        }}
+        heading={
+          singleDeleteStep === "confirm" ? custUi.confirmDelete : custUi.deleteThisCustomer
+        }
+        onHide={() => {
           setSingleDeleteCustomerId(null);
           setSingleDeleteStep("choose");
           setSingleDeletePendingMode(null);
         }}
-        title={singleDeleteStep === "confirm" ? "Confirm delete" : "Delete this customer?"}
       >
-        <Modal.Section>
-          {singleDeleteStep === "choose" ? (
-            <BlockStack gap="400">
-              <Text as="p">How do you want to delete this customer?</Text>
-              <BlockStack gap="300">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSingleDeletePendingMode("shopify");
-                    setSingleDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#ffffff",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                  }}
-                >
-                  <strong>Delete from Shopify only</strong>
-                  <br />
-                  <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from Shopify customers and Companies. App records will remain.
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSingleDeletePendingMode("app");
-                    setSingleDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#ffffff",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                  }}
-                >
-                  <strong>Delete from App server only</strong>
-                  <br />
-                  <span style={{ color: "#6d7175", fontSize: "13px" }}>
-                    Remove from app database. Shopify customers and Companies will remain.
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSingleDeletePendingMode("both");
-                    setSingleDeleteStep("confirm");
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    background: "#fee2e2",
-                    border: "1px solid #ef4444",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: "14px",
-                    color: "#991b1b",
-                  }}
-                >
-                  <strong>Delete from Both</strong>
-                  <br />
-                  <span style={{ fontSize: "13px" }}>
-                    Remove from Shopify customers, Companies, and app database. This cannot be undone.
-                  </span>
-                </button>
-              </BlockStack>
-              <div style={{ textAlign: "right", marginTop: "4px" }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSingleDeleteCustomerId(null);
-                    setSingleDeleteStep("choose");
-                    setSingleDeletePendingMode(null);
-                  }}
-                  style={{
-                    padding: "8px 20px",
-                    background: "#f1f1f1",
-                    border: "1px solid #c9cccf",
-                    borderRadius: "6px",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </BlockStack>
-          ) : (
-            <BlockStack gap="400">
-              <Text as="p" fontWeight="semibold">
-                Are you sure you want to delete this customer?
-              </Text>
-              {singleDeletePendingMode ? (
-                <Text as="p" tone="subdued">
-                  {deleteModeConfirmSummary(singleDeletePendingMode, 1)}
-                </Text>
-              ) : null}
-              <InlineStack gap="300" align="end">
-                <Button
-                  onClick={() => {
-                    setSingleDeleteStep("choose");
-                    setSingleDeletePendingMode(null);
-                  }}
-                >
-                  Back
-                </Button>
-                <Button
-                  variant="primary"
-                  tone="critical"
-                  disabled={!singleDeletePendingMode}
-                  onClick={() => {
-                    if (singleDeletePendingMode) handleSingleDeleteConfirm(singleDeletePendingMode);
-                  }}
-                >
-                  Confirm delete
-                </Button>
-              </InlineStack>
-            </BlockStack>
-          )}
-        </Modal.Section>
-      </Modal>
-
-      <Modal
-        open={showDenyModal}
-        onClose={() => setShowDenyModal(false)}
-        title="Reject customers?"
-        primaryAction={{
-          content: "Yes, Reject",
-          destructive: true,
-          onAction: handleConfirmDeny,
-        }}
-        secondaryActions={[
-          {
-            content: "No, Cancel",
-            onAction: () => setShowDenyModal(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Text as="p">
-            Are you sure you want to reject {selectedResources.length} selected customer(s)?
-            They will not be able to access the store.
-          </Text>
-        </Modal.Section>
-      </Modal>
-
-      <Modal
-        open={detailCustomerId !== null}
-        onClose={() => setDetailCustomerId(null)}
-        title="Registration details"
-        size="large"
-      >
-        <Modal.Section>
-          {customerDetailFetcher.data?.error && (
-            <Text as="p" tone="critical">{customerDetailFetcher.data.error}</Text>
-          )}
-          {customerDetailFetcher.data && !customerDetailFetcher.data.error && (
-            <BlockStack gap="300">
-              <Text as="p" fontWeight="bold">{customerDetailFetcher.data.firstName} {customerDetailFetcher.data.lastName}</Text>
-              <div>
-                <Text as="p" variant="bodySm" tone="subdued">Email</Text>
-                <Text as="p">{customerDetailFetcher.data.email ?? "—"}</Text>
-              </div>
-              <div>
-                <Text as="p" variant="bodySm" tone="subdued">Phone</Text>
-                <Text as="p">{customerDetailFetcher.data.phone ?? "—"}</Text>
-              </div>
-              <div>
-                <Text as="p" variant="bodySm" tone="subdued">Company</Text>
-                <Text as="p">{customerDetailFetcher.data.company ?? "—"}</Text>
-              </div>
-              <div>
-                <Text as="p" variant="bodySm" tone="subdued">Status</Text>
-                <Text as="p">{customerDetailFetcher.data.status ?? "—"}</Text>
-              </div>
-              <div>
-                <Text as="p" variant="bodySm" tone="subdued">Date joined</Text>
-                <Text as="p">{customerDetailFetcher.data.createdAt ? new Date(customerDetailFetcher.data.createdAt).toLocaleString() : "—"}</Text>
-              </div>
-              {customerDetailFetcher.data.note && (
-                <div>
-                  <Text as="p" variant="bodySm" tone="subdued">Note</Text>
-                  <Text as="p">
-                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: "12em", overflow: "auto" }}>
-                      {formatNoteForDisplay(customerDetailFetcher.data.note)}
-                    </pre>
-                  </Text>
-                </div>
-              )}
-              {customerDetailFetcher.data.reviewedAt && (
-                <div>
-                  <Text as="p" variant="bodySm" tone="subdued">Reviewed at</Text>
-                  <Text as="p">{new Date(customerDetailFetcher.data.reviewedAt).toLocaleString()}</Text>
-                </div>
-              )}
-              {customerDetailFetcher.data.reviewedBy && (
-                <div>
-                  <Text as="p" variant="bodySm" tone="subdued">Reviewed by</Text>
-                  <Text as="p">{customerDetailFetcher.data.reviewedBy}</Text>
-                </div>
-              )}
-              {customerDetailFetcher.data.customData &&
-                typeof customerDetailFetcher.data.customData === "object" &&
-                Object.keys(customerDetailFetcher.data.customData as object).some(
-                  (key) => !isInternalRegistrationCustomDataKey(key),
-                ) && (
-                  <div>
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      Other form fields
-                    </Text>
-                    <BlockStack gap="200">
-                      {Object.entries(
-                        customerDetailFetcher.data.customData as Record<
-                          string,
-                          unknown
-                        >
-                      )
-                        .filter(([key]) => !isInternalRegistrationCustomDataKey(key))
-                        .map(([key, value]) => {
-                        const label =
-                          (customerDetailFetcher.data as {
-                            customDataLabels?: Record<string, string>;
-                          }).customDataLabels?.[key] ??
-                          key.replace(/_/g, " ");
-                        const displayVal =
-                          value == null || value === "" ? "—" : String(value);
-                        return (
-                          <div key={key}>
-                            <Text
-                              as="span"
-                              variant="bodySm"
-                              tone="subdued"
-                            >{`${label}: `}</Text>
-                            <Text as="span">{displayVal}</Text>
-                          </div>
-                        );
-                      })}
-                    </BlockStack>
-                  </div>
-                )}
-            </BlockStack>
-          )}
-        </Modal.Section>
-      </Modal>
-
-      <Modal
-        open={showExportModal}
-        onClose={() => setShowExportModal(false)}
-        title="Export customers"
-        primaryAction={{
-          content: "Export",
-          onAction: handleExportModalExport,
-        }}
-        secondaryActions={[
-          {
-            content: "Cancel",
-            onAction: () => setShowExportModal(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <BlockStack gap="300">
-            <Text as="p" variant="bodyMd" tone="subdued">
-              Choose which customers to include in the CSV export.
-            </Text>
-            <ChoiceList
-              title="Customers selected"
-              choices={[
-                { label: "Current page", value: "current" },
-                { label: "All customers", value: "all" },
-                {
-                  label: `Selected: ${selectedResources.length} customer${selectedResources.length !== 1 ? "s" : ""}`,
-                  value: "selected",
-                  disabled: selectedResources.length === 0,
-                },
-              ]}
-              selected={[exportScope]}
-              onChange={(selected) => setExportScope((selected[0] as "current" | "all" | "selected") || "all")}
-            />
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
-
-      <Page title="Customers" fullWidth className="app-customers-page">
-        <div className="app-nav-tabs-mobile" style={{ marginBottom: 12 }}>
-        <BlockStack gap="200" inlineAlign="start">
-          <InlineStack gap="100" wrap>
-            <Button size="slim" onClick={() => navigate("/app")}>
-              Approvefy
-            </Button>
-            <Button size="slim" variant="primary" onClick={() => navigate("/app/customers")}>
-              Customers
-            </Button>
-            <Button size="slim" onClick={() => navigate("/app/form-config")}>
-              Form Builder
-            </Button>
-            <Button size="slim" onClick={() => navigate("/app/settings")}>
-              Settings
-            </Button>
-          </InlineStack>
-        </BlockStack>
-        </div>
-
-        {toastMarkup}
-
-        {actionData?.error && (
-          <div style={{ marginBottom: "16px" }}>
-            <Banner tone="critical" onDismiss={() => {}}>
-              {actionData.error}
-            </Banner>
-          </div>
-        )}
-
-        {showToast && actionData?.actionType === "APPROVE" && activationUrl && (
-          <div style={{ marginBottom: "16px" }}>
-            <Banner tone="info" onDismiss={() => setShowToast(false)}>
-              <p><strong>Customer login:</strong> Share this link with the approved customer so they can log in to their Shopify customer account. First visit may ask them to finish account activation. (Link expires in 30 days.)</p>
-              <p style={{ wordBreak: "break-all", marginTop: "8px" }}>
-                <PolarisLink url={activationUrl} external>
-                  {activationUrl}
-                </PolarisLink>
-              </p>
-            </Banner>
-          </div>
-        )}
-
-        {error && (
-          <div style={{ marginBottom: "20px" }}>
-            <Banner title="Error" tone="critical">
-              <p>{error}</p>
-            </Banner>
-          </div>
-        )}
-
-        <BlockStack gap="500">
-          <AnalyticsHeader
-            total={analytics.total}
-            pending={analytics.pending}
-            denied={analytics.denied}
+        {singleDeleteStep === "choose" ? (
+          <DeleteModeChoices
+            count={1}
+            custUi={custUi}
+            onPick={(mode) => {
+              setSingleDeletePendingMode(mode);
+              setSingleDeleteStep("confirm");
+            }}
           />
+        ) : (
+          <s-stack gap="base">
+            <s-text type="strong">{custUi.singleDeleteConfirm}</s-text>
+            {singleDeletePendingMode ? (
+              <s-text color="subdued">
+                {deleteModeConfirmSummary(singleDeletePendingMode, 1, custUi)}
+              </s-text>
+            ) : null}
+            <s-stack direction="inline" gap="small-200">
+              <s-button
+                type="button"
+                onClick={() => {
+                  setSingleDeleteStep("choose");
+                  setSingleDeletePendingMode(null);
+                }}
+              >
+                {adminUi.back}
+              </s-button>
+              <s-button
+                type="button"
+                variant="primary"
+                tone="critical"
+                disabled={!singleDeletePendingMode}
+                onClick={() => {
+                  if (singleDeletePendingMode) handleSingleDeleteConfirm(singleDeletePendingMode);
+                }}
+              >
+                {custUi.confirmDelete}
+              </s-button>
+            </s-stack>
+          </s-stack>
+        )}
+      </s-modal>
 
-          <Layout>
-            <Layout.Section>
-              <div className="app-backend-card">
-              <Card padding="0">
-                <Tabs tabs={tabs} selected={selectedTab} onSelect={handleTabChange}>
-                  <div className="app-index-toolbar" style={{ padding: "16px" }}>
-                    <div className="app-index-toolbar-search">
-                      <TextField
-                        label="Search customers"
-                        value={searchValue}
-                        onChange={handleSearchChange}
-                        autoComplete="off"
-                        placeholder="Search by name, email, company or phone"
-                        prefix={<Icon source={SearchIcon} tone="subdued" />}
-                        clearButton
-                        onClearButtonClick={() => handleSearchChange("")}
-                      />
-                    </div>
-                    <div className="app-index-toolbar-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                      <Button
-                        icon={RefreshIcon}
-                        variant="secondary"
-                        accessibilityLabel="Reload customers"
-                        onClick={handleReload}
-                        disabled={mutationInFlight || reloadInFlight}
-                        loading={reloadInFlight}
-                      />
-                      {showFormTypeFilter && (
-                        <Popover
-                          active={formTypeFilterOpen}
-                          autofocusTarget="first-node"
-                          onClose={() => setFormTypeFilterOpen(false)}
-                          activator={
-                            <Button
-                              onClick={() => setFormTypeFilterOpen((open) => !open)}
-                              disclosure
-                            >
-                              {formTypeFilterButtonLabel(formTypeFilter)}
-                            </Button>
-                          }
-                        >
-                          <Box padding="300" minWidth="240px">
-                            <ChoiceList
-                              title="Form type"
-                              titleHidden
-                              choices={formTypeFilterChoices}
-                              selected={[formTypeFilter]}
-                              onChange={handleFormTypeFilterChange}
-                            />
-                          </Box>
-                        </Popover>
-                      )}
-                      <Popover
-                        active={dateFilterOpen}
-                        autofocusTarget="first-node"
-                        preferredAlignment="right"
-                        onClose={() => setDateFilterOpen(false)}
-                        activator={
-                          <Button onClick={openDateFilter} disclosure>
-                            {dateFilterButtonLabel(fromDate, toDate)}
-                          </Button>
-                        }
-                      >
-                        <Box padding="300" minWidth="280px">
-                          <BlockStack gap="300">
-                            <ChoiceList
-                              title="Date range"
-                              titleHidden
-                              choices={DATE_PRESET_CHOICES}
-                              selected={datePresetSelection ? [datePresetSelection] : []}
-                              onChange={handleDatePresetChange}
-                            />
-                            {datePresetSelection === "custom" && (
-                              <BlockStack gap="300">
-                                <div className="app-modal-form-row">
-                                  <div className="app-modal-form-field">
-                                    <TextField
-                                      label="From"
-                                      value={formatDisplayDate(draftFromDate)}
-                                      autoComplete="off"
-                                      readOnly
-                                    />
-                                  </div>
-                                  <div className="app-modal-form-field">
-                                    <TextField
-                                      label="To"
-                                      value={formatDisplayDate(draftToDate)}
-                                      autoComplete="off"
-                                      readOnly
-                                    />
-                                  </div>
-                                </div>
-                                <DatePicker
-                                  month={datePickerMonth}
-                                  year={datePickerYear}
-                                  onChange={handleCustomDateChange}
-                                  onMonthChange={handleMonthChange}
-                                  selected={
-                                    draftFromDate && draftToDate
-                                      ? {
-                                          start: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
-                                          end: parseLocalDate(draftToDate) ?? startOfLocalDay(),
-                                        }
-                                      : draftFromDate
-                                        ? {
-                                            start: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
-                                            end: parseLocalDate(draftFromDate) ?? startOfLocalDay(),
-                                          }
-                                        : undefined
-                                  }
-                                  allowRange
-                                />
-                                <InlineStack align="end" gap="200">
-                                  <Button onClick={handleClearDateFilter} variant="plain">
-                                    Clear
-                                  </Button>
-                                  <Button
-                                    variant="primary"
-                                    onClick={handleApplyCustomDateFilter}
-                                    disabled={!draftFromDate || !draftToDate}
-                                  >
-                                    Apply
-                                  </Button>
-                                </InlineStack>
-                              </BlockStack>
-                            )}
-                            {datePresetSelection && datePresetSelection !== "custom" && (
-                              <InlineStack align="end">
-                                <Button onClick={handleClearDateFilter} variant="plain">
-                                  Clear
-                                </Button>
-                              </InlineStack>
-                            )}
-                          </BlockStack>
-                        </Box>
-                      </Popover>
-                      <Button
-                        onClick={() => {
-                          setExportScope(selectedResources.length > 0 ? "selected" : "all");
-                          setShowExportModal(true);
-                        }}
-                        variant="secondary"
-                      >
-                        Export CSV
-                      </Button>
-                    </div>
-                    <Popover
-                      active={editColumnsOpen}
-                      autofocusTarget="first-node"
-                      onClose={() => setEditColumnsOpen(false)}
-                      activator={
-                        <Button icon={LayoutColumns2Icon} onClick={() => setEditColumnsOpen(true)} accessibilityLabel="Edit columns">
-                          Edit columns
-                        </Button>
-                      }
-                    >
-                      <Box padding="300" minWidth="220px">
-                        <BlockStack gap="200">
-                          <InlineStack align="space-between" blockAlign="center">
-                            <Text as="p" variant="headingSm">Show columns</Text>
-                            <Button size="slim" variant="plain" onClick={handleResetColumnOrder}>
-                              Reset order
-                            </Button>
-                          </InlineStack>
-                          {columnOrder.map((key) => (
-                            <div
-                              key={key}
-                              draggable
-                              onDragStart={() => setDraggingColumn(key)}
-                              onDragOver={(e) => {
-                                e.preventDefault();
-                                if (draggingColumn && draggingColumn !== key) {
-                                  moveColumn(draggingColumn, key);
-                                }
-                              }}
-                              onDrop={(e) => {
-                                e.preventDefault();
-                                if (draggingColumn && draggingColumn !== key) {
-                                  moveColumn(draggingColumn, key);
-                                }
-                                setDraggingColumn(null);
-                              }}
-                              onDragEnd={() => setDraggingColumn(null)}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "8px",
-                                padding: "4px 2px",
-                                cursor: "grab",
-                              }}
-                            >
-                              <span style={{ color: "#6d7175", userSelect: "none", fontSize: "14px", lineHeight: 1 }}>
-                                ⋮⋮
-                              </span>
-                              <div style={{ flex: 1 }}>
-                                <Checkbox
-                                  label={COLUMN_LABELS[key]}
-                                  checked={visibleColumns[key]}
-                                  onChange={() => toggleColumn(key)}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                        </BlockStack>
-                      </Box>
-                    </Popover>
-                  </div>
-                  {(() => {
-                    const orderedVisibleColumns = columnOrder.filter((k) => visibleColumns[k]);
-                    const tableColumns = orderedVisibleColumns.length > 0 ? orderedVisibleColumns : ["name" as ColumnKey];
-                    return (
-                  <IndexTable
-                    resourceName={resourceName}
-                    itemCount={customers.length}
-                    selectedItemsCount={
-                      allResourcesSelected ? "All" : selectedResources.length
-                    }
-                    onSelectionChange={handleSelectionChange}
-                    promotedBulkActions={promotedBulkActions}
-                    headings={(() => {
-                      const list = tableColumns.map((k) => ({ title: COLUMN_LABELS[k] }));
-                      const result = list.length > 0 ? list : [{ title: COLUMN_LABELS.name }];
-                      return result as [{ title: string }, ...{ title: string }[]];
-                    })()}
-                    emptyState={emptyStateMarkup}
-                  >
-                    {customers.map((customer: Customer, index: number) => {
-                      const { id, firstName, lastName, email, company, phone, formType, tags, createdAt } = customer;
-                      const statusOverride = statusOverrides[id];
-                      const effectiveTags = statusOverride
-                        ? [`status:${statusOverride}`]
-                        : tags;
-                      const isApproved = effectiveTags.includes("status:approved");
-                      const isDenied = effectiveTags.includes("status:denied");
-                      const isApprovingRow = isCustomerMutationPending(id, "APPROVE");
-                      return (
-                        <IndexTable.Row
-                          id={id}
-                          key={id}
-                          selected={selectedResources.includes(id)}
-                          position={index}
-                          disabled={isApprovingRow}
-                          onClick={() => {
-                            if (mutationFetcher.state !== "idle") return;
-                            navigate(`/app/customers/${encodeURIComponent(id)}`);
-                          }}
-                        >
-                          {tableColumns.map((columnKey) => {
-                            if (columnKey === "name") {
-                              return (
-                                <IndexTable.Cell key={`${id}-name`}>
-                                  <Link
-                                    to={`/app/customers/${encodeURIComponent(id)}`}
-                                    prefetch="intent"
-                                    style={{
-                                      color: "#303030",
-                                      fontWeight: 600,
-                                      textDecoration: "none",
-                                    }}
-                                    className="customer-name-link"
-                                  >
-                                    {firstName} {lastName}
-                                  </Link>
-                                </IndexTable.Cell>
-                              );
-                            }
-                            if (columnKey === "email") return <IndexTable.Cell key={`${id}-email`}>{email}</IndexTable.Cell>;
-                            if (columnKey === "company") return <IndexTable.Cell key={`${id}-company`}>{company ?? "—"}</IndexTable.Cell>;
-                            if (columnKey === "phone") return <IndexTable.Cell key={`${id}-phone`}>{phone ?? "—"}</IndexTable.Cell>;
-                            if (columnKey === "formType") {
-                              return (
-                                <IndexTable.Cell key={`${id}-formType`}>
-                                  {formTypeDisplayLabel(formType)}
-                                </IndexTable.Cell>
-                              );
-                            }
-                            if (columnKey === "status") {
-                              return (
-                                <IndexTable.Cell key={`${id}-status`}>
-                                  <Badge tone={isApproved ? "success" : isDenied ? "critical" : "attention"}>
-                                    {isApproved ? "Approved" : isDenied ? "Rejected" : "Pending"}
-                                  </Badge>
-                                </IndexTable.Cell>
-                              );
-                            }
-                            if (columnKey === "dateJoin") {
-                              return <IndexTable.Cell key={`${id}-dateJoin`}>{formatDisplayDate(createdAt)}</IndexTable.Cell>;
-                            }
-                            if (columnKey === "action") {
-                              return (
-                                <IndexTable.Cell key={`${id}-action`}>
-                                  <div
-                                    className="app-customers-row-actions"
-                                    style={{ display: "flex", alignItems: "center", gap: "12px" }}
-                                    onClick={(e) => e.stopPropagation()}
-                                    role="presentation"
-                                  >
-                                    <Button
-                                      variant="tertiary"
-                                      size="slim"
-                                      icon={EditIcon}
-                                      accessibilityLabel="Edit customer"
-                                      disabled={mutationFetcher.state !== "idle"}
-                                      onClick={() => navigate(`/app/customers/${encodeURIComponent(id)}`)}
-                                    />
-                                    <Button
-                                      variant="tertiary"
-                                      size="slim"
-                                      icon={DeleteIcon}
-                                      accessibilityLabel="Delete customer"
-                                      disabled={mutationFetcher.state !== "idle"}
-                                      onClick={() => setSingleDeleteCustomerId(id)}
-                                    />
-                                    {!isApproved && (
-                                      <Button
-                                        variant="tertiary"
-                                        size="slim"
-                                        icon={CheckIcon}
-                                        accessibilityLabel={
-                                          isApprovingRow ? "Approving customer" : "Approve customer"
-                                        }
-                                        loading={isApprovingRow}
-                                        disabled={mutationFetcher.state !== "idle"}
-                                        onClick={() => handleSingleApprove(id)}
-                                      />
-                                    )}
-                                  </div>
-                                </IndexTable.Cell>
-                              );
-                            }
-                            return null;
-                          })}
-                        </IndexTable.Row>
-                      );
-                    })}
-                  </IndexTable>
-                    );
-                  })()}
-                  {totalCount > 0 && (
-                    <div className="app-index-pagination-row" style={{ padding: "12px 16px", borderTop: "1px solid var(--p-color-border-secondary)" }}>
-                      <InlineStack gap="400" blockAlign="center" align="space-between" wrap>
-                        <InlineStack gap="300" blockAlign="center">
-                          <Select
-                            label="Per page"
-                            labelInline
-                            options={[
-                              { label: "25", value: "25" },
-                              { label: "50", value: "50" },
-                              { label: "100", value: "100" },
-                              { label: "200", value: "200" },
-                              { label: "All", value: "all" },
-                            ]}
-                            value={initialLimitParam}
-                            onChange={handlePageSizeChange}
-                          />
-                        </InlineStack>
-                        <Pagination
-                          hasPrevious={initialPage > 1}
-                          onPrevious={handlePaginationPrevious}
-                          hasNext={(initialPage * pageSize) < totalCount}
-                          onNext={handlePaginationNext}
-                          label={
-                            totalCount === 0
-                              ? "0 of 0"
-                              : `${(initialPage - 1) * pageSize + 1}-${Math.min(initialPage * pageSize, totalCount)} of ${totalCount}`
-                          }
-                        />
-                      </InlineStack>
-                    </div>
-                  )}
-                </Tabs>
-              </Card>
-              </div>
-            </Layout.Section>
-          </Layout>
-        </BlockStack>
-      </Page>
-    </>
+      <s-modal
+        id="deny-customers-modal"
+        ref={(el) => {
+          denyModalRef.current = el as OverlayModalElement | null;
+        }}
+        heading={custUi.rejectCustomers}
+        onHide={() => setShowDenyModal(false)}
+      >
+        <s-stack gap="base">
+          <s-paragraph>
+            {formatCustomersUiString(custUi.denyModalBody, {
+              count: selectedResources.length,
+            })}
+          </s-paragraph>
+          <s-stack direction="inline" gap="small-200">
+            <s-button type="button" onClick={() => setShowDenyModal(false)}>
+              {custUi.yesCancel}
+            </s-button>
+            <s-button type="button" tone="critical" onClick={handleConfirmDeny}>
+              {custUi.yesReject}
+            </s-button>
+          </s-stack>
+        </s-stack>
+      </s-modal>
+
+      <s-modal
+        id="export-customers-modal"
+        ref={(el) => {
+          exportModalRef.current = el as OverlayModalElement | null;
+        }}
+        heading={custUi.exportCustomers}
+        onHide={() => setShowExportModal(false)}
+      >
+        <s-stack gap="base">
+          <s-text color="subdued">{custUi.exportScopeHelp}</s-text>
+          <s-choice-list
+            label={custUi.exportScopeLabel}
+            name="exportScope"
+            values={[exportScope]}
+            onChange={handleExportScopeChange}
+          >
+            <s-choice value="current">{custUi.exportCurrentPage}</s-choice>
+            <s-choice value="all">{custUi.exportAll}</s-choice>
+            <s-choice value="selected" disabled={selectedResources.length === 0}>
+              {formatCustomersUiString(custUi.exportSelectedCount, {
+                count: selectedResources.length,
+              })}
+            </s-choice>
+          </s-choice-list>
+          <s-stack direction="inline" gap="small-200">
+            <s-button type="button" onClick={() => setShowExportModal(false)}>
+              {adminUi.cancel}
+            </s-button>
+            <s-button type="button" variant="primary" onClick={handleExportModalExport}>
+              {adminUi.exportLabel}
+            </s-button>
+          </s-stack>
+        </s-stack>
+      </s-modal>
+  </s-page>
   );
 }

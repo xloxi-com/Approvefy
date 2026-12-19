@@ -1,0 +1,17 @@
+{
+  "webmailTab": "Webmail / eigene Domain",
+  "gmailStep1": "Klicken Sie oben auf Gmail verwenden — Host, Port 587 und TLS werden automatisch ausgefüllt.",
+  "gmailStep2": "Geben Sie Ihre vollständige Gmail-Adresse unter Absender-E-Mail und Benutzername ein (z. B. sie@gmail.com).",
+  "gmailStep3Prefix": "Aktivieren Sie die Bestätigung in zwei Schritten in Ihrem Google-Konto und erstellen Sie ein",
+  "appPasswordLink": "App-Passwort",
+  "gmailStep3Suffix": "Verwenden Sie dieses Passwort hier — nicht Ihr normales Gmail-Passwort.",
+  "gmailStep4": "Fügen Sie das App-Passwort in das Feld Passwort ein.",
+  "gmailStep5": "Klicken Sie oben auf dieser Seite auf Speichern.",
+  "webmailStep1": "Holen Sie die SMTP-Daten von Ihrem E-Mail- oder Hosting-Anbieter (Hostinger, GoDaddy, cPanel usw.).",
+  "webmailStep2": "Tragen Sie den angegebenen SMTP-Host ein (z. B. smtp.hostinger.com, mail.ihredomain.de).",
+  "webmailStep3": "Port 587 mit TLS, oder 465 wenn nur SSL erlaubt ist — siehe Anbieterdokumentation.",
+  "webmailStep4": "Absender-E-Mail und Benutzername: Ihre vollständige Adresse (z. B. info@ihrshop.de).",
+  "webmailStep5": "Passwort: das Postfachpasswort Ihres Anbieters.",
+  "webmailStep6": "Absendername: wie Kunden den Absender sehen (z. B. Ihr Shop).",
+  "webmailStep7": "Klicken Sie oben auf dieser Seite auf Speichern."
+}

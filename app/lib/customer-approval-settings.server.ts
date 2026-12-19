@@ -4,10 +4,8 @@ import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
 import { getCachedAppSettings } from "./cached-settings.server";
 import { toDbJson } from "./prisma-json.server";
 
-import {
-  STOREFRONT_REDIRECT_DEFAULTS,
-  readStorefrontRedirectBooleanSetting,
-} from "./storefront-redirect-settings";
+import { STOREFRONT_REDIRECT_DEFAULTS } from "./storefront-redirect-settings";
+import { DEFAULT_CHECKOUT_EXPERIENCE_MODE } from "./checkout-experience-policy";
 
 export {
   STOREFRONT_REDIRECT_DEFAULTS,
@@ -34,14 +32,25 @@ export function parseCustomerApprovalSettings(input: unknown): Record<string, un
   return {};
 }
 
+export type CustomerApprovalMode = "auto" | "manual" | "conditional";
+
 export function readApprovalModeFromParsedSettings(
   parsed: Record<string, unknown>,
   _merchantPlan?: string | null,
-): "auto" | "manual" {
+): CustomerApprovalMode {
   const raw = String(parsed.approvalMode ?? "")
     .trim()
     .toLowerCase();
-  return raw === "auto" ? "auto" : "manual";
+  if (raw === "auto") return "auto";
+  if (raw === "conditional") return "conditional";
+  return "manual";
+}
+
+/** Shop-scoped conditional rules blob (Phase 13C) — outside form version history. */
+export function readAutomaticApprovalRulesFromParsed(
+  parsed: Record<string, unknown>,
+): unknown {
+  return parsed.automaticApprovalRules ?? null;
 }
 
 /** Seed storefront redirect toggles on install when keys are still unset in JSON. */
@@ -73,6 +82,19 @@ export async function ensureDefaultStorefrontRedirectSettings(shop: string): Pro
     changed = true;
   }
 
+  if (
+    parsed.checkoutExperienceMode !== "popup" &&
+    parsed.checkoutExperienceMode !== "redirect" &&
+    parsed.checkoutExperienceMode !== "native_only"
+  ) {
+    // New shops: recommended popup. Existing shops without the key keep inferred mode on load;
+    // only seed when installing defaults for a brand-new empty CAS.
+    if (Object.keys(parsed).length === 0) {
+      next.checkoutExperienceMode = DEFAULT_CHECKOUT_EXPERIENCE_MODE;
+      changed = true;
+    }
+  }
+
   if (!changed) return;
 
   await prisma.appSettings.upsert({
@@ -83,10 +105,12 @@ export async function ensureDefaultStorefrontRedirectSettings(shop: string): Pro
 }
 
 export type RegistrationAfterSubmitSettings = {
-  approvalMode: "auto" | "manual";
+  approvalMode: CustomerApprovalMode;
   afterSubmit: "redirect" | "message";
   redirectUrl: string;
   successMessage: string;
+  /** Raw rules JSON for conditional mode (sanitized at evaluation time). */
+  automaticApprovalRules: unknown;
 };
 
 const DEFAULT_SUCCESS_MESSAGE =
@@ -95,13 +119,14 @@ const DEFAULT_SUCCESS_MESSAGE =
 export async function getRegistrationAfterSubmitSettings(
   shop: string,
 ): Promise<RegistrationAfterSubmitSettings> {
-  let approvalMode: "auto" | "manual" = "manual";
+  let approvalMode: CustomerApprovalMode = "manual";
   let afterSubmit: "redirect" | "message" = "message";
   let redirectUrl = "";
   let successMessage = DEFAULT_SUCCESS_MESSAGE;
+  let automaticApprovalRules: unknown = null;
 
   if (!shop) {
-    return { approvalMode, afterSubmit, redirectUrl, successMessage };
+    return { approvalMode, afterSubmit, redirectUrl, successMessage, automaticApprovalRules };
   }
 
   const cacheKey = shopKey(shop, "registrationAfterSubmit");
@@ -118,11 +143,18 @@ export async function getRegistrationAfterSubmitSettings(
     if (typeof parsed.successMessage === "string" && parsed.successMessage.trim()) {
       successMessage = parsed.successMessage.trim();
     }
+    automaticApprovalRules = readAutomaticApprovalRulesFromParsed(parsed);
   } catch {
     /* keep defaults */
   }
 
-  const result = { approvalMode, afterSubmit, redirectUrl, successMessage };
+  const result = {
+    approvalMode,
+    afterSubmit,
+    redirectUrl,
+    successMessage,
+    automaticApprovalRules,
+  };
   setCache(cacheKey, result, CACHE_TTL.appSettings);
   return result;
 }

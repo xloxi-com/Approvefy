@@ -8,7 +8,7 @@
  */
 
 import { getShopDisplayName, parseShopFromGraphqlResponse } from "./liquid-placeholders";
-import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "./cache.server";
+import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
 
 export type ShopNameAndEmail = {
     shopName: string;
@@ -53,7 +53,8 @@ export async function getShopNameAndEmail(
     const promise = (async () => {
         try {
             const res = await admin.graphql(
-                `#graphql query getShopMeta { shop { name contactEmail } }`
+                `#graphql
+                query getShopMeta { shop { name contactEmail } }`
             );
             const parsed = await parseShopFromGraphqlResponse(res);
             const result: ShopNameAndEmail = {
@@ -74,11 +75,4 @@ export async function getShopNameAndEmail(
     })();
     inflight.set(key, promise);
     return promise;
-}
-
-/** Invalidate cache (e.g. after a webhook updates store settings, if you wire one up). */
-export function invalidateShopMeta(shop: string): void {
-    const key = (shop || "").trim().toLowerCase();
-    if (!key) return;
-    invalidateCache(shopKey(key, "shopMeta"));
 }

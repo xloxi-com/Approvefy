@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * Minifies the storefront scripts of the `registration-form` theme app extension.
+ *
+ * Edit the readable sources in `extensions-src/registration-form/`, then run
+ * `npm run build:storefront`. The generated files in `extensions/registration-form/assets/`
+ * are what `shopify app dev` / `shopify app deploy` upload.
+ *
+ * `--check` writes nothing and exits 1 when a generated asset is out of date with its source.
+ */
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { transform } from "esbuild";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
+import autoprefixer from "autoprefixer";
+import { generatePhoneCountryLiquid } from "./generate-phone-country-liquid.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** `target` must not be newer than the syntax the source already uses, so minification never
+ *  raises the browser baseline (the checkout guard is ES5 and must keep running everywhere). */
+export const JS_ASSETS = [
+  {
+    src: "extensions-src/registration-form/registration-form.js",
+    out: "extensions/registration-form/assets/registration-form.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/guest-checkout-guard.js",
+    out: "extensions/registration-form/assets/guest-checkout-guard.js",
+    target: "es5",
+  },
+  {
+    src: "extensions-src/registration-form/registration-form-upload.js",
+    out: "extensions/registration-form/assets/registration-form-upload.js",
+    target: "es2020",
+  },
+];
+
+export const CSS_ASSET = {
+  src: "extensions-src/registration-form/styles/registration-form.css",
+  out: "extensions/registration-form/assets/registration-form.css",
+};
+
+/** @deprecated Use JS_ASSETS — kept for older tests. */
+export const ASSETS = JS_ASSETS;
+
+export async function buildAsset({ src, target }) {
+  const source = await readFile(path.join(root, src), "utf8");
+  const result = await transform(source, {
+    loader: "js",
+    minify: true,
+    target,
+    legalComments: "none",
+  });
+  return `/* Generated from ${src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n${result.code}`;
+}
+
+export async function buildStorefrontCss() {
+  const srcPath = path.join(root, CSS_ASSET.src);
+  const source = await readFile(srcPath, "utf8");
+  const result = await postcss([
+    tailwindcss({ config: path.join(root, "tailwind.storefront.config.cjs") }),
+    autoprefixer,
+  ]).process(source, { from: srcPath });
+  const banner = `/* Generated from ${CSS_ASSET.src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n`;
+  return banner + result.css;
+}
+
+async function main() {
+  const check = process.argv.includes("--check");
+  let stale = 0;
+
+  const phoneLiquid = await generatePhoneCountryLiquid();
+  if (!check) {
+    console.log(
+      `phone country liquid: ${phoneLiquid.count} options → snippets/approvefy-phone-country-options.liquid`,
+    );
+  }
+
+  for (const asset of JS_ASSETS) {
+    const output = await buildAsset(asset);
+    const outPath = path.join(root, asset.out);
+    if (check) {
+      const current = await readFile(outPath, "utf8").catch(() => "");
+      if (current !== output) {
+        stale++;
+        console.error(`out of date: ${asset.out} (run npm run build:storefront)`);
+      }
+      continue;
+    }
+    await writeFile(outPath, output);
+    const srcBytes = Buffer.byteLength(await readFile(path.join(root, asset.src), "utf8"));
+    console.log(`${asset.out}: ${srcBytes} -> ${Buffer.byteLength(output)} bytes`);
+  }
+
+  const cssOutput = await buildStorefrontCss();
+  const cssOutPath = path.join(root, CSS_ASSET.out);
+  if (check) {
+    const currentCss = await readFile(cssOutPath, "utf8").catch(() => "");
+    if (currentCss !== cssOutput) {
+      stale++;
+      console.error(`out of date: ${CSS_ASSET.out} (run npm run build:storefront)`);
+    }
+  } else {
+    await writeFile(cssOutPath, cssOutput);
+    const cssSrcBytes = Buffer.byteLength(
+      await readFile(path.join(root, CSS_ASSET.src), "utf8")
+    );
+    console.log(`${CSS_ASSET.out}: ${cssSrcBytes} -> ${Buffer.byteLength(cssOutput)} bytes`);
+  }
+
+  if (stale) process.exitCode = 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

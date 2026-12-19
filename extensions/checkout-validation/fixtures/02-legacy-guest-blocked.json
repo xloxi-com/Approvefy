@@ -1,0 +1,15 @@
+{
+  "buyerJourney": { "step": "CHECKOUT_COMPLETION" },
+  "cart": {
+    "buyerIdentity": {
+      "isAuthenticated": false,
+      "customer": null,
+      "purchasingCompany": null
+    }
+  },
+  "validation": {
+    "config": {
+      "value": "{\"schemaVersion\":1,\"mode\":\"legacy_tag\",\"requireAuthentication\":true,\"approvedTags\":[\"status:approved\"],\"requireCompanyApproval\":false,\"requireCompanyContact\":false,\"blockedGuestMessage\":\"Please sign in before checkout.\",\"blockedUnapprovedMessage\":\"Account approval required.\",\"enabled\":true,\"configRevision\":2}"
+    }
+  }
+}

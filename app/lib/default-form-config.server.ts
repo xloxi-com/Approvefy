@@ -6,6 +6,7 @@ import {
     DEFAULT_CUSTOMER_B2B_FORM_NAME,
     DEFAULT_CUSTOMER_B2B_FORM_TYPE,
 } from "./default-form-config";
+import { createFormConfigWithRevision } from "./form-config-revision.server";
 
 /**
  * Seed only Shopify B2B Company as the default form.
@@ -58,20 +59,26 @@ export async function ensureDefaultCustomerB2BForm(shop: string): Promise<{
         select: { id: true },
     });
 
-    const companyForm = await prisma.formConfig.create({
+    const companyForm = await createFormConfigWithRevision({
+        shop: key,
+        changeSource: "create",
+        changeSummary: "Initial default company form",
         data: {
-            shop: key,
             name: DEFAULT_COMPANY_B2B_FORM_NAME,
             formType: DEFAULT_COMPANY_B2B_FORM_TYPE,
             fields: DEFAULT_COMPANY_B2B_FORM_FIELDS,
             isDefault: !hasAnyDefault,
             enabled: true,
-        } as never,
+        },
     });
+
+    if (!companyForm.ok) {
+        return { created: false, removedLegacyCustomerB2B };
+    }
 
     return {
         created: true,
-        formId: companyForm.id,
+        formId: companyForm.formId,
         removedLegacyCustomerB2B,
     };
 }

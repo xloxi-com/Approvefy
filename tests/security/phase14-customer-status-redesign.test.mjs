@@ -1,0 +1,266 @@
+/**
+ * Approvefy V2 — Customer registration status UI redesign + message mismatch regression.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, test } from "node:test";
+import { loadTsModule } from "../lib/load-ts.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const authMod = await loadTsModule("app/lib/storefront-auth.ts");
+const translations = await loadTsModule("app/lib/translations.server.ts");
+const presentation = await loadTsModule("app/lib/customer-status-presentation.ts");
+const jsSrc = fs.readFileSync(
+  path.join(repoRoot, "extensions-src", "registration-form", "registration-form.js"),
+  "utf8",
+);
+const cssSrc = fs.readFileSync(
+  path.join(repoRoot, "extensions-src", "registration-form", "styles", "registration-form.css"),
+  "utf8",
+);
+
+describe("Phase 14 — Customer registration status redesign", () => {
+
+  test("Unified status panel builder exists; legacy nested card chrome removed from JS", () => {
+    assert.match(jsSrc, /function buildCustomerStatusPanelHtml\s*\(/);
+    assert.match(jsSrc, /function resolveStatusPresentation\s*\(/);
+    assert.match(jsSrc, /approvefy-status-panel/);
+    assert.match(jsSrc, /data-approvefy-status-refresh/);
+    assert.doesNotMatch(jsSrc, /approvefy-pending-card__accent/);
+    assert.doesNotMatch(jsSrc, /approvefy-approved-card__accent/);
+    assert.doesNotMatch(
+      jsSrc,
+      /Your wholesale B2B account approval is currently being processed/,
+    );
+  });
+
+  test("Approved builders never consume CAS successMessage / pending body", () => {
+    assert.match(jsSrc, /function buildApprovedStatusHtml\(\)/);
+    assert.doesNotMatch(
+      jsSrc,
+      /buildApprovedStatusHtml\(\s*successMsgRaw/,
+    );
+    assert.doesNotMatch(jsSrc, /buildApprovedStatusHtml\(\s*okMsg/);
+    // Authoritative resolver must ignore successMessage on approved path.
+    assert.match(
+      jsSrc,
+      /Never reuse pending\/successMessage copy for approved/,
+    );
+  });
+
+  test("Status CSS is minimal (no yellow pending / green approved nested cards)", () => {
+    assert.match(cssSrc, /\.approvefy-status-panel__/);
+    assert.doesNotMatch(cssSrc, /\.approvefy-pending-card\s*\{\s*background:\s*#fffbeb/);
+    assert.doesNotMatch(cssSrc, /approvefy-status-card--warning/);
+  });
+
+  test("Status-mode strips card chrome and centers layout with state icon washes", () => {
+    assert.match(jsSrc, /approvefy-status-mode/);
+    assert.match(jsSrc, /data-approvefy-status-mode="1"/);
+    assert.match(cssSrc, /approvefy-status-mode/);
+    assert.match(cssSrc, /background:\s*transparent\s*!important/);
+    assert.match(cssSrc, /box-shadow:\s*none\s*!important/);
+    assert.match(cssSrc, /border:\s*0\s*!important/);
+    assert.match(cssSrc, /text-align:\s*center\s*!important/);
+    assert.match(cssSrc, /width:\s*56px/);
+    assert.match(cssSrc, /height:\s*56px/);
+    assert.match(cssSrc, /max-width:\s*440px/);
+    assert.match(cssSrc, /approvefy-status-panel--approved.*approvefy-status-panel__icon|#e7f6ec/s);
+    assert.match(cssSrc, /#f8efd9/);
+    assert.match(cssSrc, /#fde8e8/);
+    assert.match(cssSrc, /#e8eef7/);
+    // Form title left-align must not win over status heading.
+    assert.match(
+      cssSrc,
+      /h2\.approvefy-status-panel__title[\s\S]*text-align:\s*center\s*!important/,
+    );
+  });
+
+  test("recoverable_failure maps to approval_processing (never approved)", () => {
+    assert.equal(
+      authMod.deriveCustomerExperienceState({
+        isAuthenticated: true,
+        hasApprovedTag: false,
+        registration: { status: "pending", approvalState: "recoverable_failure" },
+      }),
+      "approval_processing",
+    );
+  });
+});
+
+describe("Phase 14 — Authoritative status presentation resolver", () => {
+  const pendingSuccess =
+    "Registration successful! Your account is pending approval. You will receive an email once approved.";
+  const legacyPendingScreen =
+    "Your account is currently pending approval. Please check your email for updates and further instructions.";
+
+  test("Approved never reuses pending successMessage (observed storefront mismatch)", () => {
+    const approved = presentation.resolveCustomerStatusPresentation({
+      state: "approved",
+      successMessage: pendingSuccess,
+      pendingScreenMessage: legacyPendingScreen,
+      translations: {
+        approved_account_heading: "Account already approved",
+        approved_account_message: pendingSuccess,
+        my_account: "My Account",
+        success_message: pendingSuccess,
+      },
+    });
+    assert.equal(approved.heading, "Your account is approved");
+    assert.equal(
+      approved.body,
+      "Your registration has been approved. You can now access your customer account.",
+    );
+    assert.equal(approved.primaryAction, "account");
+    assert.equal(approved.primaryLabel, "My account");
+    assert.doesNotMatch(approved.body, /pending approval/i);
+    assert.doesNotMatch(approved.body, /you will receive an email/i);
+  });
+
+  test("Pending → Approved transition uses distinct bodies", () => {
+    const pending = presentation.resolveCustomerStatusPresentation({
+      state: "pending",
+      successMessage: pendingSuccess,
+      pendingScreenTitle: "Application under review",
+      pendingScreenMessage: "Thank you for registering. Your application is currently under review.",
+    });
+    const approved = presentation.resolveCustomerStatusPresentation({
+      state: "approved",
+      successMessage: pendingSuccess,
+    });
+    assert.equal(pending.heading, "Application under review");
+    assert.match(pending.body, /currently under review/i);
+    assert.equal(approved.heading, "Your account is approved");
+    assert.match(approved.body, /has been approved/i);
+    assert.notEqual(pending.body, approved.body);
+  });
+
+  test("Legacy pending overrides stay on pending only", () => {
+    const pending = presentation.resolveCustomerStatusPresentation({
+      state: "pending",
+      pendingScreenTitle: "Custom pending title",
+      pendingScreenMessage: "Custom pending body from merchant",
+      successMessage: pendingSuccess,
+    });
+    assert.equal(pending.heading, "Custom pending title");
+    assert.equal(pending.body, "Custom pending body from merchant");
+
+    const approved = presentation.resolveCustomerStatusPresentation({
+      state: "approved",
+      pendingScreenTitle: "Custom pending title",
+      pendingScreenMessage: "Custom pending body from merchant",
+      successMessage: pendingSuccess,
+    });
+    assert.notEqual(approved.heading, "Custom pending title");
+    assert.notEqual(approved.body, "Custom pending body from merchant");
+  });
+
+  test("Rejected and revoked/processing presentation stay state-scoped", () => {
+    const rejected = presentation.resolveCustomerStatusPresentation({
+      state: "rejected",
+      successMessage: pendingSuccess,
+      hasContactDestination: true,
+      translations: {
+        email_registration_rejected: "Merchant rejection notice",
+      },
+    });
+    assert.equal(rejected.heading, "Application not approved");
+    assert.equal(rejected.body, "Merchant rejection notice");
+    assert.equal(rejected.primaryAction, "contact");
+
+    const processing = presentation.resolveCustomerStatusPresentation({
+      state: "processing",
+      successMessage: pendingSuccess,
+    });
+    assert.equal(processing.heading, "Application under review");
+    assert.match(processing.body, /still being processed/i);
+    assert.doesNotMatch(processing.body, /you will receive an email/i);
+  });
+
+  test("presentationStateFromExperience covers approved revisit + recoverable failure", () => {
+    assert.equal(
+      presentation.presentationStateFromExperience("approved_wholesale", {
+        hasApprovedTag: true,
+        customerLoggedIn: true,
+      }),
+      "approved",
+    );
+    assert.equal(
+      presentation.presentationStateFromExperience("approval_processing", {
+        customerLoggedIn: true,
+        hasPendingRegistration: true,
+      }),
+      "processing",
+    );
+    assert.equal(
+      presentation.presentationStateFromExperience("rejected", {
+        customerLoggedIn: true,
+      }),
+      "rejected",
+    );
+  });
+
+  test("EN–PT packs include status redesign keys without email-promise defaults", () => {
+    const langs = translations.DEFAULT_TRANSLATIONS_BY_LANG;
+    const required = [
+      "registration_pending_heading",
+      "registration_pending_message",
+      "approved_account_heading",
+      "approved_account_message",
+      "continue_shopping",
+      "check_application_status",
+      "application_processing_heading",
+      "application_processing_message",
+      "application_rejected_heading",
+      "status_refresh_checking",
+      "status_refresh_error",
+      "my_account",
+    ];
+    for (const lang of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
+      const pack = langs[lang];
+      assert.ok(pack, `missing pack ${lang}`);
+      for (const key of required) {
+        assert.equal(typeof pack[key], "string", `${lang}.${key}`);
+        assert.ok(String(pack[key]).trim().length > 0, `${lang}.${key} empty`);
+      }
+      assert.doesNotMatch(
+        String(pack.registration_pending_message),
+        /you will receive an email/i,
+        `${lang} pending message must not promise email`,
+      );
+      assert.doesNotMatch(
+        String(pack.success_message),
+        /you will receive an email/i,
+        `${lang} success_message must not promise email`,
+      );
+      assert.doesNotMatch(
+        String(pack.approved_account_message),
+        /pending approval/i,
+        `${lang} approved message must not look pending`,
+      );
+    }
+    assert.equal(langs.en.registration_pending_heading, "Application under review");
+    assert.equal(langs.en.approved_account_heading, "Your account is approved");
+    assert.equal(
+      langs.en.approved_account_message,
+      "Your registration has been approved. You can now access your customer account.",
+    );
+    assert.equal(langs.en.my_account, "My account");
+  });
+
+  test("JS resolver and TS resolver share approved/pending separation contract", () => {
+    assert.match(jsSrc, /function resolveStatusPresentation\s*\(/);
+    assert.match(jsSrc, /isPendingLifecycleMessage/);
+    assert.match(jsSrc, /OBSOLETE_STATUS_STOCK_EN/);
+    assert.ok(presentation.isPendingLifecycleMessage(pendingSuccess));
+    assert.equal(
+      presentation.isObsoleteStatusStockEn(
+        "approved_account_heading",
+        "Account already approved",
+      ),
+      true,
+    );
+  });
+});

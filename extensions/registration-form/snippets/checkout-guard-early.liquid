@@ -20,29 +20,37 @@
       assign guard = app.metafields.approvefy.checkout_guard.value
     endif
   endif
-  if guest_flag == 'on'
-    assign intercept_guests = true
-  endif
-  if logged_in_flag == 'on'
-    assign intercept_logged_in = true
-  endif
+  # Admin checkout_guard metafield is authoritative when present (including explicit false).
+  # Legacy theme embed flags apply only when no metafield snapshot exists yet.
+  # Theme flags never disable Admin-enabled protection and never re-enable after Admin false.
+  assign approvefy_guard_present = false
   if guard != blank
+    assign approvefy_guard_present = true
     if guard.redirectGuestsFromCheckout == true or guard.redirectGuestsFromCheckout == 'true'
       assign intercept_guests = true
     endif
     if guard.blockLoggedInWithoutApprovedTag == true or guard.blockLoggedInWithoutApprovedTag == 'true'
       assign intercept_logged_in = true
     endif
-    if redirect_url == blank and guard.guestCheckoutRedirectUrl != blank
+    if guard.guestCheckoutRedirectUrl != blank
       assign redirect_url = guard.guestCheckoutRedirectUrl
     endif
-    if popup_message == blank and guard.loggedInCheckoutBlockedMessage != blank
+    if guard.loggedInCheckoutBlockedMessage != blank
       assign popup_message = guard.loggedInCheckoutBlockedMessage
     endif
-    if approved_tag == blank and guard.approvedTag != blank
+    if guard.approvedTag != blank
       assign approved_tag = guard.approvedTag
     endif
   endif
+  if approvefy_guard_present == false
+    if guest_flag == 'on'
+      assign intercept_guests = true
+    endif
+    if logged_in_flag == 'on'
+      assign intercept_logged_in = true
+    endif
+  endif
+  # Legacy theme URL/message/tag params fill gaps only when Admin left them blank.
   if redirect_url == blank
     assign redirect_url = '/pages/customer-registration'
   endif
@@ -79,6 +87,8 @@
 %}
 <script>
 (function () {
+  /* Theme Editor preview — do not intercept checkout (matches guest-checkout-guard.js). */
+  try { if (window.Shopify && window.Shopify.designMode) return; } catch (eDm) {}
   if (window.__approvefyEarlyCheckoutGuard) return;
   var liquidOn = {{ inject_guard | json }};
   var isGuest = {{ approvefy_is_guest | json }};
@@ -97,7 +107,10 @@
     blockLoggedInWithoutApprovedTag: {{ intercept_logged_in | json }} || !!(s && s.l),
     guestCheckoutRedirectUrl: (s && s.u) || {{ redirect_url | json }},
     loggedInCheckoutBlockedMessage: (s && s.m) || {{ popup_message | json }},
-    approvedTag: (s && s.t) || {{ approved_tag | json }}
+    approvedTag: (s && s.t) || {{ approved_tag | json }},
+    redirectSignInLinksToFormPage: {% if guard != blank and guard.redirectSignInLinksToFormPage == false %}false{% else %}true{% endif %},
+    customerAccountExperience: {% if guard != blank and guard.customerAccountExperience != blank %}{{ guard.customerAccountExperience | json }}{% else %}null{% endif %},
+    registrationDestinationAvailable: {% if guard != blank and guard.registrationDestinationAvailable == false %}false{% else %}true{% endif %}
   };
   if (!document.getElementById('approvefy-bin-guard-style')) {
     var st = document.createElement('style');
@@ -131,11 +144,28 @@
   }
   function looksCheckout(href) {
     var p = pathOf(href);
+    if (p.indexOf('/localization') !== -1) return false;
     if (p.indexOf('/checkout') !== -1 || p.indexOf('/checkouts/') !== -1) return true;
     try {
       var u = new URL(href, window.location.origin);
       if (u.searchParams.get('checkout')) return true;
     } catch (e2) {}
+    return false;
+  }
+  function isLocalizationForm(form) {
+    if (!form || form.nodeName !== 'FORM') return false;
+    var action = String(form.getAttribute('action') || form.action || '').toLowerCase();
+    if (action.indexOf('/localization') !== -1) return true;
+    if (form.classList && (form.classList.contains('localization-form') || form.classList.contains('shopify-localization-form'))) return true;
+    var ft = form.querySelector && form.querySelector('input[name="form_type"]');
+    if (ft && String(ft.value || '').toLowerCase() === 'localization') return true;
+    if (
+      form.querySelector &&
+      form.querySelector('input[name="language_code"],select[name="language_code"],input[name="locale_code"],select[name="locale_code"],input[name="country_code"],select[name="country_code"]') &&
+      !form.querySelector('[name="checkout"]')
+    ) {
+      return true;
+    }
     return false;
   }
   function isBuyItNowLabel(el) {
@@ -183,6 +213,7 @@
         if (isBuyItNowLabel(n)) return true;
       }
       if (n.nodeName === 'FORM') {
+        if (isLocalizationForm(n)) continue;
         href = n.getAttribute('action') || n.action || '';
         if (looksCheckout(href) || (n.querySelector && n.querySelector('[name="checkout"]'))) return true;
       }

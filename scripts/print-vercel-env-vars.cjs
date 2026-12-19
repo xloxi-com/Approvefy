@@ -21,6 +21,7 @@ const REQUIRED = [
   "DIRECT_URL",
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
+  "SUPABASE_SECRET_KEY",
   "SUPABASE_UPLOAD_BUCKET",
   "RESEND_API_KEY",
   "RESEND_FROM_EMAIL",
@@ -56,13 +57,8 @@ for (const key of REQUIRED) {
     missing++;
     continue;
   }
-  const preview =
-    key.includes("SECRET") || key.includes("KEY") || key.includes("URL")
-      ? `${val.slice(0, 12)}… (${val.length} chars)`
-      : val.length > 60
-        ? `${val.slice(0, 60)}…`
-        : val;
-  console.log(`  [OK] ${key} = ${preview}`);
+  // Security: never print secret, key, token, or connection string prefixes.
+  console.log(`  [OK] ${key} (configured)`);
 }
 
 if (values.DATABASE_URL && !values.DATABASE_URL.includes(":6543")) {

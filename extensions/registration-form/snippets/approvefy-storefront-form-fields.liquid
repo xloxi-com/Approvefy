@@ -1,0 +1,349 @@
+{% liquid
+  if field_id_prefix == blank
+    assign field_id_prefix = 'approvefy-field'
+  endif
+%}
+      <div class="form-fields-grid">
+        {%- for field in snap_fields -%}
+          {%- liquid
+            assign ftype = field.type | default: 'text' | downcase
+            if ftype == 'heading'
+              continue
+            endif
+            if field.enabled == false and ftype != 'password'
+              continue
+            endif
+            # Prefer translationKey, then field.type pack key, then stored label.
+            assign flabel = field.label | default: ftype
+            if pack != blank
+              if field.translationKey != blank and pack[field.translationKey] != blank
+                assign flabel = pack[field.translationKey]
+              elsif pack[ftype] != blank
+                assign flabel = pack[ftype]
+              endif
+            endif
+            assign fname = 'custom_' | append: forloop.index0
+            case ftype
+              when 'first_name'
+                assign fname = 'firstName'
+              when 'last_name'
+                assign fname = 'lastName'
+              when 'email'
+                assign fname = 'email'
+              when 'phone'
+                assign fname = 'phone'
+              when 'company'
+                assign fname = 'company'
+              when 'company_id'
+                assign fname = 'companyId'
+              when 'tax_id'
+                assign fname = 'taxId'
+              when 'password'
+                assign fname = 'password'
+              when 'address'
+                assign fname = 'address'
+              when 'zip_code'
+                assign fname = 'zipCode'
+              when 'city'
+                assign fname = 'city'
+              when 'state'
+                assign fname = 'state'
+              when 'country'
+                assign fname = 'country'
+              when 'company_tax_information'
+                assign fname = 'companyTaxInformation'
+              else
+                if field.translationKey != blank
+                  assign fname = field.translationKey
+                endif
+            endcase
+            # Match JS contract: field-w-100 / field-w-50 / field-w-30 (not width-*)
+            assign width_class = 'field-w-100'
+            if field.width == '50' or field.width == 50
+              assign width_class = 'field-w-50'
+            elsif field.width == '30' or field.width == 30 or field.width == '33' or field.width == 33
+              assign width_class = 'field-w-30'
+            endif
+            assign required_star = ''
+            assign required_attr = ''
+            if field.required == true
+              assign required_star = ' <span class="required">*</span>'
+              assign required_attr = ' required'
+            endif
+            # Placeholder resolution mirrors JS translateFieldPlaceholder + resolveTextFieldPlaceholder:
+            # 1) intentional empty (placeholderEmpty) → keep blank
+            # 2) pack translationKey_placeholder / type_placeholder
+            # 3) merchant-configured field.placeholder
+            # 4) type-specific pack keys (phone/address/state/zip)
+            # 5) fall back to localized label (never hardcoded English)
+            assign placeholder = ''
+            assign placeholder_locked_empty = false
+            if field.placeholderEmpty == true or field.placeholderEmpty == 'true'
+              assign placeholder_locked_empty = true
+            endif
+            unless placeholder_locked_empty
+              if pack != blank
+                if field.translationKey != blank
+                  assign ph_tk = field.translationKey | append: '_placeholder'
+                  if pack[ph_tk] != blank
+                    assign placeholder = pack[ph_tk]
+                  endif
+                endif
+                if placeholder == blank
+                  assign ph_type = ftype | append: '_placeholder'
+                  if pack[ph_type] != blank
+                    assign placeholder = pack[ph_type]
+                  endif
+                endif
+              endif
+              if placeholder == blank and field.placeholder != blank
+                assign placeholder = field.placeholder
+              endif
+              if placeholder == blank and pack != blank
+                if ftype == 'phone'
+                  if pack.phone_placeholder != blank
+                    assign placeholder = pack.phone_placeholder
+                  elsif pack.phonePlaceholder != blank
+                    assign placeholder = pack.phonePlaceholder
+                  elsif pack.enter_phone != blank
+                    assign placeholder = pack.enter_phone
+                  endif
+                elsif ftype == 'address'
+                  if pack.address_placeholder != blank
+                    assign placeholder = pack.address_placeholder
+                  elsif pack.addressPlaceholder != blank
+                    assign placeholder = pack.addressPlaceholder
+                  endif
+                elsif ftype == 'state'
+                  if pack.state_placeholder != blank
+                    assign placeholder = pack.state_placeholder
+                  endif
+                elsif ftype == 'zip_code'
+                  if pack.zip_placeholder != blank
+                    assign placeholder = pack.zip_placeholder
+                  endif
+                endif
+              endif
+              if placeholder == blank
+                assign placeholder = flabel
+              endif
+            endunless
+            assign help_html = ''
+            if field.helpText != blank
+              assign help_html = field.helpText
+            endif
+            assign field_key = field.sortKey | default: field.translationKey | default: ftype
+            assign cond_attr = ''
+            if field.conditionalLogic != blank and field.conditionalLogic.enabled == true
+              assign cond_attr = ' data-approvefy-conditional="1"'
+            endif
+            assign input_type = 'text'
+            if ftype == 'email'
+              assign input_type = 'email'
+            elsif ftype == 'password'
+              assign input_type = 'password'
+            elsif ftype == 'phone'
+              assign input_type = 'tel'
+            elsif ftype == 'url'
+              assign input_type = 'url'
+            elsif ftype == 'number'
+              assign input_type = 'number'
+            endif
+          -%}
+          {%- if ftype == 'textarea' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label for="{{ field_id_prefix }}-{{ forloop.index0 }}">{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <textarea
+                id="{{ field_id_prefix }}-{{ forloop.index0 }}"
+                name="{{ fname | escape }}"
+                rows="4"
+                data-field-type="textarea"
+                data-field-label="{{ field.label | escape }}"
+                data-step="{{ field.step | default: 1 }}"
+                placeholder="{{ placeholder | escape }}"
+                {{ required_attr }}
+              ></textarea>
+              <div class="custom-field-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'dropdown' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label>{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div
+                class="custom-select-dropdown"
+                id="{{ field_id_prefix }}-dd-{{ forloop.index0 }}"
+                data-field-name="{{ fname | escape }}"
+                data-field-type="dropdown"
+                data-field-label="{{ field.label | escape }}"
+                data-step="{{ field.step | default: 1 }}"
+                {% if field.required == true %}data-required="true"{% endif %}
+              >
+                <div class="custom-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">
+                  <span class="custom-select-trigger-text placeholder">{% if pack.selectPlaceholder != blank %}{{ pack.selectPlaceholder | escape }}{% else %}Select…{% endif %}</span>
+                  <svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>
+                </div>
+                <div class="custom-select-list" role="listbox">
+                  {%- if field.options != blank -%}
+                    {%- for opt in field.options -%}
+                      <div class="custom-select-item" data-value="{{ opt | escape }}">{{ opt | escape }}</div>
+                    {%- endfor -%}
+                  {%- endif -%}
+                </div>
+                <input type="hidden" name="{{ fname | escape }}" value="" {% if field.required == true %}required{% endif %}>
+              </div>
+              <div class="custom-field-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'radio' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label>{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div class="custom-options-group">
+                {%- if field.options != blank -%}
+                  {%- for opt in field.options -%}
+                    <label class="custom-radio-item">
+                      <input type="radio" name="{{ fname | escape }}" value="{{ opt | escape }}" data-field-type="radio" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}" {{ required_attr }}>
+                      <span class="custom-option-label-text">{{ opt | escape }}</span>
+                    </label>
+                  {%- endfor -%}
+                {%- endif -%}
+              </div>
+              <div class="custom-field-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'checkbox' or ftype == 'newsletter' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label>{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div class="custom-options-group" data-min-required="{% if field.required == true %}1{% else %}0{% endif %}" data-field-name="{{ fname | escape }}" data-field-label="{{ field.label | escape }}">
+                {%- if ftype == 'newsletter' -%}
+                  {%- assign n_email = 'Email marketing' -%}
+                  {%- assign n_sms = 'SMS marketing' -%}
+                  {%- assign n_wa = 'WhatsApp marketing' -%}
+                  {%- if pack.newsletterOptionEmail != blank %}{% assign n_email = pack.newsletterOptionEmail %}{% endif -%}
+                  {%- if pack.newsletterOptionSms != blank %}{% assign n_sms = pack.newsletterOptionSms %}{% endif -%}
+                  {%- if pack.newsletterOptionWhatsapp != blank %}{% assign n_wa = pack.newsletterOptionWhatsapp %}{% endif -%}
+                  <label class="custom-checkbox-item"><input type="checkbox" name="{{ fname | escape }}" value="email" data-field-type="newsletter" data-marketing-channel="email" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}"><span class="custom-option-label-text">{{ n_email | escape }}</span></label>
+                  <label class="custom-checkbox-item"><input type="checkbox" name="{{ fname | escape }}" value="sms" data-field-type="newsletter" data-marketing-channel="sms" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}"><span class="custom-option-label-text">{{ n_sms | escape }}</span></label>
+                  <label class="custom-checkbox-item"><input type="checkbox" name="{{ fname | escape }}" value="whatsapp" data-field-type="newsletter" data-marketing-channel="whatsapp" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}"><span class="custom-option-label-text">{{ n_wa | escape }}</span></label>
+                {%- elsif field.options != blank -%}
+                  {%- for opt in field.options -%}
+                    <label class="custom-checkbox-item">
+                      <input type="checkbox" name="{{ fname | escape }}" value="{{ opt | escape }}" data-field-type="checkbox" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}" {% if field.required == true and forloop.first %}required{% endif %}>
+                      <span class="custom-option-label-text">{{ opt | escape }}</span>
+                    </label>
+                  {%- endfor -%}
+                {%- endif -%}
+              </div>
+              <div class="custom-checkbox-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'file' or ftype == 'file_upload' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label>{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div
+                class="custom-file-upload-zone"
+                id="file-zone-{{ forloop.index0 }}"
+                data-field-name="{{ fname | escape }}"
+                data-max-file-count="{{ field.maxFileCount | default: 1 }}"
+                data-max-file-size-mb="{{ field.maxFileSizeMb | default: 5 }}"
+                {% if field.required == true %}data-required="true"{% endif %}
+              >
+                <div class="custom-file-upload-prompt">
+                  <div class="custom-file-upload-icon" aria-hidden="true">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  </div>
+                  <div class="custom-file-upload-text">{% if pack.uploadClickOrDrag != blank %}{{ pack.uploadClickOrDrag | escape }}{% else %}Click or drag to upload{% endif %}</div>
+                  <div class="custom-file-upload-hint">JPG, PNG, PDF</div>
+                </div>
+                <input type="file" accept=".jpg,.jpeg,.png,.pdf" style="display:none;" {% if field.maxFileCount > 1 %}multiple{% endif %} />
+                <div class="custom-file-upload-progress" style="display:none;"></div>
+                <div class="custom-file-upload-list"></div>
+              </div>
+              <div class="custom-file-upload-error" id="file-zone-{{ forloop.index0 }}-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'phone' -%}
+            {%- liquid
+              assign phone_cc = field.phoneCountryCode | default: shop.address.country_code | default: 'US' | upcase
+              assign phone_ph = placeholder
+              assign phone_cc_id = form_id_attr | append: '-phone-cc-' | append: forloop.index0
+              assign phone_input_id = form_id_attr | append: '-phone-' | append: forloop.index0
+            -%}
+            {%- comment -%}TAE render markers: always strip_html|strip before escape.{%- endcomment -%}
+            {%- capture phone_dial -%}{% render 'approvefy-phone-dial', iso: phone_cc %}{%- endcapture -%}
+            {%- assign phone_dial = phone_dial | strip_html | strip -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label for="{{ phone_input_id | escape }}">{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div class="custom-phone-field" data-approvefy-phone-field data-approvefy-phone-enhance>
+                <div class="custom-phone-wrapper">
+                  <div class="custom-phone-country">
+                    <div class="custom-phone-country-face" aria-hidden="true">
+                      <span class="custom-phone-country-flag">
+                        <img src="https://flagcdn.com/24x18/{{ phone_cc | downcase | escape }}.png" alt="" width="20" height="15" loading="eager" decoding="async" data-approvefy-phone-flag>
+                        <span class="custom-phone-country-flag-fallback" data-approvefy-phone-flag-fallback>{{ phone_cc | escape }}</span>
+                      </span>
+                      <span class="custom-phone-country-dial" data-approvefy-phone-dial-display>{{ phone_dial | escape }}</span>
+                      <svg class="custom-phone-country-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>
+                    </div>
+                    <label class="ap-sr-only" for="{{ phone_cc_id | escape }}">{% if pack.selectCountry != blank %}{{ pack.selectCountry | escape }}{% else %}Select country{% endif %}</label>
+                    <select
+                      id="{{ phone_cc_id | escape }}"
+                      class="custom-phone-country-select"
+                      name="phoneCountryIso"
+                      data-approvefy-phone-country
+                      data-unique="phone-cc-{{ forloop.index0 }}"
+                      aria-label="{% if pack.selectCountry != blank %}{{ pack.selectCountry | escape }}{% else %}Select country{% endif %}"
+                      autocomplete="country"
+                    >
+                      {% render 'approvefy-phone-country-options', selected: phone_cc %}
+                    </select>
+                    <input type="hidden" name="phoneCountryCode" value="{{ phone_dial | escape }}" data-approvefy-phone-dial>
+                  </div>
+                  <input
+                    type="tel"
+                    id="{{ phone_input_id | escape }}"
+                    name="phone"
+                    data-field-type="phone"
+                    data-field-label="{{ field.label | escape }}"
+                    data-step="{{ field.step | default: 1 }}"
+                    data-phone-country="{{ phone_cc | escape }}"
+                    placeholder="{{ phone_ph | escape }}"
+                    {{ required_attr }}
+                  >
+                </div>
+              </div>
+              <div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>
+            </div>
+          {%- elsif ftype == 'country' -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label>{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <div class="custom-country-select-dropdown" data-field-type="country" data-field-label="{{ field.label | escape }}" data-step="{{ field.step | default: 1 }}" data-approvefy-country-enhance>
+                <div class="custom-country-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">
+                  <span class="custom-country-select-trigger-text placeholder">{% if pack.selectCountry != blank %}{{ pack.selectCountry | escape }}{% else %}Select country{% endif %}</span>
+                  <svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>
+                </div>
+                <input type="hidden" name="{{ fname | escape }}" value="" {{ required_attr }}>
+              </div>
+              <div class="custom-field-error" style="display:none;"></div>
+            </div>
+          {%- else -%}
+            <div class="custom-form-field {{ width_class }}" data-field-key="{{ field_key | escape }}"{{ cond_attr }}>
+              <label for="{{ field_id_prefix }}-{{ forloop.index0 }}">{{ flabel | escape }}{{ required_star }}</label>
+              {%- if help_html != blank -%}<p class="custom-field-help">{{ help_html | escape }}</p>{%- endif -%}
+              <input
+                type="{{ input_type }}"
+                id="{{ field_id_prefix }}-{{ forloop.index0 }}"
+                name="{{ fname | escape }}"
+                data-field-type="{{ ftype | escape }}"
+                data-text-format="{{ field.textFormat | default: 'text' | escape }}"
+                data-field-label="{{ field.label | escape }}"
+                data-step="{{ field.step | default: 1 }}"
+                placeholder="{{ placeholder | escape }}"
+                {{ required_attr }}
+              >
+              <div class="custom-field-error" style="display:none;"></div>
+            </div>
+          {%- endif -%}
+        {%- endfor -%}
+      </div>

@@ -1,0 +1,28 @@
+# Safe Development Template — Copy to a dedicated non-production config file
+# (e.g., shopify.app.dev.toml) and replace placeholders with a SEPARATE development
+# Shopify Partners app. NEVER reuse the production Approvefy client_id or URLs.
+
+client_id = "REPLACE_WITH_DEDICATED_DEV_APP_CLIENT_ID"
+name = "Approvefy Dev (Non-Production)"
+application_url = "https://dev-placeholder.example.invalid/app"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-04"
+
+[access_scopes]
+scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes"
+
+[auth]
+redirect_urls = [
+  "https://dev-placeholder.example.invalid/auth/callback",
+  "https://dev-placeholder.example.invalid/api/auth",
+]
+
+[app_proxy]
+url = "https://dev-placeholder.example.invalid/api"
+subpath = "customer-approval"
+prefix = "apps"

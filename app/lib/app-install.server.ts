@@ -3,6 +3,7 @@ import { ensureDefaultStorefrontRedirectSettings } from "./customer-approval-set
 import { checkoutGuardPayloadFromSettings, syncCheckoutGuardMetafield } from "./checkout-guard-metafield.server";
 import { syncCheckoutGuardThemeFiles } from "./checkout-guard-theme.server";
 import { syncAppEmbedCheckoutGuardSettings } from "./theme-app-embed.server";
+import { publishStorefrontFormSnapshotSafe } from "./storefront-form-snapshot.server";
 import prisma from "../db.server";
 import {
   ensureRegistrationStorefrontPage,
@@ -80,7 +81,17 @@ async function runAppInstallSetupOnce(
         where: { shop },
         select: { customerApprovalSettings: true },
       });
-      await syncCheckoutGuardMetafield(admin, row?.customerApprovalSettings);
+      const guardSync = await syncCheckoutGuardMetafield(admin, row?.customerApprovalSettings, {
+        shop,
+        source: "app_install",
+      });
+      if (!guardSync.ok) {
+        console.warn("[AppInstall] checkout guard metafield sync incomplete:", {
+          correlationId: guardSync.correlationId,
+          status: guardSync.status,
+          detail: guardSync.detail,
+        });
+      }
       try {
         await syncAppEmbedCheckoutGuardSettings(
           admin,
@@ -94,7 +105,19 @@ async function runAppInstallSetupOnce(
         accessToken: accessToken ?? undefined,
       });
     } catch (guardErr) {
-      console.warn("[AppInstall] checkout guard metafield/theme sync failed:", guardErr);
+      const msg = guardErr instanceof Error ? guardErr.message : String(guardErr ?? "");
+      console.warn(
+        "[AppInstall] checkout guard metafield/theme sync failed:",
+        msg.replace(/shpat_[A-Za-z0-9]+/gi, "[redacted-token]").slice(0, 400),
+      );
+    }
+    try {
+      const snap = await publishStorefrontFormSnapshotSafe(admin, shop, { force: true });
+      if (!snap.ok) {
+        console.warn("[AppInstall] storefront form snapshot publish failed:", snap.error);
+      }
+    } catch (snapErr) {
+      console.warn("[AppInstall] storefront form snapshot publish failed:", snapErr);
     }
     const page = await ensureRegistrationStorefrontPage(admin, shop, {
       accessToken,

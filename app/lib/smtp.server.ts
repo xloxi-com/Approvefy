@@ -3,47 +3,20 @@
  * Password stored encrypted in SmtpSettings; use same cipher as app (different salt).
  */
 
-import { createDecipheriv, createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import type { Transporter } from "nodemailer";
 // `nodemailer` is loaded lazily in `buildTransporter` — settings/save endpoints touch
 // this module without ever sending mail, so paying its load cost on every cold start
 // (the import resolves crypto + DNS + zlib helpers) is wasted ms.
 import prisma from "../db.server";
-
-const SMTP_SALT = "b2b-smtp-salt";
-
-let cachedSmtpKey: Buffer | null = null;
-let cachedSmtpKeySecret: string | null = null;
-
-function getEncryptionKey(): Buffer {
-  const secret = process.env.SHOPIFY_API_SECRET || "fallback-secret-key";
-  if (cachedSmtpKey && cachedSmtpKeySecret === secret) return cachedSmtpKey;
-  cachedSmtpKeySecret = secret;
-  cachedSmtpKey = scryptSync(secret, SMTP_SALT, 32);
-  return cachedSmtpKey;
-}
+import { decryptSecretCompat, encryptSecretV2 } from "./crypto.server";
+import { isOutboundEmailDisabled } from "./security.server";
 
 export function encryptSmtpPassword(plain: string): string {
-  const iv = randomBytes(16);
-  const cipher = createCipheriv("aes-256-cbc", getEncryptionKey(), iv);
-  let encrypted = cipher.update(plain, "utf-8", "hex");
-  encrypted += cipher.final("hex");
-  return `enc:${iv.toString("hex")}:${encrypted}`;
+  return encryptSecretV2(plain, "smtp");
 }
 
 export function decryptSmtpPassword(stored: string | null): string | null {
-  if (!stored || !stored.startsWith("enc:")) return null;
-  try {
-    const parts = stored.split(":");
-    const iv = Buffer.from(parts[1], "hex");
-    const encrypted = parts[2];
-    const decipher = createDecipheriv("aes-256-cbc", getEncryptionKey(), iv);
-    let decrypted = decipher.update(encrypted, "hex", "utf-8");
-    decrypted += decipher.final("utf-8");
-    return decrypted;
-  } catch {
-    return null;
-  }
+  return decryptSecretCompat(stored, "smtp");
 }
 
 export async function getSmtpSettings(shop: string) {
@@ -159,6 +132,10 @@ export async function sendMailViaSmtp(
   shop: string,
   options: SendMailOptions
 ): Promise<{ success: boolean; error?: string }> {
+  if (isOutboundEmailDisabled()) {
+    console.info("[SMTP] Outbound email suppressed (APPROVEFY_DISABLE_OUTBOUND_EMAIL=1).");
+    return { success: true };
+  }
   const row =
     options.smtpRow ??
     (await prisma.smtpSettings.findUnique({

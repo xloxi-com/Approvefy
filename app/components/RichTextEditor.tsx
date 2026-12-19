@@ -1,145 +1,39 @@
-import { useRef, useEffect, useCallback, useState, useId, type ReactNode } from "react";
 import {
-  BlockStack,
-  Box,
-  Button,
-  ButtonGroup,
-  Divider,
-  InlineStack,
-  Labelled,
-  Modal,
-  OptionList,
-  Popover,
-  Text,
-  TextField,
-  Tooltip,
-} from "@shopify/polaris";
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { StarterKit } from "@tiptap/starter-kit";
+import { Link } from "@tiptap/extension-link";
+import { TextStyle, Color } from "@tiptap/extension-text-style";
+import { TextAlign } from "@tiptap/extension-text-align";
+import { Image } from "@tiptap/extension-image";
+import { TableKit } from "@tiptap/extension-table";
+import { normalizeEditorContentOutput } from "../lib/email-v2/effective-content";
 import {
-  TextBoldIcon,
-  TextItalicIcon,
-  TextUnderlineIcon,
-  TextColorIcon,
-  TextAlignLeftIcon,
-  TextAlignCenterIcon,
-  TextAlignRightIcon,
-  ListBulletedIcon,
-  ListNumberedIcon,
-  LinkIcon,
-  CodeIcon,
-} from "@shopify/polaris-icons";
+  isSafeMerchantHref,
+  isSafeMerchantImageSrc,
+  sanitizeMerchantHtml,
+  validateMerchantHtmlSource,
+} from "../lib/email-v2/sanitize";
 
-const ALLOWED_TAGS = /^(b|i|u|strong|em|p|br|span|a|ul|ol|li|div|h1|h2|h3|h4)$/i;
-const ALLOWED_ATTRS: Record<string, string[]> = {
-  span: ["style", "class"],
-  a: ["href", "target", "rel"],
-  p: ["style", "align"],
-  div: ["style", "align"],
-  h1: ["style", "align"],
-  h2: ["style", "align"],
-  h3: ["style", "align"],
-  h4: ["style", "align"],
+export type RichTextEditorHandle = {
+  insertText: (text: string) => void;
+  focus: () => void;
 };
 
-function normalizeFontColor(html: string): string {
-  return html
-    .replace(/<font\s+color\s*=\s*["']([^"']+)["']\s*>/gi, (_, color) => {
-      const c = String(color).trim();
-      if (!c || /javascript:|on\w+=/i.test(c)) return "<span>";
-      return `<span style="color: ${c.replace(/"/g, "&quot;")}">`;
-    })
-    .replace(/<\/font\s*>/gi, "</span>");
-}
-
-function sanitizeHtml(html: string): string {
-  if (!html || typeof html !== "string") return "";
-  const normalized = normalizeFontColor(html);
-  const doc = new DOMParser().parseFromString(normalized, "text/html");
-  const walk = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-    if (node.nodeType !== Node.ELEMENT_NODE) return "";
-    const el = node as Element;
-    const tag = el.tagName.toLowerCase();
-    if (!ALLOWED_TAGS.test(tag)) return Array.from(node.childNodes).map(walk).join("");
-    let out = "<" + tag;
-    const allowed = ALLOWED_ATTRS[tag];
-    if (allowed) {
-      for (const a of allowed) {
-        const v = el.getAttribute(a);
-        if (v && !/javascript:|on\w+=/i.test(v)) out += ` ${a}="${v.replace(/"/g, "&quot;")}"`;
-      }
-    }
-    if (tag === "br") return "<br/>";
-    out += ">";
-    out += Array.from(node.childNodes).map(walk).join("");
-    out += `</${tag}>`;
-    return out;
-  };
-  return Array.from(doc.body.childNodes).map(walk).join("").trim();
-}
-
-const COLORS = ["#000000", "#374151", "#6b7280", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#2563eb", "#7c3aed"];
-
-const FORMAT_OPTIONS = [
-  { value: "p", label: "Paragraph" },
-  { value: "h1", label: "Heading 1" },
-  { value: "h2", label: "Heading 2" },
-  { value: "h3", label: "Heading 3" },
-  { value: "h4", label: "Heading 4" },
-] as const;
-
-type AlignState = "left" | "center" | "right" | "full";
-
-type ToolbarActive = {
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  align: AlignState;
-};
-
-function JustifyIcon(props: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 20 20" fill="currentColor" width="20" height="20" aria-hidden {...props}>
-      <path d="M2 4h16v1.5H2V4zm0 5h16v1.5H2V9zm0 5h16v1.5H2V14z" />
-    </svg>
-  );
-}
-
-function ToolbarTooltipButton({
-  label,
-  onClick,
-  icon,
-  pressed,
-  customIcon,
-}: {
+export type RichTextVariableOption = {
+  token: string;
   label: string;
-  onClick: () => void;
-  icon?: typeof TextBoldIcon;
-  pressed?: boolean;
-  customIcon?: ReactNode;
-}) {
-  const button = customIcon ? (
-    <Button variant="plain" size="slim" onClick={onClick} accessibilityLabel={label} pressed={pressed}>
-      {customIcon}
-    </Button>
-  ) : (
-    <Button variant="plain" size="slim" icon={icon} onClick={onClick} accessibilityLabel={label} pressed={pressed} />
-  );
-
-  return <Tooltip content={label}>{button}</Tooltip>;
-}
-
-function readToolbarActive(): ToolbarActive {
-  let align: AlignState = "left";
-  if (document.queryCommandState("justifyCenter")) align = "center";
-  else if (document.queryCommandState("justifyRight")) align = "right";
-  else if (document.queryCommandState("justifyFull")) align = "full";
-  return {
-    bold: document.queryCommandState("bold"),
-    italic: document.queryCommandState("italic"),
-    underline: document.queryCommandState("underline"),
-    align,
-  };
-}
+  description?: string;
+};
 
 export type RichTextEditorProps = {
   value: string;
@@ -148,508 +42,991 @@ export type RichTextEditorProps = {
   minHeight?: number;
   label?: string;
   helpText?: ReactNode;
-  fullToolbar?: boolean;
+  disabled?: boolean;
+  id?: string;
+  /** Dynamic content / notification variables for the toolbar menu. */
+  variables?: RichTextVariableOption[];
+  insertVariableLabel?: string;
+  /** Compact breakpoint for overflow menu (notification column ~475px). */
+  compactBreakpoint?: number;
 };
 
-export function RichTextEditor({
-  value,
-  onChange,
-  placeholder = "Type here...",
-  minHeight = 120,
-  label = "Body",
-  helpText,
-  fullToolbar = true,
-}: RichTextEditorProps) {
-  const editorId = useId();
-  const ref = useRef<HTMLDivElement>(null);
+const BLOCK_OPTIONS = [
+  { value: "paragraph", label: "Paragraph" },
+  { value: "heading:1", label: "Heading 1" },
+  { value: "heading:2", label: "Heading 2" },
+  { value: "heading:3", label: "Heading 3" },
+] as const;
+
+type BlockValue = (typeof BLOCK_OPTIONS)[number]["value"];
+
+const COLOR_SWATCHES = [
+  "#000000",
+  "#4a4a4a",
+  "#6d7175",
+  "#8c9196",
+  "#d72c0d",
+  "#b98900",
+  "#068045",
+  "#2c6ecb",
+  "#5c6ac4",
+  "#9c6ade",
+];
+
+function normalizeHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/\{\{|\(\(|\[\[/.test(trimmed) || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) {
+    return isSafeMerchantHref(trimmed) ? trimmed : null;
+  }
+  const withScheme = /^(https?:\/\/|mailto:)/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return isSafeMerchantHref(withScheme) ? withScheme : null;
+}
+
+/** Convert plain text or legacy HTML into Tiptap-friendly HTML without inventing formatting. */
+export function toEditorHtml(raw: string): string {
+  const t = (raw ?? "").trim();
+  if (!t) return "<p></p>";
+  if (/<\s*[a-z]/i.test(t)) return t;
+  const escaped = t
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  return escaped
+    .split(/\n{2,}/)
+    .map((paragraph) => `<p>${paragraph.replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
+/** Official Polaris icon names; cast at call sites because JSX IconType lags IconType$1. */
+type PolarIcon = string;
+
+function Tip({
+  id,
+  label,
+  icon,
+  pressed,
+  disabled,
+  onClick,
+  commandFor,
+  command,
+  children,
+}: {
+  id: string;
+  label: string;
+  icon?: PolarIcon;
+  pressed?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+  commandFor?: string;
+  command?: "--toggle" | "--show" | "--hide" | "--auto";
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <s-tooltip id={id}>{label}</s-tooltip>
+      <s-button
+        type="button"
+        variant={pressed ? "secondary" : "tertiary"}
+        icon={icon as never}
+        disabled={disabled}
+        accessibilityLabel={label}
+        interestFor={id}
+        commandFor={commandFor}
+        command={command}
+        onClick={onClick}
+      >
+        {children}
+      </s-button>
+    </>
+  );
+}
+
+function Sep() {
+  return <s-divider direction="block" />;
+}
+
+function RichTextEditorInner(
+  {
+    value,
+    onChange,
+    placeholder = "Write your message…",
+    minHeight = 160,
+    label = "Message",
+    helpText,
+    disabled = false,
+    id,
+    variables = [],
+    insertVariableLabel = "Insert variable",
+    compactBreakpoint = 520,
+  }: RichTextEditorProps,
+  ref: React.ForwardedRef<RichTextEditorHandle>,
+) {
+  const reactId = useId();
+  const baseId = id || `rte-${reactId.replace(/:/g, "")}`;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<Editor | null>(null);
   const isInternal = useRef(false);
-  const lastValueRef = useRef<string>("");
-  const savedSelectionRef = useRef<Range | null>(null);
-  const savedColorSelectionRef = useRef<Range | null>(null);
+  const lastEmitted = useRef(toEditorHtml(value));
+  const [compact, setCompact] = useState(true);
   const [sourceMode, setSourceMode] = useState(false);
   const [sourceValue, setSourceValue] = useState("");
-  const [colorPopoverActive, setColorPopoverActive] = useState(false);
-  const [formatPopoverActive, setFormatPopoverActive] = useState(false);
-  const [selectedFormat, setSelectedFormat] = useState<string>("p");
-  const [linkModalOpen, setLinkModalOpen] = useState(false);
-  const [linkUrl, setLinkUrl] = useState("");
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const [linkUrl, setLinkUrl] = useState("https://");
+  const [imageUrl, setImageUrl] = useState("https://");
+  const [imageAlt, setImageAlt] = useState("");
   const [customColor, setCustomColor] = useState("#000000");
-  const [toolbarActive, setToolbarActive] = useState<ToolbarActive>({
+  const [block, setBlock] = useState<BlockValue>("paragraph");
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [canSink, setCanSink] = useState(false);
+  const [canLift, setCanLift] = useState(false);
+  const [active, setActive] = useState({
     bold: false,
     italic: false,
     underline: false,
-    align: "left",
+    strike: false,
+    bulletList: false,
+    orderedList: false,
+    link: false,
+    align: "left" as "left" | "center" | "right" | "justify",
   });
-  const colorInputId = useId();
 
-  const refreshToolbarActive = useCallback(() => {
-    const el = ref.current;
-    if (!el || document.activeElement !== el) return;
-    setToolbarActive(readToolbarActive());
+  const extensions = useMemo(
+    () => [
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+        code: false,
+        codeBlock: false,
+        blockquote: false,
+        horizontalRule: false,
+        link: false,
+      }),
+      TextStyle,
+      Color,
+      TextAlign.configure({
+        types: ["heading", "paragraph"],
+        alignments: ["left", "center", "right", "justify"],
+      }),
+      Link.configure({
+        openOnClick: false,
+        autolink: true,
+        defaultProtocol: "https",
+        HTMLAttributes: { rel: "noopener noreferrer", target: "_blank" },
+        isAllowedUri: (url) => isSafeMerchantHref(url),
+      }),
+      Image.configure({
+        allowBase64: false,
+        inline: false,
+        HTMLAttributes: {
+          style: "max-width:100%;height:auto;border:0;outline:none;text-decoration:none;",
+        },
+      }),
+      TableKit.configure({
+        table: { resizable: false, HTMLAttributes: { style: "border-collapse:collapse;width:100%;" } },
+      }),
+    ],
+    [],
+  );
+
+  const syncToolbar = useCallback((ed: Editor) => {
+    let nextBlock: BlockValue = "paragraph";
+    if (ed.isActive("heading", { level: 1 })) nextBlock = "heading:1";
+    else if (ed.isActive("heading", { level: 2 })) nextBlock = "heading:2";
+    else if (ed.isActive("heading", { level: 3 })) nextBlock = "heading:3";
+    setBlock(nextBlock);
+    setCanUndo(ed.can().undo());
+    setCanRedo(ed.can().redo());
+    setCanSink(ed.can().sinkListItem("listItem"));
+    setCanLift(ed.can().liftListItem("listItem"));
+    let align: "left" | "center" | "right" | "justify" = "left";
+    if (ed.isActive({ textAlign: "center" })) align = "center";
+    else if (ed.isActive({ textAlign: "right" })) align = "right";
+    else if (ed.isActive({ textAlign: "justify" })) align = "justify";
+    setActive({
+      bold: ed.isActive("bold"),
+      italic: ed.isActive("italic"),
+      underline: ed.isActive("underline"),
+      strike: ed.isActive("strike"),
+      bulletList: ed.isActive("bulletList"),
+      orderedList: ed.isActive("orderedList"),
+      link: ed.isActive("link"),
+      align,
+    });
   }, []);
 
-  const toDisplayHtml = useCallback((raw: string) => {
-    const t = raw.trim();
-    if (!t) return "<p><br></p>";
-    if (t.includes("<")) return t;
-    return (
-      "<p>" +
-      t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br/>") +
-      "</p>"
-    );
-  }, []);
+  const editor = useEditor({
+    extensions,
+    content: toEditorHtml(value),
+    editable: !disabled && !sourceMode,
+    immediatelyRender: false,
+    shouldRerenderOnTransaction: true,
+    editorProps: {
+      attributes: {
+        class: "approvefy-rte__content",
+        "aria-label": label,
+        "data-placeholder": placeholder,
+      },
+      handleKeyDown: (_view, event) => {
+        const ed = editorRef.current;
+        if (!ed) return false;
+        const mod = event.metaKey || event.ctrlKey;
+        if (!mod || event.altKey) return false;
+        const key = event.key.toLowerCase();
+        if (key === "z" && !event.shiftKey) {
+          ed.chain().focus().undo().run();
+          return true;
+        }
+        if ((key === "z" && event.shiftKey) || key === "y") {
+          ed.chain().focus().redo().run();
+          return true;
+        }
+        return false;
+      },
+    },
+    onCreate: ({ editor: ed }) => {
+      editorRef.current = ed;
+    },
+    onDestroy: () => {
+      editorRef.current = null;
+    },
+    onUpdate: ({ editor: ed }) => {
+      const html = ed.getHTML();
+      const normalized = normalizeEditorContentOutput(html);
+      lastEmitted.current = normalized ? html : "<p></p>";
+      isInternal.current = true;
+      onChange(normalized);
+      syncToolbar(ed);
+    },
+    onSelectionUpdate: ({ editor: ed }) => syncToolbar(ed),
+    onTransaction: ({ editor: ed }) => syncToolbar(ed),
+  });
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+    if (!editor) return;
+    editor.setEditable(!disabled && !sourceMode);
+  }, [disabled, editor, sourceMode]);
+
+  useEffect(() => {
+    if (!editor || sourceMode) return;
     if (isInternal.current) {
       isInternal.current = false;
-      lastValueRef.current = value;
       return;
     }
-    if (document.activeElement === el) return;
-    if (lastValueRef.current === value) return;
-    lastValueRef.current = value;
-    el.innerHTML = toDisplayHtml(value);
-  }, [value, toDisplayHtml]);
+    const next = toEditorHtml(value);
+    if (next === lastEmitted.current) return;
+    if (editor.isFocused) return;
+    lastEmitted.current = next;
+    editor.commands.setContent(next, { emitUpdate: false });
+    syncToolbar(editor);
+  }, [editor, value, syncToolbar, sourceMode]);
 
   useEffect(() => {
-    document.addEventListener("selectionchange", refreshToolbarActive);
-    return () => document.removeEventListener("selectionchange", refreshToolbarActive);
-  }, [refreshToolbarActive]);
+    const el = toolbarRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? el.clientWidth;
+      setCompact(width < compactBreakpoint);
+    });
+    ro.observe(el);
+    setCompact(el.clientWidth < compactBreakpoint);
+    return () => ro.disconnect();
+  }, [compactBreakpoint]);
 
-  const handleInput = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    isInternal.current = true;
-    onChange(sanitizeHtml(el.innerHTML));
-    refreshToolbarActive();
-  }, [onChange, refreshToolbarActive]);
-
-  const exec = useCallback(
-    (cmd: string, cmdValue?: string) => {
-      document.execCommand(cmd, false, cmdValue ?? undefined);
-      ref.current?.focus();
-      handleInput();
-    },
-    [handleInput],
-  );
-
-  const setFormat = useCallback(
-    (tag: string) => {
-      const el = ref.current;
-      if (!el) return;
-      el.focus();
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        const block =
-          range.commonAncestorContainer?.nodeType === Node.TEXT_NODE
-            ? range.commonAncestorContainer.parentElement
-            : (range.commonAncestorContainer as Element | null);
-        if (block && el.contains(block)) {
-          const blockEl = block.nodeType === Node.ELEMENT_NODE ? (block as Element) : block.parentElement;
-          if (blockEl && el.contains(blockEl)) {
-            try {
-              const r = document.createRange();
-              r.selectNodeContents(blockEl);
-              sel.removeAllRanges();
-              sel.addRange(r);
-            } catch {
-              // ignore
-            }
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertText: (text: string) => {
+        if (!editor || disabled || sourceMode) {
+          if (sourceMode) {
+            setSourceValue((prev) => `${prev}${text}`);
           }
+          return;
         }
-      }
-      document.execCommand("formatBlock", false, tag);
-      setSelectedFormat(tag);
-      handleInput();
-    },
-    [handleInput],
+        editor.chain().focus().insertContent(text).run();
+      },
+      focus: () => {
+        if (sourceMode) return;
+        editor?.chain().focus().run();
+      },
+    }),
+    [disabled, editor, sourceMode],
   );
 
-  const formatLabel = FORMAT_OPTIONS.find((o) => o.value === selectedFormat)?.label ?? "Paragraph";
+  const emitHtml = useCallback(
+    (html: string) => {
+      const normalized = html === "<p></p>" ? "" : html;
+      lastEmitted.current = html || "<p></p>";
+      isInternal.current = true;
+      onChange(normalized);
+    },
+    [onChange],
+  );
 
-  const openLinkModal = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    let initialUrl = "https://";
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      if (el.contains(range.commonAncestorContainer)) {
-        try {
-          savedSelectionRef.current = range.cloneRange();
-        } catch {
-          savedSelectionRef.current = null;
-        }
-      }
-      let node: Node | null = sel.anchorNode;
-      while (node && node !== el) {
-        if (node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === "A") {
-          initialUrl = (node as HTMLAnchorElement).getAttribute("href") || "https://";
-          break;
-        }
-        node = node.parentNode;
-      }
-    } else {
-      savedSelectionRef.current = null;
-    }
-    setLinkUrl(initialUrl);
-    setLinkModalOpen(true);
-  }, []);
-
-  const applyLink = useCallback(() => {
-    const trimmed = linkUrl.trim();
-    if (!trimmed) {
-      setLinkModalOpen(false);
-      return;
-    }
-    const url = /^https?:\/\//i.test(trimmed) ? trimmed : "https://" + trimmed;
-    const el = ref.current;
-    if (el) {
-      el.focus();
-      const sel = window.getSelection();
-      const saved = savedSelectionRef.current;
-      if (sel && saved && el.contains(saved.startContainer) && el.contains(saved.endContainer)) {
-        try {
-          sel.removeAllRanges();
-          sel.addRange(saved);
-        } catch {
-          // ignore
-        }
-      }
-      savedSelectionRef.current = null;
-    }
-    document.execCommand("createLink", false, url);
-    handleInput();
-    setLinkModalOpen(false);
-    setLinkUrl("");
-  }, [linkUrl, handleInput]);
-
-  const closeLinkModal = useCallback(() => {
-    savedSelectionRef.current = null;
-    setLinkModalOpen(false);
-    setLinkUrl("");
-    ref.current?.focus();
-  }, []);
-
-  const saveColorSelection = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      if (el.contains(range.commonAncestorContainer)) {
-        try {
-          savedColorSelectionRef.current = range.cloneRange();
-        } catch {
-          savedColorSelectionRef.current = null;
-        }
-      } else {
-        savedColorSelectionRef.current = null;
-      }
-    } else {
-      savedColorSelectionRef.current = null;
-    }
-  }, []);
+  const setBlockFormat = useCallback(
+    (next: BlockValue) => {
+      if (!editor || disabled || sourceMode) return;
+      const chain = editor.chain().focus();
+      if (next === "paragraph") chain.setParagraph().run();
+      else chain.setHeading({ level: Number(next.split(":")[1]) as 1 | 2 | 3 }).run();
+      setBlock(next);
+    },
+    [disabled, editor, sourceMode],
+  );
 
   const applyColor = useCallback(
     (color: string) => {
-      const el = ref.current;
-      if (el) {
-        el.focus();
-        const sel = window.getSelection();
-        const saved = savedColorSelectionRef.current;
-        if (sel && saved && el.contains(saved.startContainer) && el.contains(saved.endContainer)) {
-          try {
-            sel.removeAllRanges();
-            sel.addRange(saved);
-          } catch {
-            // ignore
-          }
-        }
-        savedColorSelectionRef.current = null;
-      }
-      document.execCommand("foreColor", false, color);
-      handleInput();
-      setColorPopoverActive(false);
+      if (!editor || disabled || sourceMode) return;
+      if (!/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(color)) return;
+      editor.chain().focus().setColor(color).run();
+      setCustomColor(color);
     },
-    [handleInput],
+    [disabled, editor, sourceMode],
   );
+
+  const applyLink = useCallback(() => {
+    if (!editor || disabled || sourceMode) return;
+    const href = normalizeHref(linkUrl);
+    if (!href) return;
+    editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+  }, [disabled, editor, linkUrl, sourceMode]);
+
+  const removeLink = useCallback(() => {
+    if (!editor || disabled || sourceMode) return;
+    editor.chain().focus().extendMarkRange("link").unsetLink().run();
+    setLinkUrl("https://");
+  }, [disabled, editor, sourceMode]);
+
+  const applyImage = useCallback(() => {
+    if (!editor || disabled || sourceMode) return;
+    const src = imageUrl.trim();
+    if (!isSafeMerchantImageSrc(src)) return;
+    editor
+      .chain()
+      .focus()
+      .setImage({ src, alt: imageAlt.trim() || "Image" })
+      .run();
+    setImageUrl("https://");
+    setImageAlt("");
+  }, [disabled, editor, imageAlt, imageUrl, sourceMode]);
+
+  const insertTable = useCallback(() => {
+    if (!editor || disabled || sourceMode) return;
+    editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  }, [disabled, editor, sourceMode]);
+
+  const clearFormatting = useCallback(() => {
+    if (!editor || disabled || sourceMode) return;
+    editor.chain().focus().unsetAllMarks().clearNodes().run();
+  }, [disabled, editor, sourceMode]);
+
+  const enterSourceMode = useCallback(() => {
+    if (!editor || disabled) return;
+    const html = editor.getHTML();
+    setSourceValue(html === "<p></p>" ? "" : html);
+    setSourceError(null);
+    setSourceMode(true);
+  }, [disabled, editor]);
+
+  const exitSourceMode = useCallback(() => {
+    if (!editor || disabled) return;
+    const result = validateMerchantHtmlSource(sourceValue, lastEmitted.current);
+    if (!result.ok) {
+      setSourceError(result.error);
+      return;
+    }
+    const safe = result.html ? sanitizeMerchantHtml(result.html) : "";
+    const content = safe || "<p></p>";
+    editor.commands.setContent(content, { emitUpdate: false });
+    emitHtml(safe);
+    setSourceError(null);
+    setSourceMode(false);
+    syncToolbar(editor);
+  }, [disabled, editor, emitHtml, sourceValue, syncToolbar]);
 
   const toggleSource = useCallback(() => {
-    if (sourceMode) {
-      const safe = sanitizeHtml(sourceValue);
-      onChange(safe);
-      lastValueRef.current = safe;
-      if (ref.current) ref.current.innerHTML = toDisplayHtml(safe);
-    } else {
-      setSourceValue(value || "");
-    }
-    setSourceMode((prev) => !prev);
-  }, [sourceMode, sourceValue, value, onChange, toDisplayHtml]);
+    if (sourceMode) exitSourceMode();
+    else enterSourceMode();
+  }, [enterSourceMode, exitSourceMode, sourceMode]);
 
-  const colorPicker = (
-    <Box padding="300" minWidth="200px">
-      <BlockStack gap="300">
-        <InlineStack gap="150" wrap>
-          {COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              className="rich-text-color-swatch"
-              onClick={() => applyColor(c)}
-              style={{ background: c }}
-              aria-label={`Color ${c}`}
-            />
-          ))}
-        </InlineStack>
-        <Divider />
-        <InlineStack gap="200" blockAlign="center">
-          <Text as="span" variant="bodySm" tone="subdued">
-            Custom
-          </Text>
-          <input
-            id={colorInputId}
-            type="color"
-            value={customColor}
-            onChange={(e) => {
-              const v = e.target.value;
-              setCustomColor(v);
-              applyColor(v);
+  const blockLabel = BLOCK_OPTIONS.find((option) => option.value === block)?.label ?? "Paragraph";
+  const alignIcon: PolarIcon =
+    active.align === "center"
+      ? "text-align-center"
+      : active.align === "right"
+        ? "text-align-right"
+        : "text-align-left";
+
+  const variableMenu = variables.length ? (
+    <>
+      <Tip
+        id={`${baseId}-vars-tip`}
+        label={insertVariableLabel}
+        icon="hashtag"
+        disabled={disabled}
+        commandFor={`${baseId}-vars`}
+      />
+      <s-menu id={`${baseId}-vars`} accessibilityLabel={insertVariableLabel}>
+        {variables.map((variable) => (
+          <s-button
+            key={variable.token}
+            type="button"
+            onClick={() => {
+              if (sourceMode) {
+                setSourceValue((prev) => `${prev}${variable.token}`);
+                return;
+              }
+              editor?.chain().focus().insertContent(variable.token).run();
             }}
-            className="rich-text-color-input"
-            aria-label="Pick custom color"
-          />
-          <Text as="span" variant="bodySm" tone="subdued">
-            {customColor}
-          </Text>
-        </InlineStack>
-      </BlockStack>
-    </Box>
+          >
+            {variable.description ? `${variable.label} — ${variable.description}` : variable.label}
+          </s-button>
+        ))}
+      </s-menu>
+    </>
+  ) : null;
+
+  const paragraphControls = (
+    <>
+      <Tip
+        id={`${baseId}-block-tip`}
+        label={`Text style: ${blockLabel}`}
+        icon="text-title"
+        disabled={disabled || sourceMode}
+        commandFor={`${baseId}-block`}
+      >
+        {compact ? undefined : blockLabel}
+      </Tip>
+      <s-menu id={`${baseId}-block`} accessibilityLabel="Paragraph style">
+        {BLOCK_OPTIONS.map((option) => (
+          <s-button
+            key={option.value}
+            type="button"
+            variant={block === option.value ? "secondary" : "tertiary"}
+            onClick={() => setBlockFormat(option.value)}
+          >
+            {option.label}
+          </s-button>
+        ))}
+      </s-menu>
+    </>
   );
 
-  const toolbar = (
-    <Box background="bg-surface-secondary" padding="150" paddingInline="200">
-      <InlineStack gap="200" blockAlign="center" wrap>
-        {fullToolbar ? (
-          <Popover
-            active={formatPopoverActive}
-            autofocusTarget="first-node"
-            onClose={() => setFormatPopoverActive(false)}
-            activator={
-              <Button
-                size="slim"
-                variant="plain"
-                disclosure={formatPopoverActive ? "up" : "down"}
-                onClick={() => setFormatPopoverActive((p) => !p)}
-              >
-                {formatLabel}
-              </Button>
-            }
-          >
-            <OptionList
-              options={FORMAT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-              selected={[selectedFormat]}
-              onChange={(selected: string[]) => {
-                const v = selected[0];
-                if (v) {
-                  setFormat(v);
-                  setFormatPopoverActive(false);
-                }
-              }}
-            />
-          </Popover>
-        ) : null}
+  const inlineFormat = (
+    <>
+      <Tip
+        id={`${baseId}-bold`}
+        label="Bold"
+        icon="text-bold"
+        pressed={active.bold}
+        disabled={disabled || sourceMode || !editor}
+        onClick={() => editor?.chain().focus().toggleBold().run()}
+      />
+      <Tip
+        id={`${baseId}-italic`}
+        label="Italic"
+        icon="text-italic"
+        pressed={active.italic}
+        disabled={disabled || sourceMode || !editor}
+        onClick={() => editor?.chain().focus().toggleItalic().run()}
+      />
+      <Tip
+        id={`${baseId}-underline`}
+        label="Underline"
+        icon="text-underline"
+        pressed={active.underline}
+        disabled={disabled || sourceMode || !editor}
+        onClick={() => editor?.chain().focus().toggleUnderline().run()}
+      />
+    </>
+  );
 
-        <ButtonGroup>
-          <ToolbarTooltipButton
-            label="Bold"
-            icon={TextBoldIcon}
-            pressed={toolbarActive.bold}
-            onClick={() => exec("bold")}
-          />
-          <ToolbarTooltipButton
-            label="Italic"
-            icon={TextItalicIcon}
-            pressed={toolbarActive.italic}
-            onClick={() => exec("italic")}
-          />
-          <ToolbarTooltipButton
-            label="Underline"
-            icon={TextUnderlineIcon}
-            pressed={toolbarActive.underline}
-            onClick={() => exec("underline")}
-          />
-        </ButtonGroup>
-
-        {fullToolbar ? (
-          <>
-            <Popover
-              active={colorPopoverActive}
-              autofocusTarget="none"
-              onClose={() => {
-                savedColorSelectionRef.current = null;
-                setColorPopoverActive(false);
-              }}
-              activator={
-                <Tooltip content="Text color">
-                  <Button
-                    variant="plain"
-                    size="slim"
-                    icon={TextColorIcon}
-                    accessibilityLabel="Text color"
-                    onClick={() => {
-                      saveColorSelection();
-                      setColorPopoverActive((active) => !active);
+  const colorControls = (
+    <>
+      <Tip
+        id={`${baseId}-color-tip`}
+        label="Text colour"
+        icon="text-color"
+        disabled={disabled || sourceMode || !editor}
+        commandFor={`${baseId}-color`}
+        command="--toggle"
+      />
+      <s-popover id={`${baseId}-color`}>
+        <s-box padding="small">
+          <s-stack gap="small-200">
+            <s-stack direction="inline" gap="small-200">
+              {COLOR_SWATCHES.map((c) => (
+                <s-button
+                  key={c}
+                  type="button"
+                  variant="tertiary"
+                  accessibilityLabel={`Colour ${c}`}
+                  onClick={() => applyColor(c)}
+                >
+                  <span
+                    style={{
+                      display: "inline-block",
+                      width: 16,
+                      height: 16,
+                      borderRadius: 4,
+                      background: c,
+                      border: "1px solid rgba(0,0,0,.15)",
                     }}
                   />
-                </Tooltip>
-              }
+                </s-button>
+              ))}
+            </s-stack>
+            <s-color-field
+              label="Custom colour"
+              labelAccessibilityVisibility="exclusive"
+              value={customColor}
+              onChange={(event) => {
+                const next = event.currentTarget.value;
+                setCustomColor(next);
+                applyColor(next);
+              }}
+            />
+            <s-button
+              type="button"
+              variant="tertiary"
+              disabled={disabled || sourceMode}
+              onClick={() => editor?.chain().focus().unsetColor().run()}
             >
-              {colorPicker}
-            </Popover>
-
-            <ButtonGroup variant="segmented">
-              <ToolbarTooltipButton
-                label="Align left"
-                icon={TextAlignLeftIcon}
-                pressed={toolbarActive.align === "left"}
-                onClick={() => exec("justifyLeft")}
-              />
-              <ToolbarTooltipButton
-                label="Align center"
-                icon={TextAlignCenterIcon}
-                pressed={toolbarActive.align === "center"}
-                onClick={() => exec("justifyCenter")}
-              />
-              <ToolbarTooltipButton
-                label="Align right"
-                icon={TextAlignRightIcon}
-                pressed={toolbarActive.align === "right"}
-                onClick={() => exec("justifyRight")}
-              />
-              <ToolbarTooltipButton
-                label="Justify"
-                pressed={toolbarActive.align === "full"}
-                onClick={() => exec("justifyFull")}
-                customIcon={<JustifyIcon />}
-              />
-            </ButtonGroup>
-
-            <ButtonGroup>
-              <ToolbarTooltipButton
-                label="Bullet list"
-                icon={ListBulletedIcon}
-                onClick={() => exec("insertUnorderedList")}
-              />
-              <ToolbarTooltipButton
-                label="Numbered list"
-                icon={ListNumberedIcon}
-                onClick={() => exec("insertOrderedList")}
-              />
-            </ButtonGroup>
-
-            <ButtonGroup>
-              <ToolbarTooltipButton label="Insert link" icon={LinkIcon} onClick={openLinkModal} />
-              <ToolbarTooltipButton
-                label={sourceMode ? "Visual editor" : "HTML source"}
-                icon={CodeIcon}
-                pressed={sourceMode}
-                onClick={toggleSource}
-              />
-            </ButtonGroup>
-          </>
-        ) : null}
-      </InlineStack>
-    </Box>
+              Remove colour
+            </s-button>
+          </s-stack>
+        </s-box>
+      </s-popover>
+    </>
   );
 
-  const editorSurface = sourceMode ? (
-    <Box padding="200">
-      <TextField
-        id={`${editorId}-source`}
-        label="HTML source"
-        labelHidden
-        value={sourceValue}
-        onChange={(val) => {
-          setSourceValue(val);
-          onChange(sanitizeHtml(val));
-        }}
-        multiline={Math.max(4, Math.ceil(minHeight / 24))}
-        monospaced
-        autoComplete="off"
-        placeholder="HTML source..."
+  const alignControls = (
+    <>
+      <Tip
+        id={`${baseId}-align-tip`}
+        label="Text alignment"
+        icon={alignIcon}
+        disabled={disabled || sourceMode || !editor}
+        commandFor={`${baseId}-align`}
       />
-    </Box>
-  ) : (
-    <div
-      ref={ref}
-      id={editorId}
-      role="textbox"
-      aria-multiline
-      aria-label={label}
-      contentEditable
-      className="rich-text-body"
-      data-placeholder={placeholder}
-      onInput={handleInput}
-      onBlur={handleInput}
-      onFocus={refreshToolbarActive}
-      onKeyUp={refreshToolbarActive}
-      onMouseUp={refreshToolbarActive}
-      style={{ minHeight }}
-      suppressContentEditableWarning
-    />
+      <s-menu id={`${baseId}-align`} accessibilityLabel="Text alignment">
+        <s-button type="button" icon="text-align-left" onClick={() => editor?.chain().focus().setTextAlign("left").run()}>
+          Align left
+        </s-button>
+        <s-button type="button" icon="text-align-center" onClick={() => editor?.chain().focus().setTextAlign("center").run()}>
+          Align center
+        </s-button>
+        <s-button type="button" icon="text-align-right" onClick={() => editor?.chain().focus().setTextAlign("right").run()}>
+          Align right
+        </s-button>
+      </s-menu>
+    </>
+  );
+
+  const linkControls = (
+    <>
+      <Tip
+        id={`${baseId}-link-tip`}
+        label="Insert link"
+        icon="link"
+        pressed={active.link}
+        disabled={disabled || sourceMode || !editor}
+        commandFor={`${baseId}-link`}
+        command="--toggle"
+        onClick={() => {
+          const current = editor?.getAttributes("link").href;
+          setLinkUrl(typeof current === "string" && current ? current : "https://");
+        }}
+      />
+      <s-popover id={`${baseId}-link`}>
+        <s-box padding="base">
+          <s-stack gap="small">
+            <s-text-field
+              label="Link URL"
+              value={linkUrl}
+              placeholder="https://"
+              details="http(s), mailto, paths, or {{ variables }}"
+              disabled={disabled}
+              onInput={(event) => setLinkUrl(event.currentTarget.value)}
+            />
+            <s-stack direction="inline" gap="small">
+              <s-button type="button" variant="primary" disabled={disabled} onClick={applyLink}>
+                Apply
+              </s-button>
+              <s-button type="button" variant="tertiary" disabled={disabled || !active.link} onClick={removeLink}>
+                Remove
+              </s-button>
+            </s-stack>
+          </s-stack>
+        </s-box>
+      </s-popover>
+    </>
+  );
+
+  const imageControls = (
+    <>
+      <Tip
+        id={`${baseId}-image-tip`}
+        label="Insert image"
+        icon="image"
+        disabled={disabled || sourceMode || !editor}
+        commandFor={`${baseId}-image`}
+        command="--toggle"
+      />
+      <s-popover id={`${baseId}-image`}>
+        <s-box padding="base">
+          <s-stack gap="small">
+            <s-text-field
+              label="Image URL"
+              value={imageUrl}
+              placeholder="https://"
+              details="HTTPS URLs only"
+              disabled={disabled}
+              onInput={(event) => setImageUrl(event.currentTarget.value)}
+            />
+            <s-text-field
+              label="Alt text"
+              value={imageAlt}
+              disabled={disabled}
+              onInput={(event) => setImageAlt(event.currentTarget.value)}
+            />
+            <s-button type="button" variant="primary" disabled={disabled} onClick={applyImage}>
+              Insert image
+            </s-button>
+          </s-stack>
+        </s-box>
+      </s-popover>
+    </>
+  );
+
+  const listIndentClear = (
+    <>
+      <Tip
+        id={`${baseId}-table`}
+        label="Insert table"
+        icon="table"
+        disabled={disabled || sourceMode || !editor}
+        onClick={insertTable}
+      />
+      <Tip
+        id={`${baseId}-ul`}
+        label="Bullet list"
+        icon="list-bulleted"
+        pressed={active.bulletList}
+        disabled={disabled || sourceMode || !editor}
+        onClick={() => editor?.chain().focus().toggleBulletList().run()}
+      />
+      <Tip
+        id={`${baseId}-ol`}
+        label="Numbered list"
+        icon="list-numbered"
+        pressed={active.orderedList}
+        disabled={disabled || sourceMode || !editor}
+        onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+      />
+      <Tip
+        id={`${baseId}-outdent`}
+        label="Decrease indent"
+        icon="text-indent-remove"
+        disabled={disabled || sourceMode || !editor || !canLift}
+        onClick={() => editor?.chain().focus().liftListItem("listItem").run()}
+      />
+      <Tip
+        id={`${baseId}-indent`}
+        label="Increase indent"
+        icon="text-indent"
+        disabled={disabled || sourceMode || !editor || !canSink}
+        onClick={() => editor?.chain().focus().sinkListItem("listItem").run()}
+      />
+      <Tip
+        id={`${baseId}-clear`}
+        label="Clear formatting"
+        icon="delete"
+        disabled={disabled || sourceMode || !editor}
+        onClick={clearFormatting}
+      />
+    </>
+  );
+
+  const overflowMenu = (
+    <>
+      <Tip
+        id={`${baseId}-more-tip`}
+        label="More formatting"
+        icon="menu-horizontal"
+        disabled={disabled || sourceMode || !editor}
+        commandFor={`${baseId}-more`}
+      />
+      <s-menu id={`${baseId}-more`} accessibilityLabel="More formatting">
+        <s-button
+          type="button"
+          variant={active.strike ? "secondary" : "tertiary"}
+          onClick={() => editor?.chain().focus().toggleStrike().run()}
+        >
+          Strikethrough
+        </s-button>
+        {compact ? (
+          <>
+            <s-button type="button" icon="image" disabled={disabled || sourceMode} commandFor={`${baseId}-image`} command="--toggle">
+              Insert image
+            </s-button>
+            <s-button type="button" icon="table" disabled={disabled || sourceMode} onClick={insertTable}>
+              Insert table
+            </s-button>
+            <s-button
+              type="button"
+              icon="list-bulleted"
+              disabled={disabled || sourceMode}
+              onClick={() => editor?.chain().focus().toggleBulletList().run()}
+            >
+              Bullet list
+            </s-button>
+            <s-button
+              type="button"
+              icon="list-numbered"
+              disabled={disabled || sourceMode}
+              onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+            >
+              Numbered list
+            </s-button>
+            <s-button
+              type="button"
+              icon={"text-indent-remove" as never}
+              disabled={disabled || sourceMode || !canLift}
+              onClick={() => editor?.chain().focus().liftListItem("listItem").run()}
+            >
+              Decrease indent
+            </s-button>
+            <s-button
+              type="button"
+              icon={"text-indent" as never}
+              disabled={disabled || sourceMode || !canSink}
+              onClick={() => editor?.chain().focus().sinkListItem("listItem").run()}
+            >
+              Increase indent
+            </s-button>
+            <s-button type="button" icon="delete" disabled={disabled || sourceMode} onClick={clearFormatting}>
+              Clear formatting
+            </s-button>
+          </>
+        ) : null}
+        <s-button type="button" icon="undo" disabled={disabled || sourceMode || !canUndo} onClick={() => editor?.chain().focus().undo().run()}>
+          Undo
+        </s-button>
+        <s-button type="button" icon="redo" disabled={disabled || sourceMode || !canRedo} onClick={() => editor?.chain().focus().redo().run()}>
+          Redo
+        </s-button>
+      </s-menu>
+    </>
   );
 
   return (
-    <BlockStack gap="100">
-      <Modal
-        open={linkModalOpen}
-        onClose={closeLinkModal}
-        title="Insert link"
-        primaryAction={{ content: "Insert link", onAction: applyLink }}
-        secondaryActions={[{ content: "Cancel", onAction: closeLinkModal }]}
-      >
-        <Modal.Section>
-          <TextField
-            label="URL"
-            value={linkUrl}
-            onChange={setLinkUrl}
-            placeholder="https://"
-            autoComplete="url"
-            helpText="Supports Liquid, e.g. {{ shop.url }}/pages/contact"
-          />
-        </Modal.Section>
-      </Modal>
+    <s-stack gap="small-200">
+      {label ? <s-text type="strong">{label}</s-text> : null}
 
-      <Labelled id={sourceMode ? `${editorId}-source` : editorId} label={label}>
-        <Box
-          borderWidth="025"
-          borderColor="border"
-          borderRadius="200"
-          background="bg-surface"
-          overflow="hidden"
-          className="rich-text-editor-wrapper"
-        >
-          {toolbar}
-          <Divider borderColor="border" />
-          {editorSurface}
-        </Box>
-      </Labelled>
+      <div className="approvefy-rte-shell" data-compact={compact ? "true" : "false"}>
+        <div className="approvefy-rte__toolbar" ref={toolbarRef} role="toolbar" aria-label="Formatting">
+          <div className="approvefy-rte__toolbar-main">
+            {variableMenu}
+            {variables.length ? <Sep /> : null}
+            {paragraphControls}
+            <Sep />
+            {inlineFormat}
+            <Sep />
+            {colorControls}
+            {alignControls}
+            <Sep />
+            {linkControls}
+            {!compact ? (
+              <>
+                {imageControls}
+                <Sep />
+                {listIndentClear}
+              </>
+            ) : (
+              <>
+                {/* Image popover still mounted for overflow menu commandFor */}
+                <span className="approvefy-rte__sr-only">{imageControls}</span>
+              </>
+            )}
+            <Sep />
+            {overflowMenu}
+          </div>
+          <div className="approvefy-rte__toolbar-end">
+            <Tip
+              id={`${baseId}-source`}
+              label={sourceMode ? "Visual editor" : "HTML source"}
+              icon="code"
+              pressed={sourceMode}
+              disabled={disabled || !editor}
+              onClick={toggleSource}
+            />
+          </div>
+        </div>
 
-      {helpText ? (
-        <Box paddingBlockStart="100">
-          {typeof helpText === "string" ? (
-            <Text as="p" variant="bodySm" tone="subdued">
-              {helpText}
-            </Text>
-          ) : (
-            helpText
-          )}
-        </Box>
-      ) : null}
-    </BlockStack>
+        <s-divider />
+
+        {sourceMode ? (
+          <s-box padding="small">
+            <s-text-area
+              label="HTML source"
+              labelAccessibilityVisibility="exclusive"
+              value={sourceValue}
+              rows={Math.max(6, Math.ceil(minHeight / 22))}
+              disabled={disabled}
+              onInput={(event) => {
+                setSourceValue(event.currentTarget.value);
+                setSourceError(null);
+              }}
+            />
+            {sourceError ? <s-banner tone="critical">{sourceError}</s-banner> : null}
+            <s-box paddingBlockStart="small-200">
+              <s-stack direction="inline" gap="small">
+                <s-button type="button" variant="primary" disabled={disabled} onClick={exitSourceMode}>
+                  Apply HTML
+                </s-button>
+                <s-button
+                  type="button"
+                  variant="tertiary"
+                  disabled={disabled}
+                  onClick={() => {
+                    setSourceError(null);
+                    setSourceMode(false);
+                  }}
+                >
+                  Cancel
+                </s-button>
+              </s-stack>
+            </s-box>
+          </s-box>
+        ) : (
+          <div className="approvefy-rte" style={{ minHeight }}>
+            {editor ? <EditorContent editor={editor} /> : <s-spinner accessibilityLabel="Loading editor" />}
+          </div>
+        )}
+      </div>
+
+      {helpText ? (typeof helpText === "string" ? <s-text color="subdued">{helpText}</s-text> : helpText) : null}
+
+      <style>{`
+        .approvefy-rte-shell {
+          border: 1px solid var(--p-color-border, #c9cccf);
+          border-radius: var(--p-border-radius-200, 8px);
+          background: var(--p-color-bg-surface, #fff);
+          overflow: hidden;
+        }
+        .approvefy-rte-shell:focus-within {
+          border-color: var(--p-color-border-focus, #005bd3);
+          box-shadow: 0 0 0 1px var(--p-color-border-focus, #005bd3);
+        }
+        .approvefy-rte__toolbar {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          padding: 4px 6px;
+          background: var(--p-color-bg-surface, #fff);
+          flex-wrap: nowrap;
+          min-width: 0;
+        }
+        .approvefy-rte__toolbar-main {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          flex: 1 1 auto;
+          min-width: 0;
+          flex-wrap: nowrap;
+          overflow: hidden;
+        }
+        .approvefy-rte__toolbar-end {
+          display: flex;
+          align-items: center;
+          flex: 0 0 auto;
+          margin-inline-start: 2px;
+        }
+        .approvefy-rte__toolbar s-button {
+          flex: 0 0 auto;
+        }
+        .approvefy-rte__toolbar s-divider {
+          margin-inline: 2px;
+          align-self: stretch;
+          min-block-size: 20px;
+        }
+        .approvefy-rte__sr-only {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          padding: 0;
+          margin: -1px;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+          border: 0;
+        }
+        .approvefy-rte .tiptap,
+        .approvefy-rte .approvefy-rte__content {
+          min-height: ${Math.max(120, minHeight - 8)}px;
+          padding: 10px 12px;
+          outline: none;
+          font: inherit;
+          line-height: 1.5;
+          color: var(--p-color-text, #303030);
+          background: var(--p-color-bg-surface, #fff);
+        }
+        .approvefy-rte .tiptap p,
+        .approvefy-rte .approvefy-rte__content p { margin: 0 0 0.75em; }
+        .approvefy-rte .tiptap p:last-child,
+        .approvefy-rte .approvefy-rte__content p:last-child { margin-bottom: 0; }
+        .approvefy-rte .tiptap ul,
+        .approvefy-rte .tiptap ol,
+        .approvefy-rte .approvefy-rte__content ul,
+        .approvefy-rte .approvefy-rte__content ol {
+          margin: 0 0 0.75em;
+          padding-left: 1.25rem;
+        }
+        .approvefy-rte .tiptap a,
+        .approvefy-rte .approvefy-rte__content a {
+          color: var(--p-color-text-link, #005bd3);
+          text-decoration: underline;
+        }
+        .approvefy-rte .tiptap img,
+        .approvefy-rte .approvefy-rte__content img {
+          max-width: 100%;
+          height: auto;
+        }
+        .approvefy-rte .tiptap table,
+        .approvefy-rte .approvefy-rte__content table {
+          border-collapse: collapse;
+          width: 100%;
+          margin: 0 0 0.75em;
+        }
+        .approvefy-rte .tiptap td,
+        .approvefy-rte .tiptap th,
+        .approvefy-rte .approvefy-rte__content td,
+        .approvefy-rte .approvefy-rte__content th {
+          border: 1px solid var(--p-color-border, #c9cccf);
+          padding: 6px 8px;
+          vertical-align: top;
+        }
+        .approvefy-rte .tiptap h1,
+        .approvefy-rte .tiptap h2,
+        .approvefy-rte .tiptap h3,
+        .approvefy-rte .approvefy-rte__content h1,
+        .approvefy-rte .approvefy-rte__content h2,
+        .approvefy-rte .approvefy-rte__content h3 {
+          margin: 0 0 0.5em;
+          line-height: 1.25;
+          font-weight: 650;
+        }
+        .approvefy-rte .tiptap h1,
+        .approvefy-rte .approvefy-rte__content h1 { font-size: 1.5rem; }
+        .approvefy-rte .tiptap h2,
+        .approvefy-rte .approvefy-rte__content h2 { font-size: 1.25rem; }
+        .approvefy-rte .tiptap h3,
+        .approvefy-rte .approvefy-rte__content h3 { font-size: 1.1rem; }
+      `}</style>
+    </s-stack>
   );
 }
+
+export const RichTextEditor = forwardRef(RichTextEditorInner);
+RichTextEditor.displayName = "RichTextEditor";

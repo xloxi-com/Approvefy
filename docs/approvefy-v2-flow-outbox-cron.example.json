@@ -1,0 +1,9 @@
+{
+  "$comment": "INACTIVE EXAMPLE ONLY — do not merge into production vercel.json until release approval. Endpoint stays fail-closed unless APPROVEFY_FLOW_OUTBOX_CRON_ENABLED=1 and CRON_SECRET are set.",
+  "crons": [
+    {
+      "path": "/api/internal/flow-outbox-drain",
+      "schedule": "* * * * *"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "webmailTab": "Webmail / własna domena",
+  "gmailStep1": "Kliknij Użyj Gmail powyżej — host, port 587 i TLS uzupełnią się automatycznie.",
+  "gmailStep2": "Wpisz pełny Gmail w polach E-mail nadawcy i Nazwa użytkownika (np. ty@gmail.com).",
+  "gmailStep3Prefix": "Włącz weryfikację dwuetapową w koncie Google, a następnie utwórz",
+  "appPasswordLink": "hasło aplikacji",
+  "gmailStep3Suffix": "Użyj tego hasła tutaj — nie zwykłego hasła do Gmaila.",
+  "gmailStep4": "Wklej hasło aplikacji w polu Hasło.",
+  "gmailStep5": "Kliknij Zapisz u góry tej strony.",
+  "webmailStep1": "Uzyskaj dane SMTP od dostawcy poczty lub hostingu (Hostinger, GoDaddy, cPanel itd.).",
+  "webmailStep2": "Wpisz podany host SMTP (np. smtp.hostinger.com, mail.twójsklep.pl).",
+  "webmailStep3": "Port 587 z TLS lub 465 jeśli wymagane jest tylko SSL — sprawdź dokumentację.",
+  "webmailStep4": "E-mail nadawcy i użytkownik: pełny adres (np. info@twójsklep.pl).",
+  "webmailStep5": "Hasło: hasło skrzynki od dostawcy.",
+  "webmailStep6": "Nazwa nadawcy: jak widzą ją klienci (np. Twój sklep).",
+  "webmailStep7": "Kliknij Zapisz u góry tej strony."
+}

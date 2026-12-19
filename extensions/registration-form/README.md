@@ -43,12 +43,32 @@ Once enabled:
 extensions/registration-form/
 ├── shopify.extension.toml          # Extension configuration
 ├── blocks/
-│   └── app-embed.liquid             # App embed block with settings
+│   ├── app-embed.liquid             # App embed block with settings (loads storefront scripts)
+│   └── registration-form.liquid     # Registration Form section block
 ├── snippets/
-│   └── custom-registration-fields.liquid  # Form fields template
+│   ├── registration-form-embed.liquid  # Storefront config + script loader
+│   └── checkout-guard-early.liquid     # Early guest checkout guard
 └── assets/
-    ├── custom-registration.js       # JavaScript handler
-    └── custom-registration.css      # Styles
+    ├── registration-form.js / .css     # Registration form runtime + styles
+    └── guest-checkout-guard.js / .css  # Checkout guard runtime + styles
+```
+
+`registration-form.js` and `registration-form.css` load only where a form can render: `/account/register`,
+`/pages/customer-registration`, the theme editor, and pages with a Registration Form block. The checkout
+guard loads on every page while the app embed is on.
+
+## Editing the storefront scripts
+
+`assets/registration-form.js` and `assets/guest-checkout-guard.js` are minified build output. Edit the
+readable sources in `extensions-src/registration-form/` (kept outside this folder because Shopify uploads
+every extension file), then from the app root run:
+
+```
+npm run build:storefront   # regenerate the minified assets (also runs before npm run deploy)
+npm run check:storefront   # fail if the assets are out of date with the sources
+npm test                   # asset sync + per-page asset placement tests
+npm run test:storefront:e2e  # browser checks of checkout guard, sign-in redirect and form (needs Microsoft Edge;
+                             # the flag dropdown check also needs internet access to flagcdn.com)
 ```
 
 ## Customization

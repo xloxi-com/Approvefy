@@ -1,6 +1,5 @@
 import { memo, useCallback } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button } from "@shopify/polaris";
 import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
 
 export type PlanUpgradeLinkProps = {
@@ -10,7 +9,7 @@ export type PlanUpgradeLinkProps = {
   label?: string;
 };
 
-/** Plain Polaris button that opens in-app Pricing (upgrade path). */
+/** Polaris link-style button that opens in-app Pricing (upgrade path). */
 export const PlanUpgradeLink = memo(function PlanUpgradeLink({
   requiredPlan = "Standard",
   label,
@@ -25,12 +24,12 @@ export const PlanUpgradeLink = memo(function PlanUpgradeLink({
   const ctaLabel = label ?? `Upgrade — ${requiredPlan}+`;
 
   return (
-    <Button
-      variant="plain"
+    <s-button
+      variant="secondary"
       accessibilityLabel={`Open Pricing to upgrade to ${requiredPlan} or higher`}
       onClick={openPricing}
     >
       {ctaLabel}
-    </Button>
+    </s-button>
   );
 });

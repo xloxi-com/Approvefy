@@ -3,7 +3,8 @@
  * for Shopify Admin address APIs (countryCode / country_code).
  */
 
-const COUNTRY_ENTRIES: Array<{ code: string; name: string }> = [
+/** ISO 3166-1 alpha-2 catalog used by registration address + country requirements. */
+export const COUNTRY_ENTRIES: Array<{ code: string; name: string }> = [
     { code: "AF", name: "Afghanistan" },
     { code: "AL", name: "Albania" },
     { code: "DZ", name: "Algeria" },

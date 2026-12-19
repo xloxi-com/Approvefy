@@ -1,0 +1,23 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "t:name"
+handle = "approvefy-checkout-validation"
+uid = "d890597b-2939-314b-c2af-a38f667b9c40be1d0bda"
+type = "function"
+description = "t:description"
+
+  [[extensions.targeting]]
+  target = "cart.validations.generate.run"
+  input_query = "src/cart_validations_generate_run.graphql"
+  input_variables = { namespace = "$app:approvefy", key = "checkout_validation_config" }
+  export = "cart_validations_generate_run"
+
+  [extensions.build]
+  command = "cargo build --target=wasm32-unknown-unknown --release"
+  path = "target/wasm32-unknown-unknown/release/checkout-validation.wasm"
+  watch = ["src/**/*.rs", "src/**/*.graphql"]
+
+  [extensions.ui.paths]
+  create = "/app/settings?section=checkout-protection"
+  details = "/app/settings?section=checkout-protection"

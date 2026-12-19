@@ -1,4 +1,4 @@
-/* Checkout block modal (guest-checkout-guard.js) — always loaded with the app embed */
+/* Checkout approval popup (guest-checkout-guard.js) — Theme App Extension only */
 .approvefy-checkout-block-overlay {
   position: fixed;
   inset: 0;
@@ -6,11 +6,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: rgba(15, 23, 42, 0.55);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
   box-sizing: border-box;
 }
 .approvefy-checkout-block-overlay *,
@@ -21,7 +23,7 @@
 .approvefy-checkout-block-panel {
   position: relative;
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
   padding: 28px 24px 24px;
   background: #fff;
   border-radius: 16px;
@@ -43,8 +45,8 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   margin: 0;
   padding: 0;
   border: none;
@@ -62,9 +64,13 @@
   background: #f3f4f6;
   color: #111827;
 }
+.approvefy-checkout-block-close:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
 .approvefy-checkout-block-title {
-  margin: 0 40px 12px 0;
-  font-size: 20px;
+  margin: 0 44px 12px 0;
+  font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #0f172a;
@@ -72,7 +78,7 @@
 }
 .approvefy-checkout-block-message {
   margin: 0 0 24px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.6;
   color: #4b5563;
   white-space: pre-wrap;
@@ -80,30 +86,58 @@
 }
 .approvefy-checkout-block-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
 }
 .approvefy-checkout-block-btn {
   min-height: 44px;
-  padding: 0 22px;
-  border-radius: 999px;
-  font-size: 15px;
+  min-width: 120px;
+  padding: 0 20px;
+  border-radius: 10px;
+  font-size: 0.9375rem;
   font-weight: 600;
   cursor: pointer;
-  border: none;
+  border: 1px solid transparent;
   font-family: inherit;
+  flex: 1 1 auto;
 }
 .approvefy-checkout-block-btn-primary {
-  background: #22c55e;
-  color: #020617;
+  background: #111827;
+  color: #fff;
+  border-color: #111827;
 }
 .approvefy-checkout-block-btn-primary:hover {
-  background: #16a34a;
-  color: #fff;
+  background: #030712;
 }
 .approvefy-checkout-block-btn-primary:focus-visible {
-  outline: 2px solid #15803d;
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
+}
+.approvefy-checkout-block-btn-secondary {
+  background: #fff;
+  color: #111827;
+  border-color: #d1d5db;
+}
+.approvefy-checkout-block-btn-secondary:hover {
+  background: #f9fafb;
+  border-color: #9ca3af;
+}
+.approvefy-checkout-block-btn-secondary:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .approvefy-checkout-block-panel {
+    padding: 24px 18px 18px;
+    border-radius: 14px;
+  }
+  .approvefy-checkout-block-actions {
+    flex-direction: column-reverse;
+  }
+  .approvefy-checkout-block-btn {
+    width: 100%;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .approvefy-checkout-block-panel {

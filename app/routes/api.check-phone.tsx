@@ -3,22 +3,48 @@ import { authenticate } from "../shopify.server";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import { checkPhoneExists } from "../models/approval.server";
 import { normalizeRegistrationPhone } from "../lib/registration-phone";
+import { checkPhoneRateLimits } from "../lib/rate-limit-durable.server";
 
 /**
- * GET /api/check-phone?shop=xxx&phone=yyy
+ * GET /api/check-phone?phone=yyy (via authenticated Shopify App Proxy)
  * Used by registration form to show "already registered" at the phone field.
  */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const noCacheHeaders = {
+    "Content-Type": "application/json",
+    "Cache-Control": "private, no-cache, no-store, must-revalidate",
+  };
   try {
     const { admin, session } = await authenticate.public.appProxy(request);
     if (!admin || !session?.shop) {
       return new Response(
         JSON.stringify({ taken: false, error: "Unauthorized" }),
         {
-          status: 200,
+          status: 401,
+          headers: noCacheHeaders,
+        }
+      );
+    }
+
+    const url = new URL(request.url);
+    const phone = normalizeRegistrationPhone(url.searchParams.get("phone") || "");
+
+    const rate = await checkPhoneRateLimits({
+      shop: session.shop,
+      phoneNormalized: phone,
+    });
+    if (!rate.allowed) {
+      const status = rate.reason === "unavailable" ? 503 : 429;
+      return new Response(
+        JSON.stringify({
+          taken: false,
+          error: status === 503 ? "Temporarily unavailable" : "Too many requests",
+        }),
+        {
+          status,
           headers: {
-            "Content-Type": "application/json",
-            "Access-Control-Allow-Origin": "*",
+            ...noCacheHeaders,
+            "Retry-After": String(rate.retryAfterSeconds || 30),
           },
         }
       );
@@ -27,41 +53,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     if (!(await shopHasActiveAppSubscription(admin, session.shop))) {
       return new Response(JSON.stringify({ taken: false, subscriptionRequired: true }), {
         status: 403,
-        headers: {
-          "Content-Type": "application/json",
-          "Access-Control-Allow-Origin": "*",
-        },
+        headers: noCacheHeaders,
       });
     }
 
-    const url = new URL(request.url);
-    const phone = normalizeRegistrationPhone(url.searchParams.get("phone") || "");
     if (!phone) {
       return new Response(JSON.stringify({ taken: false }), {
         status: 200,
-        headers: {
-          "Content-Type": "application/json",
-          "Access-Control-Allow-Origin": "*",
-        },
+        headers: noCacheHeaders,
       });
     }
 
     const taken = await checkPhoneExists(session.shop, phone, admin);
     return new Response(JSON.stringify({ taken }), {
       status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-      },
+      headers: noCacheHeaders,
     });
-  } catch (e) {
-    console.error("Check phone error:", e);
+  } catch {
     return new Response(JSON.stringify({ taken: false }), {
       status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-      },
+      headers: noCacheHeaders,
     });
   }
 };

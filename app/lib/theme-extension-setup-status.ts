@@ -78,3 +78,29 @@ export function blockTypeMatchesApprovefyBlock(type: unknown, blockHandle: strin
 
   return false;
 }
+
+export type RegistrationPageSetupVerificationInput = {
+  pageExists: boolean;
+  pageUsesDedicatedTemplate: boolean;
+  templateFileExists: boolean;
+  blockOnTemplate: boolean;
+  themeCheckAvailable: boolean;
+  extensionBlockActive?: boolean;
+};
+
+/**
+ * Verifies that "Add registration page" is genuinely complete on the published theme:
+ * - /pages/customer-registration exists
+ * - the page uses template suffix "customer-registration"
+ * - the dedicated template file exists and contains an active Registration Form block
+ *   (or, when theme file reads are unavailable, the extension activation API reports it active)
+ */
+export function isRegistrationPageSetupComplete(
+  input: RegistrationPageSetupVerificationInput,
+): boolean {
+  if (!input.pageExists || !input.pageUsesDedicatedTemplate) return false;
+  if (input.themeCheckAvailable) {
+    return input.templateFileExists && input.blockOnTemplate;
+  }
+  return input.extensionBlockActive === true;
+}

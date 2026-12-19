@@ -14,6 +14,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   invalidatePlanDerivedCaches(shop);
   invalidateAppInstallSetupCache(shop);
 
+  // Tombstone offline refresh leases (bump generation) before Session delete so a
+  // stale refresh worker cannot reclaim/persist under a recycled generation
+  // (Phase 13J.7E / 13J.7E.1).
+  try {
+    const { revokeOfflineRefreshLeasesForShop } = await import(
+      "../lib/offline-token-refresh-lease.server"
+    );
+    await revokeOfflineRefreshLeasesForShop(shop, db);
+  } catch {
+    // Schema may be absent when coordinator migration not applied.
+  }
+
   // Webhook requests can trigger multiple times and after an app has already been uninstalled.
   // If this webhook already ran, the session may have been deleted previously.
   if (session) {

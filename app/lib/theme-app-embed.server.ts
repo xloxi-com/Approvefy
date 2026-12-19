@@ -49,24 +49,13 @@ function appEmbedBlockType(): string {
 function appEmbedBlockPayload(): {
   type: string;
   disabled: boolean;
-  settings: {
-    enable_custom_registration: boolean;
-    pending_message: string;
-    pending_message_fr: string;
-    form_id: string;
-  };
+  settings: Record<string, never>;
 } {
+  // Theme Editor schema is guidance-only; Admin metafields own configuration.
   return {
     type: appEmbedBlockType(),
     disabled: false,
-    settings: {
-      enable_custom_registration: true,
-      pending_message:
-        "Thank you for registering! Your account is pending approval. You will receive an email once approved.",
-      pending_message_fr:
-        "Merci pour votre inscription ! Votre compte est en attente d'approbation. Vous recevrez un e-mail une fois approuvé.",
-      form_id: "",
-    },
+    settings: {},
   };
 }
 

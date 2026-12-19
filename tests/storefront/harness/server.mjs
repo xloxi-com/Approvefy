@@ -1,0 +1,364 @@
+/**
+ * Local storefront harness for the `registration-form` theme app extension.
+ *
+ * Renders the extension's real Liquid (app embed + Registration Form block) with liquidjs inside a
+ * minimal theme layout, and mocks the App Proxy (`/apps/customer-approval/*`) and `/cart.js`.
+ * No Shopify store, app server, or database is involved.
+ *
+ * Usage: node tests/storefront/harness/server.mjs --ext <extensionDir> --port <port>
+ *          [--latency <ms>] [--kbps <kilobits/s>] [--config-latency <ms>]
+ *
+ * Per-request scenario flags (query string, persisted in a cookie by /__scenario):
+ *   customer=guest|approved|pending, design=1, formOff=1, embedOff=1
+ */
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath } from "node:url";
+import { Liquid } from "liquidjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(name);
+  return i !== -1 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
+}
+
+const extDir = path.resolve(arg("--ext", path.join(here, "../../../extensions/registration-form")));
+const port = Number(arg("--port", "4101"));
+const latencyMs = Number(arg("--latency", "0"));
+const kbps = Number(arg("--kbps", "0"));
+const configLatencyMs = Number(arg("--config-latency", "120"));
+const themeCssKb = Number(arg("--theme-css-kb", "0"));
+
+const SHOP = "approvefy-harness.myshopify.com";
+const mockConfig = JSON.parse(fs.readFileSync(path.join(here, "mock-config.json"), "utf8"));
+
+const engine = new Liquid({
+  root: [path.join(extDir, "snippets")],
+  extname: ".liquid",
+  strictFilters: true,
+  jsTruthy: false,
+});
+
+function registerSkipBlock(tagName) {
+  const endName = `end${tagName}`;
+  engine.registerTag(tagName, {
+    parse(_token, remainTokens) {
+      let token;
+      while ((token = remainTokens.shift())) {
+        if (token.name === endName) return;
+      }
+      throw new Error(`{% ${tagName} %} not closed`);
+    },
+    render() {
+      return "";
+    },
+  });
+}
+registerSkipBlock("schema");
+registerSkipBlock("doc");
+
+engine.registerFilter("asset_url", (file) => `/ext-assets/${file}`);
+engine.registerFilter(
+  "stylesheet_tag",
+  (url) => `<link href="${url}" rel="stylesheet" type="text/css" media="all" />`,
+);
+engine.registerFilter("preload_tag", (url, ...kw) => {
+  const as = kw.find((k) => Array.isArray(k) && k[0] === "as")?.[1] || "script";
+  return `<link href="${url}" as="${as}" rel="preload">`;
+});
+
+function readBlock(file) {
+  const src = fs.readFileSync(path.join(extDir, "blocks", file), "utf8");
+  const m = src.match(/{%\s*schema\s*%}([\s\S]*?){%\s*endschema\s*%}/);
+  const schema = m ? JSON.parse(m[1]) : { settings: [] };
+  const defaults = {};
+  for (const s of schema.settings || []) if ("default" in s) defaults[s.id] = s.default;
+  return { src, defaults };
+}
+
+function customerFor(state) {
+  if (state !== "approved" && state !== "pending") return null;
+  return {
+    id: state === "approved" ? 9001001 : 9001002,
+    email: `${state}@example.com`,
+    first_name: "Test",
+    last_name: state === "approved" ? "Approved" : "Pending",
+    tags: state === "approved" ? ["status:approved"] : ["status:pending"],
+  };
+}
+
+function parseScenario(req, url) {
+  const cookie = Object.fromEntries(
+    (req.headers.cookie || "")
+      .split(";")
+      .map((c) => c.trim().split("="))
+      .filter((p) => p[0]),
+  );
+  const pick = (k, d) => url.searchParams.get(k) ?? cookie[`h_${k}`] ?? d;
+  return {
+    customer: pick("customer", "guest"),
+    design: pick("design", "0") === "1",
+    formOff: pick("formOff", "0") === "1",
+    embedOff: pick("embedOff", "0") === "1",
+    countryField: pick("countryField", "0") === "1",
+  };
+}
+
+/** Country select listing every country (scrollable dropdown), appended when `countryField=1`. */
+const COUNTRY_FIELD = { label: "Country", type: "country", required: true, enabled: true, step: 1, showAllCountries: true };
+
+const PAGES = {
+  "/": { pageType: "index", title: "Home", body: () => `<h1>Home</h1><p>Welcome.</p>` },
+  "/products/widget": {
+    pageType: "product",
+    title: "Widget",
+    body: () => `
+      <h1>Widget</h1>
+      <form action="/cart/add" method="post" id="product-form">
+        <input type="hidden" name="id" value="1">
+        <button type="submit" name="add" id="add-to-cart">Add to cart</button>
+        <div data-shopify="payment-button" class="shopify-payment-button">
+          <button type="button" class="shopify-payment-button__button" id="buy-it-now">Buy it now</button>
+        </div>
+      </form>`,
+  },
+  "/cart": {
+    pageType: "cart",
+    title: "Cart",
+    body: () => `
+      <h1>Cart</h1>
+      <form action="/cart" method="post" id="cart-form">
+        <button type="submit" name="checkout" id="checkout-button">Check out</button>
+      </form>`,
+  },
+  "/pages/customer-registration": {
+    pageType: "page",
+    handle: "customer-registration",
+    title: "Customer registration",
+    block: true,
+  },
+  "/pages/wholesale": { pageType: "page", handle: "wholesale", title: "Wholesale", block: true },
+  "/account/register": {
+    pageType: "customers/register",
+    title: "Create account",
+    body: () => `
+      <h1>Create account</h1>
+      <form method="post" action="/account" id="create_customer" accept-charset="UTF-8">
+        <input type="hidden" name="form_type" value="create_customer">
+        <label for="RegisterForm-email">Email</label>
+        <input type="email" name="customer[email]" id="RegisterForm-email">
+        <button>Create</button>
+      </form>`,
+  },
+  "/account/login": { pageType: "customers/login", title: "Login", body: () => `<h1>Login</h1>` },
+  "/checkout": { pageType: "checkout", title: "Checkout", body: () => `<h1 id="checkout-reached">Checkout</h1>` },
+};
+
+async function renderPage(pathname, scenario) {
+  const page = PAGES[pathname];
+  const customer = customerFor(scenario.customer);
+  const globals = {
+    shop: { permanent_domain: SHOP, address: { country_code: "US" }, metafields: {} },
+    localization: {
+      country: { iso_code: "US" },
+      available_countries: [{ iso_code: "US" }, { iso_code: "CA" }, { iso_code: "GB" }],
+    },
+    customer,
+    routes: {
+      root_url: "/",
+      account_url: "/account",
+      account_login_url: "/account/login",
+      storefront_login_url: "/account/login",
+    },
+    pages: {
+      contact: { url: "/pages/contact" },
+      "customer-registration": { url: "/pages/customer-registration" },
+    },
+    request: { design_mode: scenario.design, page_type: page.pageType, locale: { iso_code: "en" } },
+    page: page.pageType === "page" ? { handle: page.handle, title: page.title } : null,
+    app: null,
+  };
+
+  let embedHtml = "";
+  if (!scenario.embedOff) {
+    const embed = readBlock("app-embed.liquid");
+    const settings = { ...embed.defaults };
+    if (scenario.formOff) settings.enable_custom_registration = false;
+    embedHtml = await engine.parseAndRender(embed.src, { ...globals, block: { settings } }, { globals });
+  }
+
+  let content;
+  if (page.block) {
+    const block = readBlock("registration-form.liquid");
+    const blockHtml = await engine.parseAndRender(
+      block.src,
+      { ...globals, block: { settings: { ...block.defaults } } },
+      { globals },
+    );
+    content = `<div id="shopify-section-template--main" class="shopify-section"><div class="page-width"><h1 class="main-page-title">${page.title}</h1></div></div>
+      <div id="shopify-section-template--apps" class="shopify-section"><div id="shopify-block-approvefy" class="shopify-block shopify-app-block">${blockHtml}</div></div>`;
+  } else {
+    content = `<div class="shopify-section">${page.body()}</div>`;
+  }
+
+  const customerId = customer ? customer.id : null;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${page.title} – Harness</title>
+<script>
+  window.__harness = { t0: performance.now(), marks: {} };
+  (function () {
+    function mark(name) { if (!(name in window.__harness.marks)) window.__harness.marks[name] = Math.round(performance.now()); }
+    new MutationObserver(function () {
+      if (document.querySelector('#custom-registration-form')) mark('formRendered');
+      if (document.querySelector('.approvefy-embed-required-notice')) mark('blockNotice');
+    }).observe(document.documentElement, { childList: true, subtree: true });
+    window.__harnessMark = mark;
+    window.__harness.cls = 0;
+    window.__harness.shifts = [];
+    try {
+      new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (e) {
+          if (e.hadRecentInput) return;
+          window.__harness.cls += e.value;
+          window.__harness.shifts.push({ t: Math.round(e.startTime), v: Math.round(e.value * 10000) / 10000 });
+        });
+      }).observe({ type: 'layout-shift', buffered: true });
+    } catch (e) {}
+  })();
+  window.Shopify = { shop: ${JSON.stringify(SHOP)}, designMode: ${scenario.design}, routes: { root: "/" } };
+  window.ShopifyAnalytics = { meta: { page: { customerId: ${customerId === null ? "undefined" : customerId} } } };
+  window.__st = { cid: ${customerId === null ? "undefined" : customerId} };
+</script>
+<link rel="stylesheet" href="/theme/base.css">
+${embedHtml}
+</head>
+<body>
+<div id="shopify-section-header" class="shopify-section shopify-section-group-header-group section-header">
+  <header class="header">
+    <a href="/" class="header__heading-link" rel="home">Harness Store</a>
+    <nav><a href="/products/widget">Widget</a> <a href="/cart">Cart</a></nav>
+    <a href="/account" class="header__icon header__icon--account" id="header-account-link">Account</a>
+  </header>
+</div>
+<main id="MainContent" class="content-for-layout">
+${content}
+</main>
+<footer><a href="/pages/contact">Contact</a></footer>
+</body>
+</html>`;
+}
+
+const THEME_CSS =
+  `body{font-family:system-ui,sans-serif;margin:0}header{display:flex;gap:16px;padding:16px;border-bottom:1px solid #ddd}main{padding:24px;max-width:960px;margin:0 auto}` +
+  // Optional filler that never matches, so a realistically sized theme stylesheet competes for bandwidth.
+  Array.from({ length: Math.ceil((themeCssKb * 1024) / 64) }, (_, i) =>
+    `.t${i.toString(36)}-${((i * 2654435761) >>> 0).toString(36)}{margin:${i % 13}px ${i % 7}px;color:#${((i * 40503) & 0xffffff).toString(16).padStart(6, "0")}}`,
+  ).join("");
+
+function send(req, res, status, headers, body, extraDelayMs = 0) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  let out = buf;
+  const h = { ...headers };
+  if (/gzip/.test(req.headers["accept-encoding"] || "") && buf.length > 1024 && /text|javascript|json|css/.test(h["Content-Type"] || "")) {
+    out = zlib.gzipSync(buf, { level: 9 });
+    h["Content-Encoding"] = "gzip";
+  }
+  h["Content-Length"] = out.length;
+  h["Timing-Allow-Origin"] = "*";
+  const transferMs = kbps > 0 ? (out.length * 8) / kbps : 0;
+  const delay = latencyMs + extraDelayMs + transferMs;
+  setTimeout(() => {
+    res.writeHead(status, h);
+    res.end(out);
+  }, delay);
+}
+
+const requestLog = [];
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const p = url.pathname;
+  if (!p.startsWith("/__")) requestLog.push({ t: Date.now(), method: req.method, path: p + url.search });
+  try {
+    if (p === "/__log") {
+      return send(req, res, 200, { "Content-Type": "application/json" }, JSON.stringify(requestLog));
+    }
+    if (p === "/__reset") {
+      requestLog.length = 0;
+      return send(req, res, 200, { "Content-Type": "text/plain" }, "ok");
+    }
+    if (p === "/__scenario") {
+      const s = parseScenario(req, url);
+      const cookies = Object.entries(s).map(([k, v]) => `h_${k}=${typeof v === "boolean" ? (v ? "1" : "0") : v}; Path=/`);
+      res.writeHead(200, { "Set-Cookie": cookies, "Content-Type": "application/json" });
+      return res.end(JSON.stringify(s));
+    }
+    if (p === "/theme/base.css") {
+      return send(req, res, 200, { "Content-Type": "text/css", "Cache-Control": "no-store" }, THEME_CSS);
+    }
+    if (p.startsWith("/ext-assets/")) {
+      const file = path.join(extDir, "assets", path.basename(p));
+      if (!fs.existsSync(file)) return send(req, res, 404, { "Content-Type": "text/plain" }, "missing asset");
+      const type = file.endsWith(".css") ? "text/css" : "application/javascript";
+      return send(req, res, 200, { "Content-Type": type, "Cache-Control": "no-store" }, fs.readFileSync(file));
+    }
+    if (p === "/apps/customer-approval/config") {
+      const customerId = url.searchParams.get("customerShopifyId");
+      const payload = { ...mockConfig };
+      if (parseScenario(req, url).countryField) payload.fields = [...mockConfig.fields, COUNTRY_FIELD];
+      if (customerId) {
+        payload.loggedInCustomerHasPendingRegistration = customerId === "9001002";
+        payload.storefrontCustomerTags = customerId === "9001001" ? ["status:approved"] : ["status:pending"];
+      }
+      return send(
+        req,
+        res,
+        200,
+        { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+        JSON.stringify(payload),
+        configLatencyMs,
+      );
+    }
+    if (p === "/apps/customer-approval/check-phone") {
+      return send(req, res, 200, { "Content-Type": "application/json" }, JSON.stringify({ exists: false }));
+    }
+    if (p === "/cart.js") {
+      const s = parseScenario(req, url);
+      const c = customerFor(s.customer);
+      return send(
+        req,
+        res,
+        200,
+        { "Content-Type": "application/json", "Cache-Control": "no-store" },
+        JSON.stringify({ token: "harness", items: [], item_count: 0, customer_id: c ? c.id : null }),
+      );
+    }
+    if (req.method === "POST" && p === "/cart/add") {
+      res.writeHead(302, { Location: "/cart" });
+      return res.end();
+    }
+    if (req.method === "POST" && p === "/cart") {
+      res.writeHead(302, { Location: "/checkout" });
+      return res.end();
+    }
+    if (PAGES[p]) {
+      const html = await renderPage(p, parseScenario(req, url));
+      return send(req, res, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, html);
+    }
+    return send(req, res, 404, { "Content-Type": "text/plain" }, "not found");
+  } catch (err) {
+    console.error(err);
+    return send(req, res, 500, { "Content-Type": "text/plain" }, String(err && err.stack ? err.stack : err));
+  }
+});
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(`storefront harness: http://127.0.0.1:${port}  ext=${extDir}`);
+});

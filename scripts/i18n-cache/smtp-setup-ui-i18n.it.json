@@ -1,0 +1,17 @@
+{
+  "webmailTab": "Webmail / dominio personalizzato",
+  "gmailStep1": "Fai clic su Usa Gmail sopra: host, porta 587 e TLS si compilano automaticamente.",
+  "gmailStep2": "Inserisci il Gmail completo in Email mittente e Nome utente (es. tuo@gmail.com).",
+  "gmailStep3Prefix": "Attiva la verifica in due passaggi nel tuo account Google e crea una",
+  "appPasswordLink": "password per le app",
+  "gmailStep3Suffix": "Usa quella password qui, non la password Gmail normale.",
+  "gmailStep4": "Incolla la password per le app nel campo Password.",
+  "gmailStep5": "Fai clic su Salva in alto in questa pagina.",
+  "webmailStep1": "Ottieni i dati SMTP dal provider email o hosting (Hostinger, GoDaddy, cPanel, ecc.).",
+  "webmailStep2": "Inserisci l’host SMTP fornito (es. smtp.hostinger.com, mail.tuonegozio.it).",
+  "webmailStep3": "Porta 587 con TLS attivo, oppure 465 se è richiesto solo SSL — controlla la documentazione.",
+  "webmailStep4": "Email mittente e utente: indirizzo completo (es. info@tuonegozio.it).",
+  "webmailStep5": "Password: quella della casella fornita dal provider.",
+  "webmailStep6": "Nome mittente: come appare ai clienti (es. Il tuo negozio).",
+  "webmailStep7": "Fai clic su Salva in alto in questa pagina."
+}

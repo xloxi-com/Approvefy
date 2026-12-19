@@ -1,0 +1,154 @@
+/**
+ * Phase 16 — Notification editor effective-content contract and simplified UI.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+import { loadTsModule } from "../lib/load-ts.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+
+const effective = await loadTsModule("app/lib/email-v2/effective-content.ts");
+const resolve = await loadTsModule("app/lib/email-v2/resolve-content.ts");
+const render = await loadTsModule("app/lib/email-v2/render-email.ts");
+const branding = await loadTsModule("app/lib/email-v2/branding.ts");
+const workspace = read("app/components/email-templates/EmailCustomizerWorkspace.tsx");
+const brandingUi = read("app/components/email-templates/EmailBrandingFields.tsx");
+const uploadRoute = read("app/routes/app.api.email-branding-logo.tsx");
+const publicLogoRoute = read("app/routes/api.email-branding-logo.$shopHash.$fileId.tsx");
+
+test("editor fields that are empty still resolve the same builtins as preview/render", () => {
+  const cas = branding.applyEmailBranding(
+    {
+      emailOnApprove: true,
+      // Intentionally empty heading / button fields — matches the screenshot bug.
+      approveEmailSubject: "Your account has been approved",
+      approveEmailBody: "Your account has been approved.",
+      approveEmailHeaderTitle: "",
+      approveEmailButtonText: "",
+      approveEmailButtonUrl: "",
+    },
+    branding.brandingFromLayout("corporate", { shopName: "TEST" }),
+  );
+
+  const eff = effective.resolveEffectiveEmailContent("approval", cas, { locale: "en", defaultLanguage: "en" });
+  assert.equal(eff.heading.value, "Account approved");
+  assert.equal(eff.buttonText.value, "Sign in");
+  assert.match(eff.buttonUrl.value, /activation_url/);
+  assert.equal(eff.heading.isOverride, false);
+  assert.equal(eff.buttonText.isOverride, false);
+
+  const model = resolve.resolveEmailRenderModel("approval", cas, null, {
+    shopName: "TEST",
+    logoUrl: "",
+    primaryColor: "",
+    contactEmail: "",
+    shopUrl: "",
+    secondaryColor: "",
+    slogan: "",
+  }, { locale: "en" });
+
+  assert.equal(model.headerTitle, eff.heading.value);
+  assert.equal(model.buttonText, eff.buttonText.value);
+  assert.equal(model.buttonUrl, eff.buttonUrl.value);
+  assert.match(model.bodyHtml, /approved/i);
+  // Legacy stock subject/body must not surface as empty or unrelated copy.
+  assert.notEqual(model.subject.toLowerCase(), "your account has been approved");
+  assert.match(model.subject, /approved/i);
+  // Short legacy message must resolve to the full built-in body, matching preview.
+  assert.match(eff.message.value, /Hello \{\{ customer\.first_name \}\}/);
+  assert.match(model.bodyHtml, /customer account/i);
+});
+
+test("opening editor must not persist builtins; storage helper strips stock defaults", () => {
+  assert.equal(effective.storageValueForEditorInput("approval", "heading", "Account approved", "en"), "");
+  assert.equal(effective.storageValueForEditorInput("approval", "buttonText", "Sign in", "en"), "");
+  assert.equal(effective.storageValueForEditorInput("approval", "heading", "Welcome aboard", "en"), "Welcome aboard");
+  // Cleared message is intentional-empty (not missing), so preview will not revive builtins.
+  assert.equal(
+    effective.storageValueForEditorInput("approval", "message", "", "en"),
+    effective.INTENTIONAL_EMPTY_EMAIL_COPY,
+  );
+});
+
+test("custom destination and notification footer flags are detected", () => {
+  const cas = {
+    approveEmailButtonUrl: "https://example.com/custom-login",
+    approveEmailFooterText: "Only for this email",
+  };
+  const eff = effective.resolveEffectiveEmailContent("approval", cas, { locale: "en" });
+  assert.equal(eff.hasCustomButtonUrl, true);
+  assert.equal(eff.hasNotificationFooter, true);
+  assert.equal(eff.buttonUrl.value, "https://example.com/custom-login");
+  assert.equal(eff.footer.value, "Only for this email");
+});
+
+test("reset notification content clears overrides for selected language only", () => {
+  const cas = {
+    approveEmailSubject: "Custom subject",
+    approveEmailHeaderTitle: "Custom heading",
+    approveEmailBody: "Custom body",
+    approveEmailButtonText: "Go",
+    approveEmailTranslations: {
+      fr: { subject: "Sujet FR", headerTitle: "Titre FR" },
+    },
+  };
+  const resetEn = effective.resetNotificationContentDraft("approval", cas, "en", "en");
+  assert.equal(resetEn.approveEmailSubject, "");
+  assert.equal(resetEn.approveEmailHeaderTitle, "");
+  assert.ok(resetEn.approveEmailTranslations?.fr);
+
+  const resetFr = effective.resetNotificationContentDraft("approval", cas, "fr", "en");
+  assert.equal(resetFr.approveEmailSubject, "Custom subject");
+  assert.equal(resetFr.approveEmailTranslations?.fr, undefined);
+});
+
+test("workspace uses effective content, compact variable menu, no primary destination/footer fields by default", () => {
+  assert.match(workspace, /resolveEffectiveEmailContent/);
+  assert.match(workspace, /storageValueForEditorInput/);
+  assert.match(workspace, /effective\.heading\.value/);
+  assert.match(workspace, /effective\.buttonText\.value/);
+  assert.match(workspace, /insertVariableLabel|variables=\{/);
+  assert.match(workspace, /destinationHint/);
+  assert.match(workspace, /footerFromBranding/);
+  assert.match(workspace, /resetNotificationContentDraft/);
+  assert.match(workspace, /ecUi\.resetContent/);
+  assert.match(workspace, /RichTextEditor/);
+  assert.match(read("app/components/RichTextEditor.tsx"), /<s-menu/);
+  assert.doesNotMatch(workspace, /mobilePane|setMobilePane/);
+  assert.doesNotMatch(workspace, /label=\{copy\.insertVariable\}[\s\S]*?<s-select/);
+});
+
+test("branding panel has no logo upload/URL UI; logo upload POST disabled; public serve retained", () => {
+  assert.doesNotMatch(brandingUi, /<s-drop-zone|logoUpload|logoUseUrl|logoHeading/);
+  assert.match(uploadRoute, /410|disabled|no longer|not available/i);
+  assert.match(publicLogoRoute, /readEmailBrandingLogoFile/);
+  assert.doesNotMatch(uploadRoute, /storeEmailBrandingLogo/);
+});
+
+test("text-only branding renders without broken image when logoUrl empty", () => {
+  for (const id of ["minimal", "modern", "corporate", "elegant", "bold"]) {
+    const cas = branding.applyEmailBranding({}, branding.brandingFromLayout(id, { shopName: "Acme", logoUrl: "" }));
+    const model = resolve.resolveEmailRenderModel("approval", cas, null, null, { locale: "en" });
+    const html = render.renderEmailHtml(model);
+    assert.doesNotMatch(html, /<img[^>]+src=""/i);
+    assert.match(html, /Acme/);
+  }
+});
+
+test("workspace and preview do not send approval/rejection lifecycle", () => {
+  assert.doesNotMatch(workspace, /sendApprovalEmail|sendRejectionEmail|approveRegistration/);
+  assert.match(workspace, /intent", "send-test"/);
+});
+
+test("storefront assets unchanged", () => {
+  const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
+  const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
+  assert.equal(js.length, 186704);
+  assert.equal(css.length, 50276);
+  assert.equal(zlib.gzipSync(js).length, 52695);
+});

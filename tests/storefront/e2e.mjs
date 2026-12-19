@@ -1,0 +1,394 @@
+/**
+ * Storefront end-to-end regression + performance run for the `registration-form` theme app extension.
+ *
+ * Starts the local harness (real extension Liquid, mocked App Proxy — no store, app server or database),
+ * drives a local headless Edge/Chrome over the DevTools protocol, checks checkout-guard / sign-in-redirect /
+ * registration-form behaviour, and records request counts, bytes and timings.
+ *
+ * Usage: node tests/storefront/e2e.mjs [--ext <extensionDir>] [--runs 3] [--json out.json] [--no-throttle]
+ * Exit code 1 when a behaviour assertion fails.
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { connect, evaluate, sleep, startBrowser } from "../lib/cdp.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(name);
+  return i !== -1 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
+}
+const extDir = path.resolve(arg("--ext", path.join(here, "../../extensions/registration-form")));
+const runs = Number(arg("--runs", "3"));
+const jsonOut = arg("--json", "");
+const throttle = !process.argv.includes("--no-throttle");
+const port = Number(arg("--port", String(4200 + Math.floor(Math.random() * 600))));
+const origin = `http://127.0.0.1:${port}`;
+
+async function startHarness() {
+  const child = spawn(process.execPath, [path.join(here, "harness/server.mjs"), "--ext", extDir, "--port", String(port)], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let errOut = "";
+  child.stderr.on("data", (d) => (errOut += d));
+  for (let i = 0; i < 50; i++) {
+    try {
+      const r = await fetch(`${origin}/__reset`);
+      if (r.ok) return child;
+    } catch {
+      /* not up yet */
+    }
+    await sleep(100);
+  }
+  child.kill();
+  throw new Error(`harness did not start: ${errOut}`);
+}
+
+async function setScenario(cdp, scenario) {
+  const qs = new URLSearchParams({
+    customer: scenario.customer || "guest",
+    design: scenario.design ? "1" : "0",
+    formOff: scenario.formOff ? "1" : "0",
+    embedOff: scenario.embedOff ? "1" : "0",
+    countryField: scenario.countryField ? "1" : "0",
+  });
+  await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+  await cdp.send("Network.clearBrowserCache");
+  const loaded = cdp.once("Page.loadEventFired");
+  await cdp.send("Page.navigate", { url: `${origin}/__scenario?${qs}` });
+  await loaded;
+}
+
+async function load(cdp, pagePath, settleMs) {
+  await fetch(`${origin}/__reset`);
+  const before = await cdp.send("Performance.getMetrics");
+  const loaded = cdp.once("Page.loadEventFired");
+  await cdp.send("Page.navigate", { url: origin + pagePath });
+  await loaded;
+  await sleep(settleMs);
+  const after = await cdp.send("Performance.getMetrics");
+  const metric = (m, name) => m.metrics.find((x) => x.name === name)?.value || 0;
+  const perf = await evaluate(
+    cdp,
+    `(() => {
+      const nav = performance.getEntriesByType('navigation')[0] || {};
+      const fcp = performance.getEntriesByName('first-contentful-paint')[0];
+      const res = performance.getEntriesByType('resource').map(e => ({
+        host: new URL(e.name).host, path: new URL(e.name).pathname, query: new URL(e.name).search, type: e.initiatorType,
+        transfer: e.transferSize, encoded: e.encodedBodySize, decoded: e.decodedBodySize,
+        start: Math.round(e.startTime), end: Math.round(e.responseEnd)
+      }));
+      return { dcl: Math.round(nav.domContentLoadedEventEnd || 0), load: Math.round(nav.loadEventEnd || 0),
+        fcp: fcp ? Math.round(fcp.startTime) : null, marks: (window.__harness && window.__harness.marks) || {}, res };
+    })()`,
+  );
+  const log = await (await fetch(`${origin}/__log`)).json();
+  perf.serverLog = log.filter((l) => l.path !== pagePath);
+  perf.scriptMs = Math.round((metric(after, "ScriptDuration") - metric(before, "ScriptDuration")) * 1000);
+  perf.taskMs = Math.round((metric(after, "TaskDuration") - metric(before, "TaskDuration")) * 1000);
+  return perf;
+}
+
+async function clickSelector(cdp, selector) {
+  const box = await evaluate(
+    cdp,
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
+      el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+  );
+  if (!box) return false;
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+    await cdp.send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
+  }
+  return true;
+}
+
+const STATE_JS = `(() => ({
+  path: location.pathname,
+  modal: !!document.getElementById('approvefy-checkout-block-modal'),
+  accountHref: (document.getElementById('header-account-link') || {}).getAttribute ? document.getElementById('header-account-link').getAttribute('href') : null,
+  formRendered: !!document.querySelector('#custom-registration-form'),
+  formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea').length,
+  container: !!document.querySelector('#custom-registration-container'),
+  notice: (document.querySelector('.approvefy-embed-required-notice') || {}).textContent || '',
+  pendingScreen: !!document.querySelector('.approvefy-pending-notice, .approvefy-success-screen, .approvefy-approved-screen'),
+  regScriptRan: !!window.__approvefyRegistrationScriptLoaded,
+  guardRan: !!window.__approvefyGuestCheckoutGuardLoaded,
+  earlyGuard: !!window.__approvefyEarlyCheckoutGuard,
+  signInRedirect: window.__approvefySignInRedirectEnabled
+}))()`;
+
+/** Flags in the visible part of the open dropdown list, and how many of them have loaded. */
+const OPEN_LIST_FLAGS_JS = `(() => {
+  const list = document.querySelector('.custom-dropdown-panel.open');
+  if (!list) return null;
+  const lr = list.getBoundingClientRect();
+  const imgs = [...list.querySelectorAll('img')].filter((i) => {
+    const r = i.getBoundingClientRect();
+    return r.width > 0 && r.bottom > lr.top && r.top < lr.bottom;
+  });
+  return { visible: imgs.length, loaded: imgs.filter((i) => i.complete && i.naturalWidth > 0).length };
+})()`;
+
+const COUNTRY_LIST_JS = `(() => {
+  const list = document.querySelector('.custom-country-select-list.open');
+  if (!list) return { open: false };
+  const scroller = [list, ...list.querySelectorAll('*')].find((el) => el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible');
+  const r = (scroller || list).getBoundingClientRect();
+  const items = [...list.querySelectorAll('.custom-country-select-item')].filter((i) => i.getAttribute('data-filter-hidden') !== 'true');
+  return {
+    open: true,
+    items: items.length,
+    scrollTop: scroller ? Math.round(scroller.scrollTop) : null,
+    center: { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 120) },
+    firstVisible: (items.find((i) => i.getBoundingClientRect().bottom > r.top + 2) || {}).dataset?.value || null,
+    pageScrollY: Math.round(window.scrollY),
+  };
+})()`;
+
+/** Opens the country select, scrolls inside the list, searches and picks a country (real mouse/keyboard input). */
+async function exerciseCountryDropdown(cdp) {
+  const flags = () => evaluate(cdp, OPEN_LIST_FLAGS_JS);
+  const listState = () => evaluate(cdp, COUNTRY_LIST_JS);
+  if (!(await clickSelector(cdp, ".custom-country-select-trigger"))) return { error: "no country trigger" };
+  await sleep(1500);
+  const opened = await listState();
+  const openFlags = await flags();
+  const scrolls = [];
+  for (let i = 0; i < 2 && opened.open; i++) {
+    const before = await listState();
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: before.center.x, y: before.center.y, deltaX: 0, deltaY: 1200 });
+    await sleep(1500);
+    scrolls.push({ ...(await listState()), flags: await flags() });
+  }
+  const search = await evaluate(
+    cdp,
+    `(() => { const s = document.querySelector('.custom-country-select-list.open .custom-country-select-search'); if (!s) return false; s.focus(); return document.activeElement === s; })()`,
+  );
+  if (search) await cdp.send("Input.insertText", { text: "germ" });
+  await sleep(800);
+  const searched = await listState();
+  const picked = await clickSelector(cdp, '.custom-country-select-list.open .custom-country-select-item[data-value="DE"]');
+  await sleep(800);
+  const selection = await evaluate(
+    cdp,
+    `(() => { const dd = document.querySelector('.custom-country-select-dropdown'); return {
+      value: (dd.querySelector('input[type=hidden]') || {}).value,
+      text: (dd.querySelector('.custom-country-select-trigger-text') || {}).textContent,
+      open: !!document.querySelector('.custom-country-select-list.open') }; })()`,
+  );
+  return { opened, openFlags, scrolls, searchFocused: search, searched, picked, selection };
+}
+
+const SCENARIOS = [
+  { name: "home / guest", customer: "guest", path: "/" },
+  { name: "home / approved", customer: "approved", path: "/" },
+  { name: "home / pending", customer: "pending", path: "/" },
+  { name: "product buy-it-now / guest", customer: "guest", path: "/products/widget", click: "#buy-it-now" },
+  { name: "product buy-it-now / pending", customer: "pending", path: "/products/widget", click: "#buy-it-now" },
+  { name: "product add-to-cart / guest", customer: "guest", path: "/products/widget", click: "#add-to-cart" },
+  { name: "cart checkout / guest", customer: "guest", path: "/cart", click: "#checkout-button" },
+  { name: "cart checkout / pending", customer: "pending", path: "/cart", click: "#checkout-button" },
+  { name: "cart checkout / approved", customer: "approved", path: "/cart", click: "#checkout-button" },
+  { name: "registration page / guest", customer: "guest", path: "/pages/customer-registration" },
+  { name: "registration page / pending", customer: "pending", path: "/pages/customer-registration" },
+  { name: "registration page reload / guest", customer: "guest", path: "/pages/customer-registration", reload: true },
+  {
+    name: "registration page phone country select / guest",
+    customer: "guest",
+    path: "/pages/customer-registration",
+    click: "select.custom-phone-country-select, select[data-approvefy-phone-country]",
+    dropdown: true,
+  },
+  {
+    name: "registration page country dropdown / guest",
+    customer: "guest",
+    path: "/pages/customer-registration",
+    countryField: true,
+    country: true,
+  },
+  { name: "block on custom page / guest", customer: "guest", path: "/pages/wholesale" },
+  { name: "block on custom page / approved", customer: "approved", path: "/pages/wholesale" },
+  { name: "block on custom page / form disabled", customer: "guest", path: "/pages/wholesale", formOff: true },
+  { name: "block on custom page / theme editor", customer: "guest", path: "/pages/wholesale", design: true },
+  { name: "account register / guest", customer: "guest", path: "/account/register" },
+  { name: "registration page / form disabled", customer: "guest", path: "/pages/customer-registration", formOff: true },
+  { name: "registration page / embed disabled", customer: "guest", path: "/pages/customer-registration", embedOff: true },
+  { name: "home / theme editor", customer: "guest", path: "/", design: true },
+  { name: "registration page / theme editor", customer: "guest", path: "/pages/customer-registration", design: true },
+];
+
+/** Security-critical expectations that must hold for every build. */
+const EXPECT = {
+  "product buy-it-now / guest": (s) => s.after.modal && s.after.path === "/products/widget",
+  "product buy-it-now / pending": (s) => s.after.modal && s.after.path === "/products/widget",
+  "product add-to-cart / guest": (s) => !s.after.modal && s.after.path === "/cart",
+  "cart checkout / guest": (s) => s.after.modal && s.after.path === "/cart",
+  "cart checkout / pending": (s) => s.after.modal && s.after.path === "/cart",
+  "cart checkout / approved": (s) => !s.after.modal && s.after.path === "/checkout",
+  "home / guest": (s) => s.state.accountHref === "/pages/customer-registration" && s.state.guardRan,
+  "home / approved": (s) => s.state.accountHref === "/account" && s.state.guardRan,
+  "registration page / guest": (s, e) => s.state.formRendered && s.state.formInputs > 0 && e.flagRequests <= 2,
+  // Flag images in closed dropdown lists are lazy; opening a list must still show its flags (needs internet: flagcdn.com).
+  "registration page phone dropdown / guest": (s) =>
+    !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,
+  // Scrolling inside the open list keeps it open, moves the list (not the page) and loads newly visible flags.
+  "registration page country dropdown / guest": (s, e) => {
+    const c = s.country;
+    if (!c || !c.opened || !c.opened.open || c.opened.items < 100) return false;
+    if (c.openFlags.visible === 0 || c.openFlags.loaded !== c.openFlags.visible) return false;
+    let top = c.opened.scrollTop;
+    for (const step of c.scrolls) {
+      if (!step.open || !(step.scrollTop > top) || step.pageScrollY !== c.opened.pageScrollY) return false;
+      if (step.flags.visible === 0 || step.flags.loaded !== step.flags.visible) return false;
+      top = step.scrollTop;
+    }
+    return (
+      c.scrolls.length === 2 &&
+      c.searchFocused && c.searched.items >= 1 && c.searched.items <= 2 &&
+      c.selection.value === "DE" && /Germany/.test(c.selection.text) && !c.selection.open &&
+      e.flagRequests < c.opened.items / 2
+    );
+  },
+  "registration page reload / guest": (s, e) => s.state.formRendered && e.configRequests <= 3,
+  "block on custom page / guest": (s) => s.state.formRendered && s.state.formInputs > 0,
+  "block on custom page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
+  "account register / guest": (s) => s.state.container,
+  // `enable_custom_registration | default: true` turns `false` into `true` in Liquid, so the block's
+  // "turn on" notice never shows; the observable contract is only that the form runtime stays off.
+  "registration page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
+  "registration page / embed disabled": (s) => /app embed/.test(s.state.notice) && !s.state.regScriptRan,
+};
+
+function summarizeRequests(perf) {
+  const ext = perf.res.filter((r) => r.path.startsWith("/ext-assets/"));
+  const js = ext.filter((r) => r.path.endsWith(".js"));
+  const css = ext.filter((r) => r.path.endsWith(".css"));
+  const config = perf.serverLog.filter((l) => l.path.startsWith("/apps/customer-approval/config"));
+  const cart = perf.serverLog.filter((l) => l.path.startsWith("/cart.js"));
+  return {
+    requests: perf.res.length,
+    extJs: js.map((r) => r.path.replace("/ext-assets/", "")),
+    extJsTransfer: js.reduce((a, r) => a + r.transfer, 0),
+    extJsDecoded: js.reduce((a, r) => a + r.decoded, 0),
+    extCssTransfer: css.reduce((a, r) => a + r.transfer, 0),
+    totalTransfer: perf.res.reduce((a, r) => a + r.transfer, 0),
+    configRequests: config.length,
+    configUrls: config.map((c) => c.path.replace(/^\/apps\/customer-approval\/config\?shop=[^&]+/, "")),
+    cartRequests: cart.length,
+    flagRequests: perf.res.filter((r) => r.host === "flagcdn.com").length,
+    serverLog: perf.serverLog,
+    dcl: perf.dcl,
+    load: perf.load,
+    fcp: perf.fcp,
+    formRendered: perf.marks.formRendered ?? null,
+    scriptMs: perf.scriptMs,
+    taskMs: perf.taskMs,
+  };
+}
+
+const median = (xs) => {
+  const v = xs.filter((x) => typeof x === "number").sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : null;
+};
+
+async function main() {
+  const harness = await startHarness();
+  const browser = await startBrowser();
+  const cdp = connect(browser.wsUrl);
+  await cdp.ready;
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Network.enable");
+  await cdp.send("Performance.enable");
+  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+
+  const results = [];
+  let failures = 0;
+  try {
+    const only = arg("--only", "");
+    for (const sc of SCENARIOS.filter((s) => !only || s.name.includes(only))) {
+      const samples = [];
+      let behaviour = null;
+      for (let i = 0; i < runs; i++) {
+        await setScenario(cdp, sc);
+        if (throttle) {
+          await cdp.send("Network.emulateNetworkConditions", {
+            offline: false,
+            latency: 150,
+            downloadThroughput: (1.6 * 1024 * 1024) / 8,
+            uploadThroughput: (750 * 1024) / 8,
+          });
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+        }
+        if (sc.reload) await load(cdp, sc.path, 1500);
+        const perf = await load(cdp, sc.path, 5000);
+        if (throttle) {
+          await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        }
+        samples.push(summarizeRequests(perf));
+        if (i === 0) {
+          const state = await evaluate(cdp, STATE_JS);
+          let after = null;
+          let dropdown = null;
+          if (sc.click) {
+            await clickSelector(cdp, sc.click);
+            await sleep(2000);
+            after = await evaluate(cdp, STATE_JS);
+            if (sc.dropdown) dropdown = await evaluate(cdp, OPEN_LIST_FLAGS_JS);
+          }
+          const country = sc.country ? await exerciseCountryDropdown(cdp) : null;
+          behaviour = { state, after, dropdown, country };
+        }
+      }
+      const s0 = samples[0];
+      const entry = {
+        name: sc.name,
+        behaviour,
+        extJs: s0.extJs,
+        configUrls: s0.configUrls,
+        serverLog: s0.serverLog,
+        requests: median(samples.map((s) => s.requests)),
+        configRequests: median(samples.map((s) => s.configRequests)),
+        cartRequests: median(samples.map((s) => s.cartRequests)),
+        flagRequests: median(samples.map((s) => s.flagRequests)),
+        extJsTransfer: median(samples.map((s) => s.extJsTransfer)),
+        extJsDecoded: median(samples.map((s) => s.extJsDecoded)),
+        extCssTransfer: median(samples.map((s) => s.extCssTransfer)),
+        totalTransfer: median(samples.map((s) => s.totalTransfer)),
+        fcp: median(samples.map((s) => s.fcp)),
+        dcl: median(samples.map((s) => s.dcl)),
+        load: median(samples.map((s) => s.load)),
+        formRendered: median(samples.map((s) => s.formRendered)),
+        scriptMs: median(samples.map((s) => s.scriptMs)),
+      };
+      const check = EXPECT[sc.name];
+      entry.pass = check ? !!check(behaviour, entry) : null;
+      if (entry.pass === false) failures++;
+      results.push(entry);
+      console.log(
+        `${entry.pass === false ? "FAIL" : entry.pass ? "PASS" : "    "}  ${sc.name.padEnd(40)} ` +
+          `req=${entry.requests} config=${entry.configRequests} cart=${entry.cartRequests} flags=${entry.flagRequests} ` +
+          `extJS=${entry.extJsTransfer}B fcp=${entry.fcp} dcl=${entry.dcl} load=${entry.load}` +
+          (entry.formRendered != null ? ` form=${entry.formRendered}` : "") +
+          ` script=${entry.scriptMs}ms`,
+      );
+    }
+  } finally {
+    cdp.close();
+    await browser.close();
+    harness.kill();
+  }
+  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ extDir, runs, throttle, results }, null, 2));
+  console.log(failures ? `\n${failures} behaviour assertion(s) failed` : "\nAll behaviour assertions passed");
+  process.exitCode = failures ? 1 : 0;
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

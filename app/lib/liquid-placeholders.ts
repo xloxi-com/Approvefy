@@ -16,24 +16,46 @@ export type LiquidReplacementVars = {
   activationUrl?: string;
 };
 
+export type ReplaceLiquidOptions = {
+  /**
+   * Escape replacement values for HTML contexts (notification body).
+   * Leave false for subjects/URLs that are escaped later by the renderer.
+   */
+  escapeValues?: boolean;
+};
+
+function escapeLiquidValue(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /** Replace Liquid-style placeholders with store/customer values. Supports {{ }}, (( )), [[ ]]. */
 export function replaceLiquidPlaceholders(
   text: string,
-  vars: LiquidReplacementVars
+  vars: LiquidReplacementVars,
+  options?: ReplaceLiquidOptions,
 ): string {
   if (!text || typeof text !== "string") return text;
-  const email = vars.email ?? "";
-  const shopName = vars.shopName ?? "Store";
-  const shopEmail = vars.shopEmail ?? "";
-  const shopDomain = vars.shopDomain ?? "";
-  const shopUrl = vars.shopUrl ?? "";
-  const customerFirstName = vars.customerFirstName ?? "Customer";
-  const customerEmail = vars.customerEmail ?? email;
-  const currentYear = vars.currentYear ?? String(new Date().getFullYear());
-  const activationUrl = vars.activationUrl ?? "";
+  const escapeValues = options?.escapeValues === true;
+  const wrap = (value: string) => (escapeValues ? escapeLiquidValue(value) : value);
+
+  const email = wrap(vars.email ?? "");
+  const shopName = wrap(vars.shopName ?? "Store");
+  const shopEmail = wrap(vars.shopEmail ?? "");
+  const shopDomain = wrap(vars.shopDomain ?? "");
+  const shopUrl = wrap(vars.shopUrl ?? "");
+  const customerFirstName = wrap(vars.customerFirstName ?? "Customer");
+  const customerEmail = wrap(vars.customerEmail ?? vars.email ?? "");
+  const currentYear = wrap(vars.currentYear ?? String(new Date().getFullYear()));
+  const activationUrl = wrap(vars.activationUrl ?? "");
 
   const repl = (t: string) =>
     t
+      // Canonical tokens
       .replace(/\{\{\s*activation_url\s*\}\}/gi, activationUrl)
       .replace(/\{\{\s*email\s*\}\}/gi, email)
       .replace(/\{\{\s*shop\.name\s*\}\}/gi, shopName)
@@ -41,10 +63,17 @@ export function replaceLiquidPlaceholders(
       .replace(/\{\{\s*shop\.domain\s*\}\}/gi, shopDomain)
       .replace(/\{\{\s*shop\.url\s*\}\}/gi, shopUrl)
       .replace(/\{\{\s*customer\.email\s*\}\}/gi, customerEmail)
-      .replace(/\{\{\s*customer\.first_name\s*\|\s*default:\s*["']([^"']*)["']\s*\}\}/gi, (_, defaultVal) => customerFirstName || defaultVal || "Customer")
+      .replace(
+        /\{\{\s*customer\.first_name\s*\|\s*default:\s*["']([^"']*)["']\s*\}\}/gi,
+        (_, defaultVal) => customerFirstName || wrap(String(defaultVal || "Customer")),
+      )
       .replace(/\{\{\s*customer\.first_name\s*\}\}/gi, customerFirstName)
+      // Unambiguous aliases used in merchant custom HTML templates
+      .replace(/\{\{\s*shop_name\s*\}\}/gi, shopName)
+      .replace(/\{\{\s*customer_first_name\s*\}\}/gi, customerFirstName)
+      .replace(/\{\{\s*account_url\s*\}\}/gi, activationUrl)
       .replace(/\{\{\s*['"]now['"]\s*\|\s*date:\s*["']%Y["']\s*\}\}/gi, currentYear)
-      .replace(/\{\{\s*['"]now['"]\s*\|\s*date:\s*['"]%Y['"]\s*\}\}/gi, currentYear)
+      .replace(/\{\{\s*['"]now['"]\s*\|\s*date:\s*['"]%Y['']\s*\}\}/gi, currentYear)
       .replace(/\{\{\s*'now'\s*\|\s*date:\s*"%Y"\s*\}\}/g, currentYear)
       .replace(/\{\{\s*"now"\s*\|\s*date:\s*'%Y'\s*\}\}/g, currentYear)
       .replace(/\(\(\s*email\s*\)\)/gi, email)
@@ -53,7 +82,10 @@ export function replaceLiquidPlaceholders(
       .replace(/\(\(\s*shop\.domain\s*\)\)/gi, shopDomain)
       .replace(/\(\(\s*shop\.url\s*\)\)/gi, shopUrl)
       .replace(/\(\(\s*customer\.email\s*\)\)/gi, customerEmail)
-      .replace(/\(\(\s*customer\.first_name\s*\|\s*default:\s*["']([^"']*)["']\s*\)\)/gi, (_, defaultVal) => customerFirstName || defaultVal || "Customer")
+      .replace(
+        /\(\(\s*customer\.first_name\s*\|\s*default:\s*["']([^"']*)["']\s*\)\)/gi,
+        (_, defaultVal) => customerFirstName || wrap(String(defaultVal || "Customer")),
+      )
       .replace(/\(\(\s*customer\.first_name\s*\)\)/gi, customerFirstName)
       .replace(/\(\(\s*['"]now['"]\s*\|\s*date:\s*["']%Y["']\s*\)\)/gi, currentYear)
       .replace(/\(\(\s*activation_url\s*\)\)/gi, activationUrl)
@@ -88,7 +120,7 @@ export function getShopDisplayName(shopHost: string, nameFromApi?: string): stri
  * Handles both Response (with .json()) and already-parsed object.
  */
 export async function parseShopFromGraphqlResponse(
-  res: Response | ShopGraphqlPayload
+  res: Response | ShopGraphqlPayload,
 ): Promise<{ shopName: string; shopEmail: string }> {
   let data: ShopGraphqlPayload | null = null;
   if (res != null && typeof (res as Response).json === "function") {

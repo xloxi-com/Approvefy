@@ -1,9 +1,21 @@
 import type { LoaderFunctionArgs } from "react-router";
 import prisma from "../db.server";
+import { authenticate } from "../shopify.server";
+import {
+  sanitizeDownloadFilename,
+  validateUploadedFileBuffer,
+} from "../lib/security.server";
+import { downloadFileFromStorage } from "../lib/supabase.server";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const rawId = params.id;
+  // Require authenticated Shopify merchant session (prevents unauthenticated & cross-tenant access)
+  const { session } = await authenticate.admin(request);
+  const shop = session?.shop?.trim();
+  if (!shop) {
+    return new Response("Unauthorized", { status: 401 });
+  }
 
+  const rawId = params.id;
   if (!rawId) {
     return new Response("Missing id", { status: 400 });
   }
@@ -15,16 +27,23 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   }
 
   const id = decodeURIComponent(rawId);
-
   const isDbOnly = id.startsWith("db-");
   const registrationId = isDbOnly ? id.slice(3) : null;
 
+  // Strictly scope lookup to the authenticated merchant tenant (`shop`)
   const reg = await prisma.registration.findFirst({
-    where: isDbOnly ? { id: registrationId as string } : { customerId: id },
+    where: isDbOnly
+      ? { id: registrationId as string, shop }
+      : { customerId: id, shop },
     select: { customData: true },
   });
 
-  if (!reg || !reg.customData || typeof reg.customData !== "object" || Array.isArray(reg.customData)) {
+  if (
+    !reg ||
+    !reg.customData ||
+    typeof reg.customData !== "object" ||
+    Array.isArray(reg.customData)
+  ) {
     return new Response("File not found", { status: 404 });
   }
 
@@ -44,35 +63,62 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const pickFile = (value: unknown) => {
     if (!value || typeof value !== "object") return null;
     if (Array.isArray(value)) {
-      return value.length > 0 && typeof value[0] === "object" ? (value[0] as Record<string, unknown>) : null;
+      return value.length > 0 && typeof value[0] === "object"
+        ? (value[0] as Record<string, unknown>)
+        : null;
     }
     return value as Record<string, unknown>;
   };
 
-  const file = pickFile(parsed) as ({ data?: string; type?: string; name?: string } & Record<string, unknown>) | null;
+  const file = pickFile(parsed) as
+    | ({ data?: string; url?: string; type?: string; name?: string } & Record<string, unknown>)
+    | null;
 
-  // base64-encoded data stored in DB
-  const data = file?.data;
+  if (!file) {
+    return new Response("File not found", { status: 404 });
+  }
+
+  const safeName = sanitizeDownloadFilename(
+    typeof file.name === "string" ? file.name : "download"
+  );
+
+  // Support tenant-owned Storage URL / `storage://` references directly
+  if (typeof file.url === "string" && file.url.trim()) {
+    const dl = await downloadFileFromStorage(file.url.trim());
+    if (!dl.ok) {
+      return new Response("File not found", { status: dl.status === 403 ? 403 : 404 });
+    }
+    return new Response(new Uint8Array(dl.buffer), {
+      status: 200,
+      headers: {
+        "Content-Type": dl.contentType,
+        "Content-Length": dl.buffer.byteLength.toString(),
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(safeName)}"`,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+
+  // Legacy base64-encoded data stored in DB (served strictly to owning tenant)
+  const data = file.data;
   if (typeof data !== "string" || !data) {
     return new Response("File not found", { status: 404 });
   }
 
-  const binary =
-    typeof atob === "function"
-      ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-      : Uint8Array.from(Buffer.from(data, "base64"));
+  const cleanBase64 = data.includes(",") ? data.split(",")[1] : data;
+  const buf = Buffer.from(cleanBase64, "base64");
+  const validated = validateUploadedFileBuffer(buf, null);
+  const safeMime = validated.ok ? validated.mime : "application/octet-stream";
 
-  const mime = typeof file.type === "string" && file.type ? (file.type as string) : "application/octet-stream";
-  const name = typeof file.name === "string" && file.name ? (file.name as string) : "download";
-
-  return new Response(binary, {
+  return new Response(new Uint8Array(buf), {
     status: 200,
     headers: {
-      "Content-Type": mime,
-      "Content-Length": binary.byteLength.toString(),
-      "Content-Disposition": `attachment; filename="${encodeURIComponent(name)}"`,
-      "Cache-Control": "no-store",
+      "Content-Type": safeMime,
+      "Content-Length": buf.byteLength.toString(),
+      "Content-Disposition": `attachment; filename="${encodeURIComponent(safeName)}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
     },
   });
 };
-

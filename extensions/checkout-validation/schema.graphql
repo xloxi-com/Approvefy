@@ -1,0 +1,116 @@
+# Shopify Cart and Checkout Validation Function API schema (2026-01)
+# Subset matching official Shopify 2026-01 Cart and Checkout Validation types validated via Shopify Dev schema validator.
+
+directive @oneOf on INPUT_OBJECT
+
+# Built-in GraphQL scalars (ID, String, Boolean, Int, Float) are implicit in SDL.
+scalar JSON
+scalar Void
+
+enum LanguageCode {
+  EN
+}
+
+enum CountryCode {
+  US
+}
+
+enum CurrencyCode {
+  USD
+}
+
+enum BuyerJourneyStep {
+  CART_INTERACTION
+  CHECKOUT_INTERACTION
+  CHECKOUT_COMPLETION
+}
+
+type BuyerJourney {
+  step: BuyerJourneyStep
+}
+
+type Metafield {
+  type: String!
+  value: String!
+  jsonValue: JSON!
+}
+
+type Customer {
+  id: ID!
+  email: String
+  hasAnyTag(tags: [String!]! = []): Boolean!
+  metafield(namespace: String, key: String!): Metafield
+}
+
+type Company {
+  id: ID!
+  name: String!
+  externalId: String
+  metafield(namespace: String, key: String!): Metafield
+}
+
+type CompanyContact {
+  id: ID!
+  title: String
+  locale: String
+}
+
+type CompanyLocation {
+  id: ID!
+  name: String!
+  externalId: String
+  metafield(namespace: String, key: String!): Metafield
+}
+
+type PurchasingCompany {
+  company: Company!
+  contact: CompanyContact
+  location: CompanyLocation!
+}
+
+type BuyerIdentity {
+  email: String
+  isAuthenticated: Boolean!
+  customer: Customer
+  purchasingCompany: PurchasingCompany
+}
+
+type Cart {
+  buyerIdentity: BuyerIdentity
+}
+
+type Validation {
+  metafield(namespace: String, key: String!): Metafield
+}
+
+type Input {
+  buyerJourney: BuyerJourney!
+  cart: Cart!
+  validation: Validation!
+}
+
+input ValidationError {
+  message: String!
+  target: String!
+}
+
+input ValidationAddOperation {
+  errors: [ValidationError!]!
+}
+
+input Operation @oneOf {
+  validationAdd: ValidationAddOperation
+}
+
+input CartValidationsGenerateRunResult {
+  operations: [Operation!]!
+}
+
+type MutationRoot {
+  cartValidationsGenerateRun(result: CartValidationsGenerateRunResult!): Void
+}
+
+schema {
+  query: Input
+  mutation: MutationRoot
+}

@@ -14,6 +14,11 @@ function loadDotEnvSafe() {
   }
   loaded = true;
 
+  // Never load `.env` when running inside an isolated test/build environment.
+  if (process.env.APPROVEFY_ISOLATED_TEST === "1") {
+    return;
+  }
+
   try {
     const dotenvPath = path.join(process.cwd(), ".env");
     if (!fs.existsSync(dotenvPath)) {

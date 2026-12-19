@@ -14,6 +14,10 @@ import {
   normalizeCountryCode,
   sanitizeCompanyTaxInformationConfig,
 } from "./company-tax-information";
+import {
+  getCustomFieldSubmitName,
+  isCustomTranslatableFieldType,
+} from "./custom-field-translations";
 
 /** Field types synced to native Shopify customer/company fields — omit from customer Notes. */
 export const SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES = new Set([
@@ -75,6 +79,7 @@ export function buildNoteEligibleApiKeys(fields: FormFieldForLayout[]): Set<stri
     }
     if (SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES.has(field.type)) return;
     if (field.type === "file_upload") return;
+    // Canonical / current submit name only — historical indexes may differ after reorder.
     eligible.add(getRegistrationInputName(field, index));
   });
   return eligible;
@@ -142,10 +147,18 @@ const BACKEND_MAP: Record<string, string> = {
 /**
  * Same input name the storefront assigns for a field at its index in the **enabled** fields list
  * (including headings, which consume an index but do not submit a value).
+ * Custom fields prefer persistent `translationKey` when present.
  */
-export function getRegistrationInputName(field: { type: string; label?: string }, index: number): string {
+export function getRegistrationInputName(
+  field: { type: string; label?: string; translationKey?: string },
+  index: number,
+): string {
   const t = field.type;
   if (t && BACKEND_MAP[t]) return BACKEND_MAP[t];
+  if (isCustomTranslatableFieldType(t)) {
+    const stable = getCustomFieldSubmitName(field, index);
+    if (stable) return stable;
+  }
   const label = (field.label && String(field.label).trim()) || "field";
   const slug = label.toLowerCase().replace(/\s+/g, "_");
   return `custom_${slug}_${index}`;
@@ -154,6 +167,7 @@ export function getRegistrationInputName(field: { type: string; label?: string }
 export interface FormFieldForLabels {
   type: string;
   label?: string;
+  translationKey?: string;
   enabled?: boolean;
   companyTaxInformation?: unknown;
 }
@@ -320,8 +334,8 @@ export function buildRegistrationStoredNoteJson(
 }
 
 /**
- * Returns a map from customData key (e.g. custom_text_9) to the form's label (e.g. "Preferred contact").
- * Use this when displaying "Other form fields" so labels show instead of keys.
+ * Returns a map from customData key (e.g. custom_field_*) to the form's label.
+ * Does not invent current-index legacy aliases — reorder would mis-label historical keys.
  */
 export function buildCustomDataLabels(fields: FormFieldForLabels[]): Record<string, string> {
   const map: Record<string, string> = {};

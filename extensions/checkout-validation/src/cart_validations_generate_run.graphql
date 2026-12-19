@@ -1,0 +1,33 @@
+query Input($approvedTags: [String!]! = []) {
+  buyerJourney {
+    step
+  }
+  cart {
+    buyerIdentity {
+      isAuthenticated
+      customer {
+        id
+        hasAnyTag(tags: $approvedTags)
+        approvalGrants: metafield(namespace: "$app:approvefy", key: "b2b_checkout_grants") {
+          value
+        }
+      }
+      purchasingCompany {
+        company {
+          id
+        }
+        contact {
+          id
+        }
+        location {
+          id
+        }
+      }
+    }
+  }
+  validation {
+    config: metafield(namespace: "$app:approvefy", key: "checkout_validation_config") {
+      value
+    }
+  }
+}

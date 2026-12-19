@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>Account approved</title>
+  <!--[if mso]>
+  <noscript>
+    <xml>
+      <o:OfficeDocumentSettings>
+        <o:PixelsPerInch>96</o:PixelsPerInch>
+      </o:OfficeDocumentSettings>
+    </xml>
+  </noscript>
+  <![endif]-->
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; border-collapse: collapse; }
+    img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
+    body { margin: 0 !important; padding: 0 !important; width: 100% !important; background: #f3f4f6; }
+    .email-preheader { display: none !important; visibility: hidden; opacity: 0; color: transparent; height: 0; width: 0; overflow: hidden; mso-hide: all; max-height: 0; }
+    .wrapper { width: 100%; background: #f3f4f6; }
+    .container { width: 100%; max-width: 600px; margin: 0 auto; background: #ffffff; }
+    .btn-approve {
+      display: inline-block;
+      background: #16a34a;
+      color: #ffffff !important;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 48px;
+      text-decoration: none;
+      border-radius: 8px;
+      padding: 0 28px;
+    }
+    @media only screen and (max-width: 620px) {
+      .container { width: 100% !important; }
+      .stack-pad { padding-left: 20px !important; padding-right: 20px !important; }
+      .btn-approve { display: block !important; width: auto !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background:#f3f4f6;">
+  <div class="email-preheader" style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f3f4f6;">
+    Your {{ shop_name }} account is approved — sign in when you are ready.
+  </div>
+  <table role="presentation" class="wrapper" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f4f6;">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;">
+          <tr>
+            <td align="center" style="padding:32px 32px 12px;background:#ffffff;" class="stack-pad">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="width:64px;height:64px;border-radius:32px;background:#dcfce7;">
+                    <!-- Green approval icon -->
+                    <svg width="36" height="36" viewBox="0 0 24 24" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+                      <circle cx="12" cy="12" r="11" fill="#16a34a"/>
+                      <path d="M7.5 12.5l2.8 2.8 6.2-6.2" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="stack-pad" style="padding:8px 32px 8px;font-family:Arial,Helvetica,sans-serif;font-size:24px;line-height:1.3;font-weight:700;color:#111827;">
+              Account approved
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="stack-pad" style="padding:8px 32px 8px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#374151;">
+              Hello {{ customer_first_name }},
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="stack-pad" style="padding:0 32px 16px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#374151;">
+              Your wholesale account with <strong>{{ shop.name }}</strong> is ready. Use the button below to open your customer account.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="stack-pad" style="padding:8px 32px 28px;">
+              <a class="btn-approve" href="{{ account_url }}" target="_blank" rel="noopener"
+                 style="display:inline-block;background:#16a34a;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700;line-height:48px;text-decoration:none;border-radius:8px;padding:0 28px;">
+                Sign in to your account
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="stack-pad" style="padding:16px 32px 28px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#6b7280;">
+              {{ shop_name }} · <a href="{{ shop.url }}" style="color:#6b7280;">Visit store</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

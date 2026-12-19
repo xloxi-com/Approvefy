@@ -1,0 +1,422 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  generateSyntheticSampleValues,
+  type TestRegistrationRunResult,
+  type TestResultCategory,
+} from "../lib/test-registration-mode";
+import { normalizeFieldTypeKey, resolveFieldKey } from "../lib/conditional-logic";
+import { formSupportsMultiStepSettings } from "../lib/default-form-config";
+import { getFormBuilderAdminUiStrings } from "../lib/form-builder-admin-ui-i18n";
+
+type OverlayModalElement = HTMLElement & {
+  showOverlay?: () => void;
+  hideOverlay?: () => void;
+};
+
+export type TestRegistrationModalProps = {
+  open: boolean;
+  onClose: () => void;
+  formId: string | null;
+  formType: string;
+  showProgressBar: boolean;
+  /** Current editor fields (may be unsaved). */
+  draftFields: unknown[];
+  isDirty: boolean;
+  customerTags: string;
+  adminUiLanguage?: string;
+};
+
+function statusTone(status: TestResultCategory["status"]): "success" | "critical" | "warning" | "info" {
+  if (status === "passed") return "success";
+  if (status === "failed") return "critical";
+  if (status === "warning") return "warning";
+  return "info";
+}
+
+/** Merchant-facing badge copy — never show raw enum tokens like `not_tested`. */
+function statusLabel(
+  cat: TestResultCategory,
+  ui: ReturnType<typeof getFormBuilderAdminUiStrings>,
+): string {
+  switch (cat.status) {
+    case "passed":
+      return ui.testStatusPassed;
+    case "failed":
+      return ui.testStatusFailed;
+    case "warning":
+      return ui.testStatusWarning;
+    case "simulated":
+      return ui.testStatusSimulated;
+    case "not_tested":
+      // Blocked by prior failure = genuinely untested; otherwise feature not configured.
+      if (
+        (cat.id === "approval" || cat.id === "flow") &&
+        /validation failed/i.test(cat.detail || "")
+      ) {
+        return ui.testStatusNotTested;
+      }
+      return ui.testStatusNotApplicable;
+    default:
+      return ui.testStatusNotApplicable;
+  }
+}
+
+/** Hide internal create-idempotency noise; keep real failures/warnings. */
+function visibleResultCategories(categories: TestResultCategory[]): TestResultCategory[] {
+  return categories.filter((cat) => cat.id !== "idem");
+}
+
+function fieldSubmitKey(field: Record<string, unknown>): string {
+  const type = normalizeFieldTypeKey(field.type);
+  if (type === "email") return "email";
+  if (type === "first_name") return "firstName";
+  if (type === "last_name") return "lastName";
+  if (type === "phone") return "phone";
+  if (type === "company") return "company";
+  if (type === "company_id") return "companyId";
+  if (type === "tax_id") return "taxId";
+  if (type === "address") return "address";
+  if (type === "city") return "city";
+  if (type === "state") return "state";
+  if (type === "zip_code") return "zipCode";
+  if (type === "country") return "country";
+  return resolveFieldKey({
+    type,
+    sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+    translationKey: typeof field.translationKey === "string" ? field.translationKey : null,
+    label: typeof field.label === "string" ? field.label : null,
+  });
+}
+
+export function TestRegistrationModal({
+  open,
+  onClose,
+  formId,
+  formType,
+  showProgressBar,
+  draftFields,
+  isDirty,
+  customerTags,
+  adminUiLanguage = "en",
+}: TestRegistrationModalProps) {
+  const modalRef = useRef<OverlayModalElement | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [source, setSource] = useState<"draft" | "saved">(isDirty ? "draft" : "saved");
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<TestRegistrationRunResult | null>(null);
+  const [step, setStep] = useState(1);
+  const ui = useMemo(() => getFormBuilderAdminUiStrings(adminUiLanguage), [adminUiLanguage]);
+
+  const fields = useMemo(
+    () =>
+      (Array.isArray(draftFields) ? draftFields : []).filter(
+        (f): f is Record<string, unknown> => Boolean(f && typeof f === "object"),
+      ),
+    [draftFields],
+  );
+
+  const maxStep = useMemo(() => {
+    if (!formSupportsMultiStepSettings(formType)) return 1;
+    return Math.max(1, ...fields.map((f) => Math.max(1, Number(f.step) || 1)));
+  }, [fields, formType]);
+
+  const resetData = useCallback(() => {
+    setValues({});
+    setCustomFields({});
+    setResult(null);
+    setError(null);
+    setStep(1);
+  }, []);
+
+  const fillSamples = useCallback(() => {
+    const samples = generateSyntheticSampleValues(fields);
+    setValues({
+      email: samples.email || "",
+      firstName: samples.firstName || "",
+      lastName: samples.lastName || "",
+      phone: samples.phone || "",
+      company: samples.company || "",
+      companyId: samples.companyId || "",
+      taxId: samples.taxId || "",
+      address: samples.address || "",
+      city: samples.city || "",
+      state: samples.state || "",
+      zipCode: samples.zipCode || "",
+      country: samples.country || "",
+    });
+    setCustomFields(samples.customFields || {});
+    setResult(null);
+    setError(null);
+  }, [fields]);
+
+  useEffect(() => {
+    const el = modalRef.current;
+    if (!el) return;
+    if (open) {
+      el.showOverlay?.();
+      setSource(isDirty ? "draft" : formId ? "saved" : "draft");
+    } else {
+      el.hideOverlay?.();
+      resetData();
+    }
+  }, [open, isDirty, formId, resetData]);
+
+  const setFieldValue = (key: string, value: string, isCustom: boolean) => {
+    if (isCustom) setCustomFields((prev) => ({ ...prev, [key]: value }));
+    else setValues((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const runTest = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        source,
+        formId: formId || undefined,
+        formType,
+        showProgressBar,
+        customerTags: customerTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        values: {
+          ...values,
+          customFields,
+        },
+      };
+      if (source === "draft") {
+        payload.fields = draftFields;
+      }
+      const res = await fetch("/app/api/test-registration", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        result?: TestRegistrationRunResult;
+      };
+      if (!res.ok || !data.result) {
+        setError(data.error || "Test registration failed.");
+        setResult(null);
+      } else {
+        setResult(data.result);
+      }
+    } catch {
+      setError("Could not run test registration.");
+      setResult(null);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const visibleFields = fields.filter((f) => {
+    if (f.enabled === false) return false;
+    const type = normalizeFieldTypeKey(f.type);
+    if (type === "heading" || type === "password" || type === "file_upload") return false;
+    const key = resolveFieldKey({
+      type,
+      sortKey: typeof f.sortKey === "string" ? f.sortKey : null,
+      translationKey: typeof f.translationKey === "string" ? f.translationKey : null,
+      label: typeof f.label === "string" ? f.label : null,
+    });
+    if (result?.visibility && key && result.visibility[key] === false) return false;
+    if (maxStep > 1 && Number(f.step || 1) !== step) return false;
+    return true;
+  });
+
+  return (
+    <s-modal
+      id="test-registration-modal"
+      ref={(el) => {
+        modalRef.current = el as OverlayModalElement | null;
+      }}
+      heading={ui.testRegistrationHeading}
+      size="large-100"
+      onHide={() => {
+        if (running) return;
+        onClose();
+      }}
+    >
+      <s-stack gap="base">
+        <s-banner tone="info">
+          <s-paragraph>{ui.testModeBanner}</s-paragraph>
+          <s-paragraph>
+            {source === "draft" ? ui.testModeDraftNote : ui.testModeSavedNote}
+          </s-paragraph>
+        </s-banner>
+
+        <s-stack direction="inline" gap="small" alignItems="center">
+          <s-button
+            variant={source === "draft" ? "primary" : "secondary"}
+            disabled={!isDirty && !!formId}
+            onClick={() => setSource("draft")}
+          >
+            {ui.testUnsavedDraft}
+          </s-button>
+          <s-button
+            variant={source === "saved" ? "primary" : "secondary"}
+            disabled={!formId}
+            onClick={() => setSource("saved")}
+          >
+            {ui.testLastSaved}
+          </s-button>
+          <s-button variant="tertiary" onClick={fillSamples} disabled={running}>
+            {ui.testFillSample}
+          </s-button>
+          <s-button variant="tertiary" onClick={resetData} disabled={running}>
+            {ui.testReset}
+          </s-button>
+        </s-stack>
+
+        {maxStep > 1 ? (
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-text>
+              {ui.testStepOf.replace("{step}", String(step)).replace("{max}", String(maxStep))}
+            </s-text>
+            <s-button
+              variant="tertiary"
+              disabled={step <= 1 || running}
+              onClick={() => setStep((s) => Math.max(1, s - 1))}
+            >
+              Previous
+            </s-button>
+            <s-button
+              variant="tertiary"
+              disabled={step >= maxStep || running}
+              onClick={() => setStep((s) => Math.min(maxStep, s + 1))}
+            >
+              Next
+            </s-button>
+            {showProgressBar ? (
+              <s-badge tone="info">{ui.showProgressBar}</s-badge>
+            ) : null}
+          </s-stack>
+        ) : null}
+
+        <s-box border="small base solid" borderRadius="base" padding="base">
+          <s-stack gap="small">
+            {visibleFields.map((field) => {
+              const type = normalizeFieldTypeKey(field.type);
+              const key = fieldSubmitKey(field);
+              const isBuiltin = [
+                "email",
+                "firstName",
+                "lastName",
+                "phone",
+                "company",
+                "companyId",
+                "taxId",
+                "address",
+                "city",
+                "state",
+                "zipCode",
+                "country",
+              ].includes(key);
+              const value = isBuiltin ? values[key] || "" : customFields[key] || "";
+              const label = String(field.label || key);
+              const issue = result?.issues.find((i) => i.field === key);
+              if (type === "dropdown" || type === "radio") {
+                const opts = Array.isArray(field.options) ? field.options : [];
+                return (
+                  <s-stack key={key} gap="small-200">
+                    <s-select
+                      label={`${label}${field.required ? " *" : ""}`}
+                      value={value}
+                      error={issue?.message}
+                      onChange={(e: Event) => {
+                        const t = e.currentTarget as HTMLSelectElement;
+                        setFieldValue(key, t.value, !isBuiltin);
+                      }}
+                    >
+                      <s-option value="">Select…</s-option>
+                      {opts.map((opt, idx) => {
+                        const optLabel =
+                          typeof opt === "string"
+                            ? opt
+                            : String((opt as { label?: string }).label || "");
+                        return (
+                          <s-option key={`${key}-${idx}`} value={optLabel}>
+                            {optLabel}
+                          </s-option>
+                        );
+                      })}
+                    </s-select>
+                  </s-stack>
+                );
+              }
+              return (
+                <s-text-field
+                  key={key}
+                  label={`${label}${field.required ? " *" : ""}`}
+                  value={value}
+                  error={issue?.message}
+                  autocomplete="off"
+                  onInput={(e: Event) => {
+                    const t = e.currentTarget as HTMLInputElement;
+                    setFieldValue(key, t.value, !isBuiltin);
+                  }}
+                />
+              );
+            })}
+            {!visibleFields.length ? (
+              <s-paragraph color="subdued">No fields on this step.</s-paragraph>
+            ) : null}
+          </s-stack>
+        </s-box>
+
+        {error ? (
+          <s-banner tone="critical">
+            <s-paragraph>{error}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        {result ? (
+          <s-box border="small base solid" borderRadius="base" padding="small">
+            <div role="status" aria-live="polite">
+              <s-stack gap="small-200">
+                <s-stack direction="inline" gap="small-200" alignItems="center">
+                  <s-heading>{ui.testResults}</s-heading>
+                  <s-badge tone={result.ok ? "success" : "critical"}>
+                    {result.ok ? ui.testPassed : ui.testFailed}
+                  </s-badge>
+                </s-stack>
+                {visibleResultCategories(result.categories).map((cat) => (
+                  <s-stack key={cat.id} gap="none">
+                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                      <s-badge tone={statusTone(cat.status)}>{statusLabel(cat, ui)}</s-badge>
+                      <s-text type="strong">{cat.label}</s-text>
+                    </s-stack>
+                    {cat.detail ? (
+                      <s-paragraph color="subdued">{cat.detail}</s-paragraph>
+                    ) : null}
+                  </s-stack>
+                ))}
+              </s-stack>
+            </div>
+          </s-box>
+        ) : null}
+      </s-stack>
+
+      <s-button
+        slot="secondary-actions"
+        commandFor="test-registration-modal"
+        command="--hide"
+        disabled={running}
+        onClick={onClose}
+      >
+        Close
+      </s-button>
+      <s-button
+        slot="primary-action"
+        variant="primary"
+        disabled={running || (source === "saved" && !formId)}
+        onClick={() => void runTest()}
+      >
+        {running ? ui.testRunning : ui.testRun}
+      </s-button>
+    </s-modal>
+  );
+}

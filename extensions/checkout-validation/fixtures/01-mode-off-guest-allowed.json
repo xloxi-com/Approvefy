@@ -1,0 +1,15 @@
+{
+  "buyerJourney": { "step": "CHECKOUT_COMPLETION" },
+  "cart": {
+    "buyerIdentity": {
+      "isAuthenticated": false,
+      "customer": null,
+      "purchasingCompany": null
+    }
+  },
+  "validation": {
+    "config": {
+      "value": "{\"schemaVersion\":1,\"mode\":\"off\",\"requireAuthentication\":true,\"approvedTags\":[\"status:approved\"],\"requireCompanyApproval\":true,\"requireCompanyContact\":true,\"enabled\":false,\"configRevision\":1}"
+    }
+  }
+}

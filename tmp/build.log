@@ -1,0 +1,133 @@
+
+> build
+> node scripts/prisma-generate-safe.cjs --force && react-router build
+
+[prisma-generate-safe] Windows EPERM on engine rename; reusing verified matching Prisma Client.
+vite v6.4.6 building for production...
+transforming...
+✓ 145 modules transformed.
+✗ Build failed in 3.61s
+[commonjs--resolver] Server-only module referenced by client
+
+    '../lib/merchant-agreement.server' imported by route 'app/routes/app.settings.tsx'
+
+  React Router automatically removes server-code from these exports:
+    `loader`, `action`, `middleware`, `headers`
+
+  But other route exports in 'app/routes/app.settings.tsx' depend on '../lib/merchant-agreement.server'.
+
+  See https://reactrouter.com/explanation/code-splitting#removal-of-server-code
+
+    at Object.resolveId (D:\Code Project\shopify apps\Approvefy\Approvefy\b2b-customer-valid\node_modules\@react-router\dev\dist\vite.js:4358:17)
+    at PluginDriver.hookFirstAndGetPlugin (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:24533:28)
+    at resolveId (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:22985:26)
+    at ModuleLoader.resolveId (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:23427:15)
+    at Object.resolveId (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/vite/dist/node/chunks/dep-Cohbwjf9.js:2835:10)
+    at PluginDriver.hookFirstAndGetPlugin (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:24533:28)
+    at resolveId (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:22985:26)
+    at ModuleLoader.resolveId (file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:23427:15)
+    at file:///D:/Code%20Project/shopify%20apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/rollup/dist/es/shared/node-entry.js:23749:50 {
+  code: 'PLUGIN_ERROR',
+  plugin: 'commonjs--resolver',
+  hook: 'resolveId',
+  watchFiles: [
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/root.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.dev.offline-admin-graphql.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.email-branding-logo.$shopHash.$fileId.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.internal.flow-outbox-drain.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/webhooks.customers_create.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/webhooks.app.uninstalled.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.dev.recover-grants.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.upload-authorize.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.analytics-session.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/webhooks.compliance.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.upload-cancel.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.upload-attempt.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.upload-verify.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.check-phone.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.upload-put.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.webhooks.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.register.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/auth.login/route.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.config.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/api.auth.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/auth.$.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/_index/route.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.customer-metafield-definitions.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.email-branding-logo.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.form-version-history.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.template-selection.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.form-health-check.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.test-registration.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.billing.subscribe.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.customer-file.$id.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.export-customers.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/webhooks.app.scopes_update.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.customers._index.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.analytics.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.download-file.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.customer.$id.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.customers.$id.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.analytics.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.api.smtp.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.form-config.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.settings.email.$kind.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.pricing.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.privacy.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.settings.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app._index.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/$.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.form-builder.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/app.$.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react/jsx-runtime.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react/index.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-dom/client.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-router/dist/development/dom-export.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react/cjs/react-jsx-runtime.production.min.js',
+    'D:\\Code Project\\shopify apps\\Approvefy\\Approvefy\\b2b-customer-valid\\package.json',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-dom/index.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-router/dist/development/chunk-IXMWVLYF.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react/cjs/react.production.min.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-router/dist/development/chunk-Z7SQORRT.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-dom/cjs/react-dom.production.min.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/AppErrorPage.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-router/dist/development/index.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/react-router/node_modules/cookie/dist/index.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/set-cookie-parser/lib/set-cookie.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/shopify-embed-navigation.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/polaris.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/polaris-styles.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/CrispChatWidget.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/routes/_index/styles.module.css',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/route-error.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/settings-app-nav-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/PolarisReactShell.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/@shopify/shopify-app-react-router/dist/esm/server/index.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/@shopify/shopify-app-react-router/dist/esm/react/index.mjs',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/email-templates/EmailCustomizerWorkspace.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/use-admin-ui.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/@shopify/app-bridge-react/build/esm/index.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/form-config-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/polaris-field-events.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/form-config-portable.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/registration-form-templates.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/form-config-io-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/registration-form-template-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/RegistrationFormTemplateGallery.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/components/ImportFormModal.tsx',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/conversion-analytics.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/conversion-analytics-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/node_modules/scheduler/index.js',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/home-admin-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/theme-extension-setup-status.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/app-constants.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/open-theme-editor.client.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/pricing-ui-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/pricing-tier-content-i18n.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/open-billing-confirmation.client.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/b2b-approval-state.ts',
+    'D:/Code Project/shopify apps/Approvefy/Approvefy/b2b-customer-valid/app/lib/customers-admin-ui-i18n.ts'
+  ]
+}

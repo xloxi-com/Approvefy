@@ -28,7 +28,14 @@
     "paths": {
       "@/*": ["./app/*"]
     },
-    "types": ["react", "react-dom", "node", "vite/client"],
+    "types": [
+      "react",
+      "react-dom",
+      "node",
+      "vite/client",
+      "@shopify/polaris-types",
+      "@shopify/app-bridge-types"
+    ],
     "rootDirs": [
       ".",
       "./.react-router/types"

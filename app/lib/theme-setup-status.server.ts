@@ -20,6 +20,8 @@ export type ThemeSetupStatus = {
   registrationFormOnDefaultPage: boolean;
   /** templates/page.customer-registration.json exists on the published theme */
   registrationPageTemplateExists: boolean;
+  /** Published theme supports Online Store 2.0 JSON page templates */
+  themeSupportsJsonTemplates: boolean;
   /** Published (MAIN) theme GID — use for theme editor deep links */
   mainThemeId: string | null;
   themeCheckAvailable: boolean;
@@ -208,6 +210,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
     registrationFormBlockOnPage: false,
     registrationFormOnDefaultPage: false,
     registrationPageTemplateExists: false,
+    themeSupportsJsonTemplates: true,
     mainThemeId: null,
     themeCheckAvailable: false,
   };
@@ -246,6 +249,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
     let registrationFormBlockOnPage = false;
     let registrationFormOnDefaultPage = false;
     let registrationPageTemplateExists = false;
+    let themeSupportsJsonTemplates = false;
     let mainThemeId: string | null = themeNodes[0]?.id ?? null;
 
     for (const theme of themeNodes) {
@@ -253,6 +257,9 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
         mainThemeId = theme.id;
       }
       const parsed = readThemeFiles(theme.files?.nodes ?? []);
+      if (parsed.defaultPageTemplate || parsed.dedicatedPageTemplate) {
+        themeSupportsJsonTemplates = true;
+      }
       if (hasActiveAppEmbed(parsed.settingsData)) {
         appEmbedEnabled = true;
       }
@@ -281,6 +288,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
       registrationFormBlockOnPage,
       registrationFormOnDefaultPage,
       registrationPageTemplateExists,
+      themeSupportsJsonTemplates,
       mainThemeId,
       themeCheckAvailable: true,
     };

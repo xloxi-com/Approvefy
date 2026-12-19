@@ -26,6 +26,7 @@ export type CachedAppSettingsRow = {
   customCss: string | null;
   themeSettings: unknown;
   customerApprovalSettings: unknown;
+  privacySettings: unknown;
   merchantPlan: string;
 };
 
@@ -41,6 +42,7 @@ export type CachedFormConfigRow = {
   storefrontDescription: string | null;
   storefrontSubmitButtonText: string | null;
   customerTags: unknown;
+  saveGeneration: number;
   updatedAt: Date;
 };
 
@@ -53,6 +55,7 @@ const appSettingsSelect = {
   customCss: true,
   themeSettings: true,
   customerApprovalSettings: true,
+  privacySettings: true,
   merchantPlan: true,
 } as const;
 
@@ -68,6 +71,7 @@ const formConfigSelect = {
   storefrontDescription: true,
   storefrontSubmitButtonText: true,
   customerTags: true,
+  saveGeneration: true,
   updatedAt: true,
 } as const;
 

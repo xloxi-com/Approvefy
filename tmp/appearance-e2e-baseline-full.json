@@ -1,0 +1,45 @@
+{
+  "capturedAt": "2026-12-06T04:00:00+05:30",
+  "shop": "test-kqnmlfaz.myshopify.com",
+  "formId": "cmx9cp2rt0000uxqc0vifgco0",
+  "formName": "Shopify B2B Company",
+  "formConfigUpdatedAt": "2026-12-05T21:32:17.741Z",
+  "settingsUpdatedAt": "2026-12-05T21:44:01.492Z",
+  "defaultLanguage": "en",
+  "languageOptionsCount": 9,
+  "formTranslationsHashLen": 52843,
+  "appearance": {
+    "appearanceMode": "custom",
+    "formAlign": "center",
+    "formMaxWidth": "700px",
+    "cardShadow": "soft",
+    "cardRadius": "12px",
+    "cardPadding": "32px",
+    "cardBg": "#ffffff",
+    "primaryButtonBg": "#111827",
+    "buttonRadius": "10px"
+  },
+  "customerApprovalSettings": {
+    "approvalMode": "manual",
+    "afterSubmit": "message",
+    "approvedTag": "status:approved",
+    "appearanceTemplateId": "clean",
+    "checkoutExperienceMode": "popup",
+    "redirectGuestsFromCheckout": true,
+    "blockLoggedInWithoutApprovedTag": true
+  },
+  "b2bAccessSettings": {
+    "strictB2bMode": false,
+    "checkoutProtectionMode": "legacy_tag",
+    "checkoutConfigRevision": 8,
+    "checkoutRequireAuthentication": true
+  },
+  "customerAccountsVersion": "new",
+  "storefrontObservedCss": {
+    "formMaxWidth": "700px",
+    "cardRadius": "12px",
+    "cardPadding": "32px",
+    "cardBg": "#ffffff",
+    "inheritBg": false
+  }
+}

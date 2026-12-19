@@ -1,3 +1,6 @@
+// Canonical schema source of truth for Approvefy (Prisma + prisma/migrations/*).
+// Legacy SQL reference snapshots (`prisma/schema.sql`, `supabase/schema.sql`) are stale and MUST NOT be executed.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -49,6 +52,25 @@ model Registration {
   updatedAt    DateTime  @updatedAt
   passwordHash String?
 
+  // Phase 03C strictly additive nullable B2B & approval state persistence fields
+  shopifyCompanyId         String?
+  shopifyCompanyLocationId String?
+  shopifyCompanyContactId  String?
+  registrationType         String?
+  approvalState            String?
+  approvalError            String?
+  approvalVerifiedAt       DateTime?
+  approvalOperationId      String?
+  approvalVersion          Int       @default(0)
+  approvalLeaseExpiresAt   DateTime?
+  /// Phase 04C: monotonic Flow lifecycle sequence for transition-specific event IDs.
+  flowLifecycleSeq         Int       @default(0)
+
+  files RegistrationFile[]
+  flowOutboxEvents FlowOutbox[]
+
+  // Composite unique key enabling DB-enforced tenant-safe composite foreign keys (guaranteed unique because `id` is PK).
+  @@unique([id, shop], map: "Registration_id_shop_key")
   @@index([shop])
   @@index([status])
   @@index([email])
@@ -67,6 +89,10 @@ model Registration {
   @@index([customerId])
   // Detail/reconcile code paths usually filter by both shop and customerId.
   @@index([shop, customerId], map: "Registration_shop_customerId_idx")
+  // Phase 03C tenant-scoped indexes for B2B company lookups and Phase 04 approval state queries.
+  @@index([shop, shopifyCompanyId], map: "Registration_shop_shopifyCompanyId_idx")
+  @@index([shop, approvalState], map: "Registration_shop_approvalState_idx")
+  @@index([shop, registrationType], map: "Registration_shop_registrationType_idx")
 }
 
 model AppSettings {
@@ -86,6 +112,88 @@ model AppSettings {
   shopCountryCode          String?
   /// basic | standard | premium — gates features (Shopify Billing can update later).
   merchantPlan             String   @default("standard")
+  /// Phase 03C additive opt-in V2 B2B access settings JSON (strictB2bMode defaults to false when null/unset).
+  b2bAccessSettings        Json?
+  /// Phase 03C additive cached Shopify Customer Accounts version ("classic" | "new" | "unknown").
+  customerAccountsVersion  String?
+  /// Phase 17: additive privacy/retention settings JSON (defaults applied in code when null).
+  privacySettings          Json?
+}
+
+/// Phase 17: privacy-safe access audit for Protected Customer Data (no raw email/phone/name/address).
+model PersonalDataAccessLog {
+  id           String    @id @default(cuid())
+  shop         String
+  /// merchant_admin | system | webhook | auto_approval
+  actorType    String
+  /// Opaque actor reference (Shopify user id or "offline"); never an email address.
+  actorId      String?
+  /// view_detail | export_csv | download_file | api_read | mutate | delete | gdpr_data_request | gdpr_redact | retention_cleanup
+  action       String
+  /// registration | registration_file | export | gdpr_package | privacy_settings
+  resourceType String
+  /// Resource id (Registration.id / file id) — never customer email.
+  resourceId   String?
+  /// success | denied | error
+  outcome      String
+  /// Correlation id for retries / webhook operation ids.
+  requestId    String?
+  metadata     Json?
+  createdAt    DateTime  @default(now())
+  /// Optional retention expiry for access-log cleanup (set on write).
+  expiresAt    DateTime?
+
+  @@index([shop, createdAt(sort: Desc)], map: "PersonalDataAccessLog_shop_createdAt_desc_idx")
+  @@index([shop, resourceType, resourceId], map: "PersonalDataAccessLog_shop_resource_idx")
+  @@index([shop, action, createdAt(sort: Desc)], map: "PersonalDataAccessLog_shop_action_createdAt_desc_idx")
+  @@index([expiresAt], map: "PersonalDataAccessLog_expiresAt_idx")
+}
+
+/// Phase 18: versioned merchant agreement acceptance (DPA / privacy). Never auto-accepted.
+model MerchantAgreementAcceptance {
+  id             String   @id @default(cuid())
+  shop           String
+  /// dpa | privacy_policy | terms
+  agreementType  String
+  /// Immutable version string matching docs/policies (e.g. 2026-12-08.v1).
+  agreementVersion String
+  acceptedAt     DateTime @default(now())
+  /// Opaque Shopify session / user id — never an email.
+  actorId        String?
+  actorType      String   @default("merchant_admin")
+  /// Optional metadata (UI locale, document checksum) — no raw PII.
+  metadata       Json?
+
+  @@unique([shop, agreementType, agreementVersion], map: "MerchantAgreementAcceptance_shop_type_version_key")
+  @@index([shop, acceptedAt(sort: Desc)], map: "MerchantAgreementAcceptance_shop_acceptedAt_desc_idx")
+}
+
+/// Phase 17: encrypted GDPR customers/data_request packages for authenticated merchant download.
+/// Payload ciphertext never appears in webhook responses, public URLs, or notification email bodies.
+model GdprDataRequestDelivery {
+  id                   String    @id @default(cuid())
+  shop                 String
+  shopifyDataRequestId String?
+  /// Version-prefixed HMAC of customer id/email used for idempotent lookup (never raw PII).
+  customerKeyHash      String    @db.VarChar(64)
+  /// AES-GCM ciphertext of the DSAR JSON package (`enc:v2:…`).
+  packageCiphertext    String
+  /// SHA-256 hex of one-time download token (raw token shown once to merchant via admin).
+  downloadTokenHash    String    @db.VarChar(64)
+  /// pending | notified | downloaded | expired | failed
+  status               String    @default("pending")
+  matchedRegistrationCount Int   @default(0)
+  notifyErrorCode      String?
+  notifiedAt           DateTime?
+  downloadedAt         DateTime?
+  expiresAt            DateTime
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([shop, downloadTokenHash], map: "GdprDataRequestDelivery_shop_downloadTokenHash_key")
+  @@index([shop, status, createdAt(sort: Desc)], map: "GdprDataRequestDelivery_shop_status_createdAt_desc_idx")
+  @@index([shop, customerKeyHash], map: "GdprDataRequestDelivery_shop_customerKeyHash_idx")
+  @@index([expiresAt], map: "GdprDataRequestDelivery_expiresAt_idx")
 }
 
 model B2BSettings {
@@ -118,11 +226,52 @@ model FormConfig {
   storefrontSubmitButtonText String?
   /// Shopify customer tags applied when a shopper submits this form (JSON string array).
   customerTags          Json     @default("[]")
+  /// Phase 12: optimistic concurrency token for stale editor protection (additive).
+  saveGeneration        Int      @default(0)
 
+  revisions FormConfigRevision[]
+
+  // Composite unique enabling tenant-safe composite FKs from FormConfigRevision (id is already PK).
+  @@unique([id, shop], map: "FormConfig_id_shop_key")
   @@index([shop])
   @@index([shop, isDefault])
   @@index([shop, formType], map: "FormConfig_shop_formType_idx")
   @@index([shop, isDefault, enabled], map: "FormConfig_shop_isDefault_enabled_idx")
+}
+
+/// Phase 12 durable form configuration history (additive).
+/// Append-oriented merchant-facing revisions of FormConfig saves.
+/// restoredFromId is nullable metadata (no FK) so retention pruning cannot orphan FK refs.
+model FormConfigRevision {
+  id             String   @id @default(cuid())
+  shop           String
+  formId         String
+  /// Monotonic per (shop, formId); starts at 1; never reused after prune.
+  version        Int
+  /// Snapshot schema contract version (portable allowlist).
+  schemaVersion  Int      @default(1)
+  /// Canonical SHA-256 hex of normalized snapshot JSON.
+  configHash     String
+  /// Allowlisted form configuration JSON (no PII submissions, no secrets).
+  snapshot       Json
+  /// Short merchant-facing change summary.
+  changeSummary  String?
+  /// create | template | import | clone | save | restore
+  changeSource   String
+  /// Session user / collaborator id when available.
+  actorId        String?
+  /// Prior revision id when created via restore+save (nullable; no FK — prune-safe).
+  restoredFromId String?
+  /// Immutable source version number for restore display after prune.
+  restoredFromVersion Int?
+  createdAt      DateTime @default(now())
+
+  form FormConfig @relation(fields: [formId, shop], references: [id, shop], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([shop, formId, version], map: "FormConfigRevision_shop_formId_version_key")
+  @@index([shop, formId, createdAt(sort: Desc)], map: "FormConfigRevision_shop_formId_createdAt_desc_idx")
+  @@index([shop, createdAt(sort: Desc)], map: "FormConfigRevision_shop_createdAt_desc_idx")
+  @@index([shop, formId, configHash], map: "FormConfigRevision_shop_formId_configHash_idx")
 }
 
 model SmtpSettings {
@@ -154,4 +303,219 @@ model EmailTemplate {
 
   @@unique([shop, slug])
   @@index([shop])
+}
+
+/// Phase 04C durable Shopify Flow trigger outbox.
+/// Payload must contain only declared Flow trigger fields (no secrets, documents, or unnecessary PII).
+model FlowOutbox {
+  id               String    @id @default(cuid())
+  shop             String
+  registrationId   String
+  eventId          String
+  /// submitted | approved | rejected
+  kind             String
+  /// e.g. none_pending | pending_approved | approved_denied | denied_pending
+  transitionKey    String
+  lifecycleSeq     Int
+  handle           String
+  /// Minimal validated JSON matching Flow trigger fields only
+  payload          Json
+  /// queued | sending | delivered | failed | ambiguous | cancelled
+  status           String    @default("queued")
+  attempts         Int       @default(0)
+  maxAttempts      Int       @default(5)
+  nextAttemptAt    DateTime  @default(now())
+  leaseOwner       String?
+  leaseExpiresAt   DateTime?
+  /// Monotonic fencing token incremented on each successful claim
+  claimGeneration  Int       @default(0)
+  /// Whether external Shopify dispatch was started for the current claim (crash → ambiguous)
+  dispatchStarted  Boolean   @default(false)
+  lastErrorCode    String?
+  lastError        String?
+  deliveredAt      DateTime?
+  /// After retention payload scrub: keep non-sensitive dedupe fingerprint
+  payloadScrubbed  Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  registration Registration @relation(fields: [registrationId, shop], references: [id, shop], onDelete: Restrict)
+
+  @@unique([shop, eventId], map: "FlowOutbox_shop_eventId_key")
+  @@unique([shop, registrationId, lifecycleSeq, kind], map: "FlowOutbox_shop_reg_seq_kind_key")
+  @@index([shop, status, nextAttemptAt], map: "FlowOutbox_shop_status_nextAttemptAt_idx")
+  @@index([shop, leaseExpiresAt], map: "FlowOutbox_shop_leaseExpiresAt_idx")
+  @@index([shop, registrationId, createdAt(sort: Desc)], map: "FlowOutbox_shop_registrationId_createdAt_desc_idx")
+  @@index([status, nextAttemptAt], map: "FlowOutbox_status_nextAttemptAt_idx")
+  @@index([shop, status, createdAt], map: "FlowOutbox_shop_status_createdAt_idx")
+}
+
+/// Phase 03C append-only tenant-scoped audit trail for approval lifecycle, denials, deletions, and GDPR events.
+/// Never store access tokens, passwords, SMTP credentials, or unnecessary customer PII here.
+model ApprovalAuditLog {
+  id             String   @id @default(cuid())
+  shop           String
+  registrationId String?
+  operationId    String
+  eventType      String
+  previousState  String?
+  newState       String?
+  outcome        String
+  errorCode      String?
+  actorType      String
+  actorId        String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  @@unique([shop, operationId, eventType], map: "ApprovalAuditLog_shop_operationId_eventType_key")
+  @@index([shop, createdAt(sort: Desc)], map: "ApprovalAuditLog_shop_createdAt_desc_idx")
+  @@index([shop, registrationId, createdAt(sort: Desc)], map: "ApprovalAuditLog_shop_registrationId_createdAt_desc_idx")
+  @@index([shop, operationId], map: "ApprovalAuditLog_shop_operationId_idx")
+}
+
+/// Phase 03C tenant-scoped private file metadata with DB-enforced tenant composite FK to Registration(id, shop).
+model RegistrationFile {
+  id               String    @id @default(cuid())
+  shop             String
+  registrationId   String
+  fieldKey         String
+  storageProvider  String    @default("supabase_private")
+  bucket           String
+  objectPath       String
+  originalFilename String
+  mimeType         String
+  byteSize         Int
+  sha256           String?
+  migrationStatus  String    @default("active")
+  createdAt        DateTime  @default(now())
+  deletedAt        DateTime?
+
+  registration Registration @relation(fields: [registrationId, shop], references: [id, shop], onDelete: Restrict)
+
+  @@unique([bucket, objectPath], map: "RegistrationFile_bucket_objectPath_key")
+  @@index([shop, registrationId], map: "RegistrationFile_shop_registrationId_idx")
+  @@index([shop, createdAt(sort: Desc)], map: "RegistrationFile_shop_createdAt_desc_idx")
+  @@index([shop, migrationStatus], map: "RegistrationFile_shop_migrationStatus_idx")
+}
+
+/// Phase 13B durable fixed-window rate-limit counters (additive).
+/// Stores only versioned HMAC key hashes — never raw email, IP, passwords, or documents.
+model RateLimitBucket {
+  id          String   @id @default(cuid())
+  shop        String
+  /// register_shop | register_email | config_shop | check_phone_shop | check_phone_hash | …
+  scope       String
+  /// Version-prefixed HMAC hex (e.g. v1:<32 hex chars>), max 64.
+  keyHash     String   @db.VarChar(64)
+  /// Window start aligned to DB clock (truncated to window seconds).
+  windowStart DateTime
+  /// Saturating counter; increments on allowed and denied attempts within the window.
+  count       Int      @default(0)
+  /// Window end + grace; cleanup deletes only expired rows.
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([shop, scope, keyHash, windowStart], map: "RateLimitBucket_shop_scope_keyHash_windowStart_key")
+  @@index([expiresAt], map: "RateLimitBucket_expiresAt_idx")
+  @@index([shop, expiresAt], map: "RateLimitBucket_shop_expiresAt_idx")
+}
+
+/// Phase 13H.2 — Temporary storefront direct-upload authorization + verification (additive).
+/// Untrusted until verified; claimed rows link to Registration via claimRegistrationId.
+/// No FK to Registration: prevents cascade deletes from orphaning Storage objects without cleanup records.
+model RegistrationUploadIntent {
+  id                  String    @id @default(cuid())
+  shop                String
+  formId              String
+  /// Stable Form Builder field identity (not array index).
+  fieldKey            String
+  /// High-entropy registration-attempt id (HMAC-bound; never raw customer identity).
+  attemptId           String
+  /// Version-prefixed HMAC of attempt secret (never raw secret).
+  attemptKeyHash      String    @db.VarChar(64)
+  bucket              String
+  objectPath          String
+  originalFilename    String
+  declaredMimeType    String
+  declaredByteSize    Int
+  /// authorized | verified | claimed | rejected | expired | cleanup_pending | cleaned
+  state               String    @default("authorized")
+  authorizedAt        DateTime  @default(now())
+  /// Application claim/verify expiry (aligned to signed-token window).
+  expiresAt           DateTime
+  /// Supabase signed upload token validity deadline (~authorizeAt + 2h); cleanup must wait past this.
+  tokenValidUntil     DateTime
+  /// Earliest safe Storage deletion (tokenValidUntil + grace).
+  cleanupEligibleAt   DateTime
+  verifiedAt          DateTime?
+  verifiedMimeType    String?
+  verifiedByteSize    Int?
+  sha256              String?
+  rejectReason        String?
+  claimRegistrationId String?
+  claimedAt           DateTime?
+  cleanedAt           DateTime?
+  cleanupAttempts     Int       @default(0)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([bucket, objectPath], map: "RegistrationUploadIntent_bucket_objectPath_key")
+  @@index([shop, attemptId, state], map: "RegistrationUploadIntent_shop_attempt_state_idx")
+  @@index([shop, state, expiresAt], map: "RegistrationUploadIntent_shop_state_expires_idx")
+  @@index([shop, formId, fieldKey, state], map: "RegistrationUploadIntent_shop_form_field_state_idx")
+  @@index([shop, state, cleanupEligibleAt], map: "RegistrationUploadIntent_shop_cleanup_idx")
+  @@index([claimRegistrationId, shop], map: "RegistrationUploadIntent_claim_shop_idx")
+  @@index([tokenValidUntil], map: "RegistrationUploadIntent_tokenValidUntil_idx")
+}
+
+/// Phase 13F.2 — Compact privacy-preserving form session funnel (additive).
+/// One row per (shop, formId, sessionKeyHash). No raw PII, IP, UA, or form values.
+model RegistrationAnalyticsSession {
+  id             String    @id @default(cuid())
+  shop           String
+  formId         String
+  /// Version-prefixed HMAC of ephemeral client session key (never email/IP derived).
+  sessionKeyHash String    @db.VarChar(64)
+  viewedAt       DateTime?
+  startedAt      DateTime?
+  submittedAt    DateTime?
+  /// Authoritative Registration.id after successful persist (nullable; no FK).
+  registrationId String?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([shop, formId, sessionKeyHash], map: "RegistrationAnalyticsSession_shop_formId_sessionKeyHash_key")
+  @@index([shop, viewedAt], map: "RegistrationAnalyticsSession_shop_viewedAt_idx")
+  @@index([shop, startedAt], map: "RegistrationAnalyticsSession_shop_startedAt_idx")
+  @@index([shop, submittedAt], map: "RegistrationAnalyticsSession_shop_submittedAt_idx")
+  @@index([shop, formId, viewedAt], map: "RegistrationAnalyticsSession_shop_formId_viewedAt_idx")
+  @@index([expiresAt], map: "RegistrationAnalyticsSession_expiresAt_idx")
+  @@index([shop, expiresAt], map: "RegistrationAnalyticsSession_shop_expiresAt_idx")
+}
+
+/// Phase 13J.7E distributed offline access-token refresh lease.
+/// Stores NO accessToken / refreshToken / secrets. One row per offline Session id.
+model OfflineTokenRefreshLease {
+  id              String    @id @default(cuid())
+  shop            String
+  /// Shopify offline session id, e.g. offline_<shop.myshopify.com>
+  sessionId       String
+  leaseOwner      String?
+  /// DB-clock expiry; claim allowed when NULL or < now() AND refreshStarted=false
+  leaseExpiresAt  DateTime?
+  /// Monotonic fencing token; incremented on each successful claim
+  claimGeneration Int       @default(0)
+  /// True after claim when Shopify refresh HTTP has been started (crash → ambiguous)
+  refreshStarted  Boolean   @default(false)
+  /// idle | held | refreshed | failed | ambiguous | needs_reauth
+  lastStatus      String    @default("idle")
+  lastErrorCode   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([shop, sessionId], map: "OfflineTokenRefreshLease_shop_sessionId_key")
+  @@index([shop, leaseExpiresAt], map: "OfflineTokenRefreshLease_shop_leaseExpiresAt_idx")
+  @@index([leaseExpiresAt], map: "OfflineTokenRefreshLease_leaseExpiresAt_idx")
 }

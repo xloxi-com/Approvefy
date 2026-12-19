@@ -1,7 +1,24 @@
-{% comment %}
-  Registration Form (section block) — same backend form as the Approvefy app embed.
-  Enable the "Approvefy" app embed (Theme settings → App embeds) so scripts load on your store.
-{% endcomment %}
+{%- liquid
+  # The app embed already loads the form assets in <head> on these pages
+  # (keep in sync with snippets/registration-form-embed.liquid).
+  assign approvefy_form_assets_in_head = false
+  if request.design_mode or request.page_type == 'customers/register'
+    assign approvefy_form_assets_in_head = true
+  elsif request.page_type == 'page' and page.handle == 'customer-registration'
+    assign approvefy_form_assets_in_head = true
+  endif
+
+  assign approvefy_block_form_id = block.settings.form_id | default: '' | strip
+  # Legacy theme heading/description (schema removed): only use as Liquid fallback when
+  # the Admin storefront snapshot has no heading/description.
+  assign approvefy_legacy_heading = block.settings.heading | default: '' | strip
+  assign approvefy_legacy_description = block.settings.description | default: '' | strip
+-%}
+{%- unless approvefy_form_assets_in_head -%}
+  {{ 'registration-form.css' | asset_url | stylesheet_tag }}
+  <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};</script>
+  <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high"></script>
+{%- endunless %}
 
 <style>
   /* Reserve scrollbar space early (before JS) so locale/refresh doesn’t shift the page */
@@ -9,10 +26,16 @@
   html:has(#custom-registration-container) {
     scrollbar-gutter: stable;
   }
+  /* Transparent outer shell only — card chrome lives on #custom-registration-container */
   .custom-registration-form[data-approvefy-registration-block] {
     width: 100%;
     max-width: 100%;
     margin: 0 auto;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
     box-sizing: border-box;
     position: relative;
     z-index: 0;
@@ -22,39 +45,41 @@
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
-    min-height: 12rem;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 </style>
 
 <div
   class="custom-registration-form"
   data-approvefy-registration-block
-  {% if block.settings.heading != blank %}
-    data-heading="{{ block.settings.heading | escape }}"
+  {% if approvefy_legacy_heading != blank %}
+    data-heading="{{ approvefy_legacy_heading | escape }}"
   {% endif %}
-  {% if block.settings.description != blank %}
-    data-description="{{ block.settings.description | strip_newlines | escape }}"
+  {% if approvefy_legacy_description != blank %}
+    data-description="{{ approvefy_legacy_description | strip_newlines | escape }}"
   {% endif %}
 >
   <div class="approvefy-registration-mount">
-    <style>
-      @keyframes approvefyMountSpin { to { transform: rotate(360deg); } }
-    </style>
-    <div class="approvefy-form-loading" style="min-height:12rem;padding:16px 16px;text-align:center;color:#6b7280;font-size:15px;line-height:1.5;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
-      <div style="display:inline-flex;align-items:center;justify-content:center;gap:12px;">
-        <span style="width:22px;height:22px;border:2px solid #e5e7eb;border-top-color:#111827;border-radius:50%;display:inline-block;animation:approvefyMountSpin .75s linear infinite;flex-shrink:0;" aria-hidden="true"></span>
-        <span>Loading form…</span>
-      </div>
-    </div>
+    {% render 'approvefy-storefront-form',
+      block_id: block.id,
+      block_heading: approvefy_legacy_heading,
+      block_description: approvefy_legacy_description
+    %}
   </div>
 </div>
 <script>
 (function () {
   var prev = window.__REGISTRATION_FORM_CONFIG__ || {};
-  var blockFormId = {{ block.settings.form_id | default: '' | json }};
+  var blockFormId = {{ approvefy_block_form_id | json }};
   var trimId = typeof blockFormId === 'string' ? blockFormId.trim() : '';
   var next = Object.assign({}, prev);
   if (trimId) next.embedFormId = trimId;
+  {%- comment -%}Legacy pending overrides only — Admin/translations are the source of truth.{%- endcomment -%}
   var pendingEn = {{ block.settings.pending_message | default: '' | json }};
   var pendingFr = {{ block.settings.pending_message_fr | default: '' | json }};
   if (typeof pendingEn === 'string' && pendingEn.trim()) {
@@ -159,7 +184,7 @@
 
   function showRegistrationDisabledNotice() {
     showBlockedNotice(
-      'Turn on <strong>Enable Custom Registration Form</strong> in Theme settings → <strong>App embeds</strong> → <strong>Approvefy</strong> to display this registration form.'
+      'The Approvefy app embed is on, but registration form assets are disabled for this theme. Open Approvefy Admin or re-enable the embed settings for this store.'
     );
   }
 
@@ -195,35 +220,15 @@
   "target": "section",
   "settings": [
     {
-      "type": "text",
-      "id": "heading",
-      "label": "Form Heading",
-      "default": "Customer Registration"
-    },
-    {
-      "type": "textarea",
-      "id": "description",
-      "label": "Form Description",
-      "default": "Please complete the registration form below to apply for a customer account."
+      "type": "paragraph",
+      "content": "Heading, description, fields, translations, and appearance come from Approvefy → Form Builder. Leave Form ID blank to use your default form."
     },
     {
       "type": "text",
       "id": "form_id",
-      "label": "Form to display",
+      "label": "Form ID",
       "placeholder": "Leave blank for default form",
-      "info": "Leave blank to show your default form. To show a specific form, paste its Form ID from Form Builder. Your auto-created default form is used when this field is empty."
-    },
-    {
-      "type": "text",
-      "id": "pending_message",
-      "label": "Pending approval message (English)",
-      "default": "Thank you for registering! Your account is pending approval. You will receive an email once approved."
-    },
-    {
-      "type": "text",
-      "id": "pending_message_fr",
-      "label": "Pending approval message (French)",
-      "default": "Merci pour votre inscription ! Votre compte est en attente d'approbation. Vous recevrez un e-mail une fois approuvé."
+      "info": "Optional. Paste a Form ID from Form Builder to show a specific form. Empty uses your default form."
     }
   ]
 }

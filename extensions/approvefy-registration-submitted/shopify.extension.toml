@@ -1,0 +1,40 @@
+[[extensions]]
+name = "Registration submitted"
+handle = "approvefy-registration-submitted"
+type = "flow_trigger"
+uid = "6b1730c5-8a80-7cda-9bec-44f1510a55c82cf57a62"
+description = "Fires when a customer successfully submits an Approvefy registration form."
+
+[settings]
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form name"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form type"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration status"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Approval method"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event timestamp"

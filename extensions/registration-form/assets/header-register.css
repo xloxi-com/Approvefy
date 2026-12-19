@@ -1,0 +1,9 @@
+/* Shared Register control: Header Register app block (merchant-placed). Flow only. */
+.approvefy-account-register-alt{position:static;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;align-self:center;box-sizing:border-box;margin:0;margin-inline-start:.35rem;padding:0;min-width:0;max-width:9rem;font:inherit;font-size:.8125em;font-weight:inherit;line-height:1.2;letter-spacing:inherit;color:inherit;text-decoration:underline;text-underline-offset:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;background:transparent;border:0;box-shadow:none;transform:none}
+.approvefy-account-register-alt__text{display:inline;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.approvefy-account-register-alt__icon{display:none;width:24px;height:24px;flex:0 0 24px;pointer-events:none}
+.approvefy-account-register-alt--icon{width:44px;height:44px;max-width:44px;margin-inline-start:.15rem;padding:10px;text-decoration:none;overflow:visible}
+.approvefy-account-register-alt--icon .approvefy-account-register-alt__text{display:none}
+.approvefy-account-register-alt--icon .approvefy-account-register-alt__icon{display:block}
+.approvefy-account-register-alt:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (max-width:749px){.approvefy-account-register-alt:not(.approvefy-account-register-alt--force-text),.approvefy-account-register-alt--auto{width:44px;height:44px;max-width:44px;margin-inline-start:.15rem;padding:10px;text-decoration:none;overflow:visible}.approvefy-account-register-alt:not(.approvefy-account-register-alt--force-text) .approvefy-account-register-alt__text,.approvefy-account-register-alt--auto .approvefy-account-register-alt__text{display:none}.approvefy-account-register-alt:not(.approvefy-account-register-alt--force-text) .approvefy-account-register-alt__icon,.approvefy-account-register-alt--auto .approvefy-account-register-alt__icon{display:block}}

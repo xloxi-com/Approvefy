@@ -1,0 +1,442 @@
+{
+  "meta": {
+    "project": "Approvefy",
+    "branch": "feature/approvefy-v2",
+    "configToml": "shopify.app.staging-dev.toml",
+    "script": "scripts/staging/phase20-pcd-support-evidence-capture.cjs",
+    "companionReverify": "scripts/staging/phase20-pcd-email-phone-reverify.cjs",
+    "companionReport": "docs/approvefy-v2-phase20-live-field-mapping-verification.md"
+  },
+  "timestamps": {
+    "utcIso": "2026-12-08T10:28:24.792Z",
+    "asiaColomboLocal": "2026-12-08 15:58:24 Asia/Colombo",
+    "utcOffset": "UTC+05:30"
+  },
+  "app": {
+    "shop": "test-kqnmlfaz.myshopify.com",
+    "appId": "gid://shopify/App/356436377601",
+    "appNumeric": "356436377601",
+    "clientId": "d915bdc3b1b08393f68636970989c5e8",
+    "tomlClientId": "d915bdc3b1b08393f68636970989c5e8",
+    "clientMatchesToml": true,
+    "apiVersion": "2026-10"
+  },
+  "transport": {
+    "description": "Same as scripts/staging/lib/offline-admin-graphql.cjs adminGraphqlDirect: POST https://{shop}/admin/api/2026-10/graphql.json with Content-Type application/json and X-Shopify-Access-Token (value redacted). PreferProxy=false path. Uses ensureFreshOfflineSession only when the offline access token is expired (refresh_token grant / Session credential rotation; no merchant reauth UI).",
+    "method": "POST",
+    "endpointPathTemplate": "/admin/api/2026-10/graphql.json",
+    "authHeaderName": "X-Shopify-Access-Token"
+  },
+  "fixture": {
+    "fixtureSource": "phase20_live_field_mapping.wholesale.approval.lifecycle",
+    "customerId": "[REDACTED_CUSTOMER_GID]",
+    "customerIdPresent": true,
+    "registrationId": "cmxdy3jvw0000uxwwxw5jkopu",
+    "registrationStatus": "approved",
+    "dbEmailPresent": true,
+    "dbPhonePresent": true
+  },
+  "captures": [
+    {
+      "capturedAtStart": {
+        "utcIso": "2026-12-08T10:28:25.566Z",
+        "asiaColomboLocal": "2026-12-08 15:58:25 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "capturedAtEnd": {
+        "utcIso": "2026-12-08T10:28:25.934Z",
+        "asiaColomboLocal": "2026-12-08 15:58:25 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "request": {
+        "method": "POST",
+        "endpointHost": "test-kqnmlfaz.myshopify.com",
+        "endpointPath": "/admin/api/2026-10/graphql.json",
+        "fullUrlRedacted": "https://test-kqnmlfaz.myshopify.com/admin/api/2026-10/graphql.json",
+        "contentType": "application/json",
+        "accept": "application/json",
+        "authorizationHeader": "X-Shopify-Access-Token: [REDACTED_ACCESS_TOKEN]",
+        "graphqlQuery": "#graphql\nquery Phase20SupportIdentity {\n  shop { myshopifyDomain }\n  app { id title }\n}",
+        "variables": {}
+      },
+      "response": {
+        "httpStatus": 200,
+        "contentType": "application/json; charset=utf-8",
+        "dateHeader": "Tue, 08 Dec 2026 10:28:25 GMT",
+        "xRequestId": "17ce979f-6183-40fc-b92f-e3f57fff0541-1796725705",
+        "xRequestIdCaptured": true,
+        "responseHeaders": {
+          "alt-svc": "h3=\":443\"; ma=86400",
+          "cf-cache-status": "DYNAMIC",
+          "cf-ray": "a66b15491d470f58-SIN",
+          "connection": "keep-alive",
+          "content-encoding": "gzip",
+          "content-language": "en",
+          "content-security-policy": "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' https://* shopify-pos://*; child-src 'self' https://* shopify-pos://*; connect-src 'self' wss://* https://*; frame-ancestors 'none'; img-src 'self' data: blob: https:; script-src https://cdn.shopify.com https://cdn.shopifycdn.net https://checkout.pci.shopifyinc.com https://checkout.pci.shopifyinc.com/build/27bcf73/card_fields.js https://api.stripe.com https://mpsnare.iesnare.com https://appcenter.intuit.com https://www.paypal.com https://js.braintreegateway.com https://c.paypal.com https://maps.googleapis.com https://www.google-analytics.com https://v.shopify.com 'self' 'unsafe-inline' 'unsafe-eval'; upgrade-insecure-requests; report-uri /csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=17ce979f-6183-40fc-b92f-e3f57fff0541-1796725705; report-to shopify-csp",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Tue, 08 Dec 2026 10:28:25 GMT",
+          "nel": "{\"report_to\":\"cf-nel\",\"success_fraction\":0.01,\"max_age\":604800}",
+          "referrer-policy": "origin-when-cross-origin",
+          "report-to": "{\"group\":\"cf-nel\",\"max_age\":604800,\"endpoints\":[{\"url\":\"https://a.nel.cloudflare.com/report/v4?s=d%2FL9TNGe8pC98JuF0hRXxrQFUjHnFgv00BZnx0jfKEAJVnlIF%2B2IHvfAx5CA%2BnHwIo4fRK9XeKqiBmrrbvMnu3WFMw%2FDaAX4jRGJAwuPKns9IgaJcGbbjPXjlSNZ%2FDwtIf7yA5fCtHWEHuZFf0gK1EFGTN%2Bp6EIXyw%3D%3D\"}]}",
+          "reporting-endpoints": "shopify-csp=\"/csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=17ce979f-6183-40fc-b92f-e3f57fff0541-1796725705\"",
+          "server": "cloudflare",
+          "server-timing": "processing;dur=67, verdict_flag_enabled;desc=\"count=21\";dur=1.087, graphql;desc=\"admin/query/other\", _y;desc=\"defc7318-631f-4e98-86de-d210b8602aa0\", _s;desc=\"051a5648-1da1-4e0b-8f25-3b3efa965879\", _ye;desc=\"1828283305\", _se;desc=\"1796727505\", ipv6",
+          "strict-transport-security": "max-age=7889238",
+          "transfer-encoding": "chunked",
+          "vary": "Accept-Encoding,Sec-Fetch-Site",
+          "x-content-type-options": "nosniff",
+          "x-dc": "gcp-asia-southeast1,gcp-us-east1,gcp-us-east1",
+          "x-download-options": "noopen",
+          "x-frame-options": "DENY",
+          "x-permitted-cross-domain-policies": "none",
+          "x-request-id": "17ce979f-6183-40fc-b92f-e3f57fff0541-1796725705",
+          "x-shopify-api-gql-engine": "cardinal",
+          "x-shopify-api-gql-operation-name": "Phase20SupportIdentity",
+          "x-shopify-api-gql-operation-signature": "ea18d73241cf73454675009f71da80a5b45a33e4eb2d9453c8539194c7769594",
+          "x-shopify-api-version": "2026-10",
+          "x-stats-apiclientid": "356436377601",
+          "x-stats-apipermissionid": "739827580975",
+          "x-stats-userid": "",
+          "x-xss-protection": "1; mode=block"
+        },
+        "exactGraphqlErrors": [],
+        "sanitizedBody": {
+          "data": {
+            "shop": {
+              "myshopifyDomain": "test-kqnmlfaz.myshopify.com"
+            },
+            "app": {
+              "id": "gid://shopify/App/356436377601",
+              "title": "Approvefy"
+            }
+          },
+          "extensions": {
+            "cost": {
+              "requestedQueryCost": 2,
+              "actualQueryCost": 2,
+              "throttleStatus": {
+                "maximumAvailable": 2000,
+                "currentlyAvailable": 1998,
+                "restoreRate": 100
+              }
+            }
+          }
+        },
+        "parseError": null
+      },
+      "label": "identity_shop_app",
+      "status": "PASS"
+    },
+    {
+      "capturedAtStart": {
+        "utcIso": "2026-12-08T10:28:25.936Z",
+        "asiaColomboLocal": "2026-12-08 15:58:25 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "capturedAtEnd": {
+        "utcIso": "2026-12-08T10:28:26.304Z",
+        "asiaColomboLocal": "2026-12-08 15:58:26 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "request": {
+        "method": "POST",
+        "endpointHost": "test-kqnmlfaz.myshopify.com",
+        "endpointPath": "/admin/api/2026-10/graphql.json",
+        "fullUrlRedacted": "https://test-kqnmlfaz.myshopify.com/admin/api/2026-10/graphql.json",
+        "contentType": "application/json",
+        "accept": "application/json",
+        "authorizationHeader": "X-Shopify-Access-Token: [REDACTED_ACCESS_TOKEN]",
+        "graphqlQuery": "#graphql\nquery Phase20PcdEmailSelect($id: ID!) {\n  customer(id: $id) {\n    id\n    email\n    defaultEmailAddress { emailAddress }\n  }\n}",
+        "variables": {
+          "id": "[REDACTED_CUSTOMER_GID]"
+        }
+      },
+      "response": {
+        "httpStatus": 200,
+        "contentType": "application/json; charset=utf-8",
+        "dateHeader": "Tue, 08 Dec 2026 10:28:25 GMT",
+        "xRequestId": "8b6e85bf-3ff2-4a7b-9e9b-20628936794b-1796725705",
+        "xRequestIdCaptured": true,
+        "responseHeaders": {
+          "alt-svc": "h3=\":443\"; ma=86400",
+          "cf-cache-status": "DYNAMIC",
+          "cf-ray": "a66b154b69350f58-SIN",
+          "connection": "keep-alive",
+          "content-encoding": "gzip",
+          "content-language": "en",
+          "content-security-policy": "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' https://* shopify-pos://*; child-src 'self' https://* shopify-pos://*; connect-src 'self' wss://* https://*; frame-ancestors 'none'; img-src 'self' data: blob: https:; script-src https://cdn.shopify.com https://cdn.shopifycdn.net https://checkout.pci.shopifyinc.com https://checkout.pci.shopifyinc.com/build/27bcf73/card_fields.js https://api.stripe.com https://mpsnare.iesnare.com https://appcenter.intuit.com https://www.paypal.com https://js.braintreegateway.com https://c.paypal.com https://maps.googleapis.com https://www.google-analytics.com https://v.shopify.com 'self' 'unsafe-inline' 'unsafe-eval'; upgrade-insecure-requests; report-uri /csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=8b6e85bf-3ff2-4a7b-9e9b-20628936794b-1796725705; report-to shopify-csp",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Tue, 08 Dec 2026 10:28:25 GMT",
+          "nel": "{\"report_to\":\"cf-nel\",\"success_fraction\":0.01,\"max_age\":604800}",
+          "referrer-policy": "origin-when-cross-origin",
+          "report-to": "{\"group\":\"cf-nel\",\"max_age\":604800,\"endpoints\":[{\"url\":\"https://a.nel.cloudflare.com/report/v4?s=VESWYzvch92twdInjKAwE5aB5ktZrascRqueV8vAjvqDDNmSrhccUTmZ4jhdZ7K1%2FacgnHJYTshCMP7c6mLk38nSSdvGYPUCe4b6Keo3gBchZJa5jmF6VS44tlhngfppp1nkXq0OSbUc%2FoKdiTCTYg3fuO55pCeDpA%3D%3D\"}]}",
+          "reporting-endpoints": "shopify-csp=\"/csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=8b6e85bf-3ff2-4a7b-9e9b-20628936794b-1796725705\"",
+          "server": "cloudflare",
+          "server-timing": "processing;dur=54, verdict_flag_enabled;desc=\"count=20\";dur=1.328, graphql;desc=\"admin/query/other\", _y;desc=\"2f46b5cc-8375-4690-ae8c-4b4d104bff8a\", _s;desc=\"5f20f6f2-adc4-478f-a82b-3aae10c36042\", _ye;desc=\"1828283305\", _se;desc=\"1796727505\", ipv6",
+          "strict-transport-security": "max-age=7889238",
+          "transfer-encoding": "chunked",
+          "vary": "Accept-Encoding,Sec-Fetch-Site",
+          "x-content-type-options": "nosniff",
+          "x-dc": "gcp-asia-southeast1,gcp-us-east1,gcp-us-east1",
+          "x-download-options": "noopen",
+          "x-frame-options": "DENY",
+          "x-permitted-cross-domain-policies": "none",
+          "x-request-id": "8b6e85bf-3ff2-4a7b-9e9b-20628936794b-1796725705",
+          "x-shopify-api-deprecated-reason": "Customer.email",
+          "x-shopify-api-gql-engine": "cardinal",
+          "x-shopify-api-gql-operation-name": "Phase20PcdEmailSelect",
+          "x-shopify-api-gql-operation-signature": "11f4b857149f1b777e5e414998a7e0ebabad919d74887e12b8b6122a0aadd7a0",
+          "x-shopify-api-version": "2026-10",
+          "x-stats-apiclientid": "356436377601",
+          "x-stats-apipermissionid": "739827580975",
+          "x-stats-userid": "",
+          "x-xss-protection": "1; mode=block"
+        },
+        "exactGraphqlErrors": [
+          {
+            "message": "This app is not approved to use the email field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+            "path": "customer.email",
+            "code": "ACCESS_DENIED"
+          },
+          {
+            "message": "This app is not approved to use the emailAddress field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+            "path": "customer.defaultEmailAddress.emailAddress",
+            "code": "ACCESS_DENIED"
+          }
+        ],
+        "sanitizedBody": {
+          "errors": [
+            {
+              "message": "This app is not approved to use the email field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+              "locations": [
+                {
+                  "line": 5,
+                  "column": 5
+                }
+              ],
+              "path": [
+                "customer",
+                "email"
+              ],
+              "extensions": {
+                "code": "ACCESS_DENIED",
+                "documentation": "https://shopify.dev/docs/apps/launch/protected-customer-data",
+                "requiredAccess": "Shopify approval is required before using the email field."
+              }
+            },
+            {
+              "message": "This app is not approved to use the emailAddress field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+              "locations": [
+                {
+                  "line": 6,
+                  "column": 27
+                }
+              ],
+              "path": [
+                "customer",
+                "defaultEmailAddress",
+                "emailAddress"
+              ],
+              "extensions": {
+                "code": "ACCESS_DENIED",
+                "documentation": "https://shopify.dev/docs/apps/launch/protected-customer-data",
+                "requiredAccess": "Shopify approval is required before using the emailAddress field."
+              }
+            }
+          ],
+          "data": {
+            "customer": {
+              "id": "[REDACTED_CUSTOMER_GID]",
+              "email": null,
+              "defaultEmailAddress": null
+            }
+          },
+          "extensions": {
+            "cost": {
+              "requestedQueryCost": 2,
+              "actualQueryCost": 2,
+              "throttleStatus": {
+                "maximumAvailable": 2000,
+                "currentlyAvailable": 1998,
+                "restoreRate": 100
+              }
+            }
+          }
+        },
+        "parseError": null
+      },
+      "label": "pcd_email_graphql_select",
+      "status": "BLOCKED"
+    },
+    {
+      "capturedAtStart": {
+        "utcIso": "2026-12-08T10:28:26.306Z",
+        "asiaColomboLocal": "2026-12-08 15:58:26 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "capturedAtEnd": {
+        "utcIso": "2026-12-08T10:28:26.632Z",
+        "asiaColomboLocal": "2026-12-08 15:58:26 Asia/Colombo",
+        "utcOffset": "UTC+05:30"
+      },
+      "request": {
+        "method": "POST",
+        "endpointHost": "test-kqnmlfaz.myshopify.com",
+        "endpointPath": "/admin/api/2026-10/graphql.json",
+        "fullUrlRedacted": "https://test-kqnmlfaz.myshopify.com/admin/api/2026-10/graphql.json",
+        "contentType": "application/json",
+        "accept": "application/json",
+        "authorizationHeader": "X-Shopify-Access-Token: [REDACTED_ACCESS_TOKEN]",
+        "graphqlQuery": "#graphql\nquery Phase20PcdPhoneSelect($id: ID!) {\n  customer(id: $id) {\n    id\n    phone\n    defaultPhoneNumber { phoneNumber }\n  }\n}",
+        "variables": {
+          "id": "[REDACTED_CUSTOMER_GID]"
+        }
+      },
+      "response": {
+        "httpStatus": 200,
+        "contentType": "application/json; charset=utf-8",
+        "dateHeader": "Tue, 08 Dec 2026 10:28:26 GMT",
+        "xRequestId": "e9d3c6a1-6aaa-4850-a781-dc8145575fa7-1796725705",
+        "xRequestIdCaptured": true,
+        "responseHeaders": {
+          "alt-svc": "h3=\":443\"; ma=86400",
+          "cf-cache-status": "DYNAMIC",
+          "cf-ray": "a66b154dacd30f58-SIN",
+          "connection": "keep-alive",
+          "content-encoding": "gzip",
+          "content-language": "en",
+          "content-security-policy": "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' https://* shopify-pos://*; child-src 'self' https://* shopify-pos://*; connect-src 'self' wss://* https://*; frame-ancestors 'none'; img-src 'self' data: blob: https:; script-src https://cdn.shopify.com https://cdn.shopifycdn.net https://checkout.pci.shopifyinc.com https://checkout.pci.shopifyinc.com/build/27bcf73/card_fields.js https://api.stripe.com https://mpsnare.iesnare.com https://appcenter.intuit.com https://www.paypal.com https://js.braintreegateway.com https://c.paypal.com https://maps.googleapis.com https://www.google-analytics.com https://v.shopify.com 'self' 'unsafe-inline' 'unsafe-eval'; upgrade-insecure-requests; report-uri /csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=e9d3c6a1-6aaa-4850-a781-dc8145575fa7-1796725705; report-to shopify-csp",
+          "content-type": "application/json; charset=utf-8",
+          "date": "Tue, 08 Dec 2026 10:28:26 GMT",
+          "nel": "{\"report_to\":\"cf-nel\",\"success_fraction\":0.01,\"max_age\":604800}",
+          "referrer-policy": "origin-when-cross-origin",
+          "report-to": "{\"group\":\"cf-nel\",\"max_age\":604800,\"endpoints\":[{\"url\":\"https://a.nel.cloudflare.com/report/v4?s=Kw5E2DdFBzNC8wD56JferuQNN4whIqsW7xxwQYiMVHlKuk%2BrtJ%2BBtBg%2BE%2BfWLG7tdCCyhObb3qIVLaWFQqe1lKGBfeKVB5Nf%2BZpj8u574ZK0Eqe%2BluWIEI9aW0RBc%2BOxJABRQxRv0utCyRwzEJw70K7j%2FsUDlLN0KA%3D%3D\"}]}",
+          "reporting-endpoints": "shopify-csp=\"/csp-report?source%5Baction%5D=query&source%5Bapp%5D=Shopify&source%5Bcontroller%5D=admin%2Fgraphql&source%5Bsection%5D=admin_api&source%5Buuid%5D=e9d3c6a1-6aaa-4850-a781-dc8145575fa7-1796725705\"",
+          "server": "cloudflare",
+          "server-timing": "processing;dur=38, verdict_flag_enabled;desc=\"count=21\";dur=0.648, graphql;desc=\"admin/query/other\", _y;desc=\"0f1c5943-011c-474b-9efd-6d18210278f5\", _s;desc=\"e33fe0f4-219b-4806-8210-33decf8078a5\", _ye;desc=\"1828283306\", _se;desc=\"1796727506\", ipv6",
+          "strict-transport-security": "max-age=7889238",
+          "transfer-encoding": "chunked",
+          "vary": "Accept-Encoding,Sec-Fetch-Site",
+          "x-content-type-options": "nosniff",
+          "x-dc": "gcp-asia-southeast1,gcp-us-east1,gcp-us-east1",
+          "x-download-options": "noopen",
+          "x-frame-options": "DENY",
+          "x-permitted-cross-domain-policies": "none",
+          "x-request-id": "e9d3c6a1-6aaa-4850-a781-dc8145575fa7-1796725705",
+          "x-shopify-api-deprecated-reason": "Customer.phone",
+          "x-shopify-api-gql-engine": "cardinal",
+          "x-shopify-api-gql-operation-name": "Phase20PcdPhoneSelect",
+          "x-shopify-api-gql-operation-signature": "ca068ab7ceccf2ce487d71df03a043e0487f8b9907424a77c5742e3ff12a58d2",
+          "x-shopify-api-version": "2026-10",
+          "x-stats-apiclientid": "356436377601",
+          "x-stats-apipermissionid": "739827580975",
+          "x-stats-userid": "",
+          "x-xss-protection": "1; mode=block"
+        },
+        "exactGraphqlErrors": [
+          {
+            "message": "This app is not approved to use the phone field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+            "path": "customer.phone",
+            "code": "ACCESS_DENIED"
+          },
+          {
+            "message": "This app is not approved to use the phoneNumber field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+            "path": "customer.defaultPhoneNumber.phoneNumber",
+            "code": "ACCESS_DENIED"
+          }
+        ],
+        "sanitizedBody": {
+          "errors": [
+            {
+              "message": "This app is not approved to use the phone field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+              "locations": [
+                {
+                  "line": 5,
+                  "column": 5
+                }
+              ],
+              "path": [
+                "customer",
+                "phone"
+              ],
+              "extensions": {
+                "code": "ACCESS_DENIED",
+                "documentation": "https://shopify.dev/docs/apps/launch/protected-customer-data",
+                "requiredAccess": "Shopify approval is required before using the phone field."
+              }
+            },
+            {
+              "message": "This app is not approved to use the phoneNumber field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+              "locations": [
+                {
+                  "line": 6,
+                  "column": 26
+                }
+              ],
+              "path": [
+                "customer",
+                "defaultPhoneNumber",
+                "phoneNumber"
+              ],
+              "extensions": {
+                "code": "ACCESS_DENIED",
+                "documentation": "https://shopify.dev/docs/apps/launch/protected-customer-data",
+                "requiredAccess": "Shopify approval is required before using the phoneNumber field."
+              }
+            }
+          ],
+          "data": {
+            "customer": {
+              "id": "[REDACTED_CUSTOMER_GID]",
+              "phone": null,
+              "defaultPhoneNumber": null
+            }
+          },
+          "extensions": {
+            "cost": {
+              "requestedQueryCost": 2,
+              "actualQueryCost": 2,
+              "throttleStatus": {
+                "maximumAvailable": 2000,
+                "currentlyAvailable": 1998,
+                "restoreRate": 100
+              }
+            }
+          }
+        },
+        "parseError": null
+      },
+      "label": "pcd_phone_graphql_select",
+      "status": "BLOCKED"
+    }
+  ],
+  "overallStatus": "BLOCKED",
+  "artifacts": {
+    "json": "docs/_generated-phase20-pcd-support-evidence.json",
+    "txt": "docs/_generated-phase20-pcd-support-evidence.txt"
+  },
+  "safety": {
+    "readOnlyGraphql": true,
+    "customerOrRegistrationWrites": false,
+    "oauthReauthOrScopeChange": false,
+    "sessionCredentialRotationIfExpired": true,
+    "sessionDeleted": false,
+    "appUninstalled": false,
+    "tomlModified": false,
+    "productionAccess": false,
+    "deployCommitPush": false,
+    "cliRestartOrKill": false,
+    "credentialsLogged": false,
+    "customerPiiLogged": false
+  },
+  "sessionMeta": {
+    "id": "offline_test-kqnmlfaz.myshopify.com",
+    "isOnline": false,
+    "expiresIso": "2026-12-08T11:28:24.554Z",
+    "tokenPresent": true,
+    "tokenNeverPrinted": true,
+    "ensurePath": "oauth_refresh",
+    "refreshed": true,
+    "needsProxy": false
+  }
+}

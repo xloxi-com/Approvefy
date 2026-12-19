@@ -1,8 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../db.server";
-import type { MerchantPlanId } from "./merchant-plan";
-import { planIsAtLeast } from "./merchant-plan";
-import { mergeIncomingApprovalSettingsForBasicSave } from "./merchant-plan";
+import {
+  mergeIncomingApprovalSettingsForBasicSave,
+  planIsAtLeast,
+  type MerchantPlanId,
+} from "./merchant-plan";
 import { applyPlanLanguageLimitsForShop } from "./plan-language-limits.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { toDbJson } from "./prisma-json.server";

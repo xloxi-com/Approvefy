@@ -1,5 +1,4 @@
 import { memo } from "react";
-import { Banner, InlineStack } from "@shopify/polaris";
 import { PlanUpgradeLink } from "./PlanUpgradeLink";
 
 export type PlanUpgradeBannerProps = {
@@ -18,11 +17,13 @@ export const PlanUpgradeBanner = memo(function PlanUpgradeBanner({
   requiredPlan = "Standard",
 }: PlanUpgradeBannerProps) {
   return (
-    <Banner tone="info" title={title}>
-      <InlineStack gap="300" blockAlign="center" wrap>
-        <span>{message}</span>
-        <PlanUpgradeLink requiredPlan={requiredPlan} />
-      </InlineStack>
-    </Banner>
+    <s-banner tone="info" heading={title}>
+      <s-stack gap="small">
+        <s-paragraph>{message}</s-paragraph>
+        <s-stack direction="inline" gap="small">
+          <PlanUpgradeLink requiredPlan={requiredPlan} />
+        </s-stack>
+      </s-stack>
+    </s-banner>
   );
 });

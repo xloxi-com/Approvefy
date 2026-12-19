@@ -41,7 +41,6 @@ Repository type : Node.js + TypeScript monorepo (npm workspaces)
 - TypeScript                  ^5.9.3
 - PostCSS                     ^8.5.10
 - Autoprefixer                ^10.5.0
-- Tailwind CSS                ^3.4.19    (utility-first CSS, Polaris alongside)
 
 
 --------------------------------------------------------------------------------
@@ -55,7 +54,6 @@ Repository type : Node.js + TypeScript monorepo (npm workspaces)
   (Embedded admin app bridge — toast, navigation, modal)
 - @shopify/polaris                           ^13.9.5
   (Admin UI component library)
-- @shopify/polaris-icons                     ^9.3.1
 - @shopify/api-codegen-preset                ^1.2.0    (dev — codegen helpers)
 
   Shopify config files:
@@ -144,10 +142,11 @@ Repository type : Node.js + TypeScript monorepo (npm workspaces)
   - blocks/app-embed.liquid
   - blocks/registration-form.liquid
   - snippets/registration-form-embed.liquid
-  - snippets/custom-registration-fields.liquid
+  - snippets/checkout-guard-early.liquid
   - assets/registration-form.js / .css
-  - assets/custom-registration.js / .css
-  - assets/guest-checkout-guard.js
+  - assets/guest-checkout-guard.js / .css
+    (the .js files are minified from extensions-src/registration-form/ by
+     `npm run build:storefront`; edit the sources, not the assets)
 
 
 --------------------------------------------------------------------------------
@@ -236,11 +235,10 @@ app/
 │   ├── webhooks.app.scopes_update.tsx
 │   └── webhooks.customers_create.tsx
 ├── components/
-│   ├── AnalyticsHeader.tsx
+│   ├── AppErrorPage.tsx        Lazy Polaris React error page (PolarisAppErrorPage.tsx)
 │   ├── FormAppearancePanel.tsx
+│   ├── PolarisReactShell.tsx
 │   ├── RichTextEditor.tsx
-│   ├── SectionCard.tsx
-│   ├── StripAppLoadId.tsx
 │   └── ui/skeleton.tsx
 ├── lib/                        Server + shared helpers
 │   ├── translations.server.ts, translate.server.ts

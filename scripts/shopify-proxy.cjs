@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { clientIdExtraArgs } = require("./shopify-cli-client-args.cjs");
+const { assertSafeDevEnvironment } = require("./dev-safety-guard.cjs");
 
 const argv = process.argv.slice(2);
 
@@ -34,7 +35,9 @@ function reshapeForAppDev() {
     return argv;
   }
   const tail = argv.slice(2);
-  return ["app", "dev", ...clientIdExtraArgs(tail), ...tail];
+  const devArgs = [...clientIdExtraArgs(tail), ...tail];
+  assertSafeDevEnvironment({ mode: "shopify-dev", argv: devArgs });
+  return ["app", "dev", ...devArgs];
 }
 
 const finalArgv = reshapeForAppDev();

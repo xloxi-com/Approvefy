@@ -8,6 +8,7 @@
  */
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
+const { assertSafeDevEnvironment } = require("./dev-safety-guard.cjs");
 
 const port = process.env.PORT || "8099";
 const hostUrl = process.env.SHOPIFY_APP_URL || `http://127.0.0.1:${port}`;
@@ -17,6 +18,9 @@ const env = {
   PORT: port,
   SHOPIFY_APP_URL: hostUrl,
 };
+
+// Fail closed if environment cannot be positively identified as safe non-production dev.
+assertSafeDevEnvironment({ mode: "localhost", env, argv: process.argv.slice(2) });
 
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -31,5 +35,6 @@ function run(command, args) {
 
 const root = path.join(__dirname, "..");
 run(process.execPath, [path.join(root, "scripts", "prisma-generate-safe.cjs")]);
-run("npx", ["prisma", "migrate", "deploy"]);
+// Local development startup does NOT run Prisma migrations automatically.
+// Run `npm run db:migrate` explicitly against a verified non-production database when needed.
 run("npm", ["exec", "react-router", "dev"]);

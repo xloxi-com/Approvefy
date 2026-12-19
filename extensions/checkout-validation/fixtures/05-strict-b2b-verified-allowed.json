@@ -1,0 +1,25 @@
+{
+  "buyerJourney": { "step": "CHECKOUT_COMPLETION" },
+  "cart": {
+    "buyerIdentity": {
+      "isAuthenticated": true,
+      "customer": {
+        "id": "gid://shopify/Customer/2001",
+        "hasAnyTag": false,
+        "approvalGrants": {
+          "value": "{\"v\":1,\"grants\":[{\"cust\":\"gid://shopify/Customer/2001\",\"c\":\"gid://shopify/Company/3001\",\"l\":\"gid://shopify/CompanyLocation/4001\",\"ct\":\"gid://shopify/CompanyContact/5001\",\"s\":\"approved\",\"rev\":1}]}"
+        }
+      },
+      "purchasingCompany": {
+        "company": { "id": "gid://shopify/Company/3001" },
+        "contact": { "id": "gid://shopify/CompanyContact/5001" },
+        "location": { "id": "gid://shopify/CompanyLocation/4001" }
+      }
+    }
+  },
+  "validation": {
+    "config": {
+      "value": "{\"schemaVersion\":1,\"mode\":\"strict_b2b\",\"requireAuthentication\":true,\"approvedTags\":[\"status:approved\"],\"requireCompanyApproval\":true,\"requireCompanyContact\":true,\"blockedGuestMessage\":\"Sign in required.\",\"blockedStrictB2bMessage\":\"Verified B2B company approval required.\",\"enabled\":true,\"configRevision\":3}"
+    }
+  }
+}

@@ -18,6 +18,10 @@ import {
   type NewsletterChannelEnabled,
 } from "../lib/marketing-consent";
 
+export type LivePreviewOption =
+  | string
+  | { id?: string; text?: string; label?: string; value?: string };
+
 export type LivePreviewFormField = {
   label: string;
   type: string;
@@ -27,7 +31,7 @@ export type LivePreviewFormField = {
   width?: "30" | "50" | "100";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
-  options?: string[];
+  options?: LivePreviewOption[];
   headingLevel?: "h2" | "h3" | "h4";
   dateFormat?: string;
   textFormat?: string;
@@ -36,7 +40,21 @@ export type LivePreviewFormField = {
   maxFileSizeMb?: number;
   newsletterChannels?: NewsletterChannelEnabled;
   newsletterChannelOrder?: MarketingChannel[];
+  sortKey?: string;
+  translationKey?: string;
+  conditionalLogic?: unknown;
+  step?: number;
 };
+
+function livePreviewOptionLabel(opt: LivePreviewOption): string {
+  if (typeof opt === "string") return opt;
+  return String(opt.label ?? opt.text ?? opt.value ?? "").trim();
+}
+
+function livePreviewOptionLabels(options?: LivePreviewOption[] | null): string[] {
+  if (!Array.isArray(options) || options.length === 0) return [];
+  return options.map(livePreviewOptionLabel).filter(Boolean);
+}
 
 export type LivePreviewTheme = {
   labelFontSize?: string;
@@ -60,6 +78,10 @@ type Props = {
   phoneFlagCdn?: string;
   dateFormatPlaceholders?: Record<string, string>;
   theme: LivePreviewTheme;
+  /** Preview-only value change — must not dirty form config. */
+  previewValue?: string;
+  onPreviewValueChange?: (fieldKey: string, value: string) => void;
+  fieldKey?: string;
 };
 
 function IconFileUpload() {
@@ -84,10 +106,18 @@ function FieldLabel({
   theme: LivePreviewTheme;
 }) {
   return (
-    <label style={{ fontSize: theme.labelFontSize, color: theme.labelColor }}>
+    <label
+      style={{
+        display: "block",
+        marginBottom: "6px",
+        fontSize: theme.labelFontSize,
+        fontWeight: 600,
+        color: theme.labelColor,
+      }}
+    >
       {label}
       {required ? (
-        <span className="required" style={{ color: theme.errorColor }}>
+        <span style={{ color: theme.errorColor, marginLeft: "2px" }}>
           *
         </span>
       ) : null}
@@ -107,9 +137,11 @@ function HelpText({ text, theme }: { text?: string; theme: LivePreviewTheme }) {
 function PreviewDropdown({
   options,
   placeholder,
+  onValueChange,
 }: {
   options: string[];
   placeholder: string;
+  onValueChange?: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -153,6 +185,7 @@ function PreviewDropdown({
               aria-selected={value === opt}
               onClick={() => {
                 setValue(opt);
+                onValueChange?.(opt);
                 setOpen(false);
               }}
             >
@@ -228,98 +261,114 @@ function PreviewFileUpload({
   );
 }
 
+/**
+ * Layout for the phone country selector in the admin preview. The storefront
+ * stylesheet (extensions/registration-form/assets/registration-form.css) is not
+ * loaded here, so these rules mirror its phone-country rules and are scoped to
+ * `.approvefy-preview-phone` so they cannot leak into the admin UI.
+ */
+export const PREVIEW_PHONE_CSS = `
+.approvefy-preview-phone { display: block; width: 100%; min-width: 0; }
+.approvefy-preview-phone .custom-phone-wrapper { display: flex; flex-wrap: nowrap; align-items: stretch; width: 100%; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff; overflow: hidden; box-sizing: border-box; }
+.approvefy-preview-phone .custom-phone-wrapper:focus-within { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08); }
+.approvefy-preview-phone .custom-phone-country { position: relative; flex: 0 0 auto; flex-shrink: 0; display: flex; align-items: stretch; min-width: fit-content; }
+.approvefy-preview-phone .custom-phone-country-face { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); padding: 0 10px 0 12px; border-right: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a; pointer-events: none; box-sizing: border-box; min-width: fit-content; max-width: none; }
+.approvefy-preview-phone .custom-phone-country-flag { width: 20px; height: 15px; overflow: hidden; border-radius: 2px; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.approvefy-preview-phone .custom-phone-country-flag img { width: 20px; height: 15px; object-fit: cover; display: block; border-radius: 2px; }
+.approvefy-preview-phone .custom-phone-country-dial { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: visible; text-overflow: clip; max-width: none; min-width: max-content; }
+.approvefy-preview-phone .custom-phone-country-chevron { width: 14px; height: 14px; flex-shrink: 0; color: #64748b; opacity: 0.7; }
+.approvefy-preview-phone .custom-phone-country-select { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; padding: 0; min-width: 0; min-height: 0; max-width: none; border: none; background: transparent; color: transparent; opacity: 0; cursor: pointer; appearance: none; -webkit-appearance: none; font: inherit; box-sizing: border-box; box-shadow: none; outline: none; }
+.approvefy-preview-phone .custom-phone-wrapper input[type="tel"] { flex: 1 1 auto; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); margin: 0; padding: 0 12px; border: none; outline: none; box-shadow: none; background: transparent; font: inherit; box-sizing: border-box; }
+`;
+
 function PreviewPhone({
   phoneCountryCode,
   shopCountryCode,
   phoneDialByCode,
-  phoneFlagCdn,
+  phoneFlagCdn = "https://flagcdn.com/24x18/",
   placeholder,
   phoneWrapperStyle,
   phoneInputStyle,
   countryOptions,
+  countrySelectAriaLabel = "Select country",
+  phoneInputAriaLabel = "Phone number",
 }: {
   phoneCountryCode?: string;
   shopCountryCode: string;
   phoneDialByCode: Record<string, string>;
-  phoneFlagCdn: string;
+  phoneFlagCdn?: string;
   placeholder: string;
   phoneWrapperStyle?: CSSProperties;
   phoneInputStyle?: CSSProperties;
   countryOptions: CountryOption[];
+  countrySelectAriaLabel?: string;
+  phoneInputAriaLabel?: string;
 }) {
   const initial = (phoneCountryCode || shopCountryCode || "US").toUpperCase();
   const [code, setCode] = useState(initial);
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const dial = phoneDialByCode[code] ?? "+1";
 
   useEffect(() => {
     setCode((phoneCountryCode || shopCountryCode || "US").toUpperCase());
   }, [phoneCountryCode, shopCountryCode]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
   const phoneCountries = useMemo(() => {
-    const fromDial = Object.keys(phoneDialByCode)
-      .sort()
-      .map((cc) => ({
-        value: cc,
-        label: `${phoneDialByCode[cc]} ${cc}`,
-      }));
-    return fromDial.length ? fromDial : countryOptions;
+    const byLabel = (a: { label: string }, b: { label: string }) =>
+      a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+    const fromDial = Object.keys(phoneDialByCode).map((cc) => {
+      const dial = phoneDialByCode[cc] ?? "";
+      const name =
+        countryOptions.find((c) => c.value === cc)?.label || cc;
+      return { value: cc, label: `${name} (${dial})` };
+    });
+    if (fromDial.length) return fromDial.sort(byLabel);
+    return countryOptions
+      .map((c) => ({
+        value: c.value,
+        label: `${c.label || c.value} (${phoneDialByCode[c.value] ?? ""})`,
+      }))
+      .sort(byLabel);
   }, [phoneDialByCode, countryOptions]);
 
   return (
-    <div className="custom-phone-wrapper" style={phoneWrapperStyle} ref={rootRef}>
-      <div className={`custom-phone-country-dropdown${open ? " is-open" : ""}`}>
-        <button
-          type="button"
-          className="custom-phone-country-trigger"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <span className="custom-phone-country-trigger-flag">
-            <img src={`${phoneFlagCdn}${code.toLowerCase()}.png`} alt="" />
-          </span>
-          <span className="custom-phone-country-trigger-text">
-            {dial} {code}
-          </span>
-          <svg className="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"
-            />
-          </svg>
-        </button>
-        {open ? (
-          <div className="custom-phone-country-list" role="listbox">
-            {phoneCountries.map((c) => (
-              <button
-                key={c.value}
-                type="button"
-                className={`custom-phone-country-item${code === c.value ? " is-selected" : ""}`}
-                onClick={() => {
-                  setCode(c.value);
-                  setOpen(false);
-                }}
-              >
-                <span className="custom-phone-country-trigger-flag">
-                  <img src={`${phoneFlagCdn}${c.value.toLowerCase()}.png`} alt="" />
-                </span>
-                <span>{phoneDialByCode[c.value] ?? ""} {c.value}</span>
-              </button>
-            ))}
+    <div className="custom-phone-field approvefy-preview-phone">
+      <style>{PREVIEW_PHONE_CSS}</style>
+      <div className="custom-phone-wrapper" style={phoneWrapperStyle}>
+        <div className="custom-phone-country">
+          <div className="custom-phone-country-face" aria-hidden="true">
+            <span className="custom-phone-country-flag">
+              <img src={`${phoneFlagCdn}${code.toLowerCase()}.png`} alt="" />
+            </span>
+            <span className="custom-phone-country-dial">{dial}</span>
+            <svg className="custom-phone-country-chevron" viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"
+              />
+            </svg>
           </div>
-        ) : null}
+          <select
+            className="custom-phone-country-select"
+            aria-label={countrySelectAriaLabel}
+            value={code}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+          >
+            {phoneCountries.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <input
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel-national"
+          aria-label={phoneInputAriaLabel}
+          placeholder={placeholder}
+          style={phoneInputStyle}
+        />
       </div>
-      <input type="tel" placeholder={placeholder} style={phoneInputStyle} />
     </div>
   );
 }
@@ -408,55 +457,44 @@ function PreviewCompanyTaxInformation({
     return match?.fields ?? [];
   }, [cfg.countries, country]);
 
-  const headingClass =
-    field.headingLevel === "h2"
-      ? "custom-heading-h2"
-      : field.headingLevel === "h4"
-        ? "custom-heading-h4"
-        : "custom-heading-h3";
-
   return (
-    <div
-      className="custom-form-field field-w-100 company-tax-information-block"
-      data-field-type="company_tax_information"
-    >
-      <div className={headingClass} style={{ color: theme.headingColor }}>
-        {field.label || "Company Tax Information"}
-      </div>
-      <HelpText text={field.helpText} theme={theme} />
+    <s-stack gap="base">
+      <s-stack gap="small-200">
+        <s-heading>{field.label || "Company Tax Information"}</s-heading>
+        <HelpText text={field.helpText} theme={theme} />
+      </s-stack>
 
       {cfg.showCompany ? (
-        <div className="custom-form-field field-w-100 company-tax-company-field">
+        <div>
           <FieldLabel label="Company" required theme={theme} />
           <input type="text" placeholder="Company" style={theme.inputStyle} />
         </div>
       ) : null}
 
       {cfg.address.enabled ? (
-        <div className="company-tax-address-fields form-fields-grid">
-          <div className="custom-form-field field-w-100">
+        <s-grid gridTemplateColumns="repeat(12, 1fr)" gap="base">
+          <s-grid-item gridColumn="span 12">
             <FieldLabel label="Address Line 1" required theme={theme} />
             <input type="text" placeholder="Address Line 1" style={theme.inputStyle} />
-          </div>
-          <div className="custom-form-field field-w-100">
+          </s-grid-item>
+          <s-grid-item gridColumn="span 12">
             <FieldLabel label="Address Line 2" theme={theme} />
             <input type="text" placeholder="Address Line 2" style={theme.inputStyle} />
-          </div>
-          <div className="custom-form-field field-w-50">
+          </s-grid-item>
+          <s-grid-item gridColumn="span 6">
             <FieldLabel label="City" required theme={theme} />
             <input type="text" placeholder="City" style={theme.inputStyle} />
-          </div>
-          <div className="custom-form-field field-w-50">
+          </s-grid-item>
+          <s-grid-item gridColumn="span 6">
             <FieldLabel label="Postal Code" required theme={theme} />
             <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
-          </div>
-        </div>
+          </s-grid-item>
+        </s-grid>
       ) : null}
 
-      <div className="company-tax-country-field custom-form-field field-w-100">
+      <div>
         <FieldLabel label="Country" required theme={theme} />
         <select
-          className="custom-country-select"
           value={country}
           onChange={(e) => setCountry(e.target.value)}
           style={theme.inputStyle}
@@ -470,23 +508,19 @@ function PreviewCompanyTaxInformation({
         </select>
       </div>
 
-      <div className="company-tax-dynamic-fields" data-cti-dynamic="true">
-        {country && matchFields.length > 0 ? (
-          <>
-            <div className="custom-heading-h4" style={{ color: theme.headingColor }}>
-              {field.label || "Company Tax Information"}
-            </div>
-            {matchFields.map((f) => (
-              <PreviewCtiDynamicField key={f.id || f.key || f.label} field={f} theme={theme} />
-            ))}
-          </>
-        ) : country && configuredCodes.length > 0 ? (
-          <p className="custom-help-text" style={{ color: theme.helpColor, margin: 0 }}>
-            No tax fields configured for this country.
-          </p>
-        ) : null}
-      </div>
-    </div>
+      {country && matchFields.length > 0 ? (
+        <s-stack gap="base">
+          <s-heading>{field.label || "Company Tax Information"}</s-heading>
+          {matchFields.map((f) => (
+            <PreviewCtiDynamicField key={f.id || f.key || f.label} field={f} theme={theme} />
+          ))}
+        </s-stack>
+      ) : country && configuredCodes.length > 0 ? (
+        <s-paragraph color="subdued">
+          No tax fields configured for this country.
+        </s-paragraph>
+      ) : null}
+    </s-stack>
   );
 }
 
@@ -499,6 +533,7 @@ function getInputType(fieldType: string) {
     password: "password",
     phone: "tel",
     number: "number",
+    url: "url",
     company: "text",
     company_id: "text",
     tax_id: "text",
@@ -532,9 +567,14 @@ export function FormBuilderLivePreviewField({
   phoneFlagCdn = "https://flagcdn.com/24x18/",
   dateFormatPlaceholders = {},
   theme,
+  fieldKey,
+  onPreviewValueChange,
 }: Props) {
   const type = (field.type || "").toLowerCase();
   const widthClass = `field-w-${field.width ?? "100"}`;
+  const emitPreview = (value: string) => {
+    if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, value);
+  };
 
   if (type === "heading") {
     return (
@@ -590,11 +630,21 @@ export function FormBuilderLivePreviewField({
         />
       ) : type === "dropdown" ? (
         <PreviewDropdown
-          options={field.options?.length ? field.options : ["Option 1", "Option 2"]}
+          options={
+            livePreviewOptionLabels(field.options).length
+              ? livePreviewOptionLabels(field.options)
+              : ["Option 1", "Option 2"]
+          }
           placeholder={field.placeholder || "Select..."}
+          onValueChange={emitPreview}
         />
       ) : type === "country" ? (
-        <select className="custom-country-select" defaultValue="" style={theme.inputStyle}>
+        <select
+          className="custom-country-select"
+          defaultValue=""
+          style={theme.inputStyle}
+          onChange={(e) => emitPreview(e.target.value)}
+        >
           <option value="">Select country</option>
           {countryOptions.map((o) => (
             <option key={o.value} value={o.value}>
@@ -604,41 +654,49 @@ export function FormBuilderLivePreviewField({
         </select>
       ) : type === "radio" ? (
         <div className="custom-options-group">
-          {(field.options || ["Option 1", "Option 2"]).map((opt, j) => (
+          {(livePreviewOptionLabels(field.options).length
+            ? livePreviewOptionLabels(field.options)
+            : ["Option 1", "Option 2"]
+          ).map((opt, j) => (
             <label key={j} className="custom-radio-item">
-              <input type="radio" name={`preview-r-${index}`} />
+              <input
+                type="radio"
+                name={`preview-r-${index}`}
+                value={opt}
+                onChange={() => emitPreview(opt)}
+              />
               <span className="custom-option-label-text">{opt}</span>
             </label>
           ))}
         </div>
       ) : type === "checkbox" ? (
-        <div className="custom-options-group">
-          {(field.options || ["Option 1", "Option 2"]).map((opt, j) => (
-            <label key={j} className="custom-checkbox-item">
-              <input type="checkbox" />
-              <span className="custom-option-label-text">{opt}</span>
-            </label>
+        <s-stack gap="small-200">
+          {(livePreviewOptionLabels(field.options).length
+            ? livePreviewOptionLabels(field.options)
+            : ["Option 1", "Option 2"]
+          ).map((opt, j) => (
+            <s-checkbox key={j} label={opt} />
           ))}
-        </div>
+        </s-stack>
       ) : type === "newsletter" ? (
-        <div className="custom-options-group">
+        <s-stack gap="small-200">
           {normalizeNewsletterChannelOrder(field.newsletterChannelOrder).map((channel) => {
             const channels = normalizeNewsletterChannelEnabled(field.newsletterChannels);
             if (!channels[channel]) return null;
             const labelsByChannel = resolveNewsletterLabelsByChannel(
               normalizeNewsletterChannelOrder(field.newsletterChannelOrder),
-              field.options,
+              livePreviewOptionLabels(field.options),
             );
-            return (
-              <label key={channel} className="custom-checkbox-item">
-                <input type="checkbox" />
-                <span className="custom-option-label-text">{labelsByChannel[channel]}</span>
-              </label>
-            );
+            return <s-checkbox key={channel} label={labelsByChannel[channel]} />;
           })}
-        </div>
+        </s-stack>
       ) : type === "textarea" ? (
-        <textarea rows={4} placeholder={getPreviewTextPlaceholder(field)} style={theme.inputStyle} />
+        <textarea
+          rows={4}
+          placeholder={getPreviewTextPlaceholder(field)}
+          style={theme.inputStyle}
+          onChange={(e) => emitPreview(e.target.value)}
+        />
       ) : type === "password" ? (
         <input
           type="password"
@@ -655,12 +713,14 @@ export function FormBuilderLivePreviewField({
             "YYYY-MM-DD"
           }
           style={theme.inputStyle}
+          onChange={(e) => emitPreview(e.target.value)}
         />
       ) : (
         <input
           type={getInputType(field.type)}
           placeholder={getPreviewTextPlaceholder(field)}
           style={theme.inputStyle}
+          onChange={(e) => emitPreview(e.target.value)}
         />
       )}
     </div>

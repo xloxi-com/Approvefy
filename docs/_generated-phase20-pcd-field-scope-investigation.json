@@ -1,0 +1,257 @@
+{
+  "at": "2026-12-08T09:43:48.748Z",
+  "shop": "test-kqnmlfaz.myshopify.com",
+  "apiVersion": "2026-10",
+  "expected": {
+    "clientId": "d915bdc3b1b08393f68636970989c5e8",
+    "appNumeric": "356436377601"
+  },
+  "toml": {
+    "clientId": "d915bdc3b1b08393f68636970989c5e8",
+    "clientMatches": true,
+    "allScopes": [
+      "read_companies",
+      "read_customers",
+      "read_locales",
+      "read_markets",
+      "read_online_store_navigation",
+      "read_online_store_pages",
+      "read_themes",
+      "read_validations",
+      "write_app_proxy",
+      "write_companies",
+      "write_customers",
+      "write_online_store_navigation",
+      "write_online_store_pages",
+      "write_products",
+      "write_themes",
+      "write_validations"
+    ],
+    "customerRelatedConfigured": [
+      "read_customers",
+      "write_customers"
+    ]
+  },
+  "installation": {
+    "httpStatus": 200,
+    "ok": true,
+    "transportError": null,
+    "graphqlErrors": [],
+    "appId": "gid://shopify/App/356436377601",
+    "shopDomain": "test-kqnmlfaz.myshopify.com",
+    "plan": "Basic",
+    "grantedHandles": [
+      "read_app_proxy",
+      "read_companies",
+      "read_customers",
+      "read_locales",
+      "read_markets",
+      "read_online_store_navigation",
+      "read_online_store_pages",
+      "read_products",
+      "read_themes",
+      "read_validations",
+      "write_app_proxy",
+      "write_companies",
+      "write_customers",
+      "write_online_store_navigation",
+      "write_online_store_pages",
+      "write_products",
+      "write_themes",
+      "write_validations"
+    ],
+    "grantedDetailed": [
+      {
+        "handle": "read_app_proxy",
+        "description": "App read access to Online Store page content on a path controlled by the app"
+      },
+      {
+        "handle": "read_companies",
+        "description": "Read access for companies and company locations"
+      },
+      {
+        "handle": "read_customers",
+        "description": "Read customer details and customer groups"
+      },
+      {
+        "handle": "read_locales",
+        "description": "Read shop locales"
+      },
+      {
+        "handle": "read_markets",
+        "description": "Read access for Shopify Markets API"
+      },
+      {
+        "handle": "read_online_store_navigation",
+        "description": "Read data from Online Store Navigation GraphQL API"
+      },
+      {
+        "handle": "read_online_store_pages",
+        "description": "Read Online Store Pages GraphQL API"
+      },
+      {
+        "handle": "read_products",
+        "description": "Read products, variants, and collections"
+      },
+      {
+        "handle": "read_themes",
+        "description": "Read theme templates and theme assets"
+      },
+      {
+        "handle": "read_validations",
+        "description": "Read cart and checkout validations."
+      },
+      {
+        "handle": "write_app_proxy",
+        "description": "App write access to Online Store page content on a path controlled by the app"
+      },
+      {
+        "handle": "write_companies",
+        "description": "Write access for companies and company locations"
+      },
+      {
+        "handle": "write_customers",
+        "description": "Modify customer details and customer groups"
+      },
+      {
+        "handle": "write_online_store_navigation",
+        "description": "Write data from Online Store Navigation GraphQL API"
+      },
+      {
+        "handle": "write_online_store_pages",
+        "description": "Write Online Store Pages GraphQL API"
+      },
+      {
+        "handle": "write_products",
+        "description": "Modify products, variants, and collections"
+      },
+      {
+        "handle": "write_themes",
+        "description": "Modify theme templates and theme assets"
+      },
+      {
+        "handle": "write_validations",
+        "description": "Write cart and checkout validations."
+      }
+    ],
+    "targetHandles": [
+      {
+        "handle": "read_customers",
+        "configuredInToml": true,
+        "grantedOnInstallation": true,
+        "description": "Read customer details and customer groups"
+      },
+      {
+        "handle": "write_customers",
+        "configuredInToml": true,
+        "grantedOnInstallation": true,
+        "description": "Modify customer details and customer groups"
+      },
+      {
+        "handle": "read_customer_name",
+        "configuredInToml": false,
+        "grantedOnInstallation": false,
+        "description": null
+      },
+      {
+        "handle": "read_customer_address",
+        "configuredInToml": false,
+        "grantedOnInstallation": false,
+        "description": null
+      },
+      {
+        "handle": "read_customer_email",
+        "configuredInToml": false,
+        "grantedOnInstallation": false,
+        "description": null
+      },
+      {
+        "handle": "read_customer_phone",
+        "configuredInToml": false,
+        "grantedOnInstallation": false,
+        "description": null
+      },
+      {
+        "handle": "read_customer_personal_data",
+        "configuredInToml": false,
+        "grantedOnInstallation": false,
+        "description": null
+      }
+    ]
+  },
+  "fieldProbe": {
+    "customerIdSuffix": "10189888454703",
+    "httpStatus": 200,
+    "nameReadable": true,
+    "addressReadable": true,
+    "emailPresent": false,
+    "phonePresent": false,
+    "errors": [
+      {
+        "code": "ACCESS_DENIED",
+        "path": "customer.email",
+        "message": "This app is not approved to use the email field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+        "kind": "pcd_field_approval"
+      },
+      {
+        "code": "ACCESS_DENIED",
+        "path": "customer.phone",
+        "message": "This app is not approved to use the phone field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+        "kind": "pcd_field_approval"
+      },
+      {
+        "code": "ACCESS_DENIED",
+        "path": "customer.defaultEmailAddress.emailAddress",
+        "message": "This app is not approved to use the emailAddress field. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.",
+        "kind": "pcd_field_approval"
+      }
+    ]
+  },
+  "analysis": {
+    "classification": "pcd_dashboard_entitlement_or_propagation",
+    "read_customers_granted": true,
+    "write_customers_granted": true,
+    "fieldLevelHandlesInShopifyGrantList": [],
+    "fieldLevelHandlesAbsentFromGrantList": [
+      "read_customer_name",
+      "read_customer_address",
+      "read_customer_email",
+      "read_customer_phone",
+      "read_customer_personal_data"
+    ],
+    "fieldLevelHandlesAbsentFromToml": [
+      "read_customer_name",
+      "read_customer_address",
+      "read_customer_email",
+      "read_customer_phone",
+      "read_customer_personal_data"
+    ],
+    "note": "If Name/Address work without read_customer_name/address appearing in accessScopes, those handles are not how Shopify exposes PCD field approval via OAuth scopes. Email/Phone ACCESS_DENIED with PCD wording then indicates dashboard entitlement / propagation, not missing read_customers.",
+    "recommendedNextAction": "Confirm Dev Dashboard PCD Email+Phone saved on App 356436377601; if UI shows approved, escalate to Shopify Support with this evidence (scopes granted; Name/Address OK; Email/Phone PCD ACCESS_DENIED). Do not add invented field-level scopes to TOML unless Shopify documents them as required OAuth handles."
+  },
+  "docsRefs": {
+    "pcdFieldsNamedAsScopes": [
+      "read_customer_name",
+      "read_customer_email",
+      "read_customer_phone",
+      "read_customer_address",
+      "read_customer_personal_data"
+    ],
+    "sources": [
+      "https://shopify.dev/docs/apps/launch/protected-customer-data",
+      "https://shopify.dev/changelog/posts/protected-customer-data-scopes-required",
+      "https://shopify.dev/changelog/posts/abandonedcheckouturl-now-requires-level-2-protected-customer-data-access",
+      "https://shopify.dev/docs/apps/build/purchase-options/subscriptions/subscriptions-app/start-building"
+    ],
+    "observation": "Docs associate those handles with PCD field approval (esp. pixels / abandoned checkout). Subscriptions example TOML omits them from scopes string. On this install none appear in accessScopes yet Name/Address Admin GraphQL succeed."
+  },
+  "safety": {
+    "tomlModified": false,
+    "sourceModified": false,
+    "sessionDeleted": false,
+    "appUninstalled": false,
+    "devServerRestarted": false,
+    "piiPrinted": false,
+    "emailPhoneMarkedPass": false
+  }
+}

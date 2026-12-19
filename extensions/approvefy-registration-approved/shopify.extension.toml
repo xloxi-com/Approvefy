@@ -1,0 +1,47 @@
+[[extensions]]
+name = "Registration approved"
+handle = "approvefy-registration-approved"
+type = "flow_trigger"
+uid = "0757b05b-2018-52f4-3fe6-db112927db847274db54"
+description = "Fires after an Approvefy registration is successfully approved (manual, automatic, or bulk)."
+
+[settings]
+
+  [[settings.fields]]
+  type = "customer_reference"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form name"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Form type"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Registration status"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Previous status"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Approval method"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event ID"
+
+  [[settings.fields]]
+  type = "single_line_text_field"
+  key = "Event timestamp"

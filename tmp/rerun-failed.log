@@ -1,0 +1,344 @@
+TAP version 13
+# Subtest: Customer Management — approval status contracts
+    # Subtest: grant_sync_pending uses outbox recovery, not full Retry approval
+    ok 1 - grant_sync_pending uses outbox recovery, not full Retry approval
+      ---
+      duration_ms: 2.9048
+      type: 'test'
+      ...
+    # Subtest: approved / rejected / pending expose correct merchant actions
+    ok 2 - approved / rejected / pending expose correct merchant actions
+      ---
+      duration_ms: 1.8408
+      type: 'test'
+      ...
+    # Subtest: date-only bounds use UTC calendar days
+    ok 3 - date-only bounds use UTC calendar days
+      ---
+      duration_ms: 3.9738
+      type: 'test'
+      ...
+    # Subtest: customer detail Save uses opt-in-only marketing mode (no full_sync overwrite)
+    ok 4 - customer detail Save uses opt-in-only marketing mode (no full_sync overwrite)
+      ---
+      duration_ms: 2.3438
+      type: 'test'
+      ...
+    1..4
+ok 1 - Customer Management — approval status contracts
+  ---
+  duration_ms: 14.2125
+  type: 'suite'
+  ...
+# Subtest: Customer Management — list query (staging PG)
+    # Subtest: search matches name, email, company, phone within tenant
+    ok 1 - search matches name, email, company, phone within tenant
+      ---
+      duration_ms: 67.9158
+      type: 'test'
+      ...
+    # Subtest: status + date filters combine and stay tenant-scoped
+    ok 2 - status + date filters combine and stay tenant-scoped
+      ---
+      duration_ms: 45.4387
+      type: 'test'
+      ...
+    # Subtest: cursor pagination is stable for identical createdAt timestamps
+    ok 3 - cursor pagination is stable for identical createdAt timestamps
+      ---
+      duration_ms: 56.1853
+      type: 'test'
+      ...
+    # Subtest: empty search + impossible filter returns empty page
+    ok 4 - empty search + impossible filter returns empty page
+      ---
+      duration_ms: 13.6513
+      type: 'test'
+      ...
+    # Subtest: cross-tenant access cannot read shop B rows from shop A query
+    ok 5 - cross-tenant access cannot read shop B rows from shop A query
+      ---
+      duration_ms: 28.3652
+      type: 'test'
+      ...
+    1..5
+ok 2 - Customer Management — list query (staging PG)
+  ---
+  duration_ms: 382.273
+  type: 'suite'
+  ...
+# Subtest: Phase 05 Tier 1 — Official Shopify WASM Function Execution (function-runner)
+    # Subtest: WASM binary exists and complies with Shopify Function 256 KiB size limit
+    ok 1 - WASM binary exists and complies with Shopify Function 256 KiB size limit
+      ---
+      duration_ms: 10.8865
+      type: 'test'
+      ...
+    # Subtest: Mode A (Off): allows guest checkout without errors and stays well under resource limits
+    ok 2 - Mode A (Off): allows guest checkout without errors and stays well under resource limits
+      ---
+      duration_ms: 158.0424
+      type: 'test'
+      ...
+    # Subtest: Mode B (Legacy Tag): blocks guest checkout when authentication required
+    ok 3 - Mode B (Legacy Tag): blocks guest checkout when authentication required
+      ---
+      duration_ms: 89.3491
+      type: 'test'
+      ...
+    # Subtest: Mode B: CART_INTERACTION (localization/market) must not block guests
+    ok 4 - Mode B: CART_INTERACTION (localization/market) must not block guests
+      ---
+      duration_ms: 80.2292
+      type: 'test'
+      ...
+    # Subtest: Mode B (Legacy Tag): blocks authenticated customer without approved tag
+    ok 5 - Mode B (Legacy Tag): blocks authenticated customer without approved tag
+      ---
+      duration_ms: 113.0309
+      type: 'test'
+      ...
+    # Subtest: Mode B (Legacy Tag): accepts authenticated customer with approved tag (no B2B company needed)
+    ok 6 - Mode B (Legacy Tag): accepts authenticated customer with approved tag (no B2B company needed)
+      ---
+      duration_ms: 83.6441
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): blocks guest checkout
+    ok 7 - Mode C (Strict B2B): blocks guest checkout
+      ---
+      duration_ms: 77.9372
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS customer with approved tag alone (no purchasing company)
+    ok 8 - Mode C (Strict B2B): REJECTS customer with approved tag alone (no purchasing company)
+      ---
+      duration_ms: 87.7104
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS independent company membership without Approvefy grant
+    ok 9 - Mode C (Strict B2B): REJECTS independent company membership without Approvefy grant
+      ---
+      duration_ms: 80.5096
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): ACCEPTS valid Approvefy-approved customer/company/location/contact tuple
+    ok 10 - Mode C (Strict B2B): ACCEPTS valid Approvefy-approved customer/company/location/contact tuple
+      ---
+      duration_ms: 100.2354
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS customer approved for a DIFFERENT company
+    ok 11 - Mode C (Strict B2B): REJECTS customer approved for a DIFFERENT company
+      ---
+      duration_ms: 79.5882
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS mismatched company location
+    ok 12 - Mode C (Strict B2B): REJECTS mismatched company location
+      ---
+      duration_ms: 60.9795
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS mismatched company contact
+    ok 13 - Mode C (Strict B2B): REJECTS mismatched company contact
+      ---
+      duration_ms: 87.7661
+      type: 'test'
+      ...
+    # Subtest: Mode C (Strict B2B): REJECTS revoked approval grant
+    ok 14 - Mode C (Strict B2B): REJECTS revoked approval grant
+      ---
+      duration_ms: 77.6238
+      type: 'test'
+      ...
+    # Subtest: Fail-closed: missing, malformed, or unsupported config version blocks checkout safely
+    ok 15 - Fail-closed: missing, malformed, or unsupported config version blocks checkout safely
+      ---
+      duration_ms: 289.1734
+      type: 'test'
+      ...
+    # Subtest: All 7 fixture files execute cleanly through official Shopify function-runner
+    ok 16 - All 7 fixture files execute cleanly through official Shopify function-runner
+      ---
+      duration_ms: 496.8573
+      type: 'test'
+      ...
+    1..16
+ok 3 - Phase 05 Tier 1 — Official Shopify WASM Function Execution (function-runner)
+  ---
+  duration_ms: 1978.4535
+  type: 'suite'
+  ...
+# Subtest: Phase 05 Tier 2 — Real Local Staging PostgreSQL + Mocked Shopify Admin GraphQL
+    # Subtest: Strict B2B Mode is disabled by default and cross-tenant settings are strictly isolated
+    ok 1 - Strict B2B Mode is disabled by default and cross-tenant settings are strictly isolated
+      ---
+      duration_ms: 161.1493
+      type: 'test'
+      ...
+    # Subtest: Missing Shopify validation scopes returns missing_permission without mutating Shopify
+    ok 2 - Missing Shopify validation scopes returns missing_permission without mutating Shopify
+      ---
+      duration_ms: 22.1499
+      type: 'test'
+      ...
+    # Subtest: Unsupported merchant capabilities block Strict B2B while allowing Legacy Tag mode
+    ok 3 - Unsupported merchant capabilities block Strict B2B while allowing Legacy Tag mode
+      ---
+      duration_ms: 71.253
+      type: 'test'
+      ...
+    # Subtest: Duplicate validation creation prevention & third-party validation non-interference
+    ok 4 - Duplicate validation creation prevention & third-party validation non-interference
+      ---
+      duration_ms: 130.3972
+      type: 'test'
+      ...
+    # Subtest: Shopify mutation timeout reconciliation recovers cleanly without creating duplicates
+    ok 5 - Shopify mutation timeout reconciliation recovers cleanly without creating duplicates
+      ---
+      duration_ms: 122.3637
+      type: 'test'
+      ...
+    # Subtest: Verified B2B approval publishes checkout grant that passes real WASM Strict B2B execution
+    ok 6 - Verified B2B approval publishes checkout grant that passes real WASM Strict B2B execution
+      ---
+      duration_ms: 150.9425
+      type: 'test'
+      ...
+# [Approvefy V2] approval.failed {
+#   shop: 'phase05-tenant-a.example.myshopify.com',
+#   registrationId: 'cmxesf81n0013ux5kw1pkkfm5',
+#   operationId: 'approve_9aaf02b7-c58a-4f7a-bc2a-b5c49d91d83f',
+#   errorCode: 'CHECKOUT_GRANT_SYNC_FAILED',
+#   retryable: true,
+#   prerequisitesCommitted: true,
+#   hasCompanyId: true,
+#   hasLocationId: true,
+#   hasContactId: true,
+#   cause: 'Metafield write temporarily unavailable'
+# }
+    # Subtest: Failed metafield synchronization blocks approval commit and sends zero emails
+    ok 7 - Failed metafield synchronization blocks approval commit and sends zero emails
+      ---
+      duration_ms: 72.3142
+      type: 'test'
+      ...
+    # Subtest: Stale approval worker is fenced BEFORE publishing checkout approval grant
+    ok 8 - Stale approval worker is fenced BEFORE publishing checkout approval grant
+      ---
+      duration_ms: 65.3273
+      type: 'test'
+      ...
+    # Subtest: Scoped revocation removes ONLY targeted company grant, preserves other company grant, and verifies via WASM
+    ok 9 - Scoped revocation removes ONLY targeted company grant, preserves other company grant, and verifies via WASM
+      ---
+      duration_ms: 145.2665
+      type: 'test'
+      ...
+    # Subtest: Failed checkout grant revocation marks revocation_failed, flags security risk, and sends zero emails
+    ok 10 - Failed checkout grant revocation marks revocation_failed, flags security risk, and sends zero emails
+      ---
+      duration_ms: 36.7741
+      type: 'test'
+      ...
+    # Subtest: Reconciliation detects MISSING_CHECKOUT_GRANT on historical approved company without auto-backfilling
+    ok 11 - Reconciliation detects MISSING_CHECKOUT_GRANT on historical approved company without auto-backfilling
+      ---
+      duration_ms: 12.9464
+      type: 'test'
+      ...
+    # Subtest: Concurrent approval and revocation are serialized by atomic lease (never corrupt grant state)
+    ok 12 - Concurrent approval and revocation are serialized by atomic lease (never corrupt grant state)
+      ---
+      duration_ms: 59.7653
+      type: 'test'
+      ...
+    # Subtest: Enabling Strict B2B without explicit merchant confirmation is refused (CONFIRMATION_REQUIRED)
+    ok 13 - Enabling Strict B2B without explicit merchant confirmation is refused (CONFIRMATION_REQUIRED)
+      ---
+      duration_ms: 10.0419
+      type: 'test'
+      ...
+    1..13
+ok 4 - Phase 05 Tier 2 — Real Local Staging PostgreSQL + Mocked Shopify Admin GraphQL
+  ---
+  duration_ms: 1315.1043
+  type: 'suite'
+  ...
+# Subtest: 1. Form Elements registry includes every required field type
+ok 5 - 1. Form Elements registry includes every required field type
+  ---
+  duration_ms: 2.7906
+  type: 'test'
+  ...
+# Subtest: 2. Protected Customer Data badge covers phone and address fields
+ok 6 - 2. Protected Customer Data badge covers phone and address fields
+  ---
+  duration_ms: 3.268
+  type: 'test'
+  ...
+# Subtest: 3. Metafield eligibility / exclusions match security rules
+ok 7 - 3. Metafield eligibility / exclusions match security rules
+  ---
+  duration_ms: 0.8458
+  type: 'test'
+  ...
+# Subtest: 4. Metafield type compatibility matrix (custom fields)
+ok 8 - 4. Metafield type compatibility matrix (custom fields)
+  ---
+  duration_ms: 0.6035
+  type: 'test'
+  ...
+# Subtest: 5. Company-only fields and tax native destinations
+ok 9 - 5. Company-only fields and tax native destinations
+  ---
+  duration_ms: 3.3764
+  type: 'test'
+  ...
+# Subtest: 6. Newsletter consent is opt-in only on approval path
+ok 10 - 6. Newsletter consent is opt-in only on approval path
+  ---
+  duration_ms: 8.5497
+  type: 'test'
+  ...
+# Subtest: 7. Secure file upload mapping exclusions and storage destination copy
+ok 11 - 7. Secure file upload mapping exclusions and storage destination copy
+  ---
+  duration_ms: 7.1499
+  type: 'test'
+  ...
+# Subtest: 8. Presentation and password never treated as metafield customer data
+ok 12 - 8. Presentation and password never treated as metafield customer data
+  ---
+  duration_ms: 0.3733
+  type: 'test'
+  ...
+# Subtest: 9. Native CustomerInput / Company destinations stay aligned with GraphQL field names
+ok 13 - 9. Native CustomerInput / Company destinations stay aligned with GraphQL field names
+  ---
+  duration_ms: 3.8046
+  type: 'test'
+  ...
+# Subtest: 10. CustomerCreate never sends invalid CustomerInput.addresses; mailing uses provinceCode only
+ok 14 - 10. CustomerCreate never sends invalid CustomerInput.addresses; mailing uses provinceCode only
+  ---
+  duration_ms: 2.9936
+  type: 'test'
+  ...
+# Subtest: 11. Export / notes hide password-related customData keys
+ok 15 - 11. Export / notes hide password-related customData keys
+  ---
+  duration_ms: 1.0481
+  type: 'test'
+  ...
+1..15
+# tests 49
+# suites 4
+# pass 49
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4800.6184

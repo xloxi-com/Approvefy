@@ -1,15 +1,24 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-import { useLoaderData, useActionData, useNavigation, useNavigate, Form, useFetcher, redirect } from "react-router";
+import { useLoaderData, useActionData, useNavigation, useNavigate, Form, useFetcher, redirect, useRouteError } from "react-router";
+import { AppErrorPage } from "../components/AppErrorPage";
+import { shouldUseShopifyBoundary } from "../lib/route-error";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
+import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
+import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
+import {
+  customerActionErrorKeyFromEnglish,
+  resolveCustomerActionMessage,
+  type CustomerActionNoticeKey,
+} from "../lib/customer-action-ui-i18n";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Page, BlockStack, InlineStack, Text, TextField, Button, Banner, Thumbnail, Box, ButtonGroup, Modal, Select, Checkbox, ChoiceList, Layout, Badge } from "@shopify/polaris";
-import { SectionCard } from "../components/SectionCard";
-import { DeleteIcon, FileIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import {
   getRegistrationDetails,
   updateRegistrationDetails,
   approveCustomer,
+  denyCustomer,
   updateShopifyCustomer,
   deleteCustomer,
   applyMarketingConsentToShopifyCustomer,
@@ -18,11 +27,25 @@ import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
 import {
+  describeApprovalStatusForAdmin,
+  readWorkflowMeta,
+  sanitizeDiagnosticMessage,
+  type ApprovefyV2WorkflowMeta,
+} from "../lib/b2b-approval-state";
+import { planCustomerListRowActions } from "../lib/customer-list-row-actions";
+import {
+  dispatchRegistrationNotification,
+  reconcileCompanyRegistration,
+  syncPendingCheckoutGrantOutbox,
+} from "../lib/b2b-approval-engine.server";
+import { listApprovalAuditLogsForRegistration } from "../lib/approval-audit.server";
+import {
   buildCustomDataLabels,
   buildRegistrationAdminLayout,
   getRegistrationFormFieldsForRegistration,
   type RegistrationDetailLayoutItem,
 } from "../lib/form-config-labels.server";
+import { hydrateCustomDataAliasesOntoCanonicalKeys } from "../lib/custom-field-key-compat";
 import {
   normalizeRegistrationPhone,
   ensureE164RegistrationPhone,
@@ -43,12 +66,8 @@ import {
 } from "../lib/b2b-company-admin-settings";
 import {
   fetchPaymentTermsTemplates,
-  ensureCompanyLocationIdOnCustomData,
-  ensureCompanyContactOrderingRole,
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
-  syncCompanyB2bSettingsForRegistration,
-  buildCompanyRegistrationPayload,
 } from "../lib/shopify-company.server";
 import {
   getMarketingOptIns,
@@ -62,10 +81,31 @@ import {
   stashMarketingOptInsInCustomData,
   type MarketingChannel,
 } from "../lib/marketing-consent";
+import { appendPersonalDataAccessLog } from "../lib/personal-data-access-log.server";
 
 type RegistrationLite = NonNullable<
   Awaited<ReturnType<typeof getRegistrationDetails>>
 >;
+
+type OverlayModalElement = HTMLElement & {
+  showOverlay?: () => void;
+  hideOverlay?: () => void;
+};
+
+function readFieldValue(event: Event): string {
+  const el = event.currentTarget as unknown as { value?: string };
+  return el.value ?? "";
+}
+
+function readCheckboxChecked(event: Event): boolean {
+  const el = event.currentTarget as unknown as { checked?: boolean };
+  return Boolean(el.checked);
+}
+
+function readChoiceListValues(event: Event): string[] {
+  const el = event.currentTarget as unknown as { values?: string[] };
+  return Array.isArray(el.values) ? el.values : [];
+}
 
 const REGISTRATION_COLUMN_FIELDS = new Set([
   "firstName",
@@ -75,21 +115,43 @@ const REGISTRATION_COLUMN_FIELDS = new Set([
   "company",
 ]);
 
+type AuditLogItem = {
+  id: string;
+  eventType: string;
+  previousState: string | null;
+  newState: string | null;
+  outcome: string;
+  errorCode: string | null;
+  actorType: string;
+  createdAt: string;
+};
+
 type LoaderData =
   | { error: string }
-  | (RegistrationLite & {
+  | (Omit<RegistrationLite, "createdAt" | "reviewedAt" | "approvalVerifiedAt" | "approvalLeaseExpiresAt"> & {
       id: string;
       createdAt: string;
       reviewedAt: string | null;
+      approvalVerifiedAt: string | null;
+      approvalLeaseExpiresAt: string | null;
       customDataLabels: Record<string, string>;
       registrationLayout: RegistrationDetailLayoutItem[];
       merchantPlan: MerchantPlanId;
       isCompanyRegistration: boolean;
       paymentTermsOptions: { label: string; value: string }[];
       b2bCompanySettings: ReturnType<typeof readB2bCompanyAdminSettings> | null;
+      workflowMeta: ApprovefyV2WorkflowMeta;
+      recentAuditLogs: AuditLogItem[];
     });
 
-type ActionJson = { success: boolean; error?: string; resendRejection?: boolean; resendApproval?: boolean };
+type ActionJson = {
+  success: boolean;
+  error?: string;
+  notice?: string;
+  resendRejection?: boolean;
+  resendApproval?: boolean;
+  workflowAction?: string;
+};
 function isActionJson(
   data: unknown
 ): data is ActionJson {
@@ -137,6 +199,25 @@ function mergeRegistrationCustomDataFromForm(
   }
 
   return merged;
+}
+
+/** Resolve ISO-2 country code to a display name for help text only — never replace the stored value. */
+function countryDisplayNameHint(isoCode: string, label: string): string | null {
+  if (
+    typeof isoCode !== "string" ||
+    isoCode.length !== 2 ||
+    !/^[A-Z]{2}$/.test(isoCode) ||
+    !/country/i.test(label)
+  ) {
+    return null;
+  }
+  try {
+    const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+    const fullName = regionNames.of(isoCode);
+    return fullName && fullName !== isoCode ? fullName : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeCustomDataValueForText(value: unknown): string {
@@ -397,7 +478,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const shop = session?.shop ?? "";
   const rawId = params.id;
   if (!rawId || !shop) {
-    return { error: "Missing id or shop" };
+    return { errorKey: "missingIdOrShop" as const };
   }
   const id = decodeURIComponent(rawId);
 
@@ -407,8 +488,29 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       resolveMerchantPlanForAdmin(admin, shop),
     ]);
     if (!details) {
-      return { error: "Customer not found" };
+      void appendPersonalDataAccessLog({
+        shop,
+        actorType: "merchant_admin",
+        actorId: session?.id ?? null,
+        action: "view_detail",
+        resourceType: "registration",
+        resourceId: id,
+        outcome: "denied",
+        metadata: { reason: "not_found" },
+      });
+      return { errorKey: "customerNotFound" as const };
     }
+
+    void appendPersonalDataAccessLog({
+      shop,
+      actorType: "merchant_admin",
+      actorId: session?.id ?? null,
+      action: "view_detail",
+      resourceType: "registration",
+      resourceId: details.registrationId,
+      outcome: "success",
+      metadata: { status: details.status },
+    });
 
     const isCompanyRegistration = registrationIsCompanyForm(details.customData);
 
@@ -418,14 +520,23 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       admin,
     );
 
+    const rawCustomData =
+      details.customData &&
+      typeof details.customData === "object" &&
+      !Array.isArray(details.customData)
+        ? (details.customData as Record<string, unknown>)
+        : null;
+    // Read-only in-memory hydrate for display/edit forms. Does not persist.
+    // Unambiguous unique-slug legacy values surface under canonical keys; orphans stay intact.
+    const hydratedCustomData = hydrateCustomDataAliasesOntoCanonicalKeys(
+      rawCustomData,
+      effectiveFormFields,
+    );
+
     const resolvedCustomDataLabels = buildCustomDataLabels(effectiveFormFields);
     const resolvedRegistrationLayout = buildRegistrationAdminLayout(
       effectiveFormFields,
-      details.customData &&
-        typeof details.customData === "object" &&
-        !Array.isArray(details.customData)
-        ? (details.customData as Record<string, unknown>)
-        : null,
+      hydratedCustomData,
     );
 
     const paymentTermsOptions = isCompanyRegistration
@@ -436,21 +547,43 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       ? readB2bCompanyAdminSettings(details.customData)
       : null;
 
+    const workflowMeta = readWorkflowMeta(details.customData);
+    const rawAuditLogs = await listApprovalAuditLogsForRegistration(
+      shop,
+      details.registrationId,
+      15,
+    ).catch(() => []);
+    const recentAuditLogs: AuditLogItem[] = rawAuditLogs.map((row) => ({
+      id: row.id,
+      eventType: row.eventType,
+      previousState: row.previousState ?? null,
+      newState: row.newState ?? null,
+      outcome: row.outcome,
+      errorCode: row.errorCode ?? null,
+      actorType: row.actorType,
+      createdAt: row.createdAt.toISOString(),
+    }));
+
     return {
       id: params.id ?? "",
       ...details,
+      customData: hydratedCustomData,
       createdAt: details.createdAt.toISOString(),
       reviewedAt: details.reviewedAt?.toISOString() ?? null,
+      approvalVerifiedAt: details.approvalVerifiedAt?.toISOString() ?? null,
+      approvalLeaseExpiresAt: details.approvalLeaseExpiresAt?.toISOString() ?? null,
       customDataLabels: resolvedCustomDataLabels,
       registrationLayout: resolvedRegistrationLayout,
       merchantPlan,
       isCompanyRegistration,
       paymentTermsOptions,
       b2bCompanySettings,
+      workflowMeta,
+      recentAuditLogs,
     };
   } catch (error) {
     console.error("Error loading customer details", error);
-    return { error: "Failed to load customer details. Please try again later." };
+    return { errorKey: "loadDetailsFailed" as const };
   }
 };
 
@@ -459,10 +592,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   const shop = session?.shop ?? "";
   const rawId = params.id;
   if (!rawId || !shop) {
-    return { success: false, error: "Missing id or shop" };
+    return { success: false, errorKey: "missingIdOrShop" as const };
   }
   const id = decodeURIComponent(rawId);
-  if (request.method !== "POST") return { success: false, error: "Invalid method" };
+  if (request.method !== "POST") return { success: false, errorKey: "invalidMethod" as const };
 
   try {
     const formData = await request.formData();
@@ -470,28 +603,45 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
     const currentRegistration = await getRegistrationDetails(id, shop);
     if (!currentRegistration) {
-      return { success: false, error: "Customer not found" };
+      return { success: false, errorKey: "customerNotFound" as const };
     }
 
     if (intent === "delete") {
       const rawMode = (formData.get("deleteMode") as string | null)?.trim() || "both";
       const deleteMode = rawMode === "shopify" || rawMode === "app" || rawMode === "both" ? rawMode : "both";
-      await deleteCustomer(admin, id, deleteMode);
+      await deleteCustomer(admin, id, deleteMode, shop);
+      void appendPersonalDataAccessLog({
+        shop,
+        actorType: "merchant_admin",
+        actorId: session?.id ?? null,
+        action: "delete",
+        resourceType: "registration",
+        resourceId: currentRegistration.registrationId,
+        outcome: "success",
+        metadata: { deleteMode },
+      });
       return redirect("/app/customers");
     }
 
     if (intent === "resendRejection") {
-      const email = currentRegistration.email?.trim();
-      if (email) {
-        const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
-        const result = await sendRejectionEmail(shop, email, {
-          shopName,
-          shopEmail,
-          customerFirstName: currentRegistration.firstName?.trim() || "Customer",
-        });
-        return { success: result.sent, error: result.reason ?? undefined, resendRejection: true };
-      }
-      return { success: false, error: "No email for this customer.", resendRejection: true };
+      const dispatch = await dispatchRegistrationNotification(admin, {
+        shop,
+        registrationId: currentRegistration.registrationId,
+        kind: "rejection",
+        operationId: `resend_rej_${Date.now()}`,
+        actorType: "merchant_admin",
+        isManualResend: true,
+      });
+      return {
+        success: dispatch.status === "sent",
+        errorKey:
+          dispatch.status === "sent"
+            ? undefined
+            : dispatch.reason === "Rejection email is disabled in Settings."
+              ? ("rejectionEmailDisabled" as const)
+              : ("couldNotSendRejection" as const),
+        resendRejection: true,
+      };
     }
 
     if (intent === "resendApproval") {
@@ -499,26 +649,157 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       if (!planAllowsResendApprovalEmail(merchantPlan)) {
         return {
           success: false,
-          error:
-            "Resending approval emails requires Standard or Premium. Upgrade under Settings → Pricing.",
+          errorKey: "resendRequiresUpgrade" as const,
           resendApproval: true,
         };
       }
-      const email = currentRegistration.email?.trim();
-      if (email) {
-        const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
-        const result = await sendApprovalEmail(shop, email, {
-          shopName,
-          shopEmail,
-          customerFirstName: currentRegistration.firstName?.trim() || "Customer",
-          activationUrl: undefined,
-        });
-        return { success: result.sent, error: result.reason ?? undefined, resendApproval: true };
-      }
-      return { success: false, error: "No email for this customer.", resendApproval: true };
+      const dispatch = await dispatchRegistrationNotification(admin, {
+        shop,
+        registrationId: currentRegistration.registrationId,
+        kind: "approval",
+        operationId: `resend_app_${Date.now()}`,
+        actorType: "merchant_admin",
+        isManualResend: true,
+      });
+      return {
+        success: dispatch.status === "sent",
+        errorKey:
+          dispatch.status === "sent"
+            ? undefined
+            : dispatch.reason === "Approval email is disabled in Settings."
+              ? ("approvalEmailDisabled" as const)
+              : ("couldNotSendApproval" as const),
+        resendApproval: true,
+      };
     }
 
-    if (intent !== "save") return { success: false, error: "Invalid intent" };
+    if (intent === "retryGrantSync") {
+      try {
+        const result = await syncPendingCheckoutGrantOutbox(admin, {
+          shop,
+          registrationId: currentRegistration.registrationId,
+          actorType: "merchant_admin",
+          actorId: session?.id ?? "merchant-admin",
+          sendNotification: true,
+        });
+        if (!result.ok) {
+          return {
+            success: false,
+            errorKey: "grantSyncFailed" as const,
+            error: sanitizeDiagnosticMessage(result.safeError || ""),
+            workflowAction: "retryGrantSync",
+          };
+        }
+        return {
+          success: true,
+          noticeKey: (result.recovered
+            ? "grantSyncPending"
+            : "grantSyncAlready") as CustomerActionNoticeKey,
+          workflowAction: "retryGrantSync",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          errorKey: "grantSyncFailed" as const,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: "retryGrantSync",
+        };
+      }
+    }
+
+    if (intent === "retryApproval") {
+      try {
+        await approveCustomer(admin, `db-${currentRegistration.registrationId}`, shop, session?.accessToken ?? "", {
+          actorType: "merchant_admin",
+          sendNotification: true,
+        });
+        return {
+          success: true,
+          noticeKey: "companyApprovalVerified" as const,
+          workflowAction: "retryApproval",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          errorKey: "approvalRetryFailed" as const,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: "retryApproval",
+        };
+      }
+    }
+
+    if (intent === "resolveCompanyAssociation") {
+      const resolutionMode = String(formData.get("resolutionMode") || "").trim();
+      const selectedCompanyId = String(formData.get("selectedCompanyId") || "").trim() || null;
+      const selectedCompanyLocationId =
+        String(formData.get("selectedCompanyLocationId") || "").trim() || null;
+      const companyResolution =
+        resolutionMode === "create_separate"
+          ? { createSeparateCompany: true }
+          : {
+              selectedCompanyId,
+              selectedCompanyLocationId,
+              createSeparateCompany: false,
+            };
+      try {
+        await approveCustomer(admin, `db-${currentRegistration.registrationId}`, shop, session?.accessToken ?? "", {
+          actorType: "merchant_admin",
+          sendNotification: true,
+          companyResolution,
+        });
+        return {
+          success: true,
+          noticeKey: "companyAssociationVerified" as const,
+          workflowAction: "resolveCompanyAssociation",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          errorKey: "companyAssociationFailed" as const,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: "resolveCompanyAssociation",
+        };
+      }
+    }
+
+    if (intent === "revokeApproval" || intent === "retryRevocation") {
+      try {
+        const res = await denyCustomer(admin, `db-${currentRegistration.registrationId}`, shop, {
+          actorType: "merchant_admin",
+          sendNotification: true,
+        });
+        return {
+          success: true,
+          noticeKey: res.safeNotice ? undefined : ("revokeSuccess" as const),
+          notice: res.safeNotice || undefined,
+          workflowAction: intent,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          errorKey: "revokeFailed" as const,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: intent,
+        };
+      }
+    }
+
+    if (intent === "refreshVerification") {
+      const rec = await reconcileCompanyRegistration(admin, {
+        shop,
+        registrationId: currentRegistration.registrationId,
+        actorType: "merchant_admin",
+        persistFindings: true,
+      });
+      return {
+        success: rec.verified,
+        notice: rec.verified ? rec.safeSummary : undefined,
+        error: rec.verified ? undefined : rec.safeSummary,
+        workflowAction: "refreshVerification",
+      };
+    }
+
+    if (intent !== "save") return { success: false, errorKey: "invalidIntent" as const };
 
     const newStatus = formData.get("status") as string;
     const isCompanyForm = registrationIsCompanyForm(currentRegistration.customData);
@@ -557,78 +838,75 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
     let approvalActivationUrl: string | null = null;
     let approvedShopifyCustomerId: string | null = null;
-    // When saving as "Approved", if this is a pending registration (db-*), create customer in Shopify first
-    if (newStatus === "approved" && id.startsWith("db-")) {
-      if (currentRegistration.status === "pending") {
-        try {
-          const approveResult = await approveCustomer(admin, id, shop, session?.accessToken ?? "", {
-            registrationPatch,
-          });
-          if (approveResult.activationUrl) approvalActivationUrl = approveResult.activationUrl;
-          if (approveResult.shopifyCustomerId) {
-            approvedShopifyCustomerId = approveResult.shopifyCustomerId;
-          }
-          if (approveResult.shopifyCompanyId) {
-            writeB2bCompanyAdminSettings(mergedCustomData, {
-              shopifyCompanyId: approveResult.shopifyCompanyId,
-            });
-          }
-          if (approveResult.shopifyCompanyLocationId) {
-            writeB2bCompanyAdminSettings(mergedCustomData, {
-              shopifyCompanyLocationId: approveResult.shopifyCompanyLocationId,
-            });
-          }
-          if (approveResult.shopifyCompanyContactId) {
-            writeB2bCompanyAdminSettings(mergedCustomData, {
-              shopifyCompanyContactId: approveResult.shopifyCompanyContactId,
-            });
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "Failed to create customer in Shopify";
-          return { success: false, error: message };
+    let notificationHandledByEngine = false;
+    let engineNotice: string | undefined;
+
+    // Unified approval transition via the shared Phase 04 engine
+    if (newStatus === "approved" && !isAlreadyApproved) {
+      try {
+        const approveTargetId = isCompanyForm ? `db-${currentRegistration.registrationId}` : id;
+        const approveResult = await approveCustomer(admin, approveTargetId, shop, session?.accessToken ?? "", {
+          registrationPatch,
+          actorType: "merchant_admin",
+          sendNotification: isCompanyForm,
+        });
+        if (approveResult.activationUrl) approvalActivationUrl = approveResult.activationUrl;
+        if (approveResult.shopifyCustomerId) {
+          approvedShopifyCustomerId = approveResult.shopifyCustomerId;
         }
+        if (approveResult.notificationHandled) {
+          notificationHandledByEngine = true;
+        }
+        if (approveResult.shopifyCompanyId) {
+          writeB2bCompanyAdminSettings(mergedCustomData, {
+            shopifyCompanyId: approveResult.shopifyCompanyId,
+          });
+        }
+        if (approveResult.shopifyCompanyLocationId) {
+          writeB2bCompanyAdminSettings(mergedCustomData, {
+            shopifyCompanyLocationId: approveResult.shopifyCompanyLocationId,
+          });
+        }
+        if (approveResult.shopifyCompanyContactId) {
+          writeB2bCompanyAdminSettings(mergedCustomData, {
+            shopifyCompanyContactId: approveResult.shopifyCompanyContactId,
+          });
+        }
+      } catch (err) {
+        const message = sanitizeDiagnosticMessage(
+          err instanceof Error ? err.message : "Failed to verify approval in Shopify.",
+        );
+        return { success: false, error: message };
       }
     }
 
-    // B2B company settings sync only on the approve transition, not on later edits.
-    const shouldSyncB2bToShopify =
-      isCompanyForm && newStatus === "approved" && !isAlreadyApproved;
-
-    const shopifyCustomerIdForSync = isAlreadyApproved
-      ? null
-      : await resolveShopifyCustomerIdForRegistration(admin, {
-          customerId:
-            approvedShopifyCustomerId ??
-            (id.startsWith("db-") ? currentRegistration.customerId : id),
-          email: currentRegistration.email,
+    // Unified rejection / revocation transition via shared Phase 04 engine
+    if (newStatus === "denied" && currentRegistration.status !== "denied") {
+      try {
+        const denyRes = await denyCustomer(admin, `db-${currentRegistration.registrationId}`, shop, {
+          actorType: "merchant_admin",
+          sendNotification: true,
         });
-
-    if (shouldSyncB2bToShopify) {
-      await ensureCompanyLocationIdOnCustomData(admin, mergedCustomData, {
-        shopifyCustomerId: shopifyCustomerIdForSync,
-      });
+        notificationHandledByEngine = denyRes.notificationHandled === true;
+        engineNotice = denyRes.safeNotice;
+      } catch (err) {
+        const message = sanitizeDiagnosticMessage(
+          err instanceof Error ? err.message : "Failed to reject or revoke customer.",
+        );
+        return { success: false, error: message };
+      }
     }
 
-    const companyRegistrationPayload =
-      isCompanyForm && shouldSyncB2bToShopify
-        ? buildCompanyRegistrationPayload({
-            company: ((formData.get("company") as string) || "").trim() || null,
-            firstName: (formData.get("firstName") as string)?.trim() ?? "",
-            lastName: (formData.get("lastName") as string)?.trim() ?? "",
-            email: (formData.get("email") as string)?.trim() ?? currentRegistration.email,
-            phone: phoneNormalized,
-            customData: mergedCustomData,
-          })
+    // Preserve engine-persisted workflow metadata after ANY approve/deny (company and non-company).
+    // Non-company approve also writes customer-metafield sync status into `_approvefyV2Workflow`.
+    const freshAfterEngine =
+      (newStatus === "approved" && !isAlreadyApproved) ||
+      (newStatus === "denied" && currentRegistration.status !== "denied")
+        ? await getRegistrationDetails(`db-${currentRegistration.registrationId}`, shop)
         : null;
-    const companySyncPayload = companyRegistrationPayload
-      ? {
-          companyName: companyRegistrationPayload.companyName,
-          companyExternalId: companyRegistrationPayload.companyId,
-          firstName: companyRegistrationPayload.firstName,
-          lastName: companyRegistrationPayload.lastName,
-          phone: companyRegistrationPayload.phone,
-        }
-      : null;
+    const finalCustomDataToSave: Record<string, unknown> = freshAfterEngine?.customData
+      ? { ...mergedCustomData, _approvefyV2Workflow: readWorkflowMeta(freshAfterEngine.customData) }
+      : mergedCustomData;
 
     const result = await updateRegistrationDetails(id, shop, {
       firstName: formData.get("firstName") as string,
@@ -638,15 +916,16 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       company: (formData.get("company") as string) || null,
       note: (formData.get("note") as string) || null,
       status: newStatus,
-      customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData as Record<string, string> : undefined,
+      customData:
+        Object.keys(finalCustomDataToSave).length > 0
+          ? (finalCustomDataToSave as Record<string, unknown>)
+          : undefined,
     });
 
     if (result.error) return { success: false, error: result.error };
 
-    // Emails are sent fire-and-forget after the DB save so the merchant's "Save"
-    // click returns immediately. Failures are logged but never bubble up to the user
-    // — the registration row is the source of truth, the email is a notification.
-    if (newStatus === "denied") {
+    // Legacy non-company emails only (company & engine-handled notifications are already dispatched post-commit!)
+    if (newStatus === "denied" && !notificationHandledByEngine) {
       const toEmail = currentRegistration.email?.trim();
       if (toEmail) {
         const customerFirstName =
@@ -659,8 +938,9 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       }
     }
 
-    const didJustApprove = id.startsWith("db-") && currentRegistration.status === "pending" && newStatus === "approved";
-    if (newStatus === "approved" && didJustApprove) {
+    const didJustApprove =
+      id.startsWith("db-") && currentRegistration.status === "pending" && newStatus === "approved";
+    if (newStatus === "approved" && didJustApprove && !notificationHandledByEngine) {
       const toEmail = currentRegistration.email?.trim();
       if (toEmail) {
         const customerFirstName =
@@ -678,97 +958,70 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       }
     }
 
-    // Sync to Shopify only on approve (or non-approved saves with an existing customer).
-    // Already-approved edits are app-DB only — do not push profile/marketing to Shopify.
-    const shopifyCustomerId = shopifyCustomerIdForSync;
-    if (shopifyCustomerId && !isAlreadyApproved) {
-      const firstName = (formData.get("firstName") as string)?.trim() ?? "";
-      const lastName = (formData.get("lastName") as string)?.trim() ?? "";
-      const phone = phoneNormalized;
-      const company = (formData.get("company") as string)?.trim() || null;
-      const note = (formData.get("note") as string)?.trim() || null;
-      const updateResult = await updateShopifyCustomer(admin, shop, shopifyCustomerId, {
-        firstName,
-        lastName,
-        phone,
-        note,
-        company,
-        customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData as Record<string, string> : undefined,
+    // Legacy non-company Shopify profile sync on non-approved edits
+    if (!isCompanyForm && !isAlreadyApproved) {
+      const shopifyCustomerId = await resolveShopifyCustomerIdForRegistration(admin, {
+        customerId:
+          approvedShopifyCustomerId ??
+          (id.startsWith("db-") ? currentRegistration.customerId : id),
+        email: currentRegistration.email,
       });
-      if (updateResult.error) return { success: false, error: updateResult.error };
+      if (shopifyCustomerId) {
+        const firstName = (formData.get("firstName") as string)?.trim() ?? "";
+        const lastName = (formData.get("lastName") as string)?.trim() ?? "";
+        const phone = phoneNormalized;
+        const company = (formData.get("company") as string)?.trim() || null;
+        const note = (formData.get("note") as string)?.trim() || null;
+        const updateResult = await updateShopifyCustomer(admin, shop, shopifyCustomerId, {
+          firstName,
+          lastName,
+          phone,
+          note,
+          company,
+          customData:
+            Object.keys(finalCustomDataToSave).length > 0
+              ? (finalCustomDataToSave as Record<string, string>)
+              : undefined,
+        });
+        if (updateResult.error) return { success: false, error: updateResult.error };
 
-      const marketingOptIns = getMarketingOptIns(mergedCustomData);
-      await applyMarketingConsentToShopifyCustomer(
-        admin,
-        shopifyCustomerId,
-        marketingOptIns,
-        Boolean((phone || "").trim()),
-        { shopDomain: shop, accessToken: session?.accessToken ?? "" },
-      );
-    }
-
-    if (shouldSyncB2bToShopify) {
-      try {
-        await syncCompanyB2bSettingsForRegistration(admin, mergedCustomData, {
-          shopifyCustomerId: shopifyCustomerIdForSync,
-          registration: companySyncPayload ?? undefined,
-        });
-        await updateRegistrationDetails(id, shop, {
-          customData: mergedCustomData as Record<string, string>,
-        });
-      } catch (syncErr) {
-        const message =
-          syncErr instanceof Error ? syncErr.message : "Failed to sync B2B company settings to Shopify.";
-        return { success: false, error: message };
-      }
-    } else if (isCompanyForm && newStatus === "approved" && isAlreadyApproved) {
-      try {
-        const shopifyCustomerIdForRoleSync = await resolveShopifyCustomerIdForRegistration(admin, {
-          customerId: id.startsWith("db-") ? currentRegistration.customerId : id,
-          email: currentRegistration.email,
-        });
-        await ensureCompanyLocationIdOnCustomData(admin, mergedCustomData, {
-          shopifyCustomerId: shopifyCustomerIdForRoleSync,
-        });
-        const b2bSettings = readB2bCompanyAdminSettings(mergedCustomData);
-        if (
-          b2bSettings.shopifyCompanyContactId &&
-          b2bSettings.shopifyCompanyLocationId &&
-          b2bSettings.shopifyCompanyId
-        ) {
-          await ensureCompanyContactOrderingRole(admin, {
-            companyContactId: b2bSettings.shopifyCompanyContactId,
-            companyLocationId: b2bSettings.shopifyCompanyLocationId,
-            companyId: b2bSettings.shopifyCompanyId,
-          });
-          await updateRegistrationDetails(id, shop, {
-            customData: mergedCustomData as Record<string, string>,
-          });
-        }
-      } catch (syncErr) {
-        const message =
-          syncErr instanceof Error
-            ? syncErr.message
-            : "Failed to approve company ordering in Shopify.";
-        return { success: false, error: message };
+        // Never force opt-outs on ordinary detail Save — preserve Shopify subscriptions the
+        // customer already had. Approve-time and explicit newsletter edits use opt-in-only.
+        const marketingOptIns = getMarketingOptIns(finalCustomDataToSave);
+        await applyMarketingConsentToShopifyCustomer(
+          admin,
+          shopifyCustomerId,
+          marketingOptIns,
+          Boolean((phone || "").trim()),
+          {
+            shopDomain: shop,
+            accessToken: session?.accessToken ?? "",
+            mode: "explicit_opt_in_only",
+          },
+        );
       }
     }
 
-    return { success: true };
+    return { success: true, ...(engineNotice ? { notice: engineNotice } : {}) };
   } catch (error) {
     console.error("Error saving customer details", error);
-    return { success: false, error: "Failed to save customer details. Please try again later." };
+    return { success: false, errorKey: "saveDetailsFailed" as const };
   }
 };
 
 export default function CustomerDetailPage() {
+  const adminUi = useAdminUiStrings();
+  const adminUiLanguage = useAdminUiLanguage();
+  const cdUi = useMemo(() => getCustomerDetailUiStrings(adminUiLanguage), [adminUiLanguage]);
   const data = useLoaderData<LoaderData>();
   const actionData = useActionData<Awaited<ReturnType<typeof action>>>();
   const navigation = useNavigation();
   const navigate = useNavigate();
   const fetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
+  const workflowFetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const deleteFetcher = useFetcher();
   const isSaving = navigation.state === "submitting";
+  const isWorkflowBusy = workflowFetcher.state !== "idle";
   const resendResult =
     fetcher.data && isActionJson(fetcher.data) && fetcher.data.resendRejection
       ? fetcher.data
@@ -781,9 +1034,33 @@ export default function CustomerDetailPage() {
     fetcher.state !== "idle" && fetcher.formData?.get("intent") === "resendRejection";
   const isResendingApproval =
     fetcher.state !== "idle" && fetcher.formData?.get("intent") === "resendApproval";
+  const mapActionMessage = useCallback(
+    (payload: {
+      errorKey?: string;
+      noticeKey?: CustomerActionNoticeKey;
+      error?: string;
+      notice?: string;
+    }) =>
+      resolveCustomerActionMessage(adminUiLanguage, {
+        errorKey: payload.errorKey as Parameters<typeof resolveCustomerActionMessage>[1]["errorKey"],
+        noticeKey: payload.noticeKey,
+        error: payload.error,
+        notice: payload.notice,
+      }) ||
+      (payload.error
+        ? resolveCustomerActionMessage(adminUiLanguage, {
+            errorKey: customerActionErrorKeyFromEnglish(payload.error),
+            error: payload.error,
+          })
+        : null),
+    [adminUiLanguage],
+  );
+
   const isRejectionEmailDisabled =
+    resendResult?.errorKey === "rejectionEmailDisabled" ||
     resendResult?.error === "Rejection email is disabled in Settings.";
   const isApprovalEmailDisabled =
+    resendApprovalResult?.errorKey === "approvalEmailDisabled" ||
     resendApprovalResult?.error === "Approval email is disabled in Settings.";
   const [showResendSuccessBanner, setShowResendSuccessBanner] = useState(true);
   const [showResendErrorBanner, setShowResendErrorBanner] = useState(true);
@@ -809,19 +1086,40 @@ export default function CustomerDetailPage() {
   }, [resendApprovalResult]);
 
   useEffect(() => {
+    if (!workflowFetcher.data || !isActionJson(workflowFetcher.data)) return;
+    if (workflowFetcher.data.success) {
+      const noticeMsg = mapActionMessage(workflowFetcher.data as Parameters<typeof mapActionMessage>[0]);
+      setSaveBanner({
+        tone: "success",
+        message: noticeMsg || cdUi.statusUpdated,
+      });
+      return;
+    }
+  const errMsg = mapActionMessage(workflowFetcher.data as Parameters<typeof mapActionMessage>[0]);
+    if (errMsg) {
+      setSaveBanner({ tone: "critical", message: errMsg });
+    }
+  }, [workflowFetcher.data, mapActionMessage, cdUi.statusUpdated]);
+
+  useEffect(() => {
     if (!actionData || !isActionJson(actionData)) return;
     if (actionData.resendRejection || actionData.resendApproval) return;
     if (actionData.success) {
-      setSaveBanner({ tone: "success", message: "Customer details saved." });
+      const noticeMsg = mapActionMessage(actionData as Parameters<typeof mapActionMessage>[0]);
+      setSaveBanner({
+        tone: "success",
+        message: noticeMsg || cdUi.detailsSaved,
+      });
       return;
     }
-    if (actionData.error) {
-      setSaveBanner({ tone: "critical", message: actionData.error });
+    const errMsg = mapActionMessage(actionData as Parameters<typeof mapActionMessage>[0]);
+    if (errMsg) {
+      setSaveBanner({ tone: "critical", message: errMsg });
       if (!("error" in data)) {
         setStatus(data.status ?? "pending");
       }
     }
-  }, [actionData, data]);
+  }, [actionData, data, mapActionMessage, cdUi.detailsSaved]);
 
   useEffect(() => {
     if (!saveBanner) return;
@@ -843,9 +1141,9 @@ export default function CustomerDetailPage() {
       URL.revokeObjectURL(blobUrl);
     } catch (err) {
       console.error("Download failed:", err);
-      alert("Download failed. Please try again.");
+      alert(cdUi.downloadFailed);
     }
-  }, []);
+  }, [cdUi.downloadFailed]);
 
   const initialFormState = registrationFormStateFromLoader(data);
   const [firstName, setFirstName] = useState(initialFormState.firstName);
@@ -872,11 +1170,38 @@ export default function CustomerDetailPage() {
   );
   const [b2bTaxId, setB2bTaxId] = useState(initialB2b?.taxRegistrationId ?? "");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const deleteModalRef = useRef<OverlayModalElement | null>(null);
+  const [showRevokeConfirmModal, setShowRevokeConfirmModal] = useState(false);
+  const revokeConfirmModalRef = useRef<OverlayModalElement | null>(null);
+  const [showCompanyReviewModal, setShowCompanyReviewModal] = useState(false);
+  const companyReviewModalRef = useRef<OverlayModalElement | null>(null);
+  const [selectedCompanyOption, setSelectedCompanyOption] = useState<string>("create_separate");
   const [activeSubmitAction, setActiveSubmitAction] = useState<"save" | "approve" | "reject" | null>(null);
   const lastSyncedLoaderRevisionRef = useRef<string | null>(
     "error" in data ? null : registrationLoaderRevision(data),
   );
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const el = deleteModalRef.current;
+    if (!el) return;
+    if (showDeleteModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showDeleteModal]);
+
+  useEffect(() => {
+    const el = revokeConfirmModalRef.current;
+    if (!el) return;
+    if (showRevokeConfirmModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showRevokeConfirmModal]);
+
+  useEffect(() => {
+    const el = companyReviewModalRef.current;
+    if (!el) return;
+    if (showCompanyReviewModal) el.showOverlay?.();
+    else el.hideOverlay?.();
+  }, [showCompanyReviewModal]);
 
   useEffect(() => {
     if (navigation.state === "idle") {
@@ -1030,15 +1355,53 @@ export default function CustomerDetailPage() {
   }, [navigate]);
 
   const persistedStatus = "error" in data ? "pending" : (data.status ?? "pending");
-  const statusMeta = useMemo(() => {
-    if (persistedStatus === "approved") {
-      return { label: "Approved", badgeTone: "success" as const };
+  const approvalStatusDesc = useMemo(() => {
+    if ("error" in data) {
+      return describeApprovalStatusForAdmin({
+        status: "pending",
+        approvalState: "pending",
+        isCompanyRegistration: false,
+      });
     }
-    if (persistedStatus === "denied") {
-      return { label: "Rejected", badgeTone: "critical" as const };
-    }
-    return { label: "Pending", badgeTone: "attention" as const };
-  }, [persistedStatus]);
+    return describeApprovalStatusForAdmin({
+      status: persistedStatus,
+      approvalState: data.approvalState,
+      approvalError: data.approvalError,
+      approvalLeaseExpiresAt: data.approvalLeaseExpiresAt,
+      isCompanyRegistration: data.isCompanyRegistration,
+    });
+  }, [data, persistedStatus]);
+  const statusMeta = useMemo(
+    () => ({
+      label: approvalStatusDesc.badgeLabel,
+      badgeTone: approvalStatusDesc.badgeTone,
+    }),
+    [approvalStatusDesc],
+  );
+  const isActionLocked = isSaving || isWorkflowBusy || approvalStatusDesc.isOperationActive;
+  const detailRowActions = useMemo(() => {
+    if ("error" in data) return [];
+    return planCustomerListRowActions({
+      canApprove: approvalStatusDesc.canApprove,
+      canRejectOrRevoke: approvalStatusDesc.canRejectOrRevoke,
+      canRetryApproval: approvalStatusDesc.canRetryApproval,
+      canRetryRevocation: approvalStatusDesc.canRetryRevocation,
+      canRefreshVerification: approvalStatusDesc.canRefreshVerification,
+      showGrantSyncRetry: data.approvalState === "grant_sync_pending",
+      isApproved: data.status === "approved",
+      rowActionLocked: isActionLocked,
+    });
+  }, [approvalStatusDesc, data, isActionLocked]);
+
+  const focusRegistrationEdit = useCallback(() => {
+    const form = formRef.current;
+    if (!form) return;
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    const focusable = form.querySelector<HTMLElement>(
+      "input:not([disabled]):not([type='hidden']), textarea:not([disabled]), select:not([disabled])",
+    );
+    focusable?.focus();
+  }, []);
 
   const useLegacyRegistrationLayout = useMemo(() => {
     if (!data || "error" in data) return true;
@@ -1084,20 +1447,21 @@ export default function CustomerDetailPage() {
 
     if (choices.length === 0) {
       return (
-        <TextField
+        <s-text-area
           key={`newsletter-${apiKey}`}
           label={label}
-          helpText={helpText}
+          details={helpText}
           name={`customData.${apiKey}`}
           value={stored}
-          onChange={(v) =>
+          onInput={(e) => {
+            const v = readFieldValue(e);
             setCustomDataValues((prev) => ({
               ...prev,
               [apiKey]: v,
-            }))
-          }
-          autoComplete="off"
-          multiline
+            }));
+          }}
+          autocomplete="off"
+          rows={3}
         />
       );
     }
@@ -1107,19 +1471,19 @@ export default function CustomerDetailPage() {
     );
 
     return (
-      <BlockStack key={`newsletter-${apiKey}`} gap="200">
+      <s-stack key={`newsletter-${apiKey}`} gap="small-200">
         <input
           type="hidden"
           name={`customData.${apiKey}`}
           value={serializeNewsletterSelectedChannels(selectedValues)}
         />
-        <ChoiceList
-          title={label}
-          titleHidden={false}
-          allowMultiple
-          choices={choices}
-          selected={selectedValues}
-          onChange={(next) => {
+        <s-choice-list
+          label={label}
+          details={helpText}
+          multiple
+          values={selectedValues}
+          onChange={(e) => {
+            const next = readChoiceListValues(e);
             const nextSelected = next.filter((value): value is MarketingChannel =>
               value === "email" || value === "sms" || value === "whatsapp",
             );
@@ -1128,13 +1492,14 @@ export default function CustomerDetailPage() {
               [apiKey]: serializeNewsletterSelectedChannels(nextSelected),
             }));
           }}
-        />
-        {helpText ? (
-          <Text as="p" variant="bodySm" tone="subdued">
-            {helpText}
-          </Text>
-        ) : null}
-      </BlockStack>
+        >
+          {choices.map((choice) => (
+            <s-choice key={choice.value} value={choice.value}>
+              {choice.label}
+            </s-choice>
+          ))}
+        </s-choice-list>
+      </s-stack>
     );
   };
 
@@ -1176,20 +1541,22 @@ export default function CustomerDetailPage() {
     }
 
     return (
-      <SectionCard title={label || "Newsletter"}>
-        <BlockStack gap="300">
+      <s-section>
+        <s-stack gap="small">
+          <s-heading>{label || "Newsletter"}</s-heading>
           <input
             type="hidden"
             name={`customData.${apiKey}`}
             value={serializeNewsletterSelectedChannels(selectedValues)}
           />
-          <BlockStack gap="200">
+          <s-stack gap="small-200">
             {choices.map((choice) => (
-              <Checkbox
+              <s-checkbox
                 key={choice.value}
                 label={choice.label}
                 checked={selectedValues.includes(choice.value)}
-                onChange={(checked) => {
+                onChange={(e) => {
+                  const checked = readCheckboxChecked(e);
                   const nextSelected = checked
                     ? [...selectedValues.filter((c) => c !== choice.value), choice.value]
                     : selectedValues.filter((c) => c !== choice.value);
@@ -1200,14 +1567,14 @@ export default function CustomerDetailPage() {
                 }}
               />
             ))}
-          </BlockStack>
+          </s-stack>
           {helpText ? (
-            <Text as="p" variant="bodySm" tone="subdued">
+            <s-paragraph color="subdued">
               {helpText}
-            </Text>
+            </s-paragraph>
           ) : null}
-        </BlockStack>
-      </SectionCard>
+        </s-stack>
+      </s-section>
     );
   };
 
@@ -1225,34 +1592,20 @@ export default function CustomerDetailPage() {
       return renderNewsletterChoiceList(key, label, undefined, value, undefined, undefined, undefined);
     }
 
-    let displayValue = customDataValues[key] ?? plainText;
-    if (
-      typeof displayValue === "string" &&
-      displayValue.length === 2 &&
-      /^[A-Z]{2}$/.test(displayValue) &&
-      /country/i.test(label)
-    ) {
-      try {
-        const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
-        const fullName = regionNames.of(displayValue);
-        if (fullName) {
-          displayValue = fullName;
-        }
-      } catch {
-        /* ignore unsupported Intl.DisplayNames */
-      }
-    }
-
+    const displayValue = customDataValues[key] ?? plainText;
     const currentValue = displayValue;
+    const countryHint =
+      typeof currentValue === "string" ? countryDisplayNameHint(currentValue, label) : null;
     const isMultiline = currentValue.includes("\n");
 
     return (
-      <BlockStack key={key} gap="200">
-        <Text as="p" variant="bodySm" fontWeight="medium">
+      <s-stack key={key} gap="small-200">
+        <s-text type="strong">
           {label}
-        </Text>
+          {countryHint ? ` (${countryHint})` : ""}
+        </s-text>
         {isFileField ? (
-          <BlockStack gap="200">
+          <s-stack gap="small-200">
             {fileList.map((file, idx) => {
               const fname = file.name || `File ${idx + 1}`;
               const sizeKb = typeof file.size === "number" ? (file.size / 1024).toFixed(1) + " KB" : "";
@@ -1260,80 +1613,104 @@ export default function CustomerDetailPage() {
               const isImage = mime.startsWith("image/");
 
               return (
-                <Box
+                <s-box
                   key={idx}
-                  padding="300"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
+                  padding="small"
+                  background="subdued"
+                  borderRadius="base"
                 >
-                  <InlineStack gap="400" align="space-between" blockAlign="center">
-                    <InlineStack gap="300" blockAlign="center">
-                      <Thumbnail
-                        source={isImage && file.url ? file.url : FileIcon}
-                        alt={fname}
-                        size="small"
-                      />
-                      <BlockStack gap="050">
-                        <Text as="p" fontWeight="medium" breakWord>
-                          {fname}
-                        </Text>
-                        <Text as="p" variant="bodySm" tone="subdued">
+                  <s-stack direction="inline" gap="base" justifyContent="space-between" alignItems="center">
+                    <s-stack direction="inline" gap="small" alignItems="center">
+                      {isImage && file.url ? (
+                        <s-thumbnail src={file.url} alt={fname} size="small" />
+                      ) : (
+                        <s-box padding="small-200" background="base" border="base" borderRadius="base">
+                          <s-icon type="file" />
+                        </s-box>
+                      )}
+                      <s-stack gap="small-400">
+                        <s-text type="strong">{fname}</s-text>
+                        <s-text color="subdued">
                           {[sizeKb, mime].filter(Boolean).join(" · ")}
-                        </Text>
-                      </BlockStack>
-                    </InlineStack>
+                        </s-text>
+                      </s-stack>
+                    </s-stack>
 
-                    <ButtonGroup variant="segmented">
+                    <s-button-group>
                       {file.url ? (
                         <>
-                          <Button size="slim" url={file.url} target="_blank">
+                          <s-button slot="secondary-actions" href={file.url} target="_blank">
                             View
-                          </Button>
-                          <Button size="slim" onClick={() => handleDownload(file.url!, fname)}>
+                          </s-button>
+                          <s-button
+                            slot="secondary-actions"
+                            onClick={() => handleDownload(file.url!, fname)}
+                          >
                             Download
-                          </Button>
+                          </s-button>
                         </>
                       ) : (
-                        <Button
-                          size="slim"
-                          url={`/app/customer-file/${encodeURIComponent(data.id as string)}?field=${encodeURIComponent(key)}&index=${idx}`}
+                        <s-button
+                          slot="secondary-actions"
+                          href={`/app/customer-file/${encodeURIComponent(data.id as string)}?field=${encodeURIComponent(key)}&index=${idx}`}
                         >
                           Download
-                        </Button>
+                        </s-button>
                       )}
-                    </ButtonGroup>
-                  </InlineStack>
-                </Box>
+                    </s-button-group>
+                  </s-stack>
+                </s-box>
               );
             })}
-          </BlockStack>
-        ) : (
-          <TextField
+          </s-stack>
+        ) : isMultiline ? (
+          <s-text-area
             label={label}
-            labelHidden
+            labelAccessibilityVisibility="exclusive"
             name={`customData.${key}`}
             value={currentValue}
-            onChange={(v) =>
+            onInput={(e) => {
+              const v = readFieldValue(e);
               setCustomDataValues((prev) => ({
                 ...prev,
                 [key]: v,
-              }))
-            }
-            autoComplete="off"
-            multiline={isMultiline}
+              }));
+            }}
+            autocomplete="off"
+            rows={3}
+          />
+        ) : (
+          <s-text-field
+            label={label}
+            labelAccessibilityVisibility="exclusive"
+            name={`customData.${key}`}
+            value={currentValue}
+            onInput={(e) => {
+              const v = readFieldValue(e);
+              setCustomDataValues((prev) => ({
+                ...prev,
+                [key]: v,
+              }));
+            }}
+            autocomplete="off"
           />
         )}
-      </BlockStack>
+      </s-stack>
     );
   };
 
-  if (!data || "error" in data) {
+  if (!data || "error" in data || "errorKey" in data) {
     return (
-      <Page title="Customer" backAction={{ content: "Back", onAction: handleBack }}>
-        <SectionCard>
-          <Text as="p" tone="critical">Customer not found.</Text>
-        </SectionCard>
-      </Page>
+      <CustomerPageFrame>
+        <s-page heading={adminUi.customerDetails} inlineSize="base">
+          <s-button slot="breadcrumb-actions" onClick={handleBack}>
+            Back
+          </s-button>
+          <s-section>
+            <s-paragraph tone="critical">{cdUi.customerNotFound}</s-paragraph>
+          </s-section>
+        </s-page>
+      </CustomerPageFrame>
     );
   }
 
@@ -1346,764 +1723,1180 @@ export default function CustomerDetailPage() {
   );
 
   return (
-    <Page
-      title={`${data.firstName} ${data.lastName}`}
-      backAction={{ content: "Back", onAction: handleBack }}
-      primaryAction={
-        hasUnsavedChanges
-          ? {
-              content: "Save changes",
-              disabled: isSaving || !!registrationValidationError,
-              loading: isSaving && activeSubmitAction === "save",
-              onAction: () => {
-                if (isSaving || registrationValidationError) return;
-                submitRegistration(status, "save");
-              },
-            }
-          : undefined
-      }
-      secondaryActions={
-        hasUnsavedChanges
-          ? [
-              {
-                content: "Discard",
-                disabled: isSaving,
-                onAction: () => {
-                  if (isSaving) return;
-                  flushSync(() => {
-                    handleDiscard();
-                  });
-                },
-              },
-            ]
-          : undefined
-      }
+    <CustomerPageFrame>
+    <s-page
+      heading={`${data.firstName} ${data.lastName}`}
+      inlineSize="base"
     >
-      <BlockStack gap="400">
+      <s-button slot="breadcrumb-actions" onClick={handleBack}>
+        {adminUi.back}
+      </s-button>
+      {hasUnsavedChanges ? (
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          disabled={isSaving || !!registrationValidationError}
+          loading={isSaving && activeSubmitAction === "save"}
+          onClick={() => {
+            if (isSaving || registrationValidationError) return;
+            submitRegistration(status, "save");
+          }}
+        >
+          {cdUi.saveChanges}
+        </s-button>
+      ) : null}
+      {hasUnsavedChanges ? (
+        <s-button
+          slot="secondary-actions"
+          disabled={isSaving}
+          onClick={() => {
+            if (isSaving) return;
+            flushSync(() => {
+              handleDiscard();
+            });
+          }}
+        >
+          {cdUi.discard}
+        </s-button>
+      ) : null}
+
+      <s-stack gap="base">
         {saveBanner ? (
-          <Banner tone={saveBanner.tone} onDismiss={() => setSaveBanner(null)}>
+          <s-banner tone={saveBanner.tone} dismissible onDismiss={() => setSaveBanner(null)}>
             {saveBanner.message}
-          </Banner>
+          </s-banner>
         ) : null}
-        <Text as="p" variant="bodySm" tone="subdued">
-          Saves after approval stay in the app only. Edit first, then approve, to sync to Shopify.
-        </Text>
+        <s-paragraph color="subdued">
+          {cdUi.saveAfterApprovalNote}
+        </s-paragraph>
         <Form id="customer-edit-form" method="post" ref={formRef}>
           <input type="hidden" name="intent" value="save" />
           <input type="hidden" name="status" value={status} />
           <input type="hidden" name="note" value={note} />
-          <Layout>
-            <Layout.Section>
-              <SectionCard title="Registration details">
-                <BlockStack gap="500">
-              {useLegacyRegistrationLayout ? (
-                <>
-                  <TextField
-                    label="First name"
-                    name="firstName"
-                    value={firstName}
-                    onChange={setFirstName}
-                    autoComplete="given-name"
-                  />
-                  <TextField
-                    label="Last name"
-                    name="lastName"
-                    value={lastName}
-                    onChange={setLastName}
-                    autoComplete="family-name"
-                  />
-                  <>
-                    <input type="hidden" name="email" value={email} />
-                    <TextField
-                      label="Email"
-                      type="email"
-                      value={email}
-                      autoComplete="email"
-                      disabled
-                      helpText="Email cannot be changed from the admin. Ask the customer to update it in their Shopify account."
-                    />
-                  </>
-                  <TextField
-                    label="Phone"
-                    name="phone"
-                    type="tel"
-                    value={phone}
-                    onChange={handlePhoneChange}
-                    autoComplete="tel"
-                    error={phoneError ?? undefined}
-                  />
-                  <TextField
-                    label="Company"
-                    name="company"
-                    value={company}
-                    onChange={setCompany}
-                    autoComplete="organization"
-                  />
-                </>
-              ) : (
-                <>
-                  {data.isCompanyRegistration && !layoutHasCompany ? (
-                    <TextField
-                      label="Company"
-                      name="company"
-                      value={company}
-                      onChange={setCompany}
-                      autoComplete="organization"
-                      helpText="Required to approve company registrations."
-                    />
-                  ) : null}
-                  {data.registrationLayout.map((item, layoutIdx) => {
-                    if (item.kind === "heading") {
-                      return (
-                        <BlockStack key={`heading-${layoutIdx}`} gap="200">
-                          <Text as="h3" variant="headingSm">
-                            {item.label}
-                          </Text>
-                          {item.helpText ? (
-                            <Text as="p" variant="bodySm" tone="subdued">
-                              {item.helpText}
-                            </Text>
-                          ) : null}
-                        </BlockStack>
-                      );
-                    }
-                    const {
-                      apiKey,
-                      label,
-                      helpText,
-                      fieldType,
-                      options,
-                      newsletterChannels,
-                      newsletterChannelOrder,
-                    } = item;
-                    if (fieldType === "password") return null;
-                    if (
-                      data.isCompanyRegistration &&
-                      (fieldType === "tax_id" || apiKey === "taxId")
-                    ) {
-                      return null;
-                    }
-
-                    if (apiKey === "firstName") {
-                      return (
-                        <TextField
-                          key={`fld-${layoutIdx}-${apiKey}`}
-                          label={label}
-                          helpText={helpText}
-                          name="firstName"
-                          value={firstName}
-                          onChange={setFirstName}
-                          autoComplete="given-name"
+          <s-query-container>
+            <s-grid
+              gridTemplateColumns="@container (inline-size > 768px) 2fr 1fr, 1fr"
+              gap="base"
+              alignItems="start"
+            >
+              <s-section>
+                <s-stack gap="large-100">
+                  <s-heading>{cdUi.registrationDetails}</s-heading>
+                  {useLegacyRegistrationLayout ? (
+                    <>
+                      <s-text-field
+                        label={cdUi.firstName}
+                        name="firstName"
+                        value={firstName}
+                        onInput={(e) => setFirstName(readFieldValue(e))}
+                        autocomplete="given-name"
+                      />
+                      <s-text-field
+                        label={cdUi.lastName}
+                        name="lastName"
+                        value={lastName}
+                        onInput={(e) => setLastName(readFieldValue(e))}
+                        autocomplete="family-name"
+                      />
+                      <>
+                        <input type="hidden" name="email" value={email} />
+                        <s-email-field
+                          label={cdUi.email}
+                          value={email}
+                          autocomplete="email"
+                          disabled
+                          details={cdUi.emailReadonlyHelp}
                         />
-                      );
-                    }
-                    if (apiKey === "lastName") {
-                      return (
-                        <TextField
-                          key={`fld-${layoutIdx}-${apiKey}`}
-                          label={label}
-                          helpText={helpText}
-                          name="lastName"
-                          value={lastName}
-                          onChange={setLastName}
-                          autoComplete="family-name"
-                        />
-                      );
-                    }
-                    if (apiKey === "email") {
-                      return (
-                        <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
-                          <input type="hidden" name="email" value={email} />
-                          <TextField
-                            label={label}
-                            helpText={
-                              helpText?.trim()
-                                ? helpText
-                                : "Email cannot be changed from the admin. Ask the customer to update it in their Shopify account."
-                            }
-                            type="email"
-                            value={email}
-                            autoComplete="email"
-                            disabled
-                          />
-                        </Fragment>
-                      );
-                    }
-                    if (apiKey === "phone") {
-                      return (
-                        <TextField
-                          key={`fld-${layoutIdx}-${apiKey}`}
-                          label={label}
-                          helpText={helpText}
-                          name="phone"
-                          type="tel"
-                          value={phone}
-                          onChange={handlePhoneChange}
-                          autoComplete="tel"
-                          error={phoneError ?? undefined}
-                        />
-                      );
-                    }
-                    if (apiKey === "company") {
-                      return (
-                        <TextField
-                          key={`fld-${layoutIdx}-${apiKey}`}
-                          label={label}
-                          helpText={helpText}
+                      </>
+                      <s-text-field
+                        label={cdUi.phone}
+                        name="phone"
+                        value={phone}
+                        onInput={(e) => handlePhoneChange(readFieldValue(e))}
+                        autocomplete="on"
+                        error={phoneError ?? undefined}
+                      />
+                      <s-text-field
+                        label={cdUi.company}
+                        name="company"
+                        value={company}
+                        onInput={(e) => setCompany(readFieldValue(e))}
+                        autocomplete="organization"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {data.isCompanyRegistration && !layoutHasCompany ? (
+                        <s-text-field
+                          label={cdUi.company}
                           name="company"
                           value={company}
-                          onChange={setCompany}
-                          autoComplete="organization"
+                          onInput={(e) => setCompany(readFieldValue(e))}
+                          autocomplete="organization"
+                          details={cdUi.companyRequiredHelp}
                         />
-                      );
-                    }
+                      ) : null}
+                      {data.registrationLayout.map((item, layoutIdx) => {
+                        if (item.kind === "heading") {
+                          return (
+                            <s-stack key={`heading-${layoutIdx}`} gap="small-200">
+                              <s-heading>{item.label}</s-heading>
+                              {item.helpText ? (
+                                <s-paragraph color="subdued">
+                                  {item.helpText}
+                                </s-paragraph>
+                              ) : null}
+                            </s-stack>
+                          );
+                        }
+                        const {
+                          apiKey,
+                          label,
+                          helpText,
+                          fieldType,
+                          options,
+                          newsletterChannels,
+                          newsletterChannelOrder,
+                        } = item;
+                        if (fieldType === "password") return null;
+                        if (
+                          data.isCompanyRegistration &&
+                          (fieldType === "tax_id" || apiKey === "taxId")
+                        ) {
+                          return null;
+                        }
 
-                    if (fieldType === "company_id" || apiKey === "companyId") {
-                      const rawCompanyId = data.customData?.[apiKey];
-                      const companyIdValue =
-                        customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCompanyId);
-                      return (
-                        <TextField
-                          key={`fld-${layoutIdx}-${apiKey}`}
-                          label={label}
-                          helpText={helpText}
-                          name={`customData.${apiKey}`}
-                          value={companyIdValue}
-                          onChange={(v) =>
-                            setCustomDataValues((prev) => ({
-                              ...prev,
-                              [apiKey]: v,
-                            }))
-                          }
-                          autoComplete="off"
-                        />
-                      );
-                    }
+                        if (apiKey === "firstName") {
+                          return (
+                            <s-text-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={helpText}
+                              name="firstName"
+                              value={firstName}
+                              onInput={(e) => setFirstName(readFieldValue(e))}
+                              autocomplete="given-name"
+                            />
+                          );
+                        }
+                        if (apiKey === "lastName") {
+                          return (
+                            <s-text-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={helpText}
+                              name="lastName"
+                              value={lastName}
+                              onInput={(e) => setLastName(readFieldValue(e))}
+                              autocomplete="family-name"
+                            />
+                          );
+                        }
+                        if (apiKey === "email") {
+                          return (
+                            <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
+                              <input type="hidden" name="email" value={email} />
+                              <s-email-field
+                                label={label}
+                                details={
+                                  helpText?.trim()
+                                    ? helpText
+                                    : cdUi.emailReadonlyHelp
+                                }
+                                value={email}
+                                autocomplete="email"
+                                disabled
+                              />
+                            </Fragment>
+                          );
+                        }
+                        if (apiKey === "phone") {
+                          return (
+                            <s-text-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={helpText}
+                              name="phone"
+                              value={phone}
+                              onInput={(e) => handlePhoneChange(readFieldValue(e))}
+                              autocomplete="on"
+                              error={phoneError ?? undefined}
+                            />
+                          );
+                        }
+                        if (apiKey === "company") {
+                          return (
+                            <s-text-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={helpText}
+                              name="company"
+                              value={company}
+                              onInput={(e) => setCompany(readFieldValue(e))}
+                              autocomplete="organization"
+                            />
+                          );
+                        }
 
-                    const rawCustom = data.customData?.[apiKey];
-                    if (fieldType === "email") {
-                      const lockedEmailValue =
-                        customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
-                      return (
-                        <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
-                          <input type="hidden" name={`customData.${apiKey}`} value={lockedEmailValue} />
-                          <TextField
+                        if (fieldType === "company_id" || apiKey === "companyId") {
+                          const rawCompanyId = data.customData?.[apiKey];
+                          const companyIdValue =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCompanyId);
+                          return (
+                            <s-text-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={helpText}
+                              name={`customData.${apiKey}`}
+                              value={companyIdValue}
+                              onInput={(e) => {
+                                const v = readFieldValue(e);
+                                setCustomDataValues((prev) => ({
+                                  ...prev,
+                                  [apiKey]: v,
+                                }));
+                              }}
+                              autocomplete="off"
+                            />
+                          );
+                        }
+
+                        const rawCustom = data.customData?.[apiKey];
+                        if (fieldType === "email") {
+                          const lockedEmailValue =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          return (
+                            <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
+                              <input type="hidden" name={`customData.${apiKey}`} value={lockedEmailValue} />
+                              <s-email-field
+                                label={label}
+                                details={
+                                  helpText?.trim()
+                                    ? helpText
+                                    : cdUi.emailReadonlyHelp
+                                }
+                                value={lockedEmailValue}
+                                autocomplete="email"
+                                disabled
+                              />
+                            </Fragment>
+                          );
+                        }
+                        if (fieldType === "file_upload") {
+                          return (
+                            <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
+                              {renderOneCustomDataEntry(apiKey, rawCustom)}
+                            </Fragment>
+                          );
+                        }
+
+                        if (fieldType === "newsletter") {
+                          if (newsletterAdminField) return null;
+                          return renderNewsletterChoiceList(
+                            apiKey,
+                            label,
+                            helpText,
+                            rawCustom,
+                            options,
+                            newsletterChannels,
+                            newsletterChannelOrder,
+                          );
+                        }
+
+                        const selectOptions =
+                          (fieldType === "dropdown" || fieldType === "radio") &&
+                          options &&
+                          options.length > 0
+                            ? [{ label: "—", value: "" }, ...options.map((o) => ({ label: o, value: o }))]
+                            : null;
+
+                        if (selectOptions) {
+                          const v =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          return (
+                            <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
+                              <input type="hidden" name={`customData.${apiKey}`} value={v} />
+                              <s-select
+                                label={label}
+                                details={helpText}
+                                value={v}
+                                onChange={(e) => {
+                                  const next = readFieldValue(e);
+                                  setCustomDataValues((prev) => ({
+                                    ...prev,
+                                    [apiKey]: next,
+                                  }));
+                                }}
+                              >
+                                {selectOptions.map((opt) => (
+                                  <s-option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-stack>
+                          );
+                        }
+
+                        const parsed = parseCustomDataValueForAdmin(rawCustom);
+                        if (parsed.isFileField) {
+                          return (
+                            <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
+                              {renderOneCustomDataEntry(apiKey, rawCustom)}
+                            </Fragment>
+                          );
+                        }
+
+                        const displayVal = customDataValues[apiKey] ?? parsed.plainText;
+                        const countryHint =
+                          typeof displayVal === "string"
+                            ? countryDisplayNameHint(displayVal, label)
+                            : null;
+                        const fieldDetails = countryHint
+                          ? [helpText, countryHint].filter(Boolean).join(" — ")
+                          : helpText;
+
+                        const multiline =
+                          fieldType === "textarea" ||
+                          fieldType === "checkbox" ||
+                          displayVal.includes("\n");
+
+                        if (multiline) {
+                          return (
+                            <s-text-area
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={fieldDetails}
+                              name={`customData.${apiKey}`}
+                              value={displayVal}
+                              onInput={(e) => {
+                                const v = readFieldValue(e);
+                                setCustomDataValues((prev) => ({
+                                  ...prev,
+                                  [apiKey]: v,
+                                }));
+                              }}
+                              autocomplete="off"
+                              rows={3}
+                            />
+                          );
+                        }
+
+                        if (fieldType === "number") {
+                          return (
+                            <s-number-field
+                              key={`fld-${layoutIdx}-${apiKey}`}
+                              label={label}
+                              details={fieldDetails}
+                              name={`customData.${apiKey}`}
+                              value={displayVal}
+                              onInput={(e) => {
+                                const v = readFieldValue(e);
+                                setCustomDataValues((prev) => ({
+                                  ...prev,
+                                  [apiKey]: v,
+                                }));
+                              }}
+                              autocomplete="off"
+                            />
+                          );
+                        }
+
+                        return (
+                          <s-text-field
+                            key={`fld-${layoutIdx}-${apiKey}`}
                             label={label}
-                            helpText={
-                              helpText?.trim()
-                                ? helpText
-                                : "Email cannot be changed from the admin. Ask the customer to update it in their Shopify account."
-                            }
-                            type="email"
-                            value={lockedEmailValue}
-                            autoComplete="email"
-                            disabled
-                          />
-                        </Fragment>
-                      );
-                    }
-                    if (fieldType === "file_upload") {
-                      return (
-                        <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
-                          {renderOneCustomDataEntry(apiKey, rawCustom)}
-                        </Fragment>
-                      );
-                    }
-
-                    if (fieldType === "newsletter") {
-                      if (newsletterAdminField) return null;
-                      return renderNewsletterChoiceList(
-                        apiKey,
-                        label,
-                        helpText,
-                        rawCustom,
-                        options,
-                        newsletterChannels,
-                        newsletterChannelOrder,
-                      );
-                    }
-
-                    const selectOptions =
-                      (fieldType === "dropdown" || fieldType === "radio") &&
-                      options &&
-                      options.length > 0
-                        ? [{ label: "—", value: "" }, ...options.map((o) => ({ label: o, value: o }))]
-                        : null;
-
-                    if (selectOptions) {
-                      const v =
-                        customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
-                      return (
-                        <BlockStack key={`fld-${layoutIdx}-${apiKey}`} gap="200">
-                          <input type="hidden" name={`customData.${apiKey}`} value={v} />
-                          <Select
-                            label={label}
-                            helpText={helpText}
-                            options={selectOptions}
-                            value={v}
-                            onChange={(next: string) =>
+                            details={fieldDetails}
+                            name={`customData.${apiKey}`}
+                            value={displayVal}
+                            onInput={(e) => {
+                              const v = readFieldValue(e);
                               setCustomDataValues((prev) => ({
                                 ...prev,
-                                [apiKey]: next,
-                              }))
-                            }
+                                [apiKey]: v,
+                              }));
+                            }}
+                            autocomplete="off"
                           />
-                        </BlockStack>
-                      );
-                    }
+                        );
+                      })}
+                    </>
+                  )}
+                  {useLegacyRegistrationLayout &&
+                    data.customData &&
+                    typeof data.customData === "object" &&
+                    !Array.isArray(data.customData) &&
+                    Object.keys(data.customData).length > 0 && (
+                      <s-stack gap="small">
+                        <s-text type="strong">
+                          Uploaded files / other fields
+                        </s-text>
+                        {Object.entries(data.customData as Record<string, unknown>)
+                          .filter(([key]) => !isInternalRegistrationCustomDataKey(key))
+                          .map(([key, value]) => renderOneCustomDataEntry(key, value))}
+                      </s-stack>
+                    )}
+                </s-stack>
+              </s-section>
 
-                    const parsed = parseCustomDataValueForAdmin(rawCustom);
-                    if (parsed.isFileField) {
-                      return (
-                        <Fragment key={`fld-${layoutIdx}-${apiKey}`}>
-                          {renderOneCustomDataEntry(apiKey, rawCustom)}
-                        </Fragment>
-                      );
-                    }
-
-                    let displayVal = customDataValues[apiKey] ?? parsed.plainText;
-                    if (
-                      typeof displayVal === "string" &&
-                      displayVal.length === 2 &&
-                      /^[A-Z]{2}$/.test(displayVal) &&
-                      /country/i.test(label)
-                    ) {
-                      try {
-                        const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
-                        const fullName = regionNames.of(displayVal);
-                        if (fullName) displayVal = fullName;
-                      } catch {
-                        /* ignore */
+              <s-stack gap="base">
+                <s-section>
+                  <s-stack gap="small">
+                    <s-heading>{cdUi.status}</s-heading>
+                    <s-stack direction="inline" justifyContent="space-between" alignItems="center">
+                      <s-text color="subdued">{cdUi.statusLabel}</s-text>
+                      <s-badge tone={statusMeta.badgeTone}>{statusMeta.label}</s-badge>
+                    </s-stack>
+                    {(() => {
+                      const grantStatus = data.workflowMeta?.grantSyncStatus;
+                      const state = approvalStatusDesc.normalizedState;
+                      let syncLabel = cdUi.syncNotSynchronized;
+                      let syncTone: "success" | "warning" | "critical" | "info" | "neutral" =
+                        "neutral";
+                      if (
+                        state === "verified_approved" &&
+                        (grantStatus === "synced" || data.workflowMeta?.checkoutGrantSynced)
+                      ) {
+                        syncLabel = cdUi.syncSynchronized;
+                        syncTone = "success";
+                      } else if (state === "grant_sync_pending") {
+                        syncLabel = approvalStatusDesc.isOperationActive
+                          ? cdUi.syncSynchronizing
+                          : cdUi.syncPending;
+                        syncTone = "warning";
+                      } else if (
+                        grantStatus === "failed" ||
+                        state === "recoverable_failure" ||
+                        state === "permanent_failure"
+                      ) {
+                        syncLabel = cdUi.syncFailed;
+                        syncTone = "critical";
+                      } else if (
+                        state === "manual_review_required" ||
+                        state === "verification_in_progress"
+                      ) {
+                        syncLabel = cdUi.syncVerificationRequired;
+                        syncTone = "warning";
+                      } else if (state === "approval_in_progress") {
+                        syncLabel = cdUi.syncSynchronizing;
+                        syncTone = "info";
+                      } else if (data.status === "pending") {
+                        syncLabel = cdUi.syncNotSynchronized;
+                        syncTone = "neutral";
                       }
-                    }
-
-                    const multiline =
-                      fieldType === "textarea" ||
-                      fieldType === "checkbox" ||
-                      displayVal.includes("\n");
-
-                    return (
-                      <TextField
-                        key={`fld-${layoutIdx}-${apiKey}`}
-                        label={label}
-                        helpText={helpText}
-                        name={`customData.${apiKey}`}
-                        value={displayVal}
-                        onChange={(v) =>
-                          setCustomDataValues((prev) => ({
-                            ...prev,
-                            [apiKey]: v,
-                          }))
-                        }
-                        autoComplete="off"
-                        multiline={multiline}
-                        type={fieldType === "number" ? "number" : "text"}
-                      />
-                    );
-                  })}
-                </>
-              )}
-              {useLegacyRegistrationLayout &&
-                data.customData &&
-                typeof data.customData === "object" &&
-                !Array.isArray(data.customData) &&
-                Object.keys(data.customData).length > 0 && (
-                  <BlockStack gap="300">
-                    <Text as="p" variant="bodySm" fontWeight="semibold">
-                      Uploaded files / other fields
-                    </Text>
-                    {Object.entries(data.customData as Record<string, unknown>)
-                      .filter(([key]) => !isInternalRegistrationCustomDataKey(key))
-                      .map(([key, value]) => renderOneCustomDataEntry(key, value))}
-                  </BlockStack>
-                )}
-                </BlockStack>
-              </SectionCard>
-            </Layout.Section>
-            <Layout.Section variant="oneThird">
-              <BlockStack gap="400">
-              <SectionCard>
-                <InlineStack align="space-between" blockAlign="center">
-                  <Text as="h2" variant="headingMd">
-                    Status
-                  </Text>
-                  <Button
-                    variant="plain"
-                    icon={DeleteIcon}
-                    accessibilityLabel="Delete customer"
-                    tone="critical"
-                    disabled={isSaving || deleteFetcher.state !== "idle"}
-                    loading={deleteFetcher.state !== "idle"}
-                    onClick={() => setShowDeleteModal(true)}
-                  />
-                </InlineStack>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text as="span" variant="bodySm" tone="subdued">
-                      Status
-                    </Text>
-                    <Badge tone={statusMeta.badgeTone}>{statusMeta.label}</Badge>
-                  </InlineStack>
-                  {data.status === "pending" && (
-                    <BlockStack gap="200">
-                      <ButtonGroup>
-                        <Button
-                          size="slim"
-                          variant="primary"
-                          disabled={isSaving || !!registrationValidationError}
-                          loading={isSaving && activeSubmitAction === "approve"}
-                          onClick={() => submitRegistration("approved", "approve")}
-                        >
-                          Approve
-                        </Button>
-                        <Button
-                          size="slim"
-                          tone="critical"
-                          disabled={isSaving || !!registrationValidationError}
-                          loading={isSaving && activeSubmitAction === "reject"}
-                          onClick={() => submitRegistration("denied", "reject")}
-                        >
-                          Reject
-                        </Button>
-                      </ButtonGroup>
-                      {registrationValidationError ? (
-                        <Text as="p" variant="bodySm" tone="critical">
+                      return (
+                        <s-stack direction="inline" justifyContent="space-between" alignItems="center">
+                          <s-text color="subdued">{cdUi.shopifySyncLabel}</s-text>
+                          <s-badge tone={syncTone}>{syncLabel}</s-badge>
+                        </s-stack>
+                      );
+                    })()}
+                    {(() => {
+                      const cmfStatus =
+                        data.workflowMeta?.customerMetafieldSyncStatus ||
+                        (data.workflowMeta?.customerMetafieldSync
+                          ? "pending"
+                          : undefined);
+                      if (!cmfStatus || cmfStatus === "not_configured") return null;
+                      const tone =
+                        cmfStatus === "synced"
+                          ? "success"
+                          : cmfStatus === "conflict" || cmfStatus === "failed"
+                            ? "critical"
+                            : cmfStatus === "skipped"
+                              ? "neutral"
+                              : "info";
+                      const label =
+                        cmfStatus === "synced"
+                          ? "Metafields synced"
+                          : cmfStatus === "pending"
+                            ? "Metafield sync pending"
+                            : cmfStatus === "skipped"
+                              ? "Metafield sync skipped"
+                              : cmfStatus === "conflict"
+                                ? "Metafield sync conflict"
+                                : "Metafield sync failed";
+                      const errMsg = data.workflowMeta?.customerMetafieldSync?.lastErrorMessage;
+                      return (
+                        <s-stack gap="small-100">
+                          <s-stack direction="inline" justifyContent="space-between" alignItems="center">
+                            <s-text color="subdued">Customer metafields</s-text>
+                            <s-badge tone={tone}>{label}</s-badge>
+                          </s-stack>
+                          {errMsg && (cmfStatus === "failed" || cmfStatus === "conflict") && (
+                            <s-paragraph color="subdued">{errMsg}</s-paragraph>
+                          )}
+                        </s-stack>
+                      );
+                    })()}
+                    {approvalStatusDesc.safeErrorMessage && (
+                      <s-banner tone={approvalStatusDesc.normalizedState === "manual_review_required" ? "warning" : "critical"}>
+                        <s-paragraph>{approvalStatusDesc.safeErrorMessage}</s-paragraph>
+                      </s-banner>
+                    )}
+                    {data.workflowMeta?.independentPermissionsRemaining && data.status === "denied" && (
+                      <s-banner tone="warning">
+                        <s-paragraph>
+                          {cdUi.permissionsRemainBanner}
+                        </s-paragraph>
+                      </s-banner>
+                    )}
+                    {approvalStatusDesc.isOperationActive && (
+                      <s-paragraph color="subdued">
+                        {cdUi.operationRunning}
+                      </s-paragraph>
+                    )}
+                    <s-stack gap="small-200">
+                      <s-button-group>
+                        {detailRowActions.map((action) => {
+                          switch (action.kind) {
+                            case "edit":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  icon="edit"
+                                  disabled={action.disabled || isSaving}
+                                  onClick={focusRegistrationEdit}
+                                >
+                                  {adminUi.edit}
+                                </s-button>
+                              );
+                            case "delete":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  icon="delete"
+                                  tone="critical"
+                                  accessibilityLabel={cdUi.deleteCustomerAria}
+                                  disabled={
+                                    action.disabled ||
+                                    isSaving ||
+                                    deleteFetcher.state !== "idle"
+                                  }
+                                  loading={deleteFetcher.state !== "idle"}
+                                  onClick={() => setShowDeleteModal(true)}
+                                >
+                                  {cdUi.delete}
+                                </s-button>
+                              );
+                            case "approve":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="primary-action"
+                                  variant="primary"
+                                  icon="check"
+                                  disabled={
+                                    action.disabled ||
+                                    !!registrationValidationError
+                                  }
+                                  loading={isSaving && activeSubmitAction === "approve"}
+                                  onClick={() => {
+                                    if (!approvalStatusDesc.canApprove) return;
+                                    submitRegistration("approved", "approve");
+                                  }}
+                                >
+                                  {cdUi.approve}
+                                </s-button>
+                              );
+                            case "reject":
+                            case "revoke":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  tone="critical"
+                                  disabled={action.disabled}
+                                  loading={
+                                    (isSaving && activeSubmitAction === "reject") ||
+                                    (isWorkflowBusy &&
+                                      workflowFetcher.formData?.get("intent") ===
+                                        "revokeApproval")
+                                  }
+                                  onClick={() => setShowRevokeConfirmModal(true)}
+                                >
+                                  {action.kind === "revoke"
+                                    ? cdUi.revokeApproval
+                                    : cdUi.reject}
+                                </s-button>
+                              );
+                            case "retry_grant_sync":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  disabled={action.disabled}
+                                  loading={
+                                    isWorkflowBusy &&
+                                    workflowFetcher.formData?.get("intent") ===
+                                      "retryGrantSync"
+                                  }
+                                  onClick={() =>
+                                    workflowFetcher.submit(
+                                      { intent: "retryGrantSync" },
+                                      { method: "post" },
+                                    )
+                                  }
+                                >
+                                  {cdUi.retryCheckoutGrant}
+                                </s-button>
+                              );
+                            case "retry_approval":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  disabled={action.disabled}
+                                  loading={
+                                    isWorkflowBusy &&
+                                    workflowFetcher.formData?.get("intent") ===
+                                      "retryApproval"
+                                  }
+                                  onClick={() =>
+                                    workflowFetcher.submit(
+                                      { intent: "retryApproval" },
+                                      { method: "post" },
+                                    )
+                                  }
+                                >
+                                  {cdUi.retryApproval}
+                                </s-button>
+                              );
+                            case "retry_revocation":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  tone="critical"
+                                  disabled={action.disabled}
+                                  loading={
+                                    isWorkflowBusy &&
+                                    workflowFetcher.formData?.get("intent") ===
+                                      "retryRevocation"
+                                  }
+                                  onClick={() =>
+                                    workflowFetcher.submit(
+                                      { intent: "retryRevocation" },
+                                      { method: "post" },
+                                    )
+                                  }
+                                >
+                                  {cdUi.retryRevocation}
+                                </s-button>
+                              );
+                            case "refresh_verification":
+                              return (
+                                <s-button
+                                  key={action.kind}
+                                  slot="secondary-actions"
+                                  disabled={action.disabled}
+                                  loading={
+                                    isWorkflowBusy &&
+                                    workflowFetcher.formData?.get("intent") ===
+                                      "refreshVerification"
+                                  }
+                                  onClick={() =>
+                                    workflowFetcher.submit(
+                                      { intent: "refreshVerification" },
+                                      { method: "post" },
+                                    )
+                                  }
+                                >
+                                  {cdUi.refreshVerificationStatus}
+                                </s-button>
+                              );
+                            default:
+                              return null;
+                          }
+                        })}
+                        {approvalStatusDesc.canReviewCompanyAssociation ? (
+                          <s-button
+                            slot="secondary-actions"
+                            disabled={isActionLocked}
+                            onClick={() => {
+                              const firstCandidate = data.workflowMeta?.candidateCompanies?.[0];
+                              setSelectedCompanyOption(
+                                firstCandidate
+                                  ? `${firstCandidate.companyId}::${firstCandidate.locationId ?? ""}`
+                                  : "create_separate",
+                              );
+                              setShowCompanyReviewModal(true);
+                            }}
+                          >
+                            {cdUi.reviewCompanyAssociation}
+                          </s-button>
+                        ) : null}
+                      </s-button-group>
+                      {registrationValidationError && approvalStatusDesc.canApprove ? (
+                        <s-paragraph tone="critical">
                           {registrationValidationError}
-                        </Text>
+                        </s-paragraph>
                       ) : null}
-                    </BlockStack>
-                  )}
-                  {data.status === "denied" && (
-                    <Button
-                      size="slim"
-                      variant="secondary"
-                      onClick={() => fetcher.submit({ intent: "resendRejection" }, { method: "post" })}
-                      disabled={fetcher.state !== "idle"}
-                      loading={isResendingRejection}
-                    >
-                      Resend rejection email
-                    </Button>
-                  )}
-                  {data.status === "approved" && (
-                    <BlockStack gap="150">
-                      <Button
-                        size="slim"
+                    </s-stack>
+                    {data.status === "denied" && (
+                      <s-button
                         variant="secondary"
-                        onClick={() => fetcher.submit({ intent: "resendApproval" }, { method: "post" })}
-                        disabled={!planAllowsResend || fetcher.state !== "idle"}
-                        loading={isResendingApproval}
+                        onClick={() => fetcher.submit({ intent: "resendRejection" }, { method: "post" })}
+                        disabled={fetcher.state !== "idle" || isActionLocked}
+                        loading={isResendingRejection}
                       >
-                        Resend approval email
-                      </Button>
-                      {!planAllowsResend ? (
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          <Text as="span" fontWeight="semibold">
-                            Standard or Premium:
-                          </Text>{" "}
-                          Resending the approval email from this page unlocks after you upgrade (Settings → Pricing).
-                        </Text>
-                      ) : null}
-                    </BlockStack>
-                  )}
-                  {resendResult && resendResult.success && showResendSuccessBanner && (
-                    <Banner tone="success" onDismiss={() => setShowResendSuccessBanner(false)}>
-                      Rejection email sent.
-                    </Banner>
-                  )}
-                  {resendResult && !resendResult.success && resendResult.error && showResendErrorBanner && (
-                    <Banner tone="critical" onDismiss={() => setShowResendErrorBanner(false)}>
-                      <BlockStack gap="200">
-                        <Text as="p">{resendResult.error}</Text>
+                        {cdUi.resendRejectionEmail}
+                      </s-button>
+                    )}
+                    {data.status === "approved" && (
+                      <s-stack gap="small-200">
+                        <s-button
+                          variant="secondary"
+                          onClick={() => fetcher.submit({ intent: "resendApproval" }, { method: "post" })}
+                          disabled={!planAllowsResend || fetcher.state !== "idle" || isActionLocked}
+                          loading={isResendingApproval}
+                        >
+                          {cdUi.resendApprovalEmail}
+                        </s-button>
+                        {!planAllowsResend ? (
+                          <s-paragraph color="subdued">
+                            <s-text type="strong">
+                              {cdUi.planResendBold}
+                            </s-text>{" "}
+                            {cdUi.planResendNote}
+                          </s-paragraph>
+                        ) : null}
+                      </s-stack>
+                    )}
+                    {resendResult && resendResult.success && showResendSuccessBanner && (
+                      <s-banner tone="success" dismissible onDismiss={() => setShowResendSuccessBanner(false)}>
+                        {cdUi.rejectionEmailSent}
+                      </s-banner>
+                    )}
+                    {resendResult && !resendResult.success && showResendErrorBanner && (
+                      <s-banner tone="critical" dismissible onDismiss={() => setShowResendErrorBanner(false)}>
+                        <s-paragraph>
+                          {mapActionMessage(resendResult as Parameters<typeof mapActionMessage>[0])}
+                        </s-paragraph>
                         {isRejectionEmailDisabled && (
-                          <InlineStack>
-                            <Button
-                              size="slim"
+                          <s-button
+                            slot="secondary-actions"
+                            variant="secondary"
+                            onClick={() => navigate("/app/settings?section=email&sub=smtp")}
+                          >
+                            {cdUi.goToSmtpSetup}
+                          </s-button>
+                        )}
+                      </s-banner>
+                    )}
+                    {resendApprovalResult && resendApprovalResult.success && showResendApprovalSuccessBanner && (
+                      <s-banner tone="success" dismissible onDismiss={() => setShowResendApprovalSuccessBanner(false)}>
+                        {cdUi.approvalEmailSent}
+                      </s-banner>
+                    )}
+                    {resendApprovalResult &&
+                      !resendApprovalResult.success &&
+                      showResendApprovalErrorBanner && (
+                        <s-banner tone="critical" dismissible onDismiss={() => setShowResendApprovalErrorBanner(false)}>
+                          <s-paragraph>
+                            {mapActionMessage(
+                              resendApprovalResult as Parameters<typeof mapActionMessage>[0],
+                            )}
+                          </s-paragraph>
+                          {isApprovalEmailDisabled && (
+                            <s-button
+                              slot="secondary-actions"
+                              variant="secondary"
                               onClick={() => navigate("/app/settings?section=email&sub=smtp")}
                             >
                               Go to SMTP setup
-                            </Button>
-                          </InlineStack>
-                        )}
-                      </BlockStack>
-                    </Banner>
-                  )}
-                  {resendApprovalResult && resendApprovalResult.success && showResendApprovalSuccessBanner && (
-                    <Banner tone="success" onDismiss={() => setShowResendApprovalSuccessBanner(false)}>
-                      Approval email sent.
-                    </Banner>
-                  )}
-                  {resendApprovalResult &&
-                    !resendApprovalResult.success &&
-                    resendApprovalResult.error &&
-                    showResendApprovalErrorBanner && (
-                      <Banner tone="critical" onDismiss={() => setShowResendApprovalErrorBanner(false)}>
-                        <BlockStack gap="200">
-                          <Text as="p">{resendApprovalResult.error}</Text>
-                          {isApprovalEmailDisabled && (
-                            <InlineStack>
-                              <Button
-                                size="slim"
-                                onClick={() => navigate("/app/settings?section=email&sub=smtp")}
-                              >
-                                Go to SMTP setup
-                              </Button>
-                            </InlineStack>
+                            </s-button>
                           )}
-                        </BlockStack>
-                      </Banner>
+                        </s-banner>
+                      )}
+                    <s-stack gap="small-300">
+                      <s-text color="subdued">{cdUi.dateJoined}</s-text>
+                      <s-text>
+                        {data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}
+                      </s-text>
+                    </s-stack>
+                    {data.approvalVerifiedAt && (
+                      <s-stack gap="small-300">
+                        <s-text color="subdued">{cdUi.verifiedAt}</s-text>
+                        <s-text>{new Date(data.approvalVerifiedAt).toLocaleString()}</s-text>
+                      </s-stack>
                     )}
-                  <BlockStack gap="100">
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      Date joined
-                    </Text>
-                    <Text as="p" variant="bodyMd">
-                      {data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}
-                    </Text>
-                  </BlockStack>
-                  {data.reviewedAt && (
-                    <BlockStack gap="100">
-                      <Text as="p" variant="bodySm" tone="subdued">
-                        Reviewed at
-                      </Text>
-                      <Text as="p" variant="bodyMd">{new Date(data.reviewedAt).toLocaleString()}</Text>
-                    </BlockStack>
-                  )}
-                  {data.reviewedBy && (
-                    <BlockStack gap="100">
-                      <Text as="p" variant="bodySm" tone="subdued">
-                        Reviewed by
-                      </Text>
-                      <Text as="p" variant="bodyMd">{data.reviewedBy}</Text>
-                    </BlockStack>
-                  )}
-                </BlockStack>
-              </SectionCard>
-              {newsletterAdminField && !data.isCompanyRegistration
-                ? renderNewsletterCheckboxRow(
-                    newsletterAdminField.apiKey,
-                    newsletterAdminField.label,
-                    newsletterAdminField.helpText,
-                    customDataValues[newsletterAdminField.apiKey] ??
-                      data.customData?.[newsletterAdminField.apiKey],
-                    newsletterAdminField.options,
-                    newsletterAdminField.newsletterChannels,
-                    newsletterAdminField.newsletterChannelOrder,
-                  )
-                : null}
-              {data.isCompanyRegistration && (
-                <>
-                  <SectionCard title="Checkout">
-                    <BlockStack gap="300">
-                      <input
-                        type="hidden"
-                        name="b2bEditableShippingAddress"
-                        value={b2bEditableShipping ? "true" : "false"}
-                      />
-                      <Checkbox
-                        label="Allow customers to ship to any one-time address"
-                        checked={b2bEditableShipping}
-                        onChange={setB2bEditableShipping}
-                      />
-                      <input
-                        type="hidden"
-                        name="b2bCheckoutToDraft"
-                        value={b2bCheckoutToDraft ? "true" : "false"}
-                      />
-                      <ChoiceList
-                        title="Order submission"
-                        choices={[
-                          {
-                            label: "Automatically submit orders",
-                            value: "auto",
-                            helpText:
-                              "Orders without shipping addresses will be submitted as draft orders",
-                          },
-                          {
-                            label: "Submit all orders as drafts for review",
-                            value: "draft",
-                          },
-                        ]}
-                        selected={[b2bCheckoutToDraft ? "draft" : "auto"]}
-                        onChange={(selected) => setB2bCheckoutToDraft(selected[0] === "draft")}
-                      />
-                    </BlockStack>
-                  </SectionCard>
-                  {newsletterAdminField
-                    ? renderNewsletterCheckboxRow(
-                        newsletterAdminField.apiKey,
-                        newsletterAdminField.label,
-                        newsletterAdminField.helpText,
-                        customDataValues[newsletterAdminField.apiKey] ??
-                          data.customData?.[newsletterAdminField.apiKey],
-                        newsletterAdminField.options,
-                        newsletterAdminField.newsletterChannels,
-                        newsletterAdminField.newsletterChannelOrder,
-                      )
-                    : null}
-                  <SectionCard title="Tax details">
-                    <BlockStack gap="400">
-                      <TextField
-                        label="Tax ID"
-                        name="b2bTaxRegistrationId"
-                        value={b2bTaxId}
-                        onChange={setB2bTaxId}
-                        autoComplete="off"
-                      />
-                      <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
-                      <Select
-                        label="Tax settings"
-                        options={B2B_TAX_SETTING_OPTIONS}
-                        value={b2bTaxSetting}
-                        onChange={(value) => setB2bTaxSetting(value as B2bTaxSetting)}
-                      />
-                    </BlockStack>
-                  </SectionCard>
-                  <SectionCard title="Payment terms">
-                    <BlockStack gap="400">
-                      <Select
-                        label="Payment terms"
-                        labelHidden
-                        options={data.paymentTermsOptions}
-                        value={b2bPaymentTerms}
-                        onChange={setB2bPaymentTerms}
-                      />
-                      <input type="hidden" name="b2bPaymentTermsTemplateId" value={b2bPaymentTerms} />
-                    </BlockStack>
-                  </SectionCard>
-                </>
-              )}
-              </BlockStack>
-            </Layout.Section>
-          </Layout>
+                    {data.reviewedAt && (
+                      <s-stack gap="small-300">
+                        <s-text color="subdued">{cdUi.reviewedAt}</s-text>
+                        <s-text>{new Date(data.reviewedAt).toLocaleString()}</s-text>
+                      </s-stack>
+                    )}
+                    {data.reviewedBy && (
+                      <s-stack gap="small-300">
+                        <s-text color="subdued">Reviewed by</s-text>
+                        <s-text>{data.reviewedBy}</s-text>
+                      </s-stack>
+                    )}
+                  </s-stack>
+                </s-section>
+                {data.recentAuditLogs && data.recentAuditLogs.length > 0 && (
+                  <s-section>
+                    <s-stack gap="small">
+                      <s-heading>{cdUi.approvalActivity}</s-heading>
+                      {data.recentAuditLogs.map((log) => (
+                        <s-stack key={log.id} gap="small-400">
+                          <s-text type="strong">{log.eventType.replace(/[._]/g, " ")}</s-text>
+                          <s-text color="subdued">
+                            {log.outcome}
+                            {log.newState ? ` → ${log.newState.replace(/_/g, " ")}` : ""}
+                            {log.errorCode ? ` (${log.errorCode})` : ""}
+                          </s-text>
+                          <s-text color="subdued">
+                            {new Date(log.createdAt).toLocaleString()}
+                            {log.actorType
+                              ? ` · ${String(log.actorType).replace(/_/g, " ")}`
+                              : ""}
+                          </s-text>
+                        </s-stack>
+                      ))}
+                    </s-stack>
+                  </s-section>
+                )}
+                {newsletterAdminField && !data.isCompanyRegistration
+                  ? renderNewsletterCheckboxRow(
+                      newsletterAdminField.apiKey,
+                      newsletterAdminField.label,
+                      newsletterAdminField.helpText,
+                      customDataValues[newsletterAdminField.apiKey] ??
+                        data.customData?.[newsletterAdminField.apiKey],
+                      newsletterAdminField.options,
+                      newsletterAdminField.newsletterChannels,
+                      newsletterAdminField.newsletterChannelOrder,
+                    )
+                  : null}
+                {data.isCompanyRegistration && (
+                  <>
+                    <s-section>
+                      <s-stack gap="small">
+                        <s-heading>Checkout</s-heading>
+                        <input
+                          type="hidden"
+                          name="b2bEditableShippingAddress"
+                          value={b2bEditableShipping ? "true" : "false"}
+                        />
+                        <s-checkbox
+                          label={cdUi.allowOneTimeAddress}
+                          checked={b2bEditableShipping}
+                          onChange={(e) => setB2bEditableShipping(readCheckboxChecked(e))}
+                        />
+                        <input
+                          type="hidden"
+                          name="b2bCheckoutToDraft"
+                          value={b2bCheckoutToDraft ? "true" : "false"}
+                        />
+                        <s-choice-list
+                          label={cdUi.orderSubmission}
+                          values={[b2bCheckoutToDraft ? "draft" : "auto"]}
+                          onChange={(e) => {
+                            const selected = readChoiceListValues(e);
+                            setB2bCheckoutToDraft(selected[0] === "draft");
+                          }}
+                        >
+                          <s-choice value="auto">
+                            Automatically submit orders
+                            <s-text slot="details">
+                              Orders without shipping addresses will be submitted as draft orders
+                            </s-text>
+                          </s-choice>
+                          <s-choice value="draft">
+                            Submit all orders as drafts for review
+                          </s-choice>
+                        </s-choice-list>
+                      </s-stack>
+                    </s-section>
+                    {newsletterAdminField
+                      ? renderNewsletterCheckboxRow(
+                          newsletterAdminField.apiKey,
+                          newsletterAdminField.label,
+                          newsletterAdminField.helpText,
+                          customDataValues[newsletterAdminField.apiKey] ??
+                            data.customData?.[newsletterAdminField.apiKey],
+                          newsletterAdminField.options,
+                          newsletterAdminField.newsletterChannels,
+                          newsletterAdminField.newsletterChannelOrder,
+                        )
+                      : null}
+                    <s-section>
+                      <s-stack gap="base">
+                        <s-heading>Tax details</s-heading>
+                        <s-text-field
+                          label={cdUi.taxId}
+                          name="b2bTaxRegistrationId"
+                          value={b2bTaxId}
+                          onInput={(e) => setB2bTaxId(readFieldValue(e))}
+                          autocomplete="off"
+                        />
+                        <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
+                        <s-select
+                          label={cdUi.taxSettings}
+                          value={b2bTaxSetting}
+                          onChange={(e) => setB2bTaxSetting(readFieldValue(e) as B2bTaxSetting)}
+                        >
+                          {B2B_TAX_SETTING_OPTIONS.map((opt) => (
+                            <s-option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </s-option>
+                          ))}
+                        </s-select>
+                      </s-stack>
+                    </s-section>
+                    <s-section>
+                      <s-stack gap="base">
+                        <s-heading>Payment terms</s-heading>
+                        <s-select
+                          label={cdUi.paymentTerms}
+                          labelAccessibilityVisibility="exclusive"
+                          value={b2bPaymentTerms}
+                          onChange={(e) => setB2bPaymentTerms(readFieldValue(e))}
+                        >
+                          {data.paymentTermsOptions.map((opt) => (
+                            <s-option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </s-option>
+                          ))}
+                        </s-select>
+                        <input type="hidden" name="b2bPaymentTermsTemplateId" value={b2bPaymentTerms} />
+                      </s-stack>
+                    </s-section>
+                  </>
+                )}
+              </s-stack>
+            </s-grid>
+          </s-query-container>
         </Form>
-        <Modal
-          open={showDeleteModal}
-          onClose={() => setShowDeleteModal(false)}
-          title="Delete customer?"
-          secondaryActions={[{ content: "Cancel", onAction: () => setShowDeleteModal(false) }]}
+
+        <s-modal
+          id="delete-customer-modal"
+          ref={(el) => {
+            deleteModalRef.current = el as OverlayModalElement | null;
+          }}
+          heading={cdUi.deleteCustomer}
+          onHide={() => setShowDeleteModal(false)}
         >
-          <Modal.Section>
-            <BlockStack gap="400">
-              <Text as="p">
-                Choose how you want to delete this customer. This action cannot be undone.
-              </Text>
-              <BlockStack gap="300">
-                <button
-                  type="button"
-                  disabled={deleteFetcher.state !== "idle"}
-                  onClick={() => {
-                    deleteFetcher.submit({ intent: "delete", deleteMode: "shopify" }, { method: "post" });
-                    setShowDeleteModal(false);
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: 8,
-                    border: "1px solid #d0d4d9",
-                    backgroundColor: "#ffffff",
-                    textAlign: "left",
-                    cursor: deleteFetcher.state !== "idle" ? "default" : "pointer",
-                  }}
-                >
-                  <BlockStack gap="050">
-                    <Text as="p" fontWeight="semibold">
-                      Delete from Shopify only
-                    </Text>
-                    <Text as="p" tone="subdued">
-                      Remove from Shopify customers and Companies. App records will remain.
-                    </Text>
-                  </BlockStack>
-                </button>
+          <s-stack gap="base">
+            <s-paragraph>{cdUi.deleteChooseHow}</s-paragraph>
+            <s-stack gap="small">
+              <s-clickable
+                padding="base"
+                border="base"
+                borderRadius="base"
+                background="base"
+                disabled={deleteFetcher.state !== "idle"}
+                onClick={() => {
+                  if (deleteFetcher.state !== "idle") return;
+                  deleteFetcher.submit({ intent: "delete", deleteMode: "shopify" }, { method: "post" });
+                  setShowDeleteModal(false);
+                }}
+              >
+                <s-stack gap="small-400">
+                  <s-text type="strong">{cdUi.deleteShopifyOnly}</s-text>
+                  <s-text color="subdued">{cdUi.deleteShopifyOnlyHelp}</s-text>
+                </s-stack>
+              </s-clickable>
 
-                <button
-                  type="button"
-                  disabled={deleteFetcher.state !== "idle"}
-                  onClick={() => {
-                    deleteFetcher.submit({ intent: "delete", deleteMode: "app" }, { method: "post" });
-                    setShowDeleteModal(false);
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: 8,
-                    border: "1px solid #d0d4d9",
-                    backgroundColor: "#ffffff",
-                    textAlign: "left",
-                    cursor: deleteFetcher.state !== "idle" ? "default" : "pointer",
-                  }}
-                >
-                  <BlockStack gap="050">
-                    <Text as="p" fontWeight="semibold">
-                      Delete from App server only
-                    </Text>
-                    <Text as="p" tone="subdued">
-                      Remove from app database. Shopify customers and Companies will remain.
-                    </Text>
-                  </BlockStack>
-                </button>
+              <s-clickable
+                padding="base"
+                border="base"
+                borderRadius="base"
+                background="base"
+                disabled={deleteFetcher.state !== "idle"}
+                onClick={() => {
+                  if (deleteFetcher.state !== "idle") return;
+                  deleteFetcher.submit({ intent: "delete", deleteMode: "app" }, { method: "post" });
+                  setShowDeleteModal(false);
+                }}
+              >
+                <s-stack gap="small-400">
+                  <s-text type="strong">{cdUi.deleteAppOnly}</s-text>
+                  <s-text color="subdued">{cdUi.deleteAppOnlyHelp}</s-text>
+                </s-stack>
+              </s-clickable>
 
-                <button
-                  type="button"
-                  disabled={deleteFetcher.state !== "idle"}
-                  onClick={() => {
-                    deleteFetcher.submit({ intent: "delete", deleteMode: "both" }, { method: "post" });
-                    setShowDeleteModal(false);
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: 8,
-                    border: "1px solid #ef4444",
-                    backgroundColor: "#fef2f2",
-                    textAlign: "left",
-                    cursor: deleteFetcher.state !== "idle" ? "default" : "pointer",
-                  }}
-                >
-                  <BlockStack gap="050">
-                    <Text as="p" fontWeight="semibold" tone="critical">
-                      Delete from Both
-                    </Text>
-                    <Text as="p" tone="critical">
-                      Remove from Shopify customers, Companies, and app database. This cannot be undone.
-                    </Text>
-                  </BlockStack>
-                </button>
-              </BlockStack>
-            </BlockStack>
-          </Modal.Section>
-        </Modal>
-      </BlockStack>
-    </Page>
+              <s-clickable
+                padding="base"
+                border="base"
+                borderRadius="base"
+                background="subdued"
+                disabled={deleteFetcher.state !== "idle"}
+                onClick={() => {
+                  if (deleteFetcher.state !== "idle") return;
+                  deleteFetcher.submit({ intent: "delete", deleteMode: "both" }, { method: "post" });
+                  setShowDeleteModal(false);
+                }}
+              >
+                <s-stack gap="small-400">
+                  <s-text type="strong" tone="critical">{cdUi.deleteBoth}</s-text>
+                  <s-text tone="critical">{cdUi.deleteBothHelp}</s-text>
+                </s-stack>
+              </s-clickable>
+            </s-stack>
+          </s-stack>
+          <s-button
+            slot="secondary-actions"
+            commandFor="delete-customer-modal"
+            command="--hide"
+            onClick={() => setShowDeleteModal(false)}
+          >
+            {cdUi.cancel}
+          </s-button>
+        </s-modal>
+
+        <s-modal
+          id="confirm-revoke-modal"
+          ref={(el) => {
+            revokeConfirmModalRef.current = el as OverlayModalElement | null;
+          }}
+          heading={data.status === "approved" ? cdUi.revokeModalHeading : cdUi.rejectModalHeading}
+          onHide={() => setShowRevokeConfirmModal(false)}
+        >
+          <s-stack gap="base">
+            <s-paragraph>
+              {data.status === "approved" ? cdUi.revokeModalBody : cdUi.rejectModalBody}
+            </s-paragraph>
+          </s-stack>
+          <s-button
+            slot="primary-action"
+            variant="primary"
+            tone="critical"
+            disabled={isActionLocked}
+            onClick={() => {
+              setShowRevokeConfirmModal(false);
+              workflowFetcher.submit({ intent: "revokeApproval" }, { method: "post" });
+            }}
+          >
+            {data.status === "approved" ? cdUi.confirmRevocation : cdUi.confirmRejection}
+          </s-button>
+          <s-button
+            slot="secondary-actions"
+            commandFor="confirm-revoke-modal"
+            command="--hide"
+            onClick={() => setShowRevokeConfirmModal(false)}
+          >
+            {cdUi.cancel}
+          </s-button>
+        </s-modal>
+
+        <s-modal
+          id="review-company-association-modal"
+          ref={(el) => {
+            companyReviewModalRef.current = el as OverlayModalElement | null;
+          }}
+          heading={cdUi.reviewCompanyHeading}
+          onHide={() => setShowCompanyReviewModal(false)}
+        >
+          <s-stack gap="base">
+            <s-paragraph>{cdUi.companyReviewBody}</s-paragraph>
+            <s-choice-list
+              label={cdUi.companyDestination}
+              values={[selectedCompanyOption]}
+              onChange={(e) => {
+                const values = readChoiceListValues(e);
+                if (values[0]) setSelectedCompanyOption(values[0]);
+              }}
+            >
+              {(data.workflowMeta?.candidateCompanies ?? []).map((cand) => {
+                const value = `${cand.companyId}::${cand.locationId ?? ""}`;
+                return (
+                  <s-choice key={value} value={value}>
+                    {cand.companyName}
+                    {cand.locationName ? ` — ${cand.locationName}` : ""}
+                  </s-choice>
+                );
+              })}
+              <s-choice value="create_separate">{cdUi.createSeparateCompany}</s-choice>
+            </s-choice-list>
+          </s-stack>
+          <s-button
+            slot="primary-action"
+            variant="primary"
+            disabled={isActionLocked}
+            onClick={() => {
+              setShowCompanyReviewModal(false);
+              if (selectedCompanyOption === "create_separate") {
+                workflowFetcher.submit(
+                  { intent: "resolveCompanyAssociation", resolutionMode: "create_separate" },
+                  { method: "post" },
+                );
+              } else {
+                const [selectedCompanyId, selectedCompanyLocationId] =
+                  selectedCompanyOption.split("::");
+                workflowFetcher.submit(
+                  {
+                    intent: "resolveCompanyAssociation",
+                    resolutionMode: "select",
+                    selectedCompanyId: selectedCompanyId ?? "",
+                    selectedCompanyLocationId: selectedCompanyLocationId ?? "",
+                  },
+                  { method: "post" },
+                );
+              }
+            }}
+          >
+            {cdUi.approveWithSelectedCompany}
+          </s-button>
+          <s-button
+            slot="secondary-actions"
+            commandFor="review-company-association-modal"
+            command="--hide"
+            onClick={() => setShowCompanyReviewModal(false)}
+          >
+            {cdUi.cancel}
+          </s-button>
+        </s-modal>
+      </s-stack>
+    </s-page>
+    </CustomerPageFrame>
   );
 }
 
-export function ErrorBoundary({ error }: { error: unknown }) {
-  const navigate = useNavigate();
-  const message =
-    error instanceof Error
-      ? error.message
-      : "Something went wrong while loading this customer.";
+/**
+ * Keeps the customer page at the same width as the previous Polaris React page:
+ * a centered 950px content column (Polaris Page max-width 998px minus 24px side padding).
+ * The 1014px box is the 950px column plus the s-page 32px inline inset on each side.
+ * On narrower screens the box shrinks to the viewport width.
+ */
+function CustomerPageFrame({ children }: { children: ReactNode }) {
+  return (
+    <s-stack direction="inline" justifyContent="center">
+      <s-box inlineSize="100%" maxInlineSize="1014px">
+        {children}
+      </s-box>
+    </s-stack>
+  );
+}
 
-  const handleBack = () => {
-    navigate("/app/customers");
-  };
+export function ErrorBoundary() {
+  const error = useRouteError();
+
+  if (shouldUseShopifyBoundary(error)) {
+    return boundary.error(error);
+  }
+
+  return <CustomerDetailErrorPage error={error} />;
+}
+
+function CustomerDetailErrorPage({ error }: { error: unknown }) {
+  const adminUiLanguage = useAdminUiLanguage();
+  const cdUi = useMemo(() => getCustomerDetailUiStrings(adminUiLanguage), [adminUiLanguage]);
 
   return (
-    <Page
-      title="Customer"
-      backAction={{ content: "Back", onAction: handleBack }}
-    >
-      <SectionCard>
-        <BlockStack gap="400">
-          <Text as="h2" variant="headingSm">
-            Application error
-          </Text>
-          <Text as="p" tone="critical">
-            {message}
-          </Text>
-          <Button onClick={() => navigate("/app/customers")}>Back to customers</Button>
-        </BlockStack>
-      </SectionCard>
-    </Page>
+    <CustomerPageFrame>
+      <AppErrorPage
+        error={error}
+        pageTitle={cdUi.errorPageTitle}
+        homePath="/app"
+        secondaryHref="/app/customers"
+        secondaryLabel={cdUi.backToCustomers}
+        logScope="CustomerDetail"
+      />
+    </CustomerPageFrame>
   );
 }

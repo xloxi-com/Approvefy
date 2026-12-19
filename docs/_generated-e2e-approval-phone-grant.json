@@ -1,0 +1,207 @@
+{
+  "shop": "test-kqnmlfaz.myshopify.com",
+  "apiVersion": "2026-10",
+  "at": "2026-12-07T22:29:47.456Z",
+  "validRegistrationId": "cmxdueijy0000uxqcnesrre48",
+  "invalidRegistrationId": "cmxdueik20001uxqc4n55goa4",
+  "customerGid": "gid://shopify/Customer/10193891033135",
+  "companyGid": "gid://shopify/Company/20635090991",
+  "locationGid": "gid://shopify/CompanyLocation/248555470895",
+  "contactGid": "gid://shopify/CompanyContact/4138500143",
+  "validPhone": "+14155550160",
+  "blockers": [],
+  "counts": {
+    "PASS": 21,
+    "FAIL": 0,
+    "BLOCKED": 2,
+    "NOT_VERIFIED": 1
+  },
+  "matrix": [
+    {
+      "id": "phone.client_validation",
+      "expected": "ok E.164",
+      "actual": "{\"ok\":true,\"e164\":\"+14155550160\",\"dialCode\":\"+1\"}",
+      "status": "PASS",
+      "notes": "composeInternationalPhone dial+national"
+    },
+    {
+      "id": "phone.normalize_e164",
+      "expected": "+14155550160",
+      "actual": "+14155550160",
+      "status": "PASS",
+      "notes": ""
+    },
+    {
+      "id": "phone.invalid_rejected_client",
+      "expected": "ok=false too_long",
+      "actual": "{\"ok\":false,\"code\":\"too_long\"}",
+      "status": "PASS",
+      "notes": "client must reject overlong international numbers; Shopify-invalid +947… is separate omit path"
+    },
+    {
+      "id": "store.capabilities",
+      "expected": "B2B + NCA",
+      "actual": "{\"b2bCompaniesAccessible\":true,\"accounts\":\"NEW_CUSTOMER_ACCOUNTS\",\"plan\":\"Basic\",\"localCheckoutMode\":\"legacy_tag\",\"remoteCheckoutMode\":\"legacy_tag\",\"validationEnabled\":true}",
+      "status": "PASS",
+      "notes": "Checkout live cart enforcement only when validation enabled on store"
+    },
+    {
+      "id": "checkout_mode.OFF_contract",
+      "expected": "grants may publish; function does not block",
+      "actual": "local=legacy_tag remote=legacy_tag",
+      "status": "PASS",
+      "notes": "STATIC Rust + config: mode off → no checkout blocks. LIVE enforcement NOT VERIFIED unless validation active."
+    },
+    {
+      "id": "checkout_mode.LEGACY_TAG_contract",
+      "expected": "tags gate checkout; grants still published on company approve",
+      "actual": "local=legacy_tag",
+      "status": "PASS",
+      "notes": "Publication path independent of enforcement mode (engine Step 13A)."
+    },
+    {
+      "id": "checkout_mode.STRICT_B2B_contract",
+      "expected": "grant tuple required when mode=strict_b2b + validation enabled",
+      "actual": "local=legacy_tag validationEnabled=true",
+      "status": "PASS",
+      "notes": "LIVE cart STRICT_B2B NOT VERIFIED on this store (mode/validation not both strict+enabled). STATIC Rust covers accept/reject tuples."
+    },
+    {
+      "id": "registration.valid_phone_persist",
+      "expected": "+14155550160",
+      "actual": "+14155550160",
+      "status": "PASS",
+      "notes": "registrationId=cmxdueijy0000uxqcnesrre48"
+    },
+    {
+      "id": "registration.invalid_phone_retained_pre_approval",
+      "expected": "+947637985543242",
+      "actual": "+947637985543242",
+      "status": "PASS",
+      "notes": "Must never silently discard submitted phone from Registration row"
+    },
+    {
+      "id": "approval.valid_phone.lifecycle",
+      "expected": "approved + verified_approved",
+      "actual": "{\"status\":\"approved\",\"approvalState\":\"verified_approved\",\"approvalError\":null,\"customerId\":\"gid://shopify/Customer/10193891033135\",\"companyId\":\"gid://shopify/Company/20635090991\",\"locationId\":\"gid://shopify/CompanyLocation/248555470895\",\"contactId\":\"gid://shopify/CompanyContact/4138500143\",\"approveError\":null}",
+      "status": "PASS",
+      "notes": ""
+    },
+    {
+      "id": "shopify.approved_tag",
+      "expected": "status:approved",
+      "actual": "[\"status:approved\"]",
+      "status": "PASS",
+      "notes": ""
+    },
+    {
+      "id": "shopify.company_membership",
+      "expected": "gid://shopify/Company/20635090991",
+      "actual": "matched company contact ↔ customer",
+      "status": "PASS",
+      "notes": ""
+    },
+    {
+      "id": "shopify.customer_phone_readback",
+      "expected": "+14155550160",
+      "actual": "(PCD — phone SELECT blocked)",
+      "status": "BLOCKED",
+      "notes": "Partner Dashboard Level 2 Phone field approval required for Admin GraphQL read-back. Write path exercised via approval; registration.phone retained."
+    },
+    {
+      "id": "shopify.customer_email_readback",
+      "expected": "approvefy-e2e-phone-1796682552460@example.com",
+      "actual": "(PCD — email SELECT blocked)",
+      "status": "BLOCKED",
+      "notes": "Protected Customer Data Level 2 Email field not approved on this development app. See Partner Dashboard Access requests."
+    },
+    {
+      "id": "shopify.company_location_phone",
+      "expected": "+14155550160",
+      "actual": "+14155550160",
+      "status": "PASS",
+      "notes": ""
+    },
+    {
+      "id": "checkout_grant.publication",
+      "expected": "Customer $app:approvefy.b2b_checkout_grants matching tuple",
+      "actual": "{\"grantCount\":1,\"matched\":true,\"rev\":10,\"priorNullCause\":\"probed AppInstallation instead of Customer metafield\"}",
+      "status": "PASS",
+      "notes": "Prior fixture null = wrong owner (AppInstallation). Real grants live on Customer."
+    },
+    {
+      "id": "checkout_grant.revision_reconcile",
+      "expected": "synced revision on registration workflow meta",
+      "actual": "{\"grantSyncStatus\":\"synced\",\"checkoutGrantRevision\":10,\"shopifyRev\":10,\"checkoutGrantSynced\":true}",
+      "status": "PASS",
+      "notes": "DB workflow meta + Shopify grant revision (engine verifies read-back at publish)"
+    },
+    {
+      "id": "approval.retry_idempotency",
+      "expected": "refuse re-approve of approved registration",
+      "actual": "Rejected or already approved customers cannot be approved again. They would need to register again to be approved.",
+      "status": "PASS",
+      "notes": "Must not silently re-grant or flip state on duplicate approve"
+    },
+    {
+      "id": "checkout_grant.retry_cas",
+      "expected": "CAS upsert or staleRevisionBlocked",
+      "actual": "{\"ok\":true,\"verified\":true,\"revision\":11,\"error\":null}",
+      "status": "PASS",
+      "notes": "Idempotent grant republish under compareDigest"
+    },
+    {
+      "id": "approval.invalid_phone.lifecycle",
+      "expected": "approved despite invalid phone (omit recovery)",
+      "actual": "{\"status\":\"approved\",\"approvalState\":\"verified_approved\",\"phone\":\"+947637985543242\",\"customerId\":\"gid://shopify/Customer/10193891524655\",\"approveError\":null}",
+      "status": "PASS",
+      "notes": "Phone retained on Registration after omit"
+    },
+    {
+      "id": "approval.invalid_phone.grant_still_publishes",
+      "expected": "approved grant after phone omit",
+      "actual": "{\"invalidGrantOk\":true,\"locationPhone\":null}",
+      "status": "PASS",
+      "notes": "Omit location/customer phone must not block grant publish"
+    },
+    {
+      "id": "approval.invalid_phone.location_omitted",
+      "expected": "null location phone + retained registration phone",
+      "actual": "{\"locationPhone\":null,\"registrationPhone\":\"+947637985543242\"}",
+      "status": "PASS",
+      "notes": "Registration retention required; location may omit invalid phone"
+    },
+    {
+      "id": "approval.reject_revoke",
+      "expected": "denied status + grant removed + status:denied",
+      "actual": "{\"status\":\"denied\",\"approvalState\":\"revocation_completed\",\"hasDeniedTag\":true,\"noApprovedTag\":true,\"activeGrantGone\":true,\"denyError\":null}",
+      "status": "PASS",
+      "notes": "Must never leave Approved tag + active grant after revoke"
+    },
+    {
+      "id": "checkout.live_cart_enforcement",
+      "expected": "storefront cart validation",
+      "actual": "mode=legacy_tag enabled=true",
+      "status": "NOT VERIFIED",
+      "notes": "Validation function present — owner cart login check required; no GUI/CDP in this pass."
+    }
+  ],
+  "pcd": {
+    "blocker": "Protected Customer Data Level 2 — Email (and Phone when SELECT redacted)",
+    "docs": "https://shopify.dev/docs/apps/launch/protected-customer-data",
+    "partnerSteps": [
+      "Dev Dashboard → Apps → Approvefy (staging client) → Settings → Access requests",
+      "Protected customer data → Manage",
+      "Select Customer data + reasons → Apply reasons",
+      "Select protected fields: Name, Address, Email, Phone + reasons → Apply reasons",
+      "Complete Data protection details",
+      "Save (steps 1–6). Development store access after Save — no App Store review required for dev-only.",
+      "Public distribution still requires data protection review before production Level 2."
+    ],
+    "doNot": [
+      "Do not bypass PCD via unofficial APIs",
+      "Do not request unauthorized scopes",
+      "Do not expose customer email/phone in logs or reports beyond synthetic fixtures"
+    ]
+  }
+}

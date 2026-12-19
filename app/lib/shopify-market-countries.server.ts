@@ -17,22 +17,6 @@ function setMarketCountriesCache(key: string, value: { codes: string[]; at: numb
     }
 }
 
-/** Normalize ISO country codes from Liquid / GraphQL into a sorted unique list. */
-export function normalizeMarketCountryCodes(raw: unknown): string[] | null {
-    if (!Array.isArray(raw) || raw.length === 0) return null;
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const item of raw) {
-        const code = String(item ?? "")
-            .trim()
-            .toUpperCase();
-        if (code.length !== 2 || seen.has(code)) continue;
-        seen.add(code);
-        out.push(code);
-    }
-    return out.length > 0 ? out.sort() : null;
-}
-
 /**
  * Active Shopify Markets country codes (Admin GraphQL).
  * Requires `read_markets` on the shop access token.

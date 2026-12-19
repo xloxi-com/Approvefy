@@ -1,4 +1,3 @@
-import prisma from "../db.server";
 import { extractFormTypeFromCustomData } from "../lib/form-customer-tags";
 import {
     readB2bCompanyAdminSettings,
@@ -6,10 +5,13 @@ import {
     type B2bTaxSetting,
     type PaymentTermsTemplateOption,
 } from "../lib/b2b-company-admin-settings";
-import { syncCompanyTaxInformationToShopify } from "../lib/company-tax-information.server";
-import { getRegistrationFormFieldsForRegistration } from "../lib/form-config-labels.server";
 import {
-    addCustomerTagsToShopifyCustomer,
+    executeVerifiedCompanyApproval,
+    isVerifiedOrderingRoleName,
+    selectExplicitOrderingRole,
+} from "./b2b-approval-engine.server";
+import type { AuditActorType } from "./approval-audit.server";
+import {
     applyMarketingConsentToShopifyCustomer,
     updateShopifyCustomer,
 } from "../models/approval.server";
@@ -114,11 +116,6 @@ export function b2bTaxSettingToShopifyTaxExempt(
     return taxSetting === "dont_collect_tax";
 }
 
-/** Maps Shopify company location taxExempt flag back to Approvefy tax setting. */
-export function shopifyTaxExemptToB2bTaxSetting(taxExempt: boolean): B2bTaxSetting {
-    return taxExempt ? "dont_collect_tax" : "collect_unless_exemptions";
-}
-
 function normalizeShopifyCustomerGid(customerId: string): string {
     const trimmed = customerId.trim();
     if (!trimmed) return "";
@@ -172,15 +169,16 @@ async function resolveB2bContextFromCustomer(
         { variables: { id: gid } },
     );
     const data = await res.json();
-    const profile = data.data?.customer?.companyContactProfiles?.[0] as
-        | {
-              id?: string;
-              company?: {
-                  id?: string;
-                  locations?: { edges?: Array<{ node?: { id?: string } }> };
-              };
-          }
-        | undefined;
+    const profiles = (data.data?.customer?.companyContactProfiles ?? []) as Array<{
+        id?: string;
+        company?: {
+            id?: string;
+            locations?: { edges?: Array<{ node?: { id?: string } }> };
+        };
+    }>;
+    // Phase 04 safety: never pick profiles[0] blindly when customer belongs to multiple companies.
+    if (profiles.length !== 1) return {};
+    const profile = profiles[0];
     const company = profile?.company;
     if (!company?.id) return {};
     return {
@@ -257,28 +255,17 @@ function throwGraphqlUserErrors(
     throw new Error(formatShopifyCompanyUserError(msg, fallback));
 }
 
-const ORDERING_ROLE_NAME_HINTS = ["ordering only", "location admin", "admin", "buyer"];
-
 function pickOrderingCompanyContactRoleId(
     defaultRole: { id?: string; name?: string } | null | undefined,
     contactRoles: Array<{ id?: string; name?: string }>,
 ): string | null {
-    const defaultId = defaultRole?.id?.trim();
-    if (defaultId) return defaultId;
-
-    const normalized = contactRoles
-        .map((role) => ({
-            id: role.id?.trim() ?? "",
-            name: (role.name ?? "").trim().toLowerCase(),
-        }))
-        .filter((role) => role.id);
-
-    for (const hint of ORDERING_ROLE_NAME_HINTS) {
-        const match = normalized.find((role) => role.name.includes(hint));
-        if (match) return match.id;
-    }
-
-    return normalized[0]?.id ?? null;
+    // Phase 04: explicitly require a verified ordering-capable role ("Ordering only" or "Location admin").
+    // Never fall back to an arbitrary contact role.
+    const cleanRoles = contactRoles
+        .filter((r): r is { id: string; name?: string } => Boolean(r.id?.trim()))
+        .map((r) => ({ id: r.id.trim(), name: (r.name ?? "").trim() }));
+    const selected = selectExplicitOrderingRole(cleanRoles, defaultRole, "ORDERING_ONLY");
+    return selected?.id ?? null;
 }
 
 async function resolveCompanyContactRoleIdForOrdering(
@@ -296,7 +283,7 @@ async function resolveCompanyContactRoleIdForOrdering(
                     id
                     name
                 }
-                contactRoles(first: 10) {
+                contactRoles(first: 50) {
                     nodes {
                         id
                         name
@@ -332,10 +319,14 @@ async function companyContactHasRoleAtLocation(
         `#graphql
         query CompanyContactRoleAssignments($id: ID!) {
             companyContact(id: $id) {
-                roleAssignments(first: 10) {
+                roleAssignments(first: 50) {
                     nodes {
                         companyLocation {
                             id
+                        }
+                        role {
+                            id
+                            name
                         }
                     }
                 }
@@ -345,9 +336,13 @@ async function companyContactHasRoleAtLocation(
     );
     const data = await res.json();
     const nodes = data.data?.companyContact?.roleAssignments?.nodes as
-        | Array<{ companyLocation?: { id?: string } }>
+        | Array<{ companyLocation?: { id?: string }; role?: { name?: string } }>
         | undefined;
-    return (nodes ?? []).some((node) => node.companyLocation?.id?.trim() === locationId);
+    return (nodes ?? []).some(
+        (node) =>
+            node.companyLocation?.id?.trim() === locationId &&
+            isVerifiedOrderingRoleName(node.role?.name),
+    );
 }
 
 /** Shopify shows "Not approved" until a contact has a role at a company location. */
@@ -929,60 +924,81 @@ export async function approveCompanyRegistration(
         customerId?: string | null;
     },
     tagsToApply: string[],
-    opts?: { shopDomain?: string; accessToken?: string },
+    opts?: {
+        shopDomain?: string;
+        accessToken?: string;
+        actorType?: AuditActorType;
+        actorId?: string | null;
+        operationId?: string;
+        sendNotification?: boolean;
+        companyResolution?: {
+            selectedCompanyId?: string | null;
+            selectedCompanyLocationId?: string | null;
+            createSeparateCompany?: boolean;
+        };
+    },
 ): Promise<{
     companyGid: string;
     locationGid?: string;
     customerGid?: string;
     companyContactGid?: string;
+    operationId?: string;
+    approvalState?: string;
+    notificationHandled?: boolean;
 }> {
-    const payload = buildCompanyRegistrationPayload(reg);
-    const existingCustomerGid = await resolveShopifyCustomerIdForRegistration(admin, {
-        customerId: reg.customerId,
-        email: payload.email,
+    const shop = (opts?.shopDomain || reg.shop || "").trim();
+    if (!shop) {
+        throw new Error("Shop tenant is required to approve a company registration.");
+    }
+
+    // Phase 04 unification: route all company approvals through the single verified engine.
+    const result = await executeVerifiedCompanyApproval(admin, {
+        shop,
+        registrationId,
+        tagsToApply,
+        actorType: opts?.actorType ?? "merchant_admin",
+        actorId: opts?.actorId ?? null,
+        operationId: opts?.operationId,
+        companyResolution: opts?.companyResolution,
+        registrationPatch: {
+            firstName: reg.firstName,
+            lastName: reg.lastName,
+            phone: reg.phone,
+            company: reg.company,
+            customData:
+                reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)
+                    ? (reg.customData as Record<string, unknown>)
+                    : undefined,
+        },
+        sendNotification: opts?.sendNotification ?? false,
+        accessToken: opts?.accessToken,
     });
-    const { customerGid, companyGid, locationGid, companyContactGid } = await createShopifyCompany(
-        admin,
-        payload,
-        reg.customData,
-        { existingCustomerGid },
-    );
 
-    // Override existing company profile with latest registration values.
-    if (companyGid) {
-        const profileCustomData =
-            reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)
-                ? { ...(reg.customData as Record<string, unknown>) }
-                : {};
-        writeB2bCompanyAdminSettings(profileCustomData, {
-            shopifyCompanyId: companyGid,
-            shopifyCompanyLocationId: locationGid ?? "",
-            shopifyCompanyContactId: companyContactGid ?? "",
+    if (!result.ok || !result.companyGid) {
+        const { B2bApprovalEngineError } = await import("./b2b-approval-state");
+        throw new B2bApprovalEngineError({
+            code: (result.errorCode as import("./b2b-approval-state").ApprovalErrorCode) || "UNKNOWN_ERROR",
+            safeMessage:
+                result.safeError ||
+                "Approval could not be completed in Shopify. Use Retry approval to safely resume.",
+            targetState:
+                result.approvalState === "manual_review_required" ||
+                result.approvalState === "permanent_failure" ||
+                result.approvalState === "recoverable_failure"
+                    ? result.approvalState
+                    : "recoverable_failure",
+            retryable: result.approvalState !== "permanent_failure" && result.approvalState !== "manual_review_required",
         });
-        try {
-            await syncCompanyProfileToShopify(admin, profileCustomData, {
-                companyName: payload.companyName,
-                companyExternalId: payload.companyId,
-                firstName: payload.firstName,
-                lastName: payload.lastName,
-                phone: payload.phone,
-            });
-        } catch (profileErr) {
-            console.warn("[Approvefy] Company approve: profile override warning:", profileErr);
-        }
     }
 
-    if (customerGid && tagsToApply.length > 0) {
-        await addCustomerTagsToShopifyCustomer(admin, customerGid, tagsToApply);
-    }
-    if (customerGid) {
+    // Best-effort customer profile + marketing consent sync after verified company approval commit.
+    if (result.customerGid) {
         const customDataObject =
             reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)
                 ? (reg.customData as Record<string, unknown>)
                 : {};
-        const shop = opts?.shopDomain || reg.shop || "";
-        if (shop) {
-            const profileSync = await updateShopifyCustomer(admin, shop, customerGid, {
+        try {
+            const profileSync = await updateShopifyCustomer(admin, shop, result.customerGid, {
                 firstName: reg.firstName,
                 lastName: reg.lastName,
                 phone: reg.phone,
@@ -996,77 +1012,36 @@ export async function approveCompanyRegistration(
                     profileSync.error,
                 );
             }
+        } catch (profileErr) {
+            console.warn("[Approvefy] Company approve: profile sync warning:", profileErr);
         }
 
-        const marketingOptIns = getMarketingOptIns(reg.customData);
-        await applyMarketingConsentToShopifyCustomer(
-            admin,
-            customerGid,
-            marketingOptIns,
-            Boolean((reg.phone || "").trim()),
-            {
-                shopDomain: opts?.shopDomain || reg.shop,
-                accessToken: opts?.accessToken,
-            },
-        );
-    }
-
-    const customDataObject =
-        reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)
-            ? { ...(reg.customData as Record<string, unknown>) }
-            : {};
-    writeB2bCompanyAdminSettings(customDataObject, {
-        shopifyCompanyId: companyGid,
-        shopifyCompanyLocationId: locationGid ?? "",
-        shopifyCompanyContactId: companyContactGid ?? "",
-    });
-
-    await prisma.registration.update({
-        where: { id: registrationId },
-        data: {
-            customerId: customerGid ?? null,
-            status: "approved",
-            passwordHash: null,
-            reviewedAt: new Date(),
-            customData: customDataObject as never,
-        },
-    });
-
-    // Additive Company Tax Information sync (location address + company metafields).
-    // taxRegistrationId continues via applyCompanyLocationB2bSettings / existing taxId path.
-    if (companyGid || locationGid) {
         try {
-            const shop = opts?.shopDomain || reg.shop || "";
-            const formFields = shop
-                ? await getRegistrationFormFieldsForRegistration(shop, customDataObject, admin)
-                : [];
-            await syncCompanyTaxInformationToShopify(admin, {
-                companyId: companyGid,
-                companyLocationId: locationGid,
-                customData: customDataObject,
-                formFields,
-            });
-        } catch (ctiErr) {
-            console.warn("[Approvefy] Company tax information sync warning:", ctiErr);
+            const marketingOptIns = getMarketingOptIns(reg.customData);
+            await applyMarketingConsentToShopifyCustomer(
+                admin,
+                result.customerGid,
+                marketingOptIns,
+                Boolean((reg.phone || "").trim()),
+                {
+                    shopDomain: shop,
+                    accessToken: opts?.accessToken,
+                },
+            );
+        } catch (mktErr) {
+            console.warn("[Approvefy] Company approve: marketing consent sync warning:", mktErr);
         }
     }
 
-    if (companyContactGid && locationGid && companyGid) {
-        try {
-            await ensureCompanyContactOrderingRole(admin, {
-                companyContactId: companyContactGid,
-                companyLocationId: locationGid,
-                companyId: companyGid,
-            });
-        } catch (roleErr) {
-            console.warn("[Approvefy] Company approve: ordering role assignment warning:", roleErr);
-            throw roleErr instanceof Error
-                ? roleErr
-                : new Error("Could not approve company ordering in Shopify.");
-        }
-    }
-
-    return { companyGid, locationGid, customerGid, companyContactGid };
+    return {
+        companyGid: result.companyGid,
+        locationGid: result.locationGid,
+        customerGid: result.customerGid,
+        companyContactGid: result.companyContactGid,
+        operationId: result.operationId,
+        approvalState: result.approvalState,
+        notificationHandled: opts?.sendNotification === true,
+    };
 }
 
 async function resolveCompanyLocationId(

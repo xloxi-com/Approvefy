@@ -169,7 +169,7 @@ export const APPROVAL_EMAIL_PRESETS: ApprovalEmailPreset[] = [
     id: "legal-style",
     name: "Modern Notice",
     subject: "Notice: account approval — {{ shop.name }}",
-    bodyHtml: `<p style="${P}">Dear {{ customer.first_name }},</p><p style="${P}">This message confirms that your customer account registration with <span style="${STRONG}">{{ shop.name }}</span> has been approved.</p><p style="${P}">Access your account using the secure link below. For inquiries, contact us at {{ shop.url }}/pages/contact.</p><p style="${P_SM}">© {{ 'now' | date: \"%Y\" }} {{ shop.name }}. All rights reserved.</p>`,
+    bodyHtml: `<p style="${P}">Dear {{ customer.first_name }},</p><p style="${P}">This message confirms that your customer account registration with <span style="${STRONG}">{{ shop.name }}</span> has been approved.</p><p style="${P}">Access your account using the secure link below. For inquiries, contact us at {{ shop.url }}/pages/contact.</p><p style="${P_SM}">© {{ 'now' | date: "%Y" }} {{ shop.name }}. All rights reserved.</p>`,
     footerText: "© {{ 'now' | date: \"%Y\" }} {{ shop.name }}. This message is confidential.",
     buttonText: "Secure login",
     buttonUrl: "{{ activation_url }}",

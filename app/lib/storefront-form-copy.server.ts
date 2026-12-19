@@ -51,6 +51,30 @@ function matchKey(
     return null;
 }
 
+/** Public for Liquid snapshot publication — returns translation key or null for custom copy. */
+export function detectStorefrontHeadingKey(
+    text: string,
+    formType: string | null | undefined,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    return matchHeadingKey(text, formType, formTranslations);
+}
+
+export function detectStorefrontDescriptionKey(
+    text: string,
+    formType: string | null | undefined,
+    formTranslations?: FormTranslations | null,
+): string | null {
+    return matchDescriptionKey(text, formType, formTranslations);
+}
+
+export function isBuiltinStorefrontSubmit(
+    text: string,
+    formTranslations?: FormTranslations | null,
+): boolean {
+    return matchSubmitKey(text, formTranslations);
+}
+
 function matchHeadingKey(
     text: string,
     formType: string | null | undefined,
@@ -201,13 +225,6 @@ export function isBuiltinStorefrontDescription(
     const v = norm(value);
     if (!v) return false;
     return matchDescriptionKey(v, formType, formTranslations) != null;
-}
-
-export function isBuiltinStorefrontSubmitButton(
-    value: string | null | undefined,
-    formTranslations?: FormTranslations | null,
-): boolean {
-    return matchSubmitKey(norm(value), formTranslations);
 }
 
 /** @deprecated Keep English-only helpers working for older callers. */

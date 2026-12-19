@@ -66,6 +66,9 @@ export default defineConfig({
         // (e.g. @shopify/shopify-app-react-router breaks Vercel builds).
         manualChunks: (id) => {
           if (!id.includes("node_modules")) return;
+          // Stylesheet `?url` imports must stay with their importer; grouping them into the
+          // Polaris chunk would make every page download Polaris React JS.
+          if (/\.css($|\?)/.test(id)) return;
           if (
             id.includes("react-dom") ||
             id.includes("node_modules/react/") ||
@@ -73,7 +76,7 @@ export default defineConfig({
           ) {
             return "vendor";
           }
-          if (id.includes("@shopify/polaris") || id.includes("@shopify/polaris-icons")) {
+          if (id.includes("@shopify/polaris")) {
             return "polaris";
           }
           if (id.includes("@shopify/app-bridge") || id.includes("@shopify/shopify-app")) {
@@ -88,7 +91,6 @@ export default defineConfig({
     include: [
       "@shopify/app-bridge-react",
       "@shopify/polaris",
-      "@shopify/polaris-icons",
       "@prisma/client",
       "react",
       "react-dom",

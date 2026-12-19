@@ -1,5 +1,4 @@
-import { apiVersion } from "../shopify.server";
-import { getOfflineAccessTokenForShop } from "../models/approval.server";
+import { getOfflineAdminForShop } from "./offline-admin.server";
 
 type AdminGraphql = {
     graphql: (
@@ -33,19 +32,9 @@ export async function fetchStorefrontCustomerTags(
         if (admin) {
             res = await admin.graphql(CUSTOMER_TAGS_QUERY, { variables });
         } else {
-            const token = await getOfflineAccessTokenForShop(normalizedShop);
-            if (!token) return null;
-            res = await fetch(
-                `https://${normalizedShop}/admin/api/${apiVersion}/graphql.json`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-Shopify-Access-Token": token,
-                    },
-                    body: JSON.stringify({ query: CUSTOMER_TAGS_QUERY, variables }),
-                },
-            );
+            // Prefer SDK offline admin (auto-refresh) over raw Session.accessToken.
+            const offline = await getOfflineAdminForShop(normalizedShop);
+            res = await offline.admin.graphql(CUSTOMER_TAGS_QUERY, { variables });
         }
         if (!res?.ok) return null;
         const json = (await res.json()) as {

@@ -4,15 +4,16 @@ import prisma from "../db.server";
 import { getCustomersForExport } from "../models/approval.server";
 import type { RegistrationExportRow } from "../models/approval.server";
 import { buildCustomDataLabels, type FormFieldForLabels } from "../lib/form-config-labels.server";
+import {
+  collapseCustomDataKeysForExport,
+  resolveCustomDataValueForExportKey,
+} from "../lib/custom-field-key-compat";
 import { isInternalRegistrationCustomDataKey } from "../lib/form-customer-tags.server";
+import { escapeCsvCellSafe } from "../lib/security.server";
+import { appendPersonalDataAccessLog } from "../lib/personal-data-access-log.server";
 
 function escapeCsvCell(value: string | null | undefined): string {
-  if (value == null) return "";
-  const s = String(value).trim();
-  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
+  return escapeCsvCellSafe(value);
 }
 
 function customDataValueToStr(value: unknown): string {
@@ -49,31 +50,29 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ]);
 
   if (error) {
+    void appendPersonalDataAccessLog({
+      shop,
+      actorType: "merchant_admin",
+      actorId: session?.id ?? null,
+      action: "export_csv",
+      resourceType: "export",
+      outcome: "error",
+      metadata: { statusFilter: status },
+    });
     return new Response(error, {
       status: 500,
       headers: { "Content-Type": "text/plain" },
     });
   }
 
-  // Collect all customData keys across rows (Other form fields)
-  const customKeysSet = new Set<string>();
-  for (const r of rows) {
-    if (r.customData && typeof r.customData === "object") {
-      for (const k of Object.keys(r.customData)) customKeysSet.add(k);
-    }
-  }
-  const customKeys = Array.from(customKeysSet)
-    .filter((k) => !isInternalRegistrationCustomDataKey(k))
-    .sort();
-
-  // Resolve labels for custom columns (same as "Other form fields" on customer detail)
+  // Resolve labels + collapse legacy/stable aliases into one column per field
+  let formFields: FormFieldForLabels[] = [];
   let customDataLabels: Record<string, string> = {};
   try {
-    let config: { fields: FormFieldForLabels[] } = { fields: [] };
     if (dbConfig?.fields && Array.isArray(dbConfig.fields)) {
-      config = { fields: dbConfig.fields as unknown as FormFieldForLabels[] };
+      formFields = dbConfig.fields as unknown as FormFieldForLabels[];
     }
-    if (config.fields.length === 0 && admin) {
+    if (formFields.length === 0 && admin) {
       const res = await admin.graphql(
         `#graphql
         query getAppConfig {
@@ -86,13 +85,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       const configJson = data?.data?.currentAppInstallation?.metafield?.value;
       if (configJson) {
         const parsed = JSON.parse(configJson) as { fields?: FormFieldForLabels[] };
-        if (Array.isArray(parsed.fields)) config.fields = parsed.fields;
+        if (Array.isArray(parsed.fields)) formFields = parsed.fields;
       }
     }
-    customDataLabels = buildCustomDataLabels(config.fields);
+    customDataLabels = buildCustomDataLabels(formFields);
   } catch {
     /* fallback: use key with underscores as spaces */
   }
+
+  const customKeysSet = new Set<string>();
+  for (const r of rows) {
+    if (r.customData && typeof r.customData === "object") {
+      for (const k of Object.keys(r.customData)) customKeysSet.add(k);
+    }
+  }
+  const customKeys = collapseCustomDataKeysForExport(
+    Array.from(customKeysSet),
+    formFields,
+    isInternalRegistrationCustomDataKey,
+  );
 
   const baseHeaders = [
     "ID",
@@ -132,7 +143,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       escapeCsvCell(r.updatedAt),
     ];
     const customCells = customKeys.map((k) => {
-      const val = r.customData && typeof r.customData === "object" ? r.customData[k] : undefined;
+      const val =
+        r.customData && typeof r.customData === "object"
+          ? resolveCustomDataValueForExportKey(
+              r.customData as Record<string, unknown>,
+              k,
+              formFields,
+            )
+          : undefined;
       return escapeCsvCell(customDataValueToStr(val));
     });
     return [...base, ...customCells];
@@ -143,11 +161,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const csv = [headerLine, ...dataLines].join("\r\n");
 
   const filename = `customers-export-full-${new Date().toISOString().slice(0, 10)}.csv`;
+  void appendPersonalDataAccessLog({
+    shop,
+    actorType: "merchant_admin",
+    actorId: session?.id ?? null,
+    action: "export_csv",
+    resourceType: "export",
+    outcome: "success",
+    metadata: {
+      rowCount: rows.length,
+      statusFilter: status,
+      hasIdsFilter: Boolean(ids?.length),
+    },
+  });
   return new Response(csv, {
     status: 200,
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "private, no-store, max-age=0",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 };

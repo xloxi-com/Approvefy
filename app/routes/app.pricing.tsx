@@ -1,35 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
+import {
+  getPricingUiStrings,
+  localizedTierBadge,
+  localizedTierPeriodNote,
+} from "../lib/pricing-ui-i18n";
+import {
+  getLocalizedPricingCompareRows,
+  getLocalizedPricingTiers,
+} from "../lib/pricing-tier-content-i18n";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { redirect, useFetcher, useLoaderData, useNavigate, useRevalidator, useSearchParams } from "react-router";
-import {
-  Badge,
-  Banner,
-  BlockStack,
-  Box,
-  Button,
-  Card,
-  Divider,
-  Icon,
-  InlineStack,
-  Page,
-  Text,
-} from "@shopify/polaris";
-import { CheckIcon, XIcon } from "@shopify/polaris-icons";
 
 import { authenticate } from "../shopify.server";
 import {
   syncMerchantPlanAfterBillingApproval,
   syncMerchantPlanFromActiveSubscription,
 } from "../lib/sync-merchant-plan-from-billing.server";
-import {
-  type PricingTierId,
-  PRICING_COMPARE_ROWS,
-  PRICING_COMPARE_TITLE,
-  PRICING_PAGE_INTRO,
-  PRICING_PAGE_TITLE,
-  PRICING_TRIAL_CTA_NOTE,
-  PRICING_TIERS,
-} from "../lib/pricing-tiers";
+import type { PricingTierId } from "../lib/pricing-tiers";
 import {
   APP_EMBED_ENTRY_PATH,
   clearBillingReturnPending,
@@ -79,14 +67,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export const action = (args: ActionFunctionArgs) => billingSubscribeAction(args);
 
 function CompareCell({ included }: { included: boolean }) {
-  return (
-    <div className="app-pricing-compare-cell">
-      {included ? (
-        <Icon source={CheckIcon} tone="success" accessibilityLabel="Included" />
-      ) : (
-        <Icon source={XIcon} tone="subdued" accessibilityLabel="Not included" />
-      )}
-    </div>
+  return included ? (
+    <s-icon type="check" tone="success" />
+  ) : (
+    <s-icon type="x" color="subdued" />
   );
 }
 
@@ -182,228 +166,177 @@ export default function PricingPage() {
       ? fetcher.data.error
       : undefined;
 
+  const adminUi = useAdminUiStrings();
+  const adminUiLanguage = useAdminUiLanguage();
+  const pricingUi = useMemo(
+    () => getPricingUiStrings(adminUiLanguage),
+    [adminUiLanguage],
+  );
+  const pricingTiers = useMemo(
+    () => getLocalizedPricingTiers(adminUiLanguage),
+    [adminUiLanguage],
+  );
+  const compareRows = useMemo(
+    () => getLocalizedPricingCompareRows(adminUiLanguage),
+    [adminUiLanguage],
+  );
+
   return (
-    <div className="app-pricing-page">
-      <Page fullWidth>
-        <div className="app-pricing-wrap">
-          {(billingReturned || billingError || !resolvedEmbedHost || subscribedPlan == null) && (
-            <Box paddingBlockEnd="400">
-              <BlockStack gap="300">
-                {subscribedPlan == null && !billingReturned ? (
-                  <Banner tone="info" title="Choose a plan to get started">
-                    Pick Basic, Standard, or Premium to unlock Customers, Form Builder, Settings, and your storefront
-                    form.
-                  </Banner>
-                ) : null}
-                {billingReturned && subscribedPlan == null ? (
-                  <Banner tone="info" title="Activating your plan">
-                    Thanks — your subscription is being confirmed. You will be redirected to Home shortly.
-                  </Banner>
-                ) : null}
-                {billingError ? (
-                  <Banner tone="critical" title="Billing could not start">
-                    {billingError}
-                  </Banner>
-                ) : null}
-                {!resolvedEmbedHost ? (
-                  <Banner tone="warning" title="Subscribe from Shopify admin">
-                    Open Pricing from Apps → Approvefy inside your Shopify admin so subscription billing can return you
-                    to the embedded app correctly.
-                  </Banner>
-                ) : null}
-              </BlockStack>
-            </Box>
-          )}
+    <s-page heading={pricingUi.pageTitle} inlineSize="base">
+      <s-stack gap="base">
+        <s-paragraph color="subdued">{pricingUi.pageIntro}</s-paragraph>
 
-          <div className="app-pricing-hero">
-            <Card padding="500">
-              <BlockStack gap="200">
-                <Text as="h1" variant="headingXl">
-                  {PRICING_PAGE_TITLE}
-                </Text>
-                <Text as="p" variant="bodyMd" tone="subdued">
-                  {PRICING_PAGE_INTRO}
-                </Text>
-              </BlockStack>
-            </Card>
-          </div>
+        {subscribedPlan == null && !billingReturned ? (
+          <s-banner tone="info" heading={pricingUi.choosePlanBanner}>
+            <s-paragraph>{pricingUi.choosePlanBannerBody}</s-paragraph>
+          </s-banner>
+        ) : null}
 
-          <div className="app-pricing-grid">
-            {PRICING_TIERS.map((tier) => {
+        {billingReturned && subscribedPlan == null ? (
+          <s-banner tone="info" heading={pricingUi.activatingBanner}>
+            <s-paragraph>{pricingUi.activatingBannerBody}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        {billingError ? (
+          <s-banner tone="critical" heading={pricingUi.billingFailedBanner}>
+            <s-paragraph>{billingError}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        {!resolvedEmbedHost ? (
+          <s-banner tone="warning" heading={pricingUi.subscribeAdminBanner}>
+            <s-paragraph>{pricingUi.subscribeAdminBannerBody}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        <s-query-container>
+          <s-grid
+            gridTemplateColumns="@container (inline-size > 540px) 1fr 1fr 1fr, 1fr"
+            gap="base"
+            alignItems="stretch"
+          >
+            {pricingTiers.map((tier) => {
               const isCurrentPlan = subscribedPlan != null && tier.id === subscribedPlan;
+              const isLoading =
+                !isCurrentPlan && fetcher.state !== "idle" && billingSubmittingTier === tier.id;
               return (
-              <div className="app-pricing-grid-cell" key={tier.id}>
-                <div className="app-pricing-card-fill">
-                  <Card padding="0">
-                    <div className="app-pricing-tier-shell">
-                      <div className="app-pricing-tier-body">
-                        <BlockStack gap="400">
-                          <BlockStack gap="200">
-                            <InlineStack gap="200" wrap blockAlign="center">
-                              <Text as="h2" variant="headingLg">
-                                {tier.name}
-                              </Text>
-                              {tier.badge ? (
-                                <Badge tone="attention">{tier.badge}</Badge>
-                              ) : null}
-                            </InlineStack>
-                            <Text as="p" variant="bodySm" tone="subdued">
-                              {tier.tagline}
-                            </Text>
-                            <InlineStack gap="150" blockAlign="baseline">
-                              <Text as="p" variant="heading2xl">
-                                {tier.priceDisplay}
-                              </Text>
-                              <Text as="span" variant="bodySm" tone="subdued">
-                                {tier.periodNote}
-                              </Text>
-                            </InlineStack>
-                          </BlockStack>
+                <s-section key={tier.id}>
+                  <s-stack gap="base" blockSize="100%" justifyContent="space-between">
+                    <s-stack gap="base">
+                      <s-stack gap="small-200">
+                        <s-stack
+                          direction="inline"
+                          gap="small-200"
+                          alignItems="center"
+                          justifyContent="space-between"
+                        >
+                          <s-heading>{tier.name}</s-heading>
+                          {isCurrentPlan ? (
+                            <s-badge tone="success">{pricingUi.currentBadge}</s-badge>
+                          ) : tier.badge ? (
+                            <s-badge tone="info">{localizedTierBadge(tier.badge, pricingUi)}</s-badge>
+                          ) : null}
+                        </s-stack>
+                        <s-paragraph color="subdued">{tier.tagline}</s-paragraph>
+                        <s-stack direction="inline" gap="small-300" alignItems="baseline">
+                          <s-text fontSize="large-100" fontWeight="bold">
+                            {tier.priceDisplay}
+                          </s-text>
+                          <s-text color="subdued">{localizedTierPeriodNote(tier, pricingUi)}</s-text>
+                        </s-stack>
+                      </s-stack>
 
-                          <Divider />
+                      <s-divider />
 
-                          <BlockStack as="ul" gap="200">
-                            {tier.features.map((line) => (
-                              <Box as="li" key={`${tier.id}:${line.slice(0, 48)}`}>
-                                <Text as="span" variant="bodyMd">
-                                  {line}
-                                </Text>
-                              </Box>
-                            ))}
-                          </BlockStack>
-                        </BlockStack>
-                      </div>
-
-                      <div className="app-pricing-tier-footer">
-                        <BlockStack gap="150">
-                          <Button
-                            variant={
-                              isCurrentPlan ? "secondary" : tier.highlight ? "primary" : "secondary"
-                            }
-                            fullWidth
-                            loading={
-                              !isCurrentPlan &&
-                              fetcher.state !== "idle" &&
-                              billingSubmittingTier === tier.id
-                            }
-                            disabled={
-                              isCurrentPlan ||
-                              fetcher.state !== "idle" ||
-                              !resolvedEmbedHost
-                            }
-                            onClick={() => {
-                              if (isCurrentPlan || !resolvedEmbedHost) return;
-                              markBillingReturnPending();
-                              setBillingSubmittingTier(tier.id);
-                              fetcher.submit(
-                                { plan: tier.id, host: resolvedEmbedHost },
-                                { method: "POST" },
-                              );
-                            }}
+                      <s-stack gap="small-200">
+                        {tier.features.map((line) => (
+                          <s-grid
+                            key={`${tier.id}:${line.slice(0, 48)}`}
+                            gridTemplateColumns="auto 1fr"
+                            gap="small-200"
+                            alignItems="start"
                           >
-                            {isCurrentPlan ? "Current" : tier.ctaLabel}
-                          </Button>
-                          <Text
-                            as="p"
-                            variant="bodySm"
-                            tone="subdued"
-                            alignment="center"
-                          >
-                            <span className="app-pricing-trial-caption">
-                              {PRICING_TRIAL_CTA_NOTE}
-                            </span>
-                          </Text>
-                        </BlockStack>
-                      </div>
-                    </div>
-                  </Card>
-                </div>
-              </div>
+                            <s-icon type="check" size="small" tone="success" />
+                            <s-text>{line}</s-text>
+                          </s-grid>
+                        ))}
+                      </s-stack>
+                    </s-stack>
+
+                    <s-stack gap="small-200" alignItems="center">
+                      <s-button
+                        variant={
+                          isCurrentPlan ? "secondary" : tier.highlight ? "primary" : "secondary"
+                        }
+                        inlineSize="fill"
+                        loading={isLoading}
+                        disabled={isCurrentPlan || fetcher.state !== "idle" || !resolvedEmbedHost}
+                        onClick={() => {
+                          if (isCurrentPlan || !resolvedEmbedHost) return;
+                          markBillingReturnPending();
+                          setBillingSubmittingTier(tier.id);
+                          fetcher.submit(
+                            { plan: tier.id, host: resolvedEmbedHost },
+                            { method: "POST" },
+                          );
+                        }}
+                      >
+                        {isCurrentPlan ? adminUi.currentPlan : tier.ctaLabel}
+                      </s-button>
+                      <s-text color="subdued">{pricingUi.trialNote}</s-text>
+                    </s-stack>
+                  </s-stack>
+                </s-section>
               );
             })}
-          </div>
+          </s-grid>
+        </s-query-container>
 
-          <div className="app-pricing-compare">
-            <Card padding="0">
-              <Box padding="500">
-                <BlockStack gap="400">
-                  <BlockStack gap="200">
-                    <Text as="h2" variant="headingMd">
-                      {PRICING_COMPARE_TITLE}
-                    </Text>
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      What&apos;s included in each plan.
-                    </Text>
-                    <InlineStack gap="400" wrap>
-                      <InlineStack gap="150" blockAlign="center" wrap={false}>
-                        <Icon source={CheckIcon} tone="success" accessibilityLabel="Included" />
-                        <Text as="span" variant="bodySm" tone="subdued">
-                          Included
-                        </Text>
-                      </InlineStack>
-                      <InlineStack gap="150" blockAlign="center" wrap={false}>
-                        <Icon source={XIcon} tone="subdued" accessibilityLabel="Not included" />
-                        <Text as="span" variant="bodySm" tone="subdued">
-                          Not included
-                        </Text>
-                      </InlineStack>
-                    </InlineStack>
-                  </BlockStack>
-
-                  <div className="app-pricing-compare-scroll">
-                    <table className="app-pricing-compare-table">
-                      <thead>
-                        <tr>
-                          <th scope="col" className="app-pricing-compare-th-feature">
-                            <Text as="span" variant="bodySm" fontWeight="semibold">
-                              Feature
-                            </Text>
-                          </th>
-                          <th scope="col" className="app-pricing-compare-th-plan">
-                            <Text as="span" variant="bodySm" fontWeight="semibold">
-                              Basic
-                            </Text>
-                          </th>
-                          <th scope="col" className="app-pricing-compare-th-plan">
-                            <Text as="span" variant="bodySm" fontWeight="semibold">
-                              Standard
-                            </Text>
-                          </th>
-                          <th scope="col" className="app-pricing-compare-th-plan">
-                            <Text as="span" variant="bodySm" fontWeight="semibold">
-                              Premium
-                            </Text>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {PRICING_COMPARE_ROWS.map((row) => (
-                          <tr key={row.feature} className="app-pricing-compare-row">
-                            <th scope="row" className="app-pricing-compare-td-feature">
-                              <Text as="span" variant="bodyMd">
-                                {row.feature}
-                              </Text>
-                            </th>
-                            <td className="app-pricing-compare-td-icon">
-                              <CompareCell included={row.basic} />
-                            </td>
-                            <td className="app-pricing-compare-td-icon">
-                              <CompareCell included={row.standard} />
-                            </td>
-                            <td className="app-pricing-compare-td-icon">
-                              <CompareCell included={row.premium} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </BlockStack>
-              </Box>
-            </Card>
-          </div>
-        </div>
-      </Page>
-    </div>
+        <s-section padding="none">
+          <s-box padding="base">
+            <s-stack gap="small-200">
+              <s-heading>{pricingUi.compareTitle}</s-heading>
+              <s-paragraph color="subdued">{pricingUi.compareIntro}</s-paragraph>
+              <s-stack direction="inline" gap="base" alignItems="center">
+                <s-stack direction="inline" gap="small-300" alignItems="center">
+                  <s-icon type="check" size="small" tone="success" />
+                  <s-text color="subdued">{pricingUi.included}</s-text>
+                </s-stack>
+                <s-stack direction="inline" gap="small-300" alignItems="center">
+                  <s-icon type="x" size="small" color="subdued" />
+                  <s-text color="subdued">{pricingUi.notIncluded}</s-text>
+                </s-stack>
+              </s-stack>
+            </s-stack>
+          </s-box>
+          <s-divider />
+          <s-table>
+            <s-table-header-row>
+              <s-table-header listSlot="primary">{pricingUi.featureColumn}</s-table-header>
+              <s-table-header>Basic</s-table-header>
+              <s-table-header>Standard</s-table-header>
+              <s-table-header>Premium</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {compareRows.map((row) => (
+                <s-table-row key={row.feature}>
+                  <s-table-cell>{row.feature}</s-table-cell>
+                  <s-table-cell>
+                    <CompareCell included={row.basic} />
+                  </s-table-cell>
+                  <s-table-cell>
+                    <CompareCell included={row.standard} />
+                  </s-table-cell>
+                  <s-table-cell>
+                    <CompareCell included={row.premium} />
+                  </s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+        </s-section>
+      </s-stack>
+    </s-page>
   );
 }

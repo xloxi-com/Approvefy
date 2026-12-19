@@ -3,8 +3,6 @@
  * Handles all GraphQL operations + database persistence for B2B customer approval workflow.
  */
 
-import { createDecipheriv, scryptSync } from "node:crypto";
-import { ApiVersion } from "@shopify/shopify-app-react-router/server";
 import prisma from "../db.server";
 import { invalidateAnalyticsCache } from "./registration-analytics.server";
 import { deleteSupabaseFilesFromCustomData } from "../lib/supabase.server";
@@ -16,6 +14,11 @@ import {
   SHOPIFY_NATIVE_CUSTOM_DATA_KEYS,
   type FormFieldForLabels,
 } from "../lib/form-config-labels.server";
+import {
+  hydrateCustomDataAliasesOntoCanonicalKeys,
+  isUnresolvedLegacyCustomDataKey,
+  type CustomFieldHydrateMeta,
+} from "../lib/custom-field-key-compat";
 import { normalizeRegistrationPhone } from "../lib/registration-phone";
 import {
   parseCustomerApprovalSettings,
@@ -27,8 +30,6 @@ import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
   extractFormCustomerTagsFromCustomData,
   extractFormTypeFromCustomData,
-  FORM_TYPE_CUSTOM_DATA_KEY,
-  isInternalRegistrationCustomDataKey,
   mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags";
 import { resolveCountryCode } from "../lib/country-code";
@@ -38,9 +39,22 @@ import {
   type MarketingOptIns,
 } from "../lib/marketing-consent";
 import { readB2bCompanyAdminSettings } from "../lib/b2b-company-admin-settings";
-
-/** Must match Admin REST path version; keep aligned with `shopify.server` ApiVersion. */
-const ADMIN_REST_API_VERSION = ApiVersion.October25;
+import {
+  normalizeShopifyCustomerIdentifiers,
+  readRegistrationCompanyIds,
+  readRegistrationType,
+} from "../lib/b2b-persistence.server";
+import {
+  applyRegistrationListFilters,
+  REGISTRATION_LIST_ORDER_ASC,
+  REGISTRATION_LIST_ORDER_DESC,
+} from "../lib/registration-list-query";
+import {
+  executeRejectionOrRevocation,
+  reconcileCompanyRegistration,
+} from "../lib/b2b-approval-engine.server";
+import type { AuditActorType } from "../lib/approval-audit.server";
+import { getValidOfflineAccessTokenForShop } from "../lib/offline-admin.server";
 
 /**
  * Customers list used to call Shopify reconcile on every load for auto-approval shops,
@@ -75,49 +89,16 @@ export function shouldRunAutoApprovalListReconcile(
  *
  * Cache size is capped (insertion-order eviction) so multi-shop instances do not leak.
  */
-const ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
-const ACCESS_TOKEN_CACHE_MAX = 200;
-const accessTokenCache = new Map<string, { token: string; at: number }>();
-
-function setBoundedCacheEntry<V>(map: Map<string, V>, key: string, value: V, max: number): void {
-  map.set(key, value);
-  if (map.size > max) {
-    const oldest = map.keys().next().value;
-    if (oldest != null) map.delete(oldest);
-  }
-}
-
+/**
+ * Offline Admin access token for the shop.
+ *
+ * Uses the Shopify app SDK offline lifecycle (`unauthenticated.admin`), which
+ * refreshes expiring offline tokens via the stored refresh token. Do not read
+ * raw `Session.accessToken` for Admin API calls when
+ * `future.expiringOfflineAccessTokens` is enabled.
+ */
 export async function getOfflineAccessTokenForShop(shop: string): Promise<string | null> {
-    const normalized = (shop || "").trim();
-    if (!normalized) return null;
-    const cacheKey = normalized.toLowerCase();
-    const cached = accessTokenCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < ACCESS_TOKEN_CACHE_TTL_MS) {
-        return cached.token;
-    }
-    try {
-        let row = await prisma.session.findFirst({
-            where: { shop: normalized, isOnline: false },
-            select: { accessToken: true },
-            orderBy: { expires: "desc" },
-        });
-        if (!row?.accessToken) {
-            row = await prisma.session.findFirst({
-                where: { shop: normalized },
-                select: { accessToken: true },
-                orderBy: { expires: "desc" },
-            });
-        }
-        const token = row?.accessToken?.trim() || "";
-        if (token) {
-            setBoundedCacheEntry(accessTokenCache, cacheKey, { token, at: Date.now() }, ACCESS_TOKEN_CACHE_MAX);
-            return token;
-        }
-        return null;
-    } catch (e) {
-        console.warn("getOfflineAccessTokenForShop failed:", e);
-        return null;
-    }
+  return getValidOfflineAccessTokenForShop(shop);
 }
 
 async function getCustomDataLabelsForShop(shop: string | null | undefined): Promise<Record<string, string>> {
@@ -153,15 +134,22 @@ async function getNoteForShopifyCustomer(
 ): Promise<string | undefined> {
   const obj: Record<string, unknown> = {};
 
-  const cd =
+  const rawCd =
     reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)
       ? (reg.customData as Record<string, unknown>)
       : {};
 
   const shopKey = shop ?? reg.shop ?? null;
-  const formFields = shopKey ? await getRegistrationFormFieldsForNote(shopKey, cd) : [];
+  const formFields = shopKey ? await getRegistrationFormFieldsForNote(shopKey, rawCd) : [];
+  // In-memory hydrate only (read-only vs DB). Unique-slug legacy → canonical when unambiguous.
+  const hydrateMeta: CustomFieldHydrateMeta = { claimedLegacyKeys: new Set() };
+  const cd =
+    formFields.length > 0
+      ? hydrateCustomDataAliasesOntoCanonicalKeys(rawCd, formFields, hydrateMeta)
+      : rawCd;
   const noteEligibleKeys =
     formFields.length > 0 ? buildNoteEligibleApiKeys(formFields) : null;
+  const coveredLegacyAliases = hydrateMeta.claimedLegacyKeys;
 
   for (const [rawKey, value] of Object.entries(cd)) {
     if (value == null || value === "") continue;
@@ -170,11 +158,13 @@ async function getNoteForShopifyCustomer(
     if (shouldOmitFromShopifyCustomerNote(key)) continue;
     if (isFileUploadValue(value)) continue;
     if (lower.includes("file") && lower.includes("upload")) continue;
+    // Prefer canonical key when hydrate copied an unambiguous legacy value onto it.
+    if (coveredLegacyAliases.has(key)) continue;
 
     const alwaysInclude = NOTE_ALWAYS_INCLUDE_KEYS.has(key) || NOTE_ALWAYS_INCLUDE_KEYS.has(lower);
     if (!alwaysInclude) {
       if (noteEligibleKeys) {
-        if (!noteEligibleKeys.has(key)) continue;
+        if (!noteEligibleKeys.has(key) && !isUnresolvedLegacyCustomDataKey(key)) continue;
       } else if (SHOPIFY_NATIVE_CUSTOM_DATA_KEYS.has(key) || SHOPIFY_NATIVE_CUSTOM_DATA_KEYS.has(lower)) {
         continue;
       } else if (!key.startsWith("custom_")) {
@@ -272,6 +262,10 @@ function extractRegistrationAddressFields(reg: {
   };
 }
 
+/**
+ * Build Admin GraphQL MailingAddressInput from registration fields.
+ * Schema (2026-04+): provinceCode + countryCode only — never send legacy `province` / `country`.
+ */
 function buildMailingAddressInputFromRegistrationFields(
   fields: RegistrationAddressFields,
 ): Record<string, string> {
@@ -287,39 +281,24 @@ function buildMailingAddressInputFromRegistrationFields(
     ...(fields.company && { company: fields.company }),
     ...(fields.phone && { phone: fields.phone }),
   };
-  if (province) {
-    if (province.length <= 3 && /^[A-Za-z0-9]+$/.test(province)) {
-      addressInput.provinceCode = province.toUpperCase();
-    } else {
-      addressInput.province = province;
-    }
+  // MailingAddressInput accepts provinceCode only. Short codes (e.g. CA, TN) map cleanly;
+  // free-text province names are omitted so Shopify does not reject the address write.
+  if (province && province.length <= 3 && /^[A-Za-z0-9]+$/.test(province)) {
+    addressInput.provinceCode = province.toUpperCase();
   }
   return addressInput;
 }
 
 function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
   const hasStreetData = Boolean(
-    addressInput.address1 || addressInput.city || addressInput.zip || addressInput.province || addressInput.provinceCode,
+    addressInput.address1 || addressInput.city || addressInput.zip || addressInput.provinceCode,
   );
   const variants: Record<string, string>[] = [addressInput];
 
-  if (addressInput.province || addressInput.provinceCode) {
+  if (addressInput.provinceCode) {
     const withoutProvince = { ...addressInput };
-    delete withoutProvince.province;
     delete withoutProvince.provinceCode;
     variants.push(withoutProvince);
-  }
-
-  if (addressInput.provinceCode && addressInput.province) {
-    const codeOnly = { ...addressInput };
-    delete codeOnly.province;
-    variants.push(codeOnly);
-  }
-
-  if (addressInput.province && !addressInput.provinceCode) {
-    const nameOnly = { ...addressInput };
-    delete nameOnly.provinceCode;
-    variants.push(nameOnly);
   }
 
   if (!hasStreetData) {
@@ -342,56 +321,9 @@ function buildAddressSyncVariants(addressInput: Record<string, string>): Record<
   });
 }
 
-/** Build default address for Shopify from registration (phone, company, address fields from customData) */
-function getDefaultAddressFromRegistration(reg: {
-  firstName: string;
-  lastName: string;
-  phone: string | null;
-  company: string | null;
-  customData: unknown;
-}): { address1?: string; city?: string; province?: string; zip?: string; country?: string; company?: string; phone?: string; first_name: string; last_name: string } | null {
-  const fields = extractRegistrationAddressFields(reg);
-  if (!fields) return null;
-  return {
-    ...(fields.address1 && { address1: fields.address1 }),
-    ...(fields.city && { city: fields.city }),
-    ...(fields.province && { province: fields.province }),
-    ...(fields.zip && { zip: fields.zip }),
-    ...(fields.country && { country: fields.country }),
-    ...(fields.company && { company: fields.company }),
-    ...(fields.phone && { phone: fields.phone }),
-    first_name: fields.first_name,
-    last_name: fields.last_name,
-  };
-}
-
 function marketingTagsToAdd(optIns: MarketingOptIns): string[] {
   // Keep tag as a secondary signal; native WhatsApp consent is applied separately when API supports it.
   return optIns.whatsapp ? [WHATSAPP_MARKETING_TAG] : [];
-}
-
-function customerNumericIdFromGid(customerGid: string): string | null {
-  const digits = customerGid.replace(/\D/g, "");
-  return digits || null;
-}
-
-async function shopifyAdminGraphqlAtVersion(
-  shopDomain: string,
-  accessToken: string,
-  apiVersion: string,
-  query: string,
-  variables: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const shop = shopDomain.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const res = await fetch(`https://${shop}/admin/api/${apiVersion}/graphql.json`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Shopify-Access-Token": accessToken,
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-  return (await res.json()) as Record<string, unknown>;
 }
 
 type MarketingConsentState = "SUBSCRIBED" | "UNSUBSCRIBED";
@@ -400,113 +332,76 @@ function marketingStateForOptIn(optedIn: boolean): MarketingConsentState {
   return optedIn ? "SUBSCRIBED" : "UNSUBSCRIBED";
 }
 
-async function applyEmailMarketingConsentRest(
-  shopDomain: string,
-  accessToken: string,
-  customerGid: string,
-  optedIn: boolean,
-): Promise<boolean> {
-  const numericId = customerNumericIdFromGid(customerGid);
-  if (!numericId) return false;
-  const shop = shopDomain.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  try {
-    const res = await fetch(
-      `https://${shop}/admin/api/${ADMIN_REST_API_VERSION}/customers/${numericId}.json`,
-      {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Shopify-Access-Token": accessToken,
-        },
-        body: JSON.stringify({
-          customer: {
-            id: Number(numericId),
-            email_marketing_consent: {
-              state: optedIn ? "subscribed" : "unsubscribed",
-              opt_in_level: "single_opt_in",
-            },
-          },
-        }),
-      },
-    );
-    if (!res.ok) {
-      const body = await res.text();
-      console.warn("[Approvefy] email marketing consent REST failed:", res.status, body);
-      return false;
-    }
-    return true;
-  } catch (e) {
-    console.warn("[Approvefy] email marketing consent REST error:", e);
-    return false;
-  }
-}
-
 /**
- * Sync email / SMS / WhatsApp marketing consent on a Shopify customer (best-effort).
- * Checked channels → SUBSCRIBED; unchecked → UNSUBSCRIBED (so admin Save edits stay in sync).
+ * Sync email / SMS / WhatsApp marketing consent on a Shopify customer via Admin GraphQL.
+ *
+ * Modes:
+ * - `explicit_opt_in_only` (default): approval / registration sync — only write SUBSCRIBED for
+ *   checked channels. Never push UNSUBSCRIBED for unchecked boxes (preserves existing Shopify consent).
+ * - `full_sync`: Admin customer Save — checked → SUBSCRIBED, unchecked → UNSUBSCRIBED.
  */
 export async function applyMarketingConsentToShopifyCustomer(
   admin: AdminGraphQL,
   customerGid: string,
   optIns: MarketingOptIns,
   hasPhone: boolean,
-  opts?: { shopDomain?: string; accessToken?: string },
+  _opts?: {
+    shopDomain?: string;
+    accessToken?: string;
+    mode?: "explicit_opt_in_only" | "full_sync";
+  },
 ): Promise<void> {
   const id = (customerGid || "").trim();
   if (!id.startsWith("gid://shopify/Customer/")) return;
+  const mode = _opts?.mode === "full_sync" ? "full_sync" : "explicit_opt_in_only";
+  const shouldWriteChannel = (optedIn: boolean) =>
+    mode === "full_sync" ? true : optedIn === true;
 
-  const shopDomain = (opts?.shopDomain || "").trim();
-  let accessToken = (opts?.accessToken || "").trim();
-  if (!accessToken && shopDomain) {
-    accessToken = (await getOfflineAccessTokenForShop(shopDomain)) || "";
-  }
-
-  const emailState = marketingStateForOptIn(optIns.email);
-  let emailOk = false;
-  try {
-    // Omit consentUpdatedAt — Shopify sets it; a skewed timestamp fails the update.
-    const res = await admin.graphql(
-      `#graphql
+  let emailOk = !shouldWriteChannel(optIns.email);
+  if (shouldWriteChannel(optIns.email)) {
+    const emailState = marketingStateForOptIn(optIns.email);
+    try {
+      // Omit consentUpdatedAt — Shopify sets it; a skewed timestamp fails the update.
+      const res = await admin.graphql(
+        `#graphql
       mutation CustomerEmailMarketingConsentUpdate($input: CustomerEmailMarketingConsentUpdateInput!) {
         customerEmailMarketingConsentUpdate(input: $input) {
           customer { id emailMarketingConsent { marketingState } }
           userErrors { field message code }
         }
       }`,
-      {
-        variables: {
-          input: {
-            customerId: id,
-            emailMarketingConsent: {
-              marketingState: emailState,
-              marketingOptInLevel: "SINGLE_OPT_IN",
+        {
+          variables: {
+            input: {
+              customerId: id,
+              emailMarketingConsent: {
+                marketingState: emailState,
+                marketingOptInLevel: "SINGLE_OPT_IN",
+              },
             },
           },
         },
-      },
-    );
-    const data = await res.json();
-    const payload = data?.data?.customerEmailMarketingConsentUpdate;
-    const errors = payload?.userErrors;
-    const topErrors = data?.errors;
-    if (errors?.length) {
-      console.warn("[Approvefy] email marketing consent update errors:", errors);
-    } else if (topErrors?.length) {
-      console.warn("[Approvefy] email marketing consent GraphQL errors:", topErrors);
-    } else if (payload != null) {
-      emailOk = true;
+      );
+      const data = await res.json();
+      const payload = data?.data?.customerEmailMarketingConsentUpdate;
+      const errors = payload?.userErrors;
+      const topErrors = data?.errors;
+      if (errors?.length) {
+        console.warn("[Approvefy] email marketing consent update errors:", errors);
+      } else if (topErrors?.length) {
+        console.warn("[Approvefy] email marketing consent GraphQL errors:", topErrors);
+      } else if (payload != null) {
+        emailOk = true;
+      }
+    } catch (e) {
+      console.warn("[Approvefy] email marketing consent update failed:", e);
     }
-  } catch (e) {
-    console.warn("[Approvefy] email marketing consent update failed:", e);
-  }
-  if (!emailOk && shopDomain && accessToken) {
-    emailOk = await applyEmailMarketingConsentRest(shopDomain, accessToken, id, optIns.email);
-  }
-  if (!emailOk) {
-    console.warn("[Approvefy] email marketing consent was not applied for", id);
+    if (!emailOk) {
+      console.warn("[Approvefy] email marketing consent was not applied for", id);
+    }
   }
 
-  if (hasPhone) {
+  if (hasPhone && shouldWriteChannel(optIns.sms)) {
     const smsState = marketingStateForOptIn(optIns.sms);
     try {
       const res = await admin.graphql(
@@ -541,11 +436,11 @@ export async function applyMarketingConsentToShopifyCustomer(
     } catch (e) {
       console.warn("[Approvefy] SMS marketing consent update failed:", e);
     }
-  } else if (optIns.sms) {
+  } else if (optIns.sms && !hasPhone) {
     console.warn("[Approvefy] SMS marketing opt-in skipped — customer has no phone number.");
   }
 
-  if (hasPhone) {
+  if (hasPhone && shouldWriteChannel(optIns.whatsapp)) {
     const whatsappState = marketingStateForOptIn(optIns.whatsapp);
     let whatsappOk = false;
     const whatsappMutation = `#graphql
@@ -587,45 +482,35 @@ export async function applyMarketingConsentToShopifyCustomer(
       { state: whatsappState },
     ];
 
-    if (shopDomain && accessToken) {
-      for (const version of ["2026-07", "2026-04", "unstable", ADMIN_REST_API_VERSION]) {
-        for (const consent of consentInputVariants) {
-          whatsappOk = await tryWhatsApp(() =>
-            shopifyAdminGraphqlAtVersion(shopDomain, accessToken, version, whatsappMutation, {
-              input: { customerId: id, whatsAppMarketingConsent: consent },
-            }),
-          );
-          if (whatsappOk) break;
-        }
-        if (whatsappOk) break;
-      }
-    }
-
-    if (!whatsappOk) {
-      for (const consent of consentInputVariants) {
-        whatsappOk = await tryWhatsApp(async () => {
-          const res = await admin.graphql(whatsappMutation, {
-            variables: { input: { customerId: id, whatsAppMarketingConsent: consent } },
-          });
-          return (await res.json()) as Record<string, unknown>;
+    // Phase 07: Always use the unified stable Admin GraphQL client (never fall back to "unstable" or REST).
+    for (const consent of consentInputVariants) {
+      whatsappOk = await tryWhatsApp(async () => {
+        const res = await admin.graphql(whatsappMutation, {
+          variables: { input: { customerId: id, whatsAppMarketingConsent: consent } },
         });
-        if (whatsappOk) break;
-      }
+        return (await res.json()) as Record<string, unknown>;
+      });
+      if (whatsappOk) break;
     }
 
     if (!whatsappOk) {
       console.warn("[Approvefy] WhatsApp marketing consent was not applied for", id);
     }
-  } else if (optIns.whatsapp) {
+  } else if (optIns.whatsapp && !hasPhone) {
     console.warn("[Approvefy] WhatsApp marketing opt-in skipped — customer has no phone number.");
   }
 
-  await mutateCustomerTags(
-    admin,
-    id,
-    optIns.whatsapp ? [] : [WHATSAPP_MARKETING_TAG],
-    optIns.whatsapp ? [WHATSAPP_MARKETING_TAG] : [],
-  );
+  // Tags: approval never removes WhatsApp tag on unchecked; admin full_sync may remove.
+  if (mode === "full_sync") {
+    await mutateCustomerTags(
+      admin,
+      id,
+      optIns.whatsapp ? [] : [WHATSAPP_MARKETING_TAG],
+      optIns.whatsapp ? [WHATSAPP_MARKETING_TAG] : [],
+    );
+  } else if (optIns.whatsapp) {
+    await mutateCustomerTags(admin, id, [], [WHATSAPP_MARKETING_TAG]);
+  }
 }
 
 interface AdminGraphQL {
@@ -663,12 +548,6 @@ async function mutateCustomerTags(
   } catch (e) {
     console.warn("mutateCustomerTags:", e);
   }
-}
-
-/** Get the tag to assign when a customer is approved (from AppSettings or default). Returns single string for backward compatibility. */
-export async function getApprovedTag(shop: string): Promise<string> {
-  const tags = await getApprovedTags(shop);
-  return tags.length > 0 ? tags[0] : "status:approved";
 }
 
 /** Get all tags to assign when a customer is approved. Supports multiple tags separated by commas (e.g. "wholesale, VIP customer, 2025"). */
@@ -760,29 +639,40 @@ export async function findShopifyCustomerGidByEmailIfUnique(
     // Single Admin search query is sufficient for the vast majority of emails.
     // Fall back to the quoted variant only when the plain query yielded nothing
     // and the email contains characters that need escaping (rare).
+    // Select only `id` — Customer.email is Level 2 Protected Customer Data and is
+    // redacted when PCD email access is not approved. Shopify's email: search already
+    // scopes the result set; a single hit is treated as the match.
     const runQuery = async (
       query: string
-    ): Promise<Array<{ id: string; email?: string | null }>> => {
+    ): Promise<Array<{ id: string }>> => {
       const res = await admin.graphql(
         `#graphql
         query ($query: String!) {
           customers(first: 25, query: $query) {
-            edges { node { id email } }
+            edges { node { id } }
           }
         }`,
         { variables: { query } }
       );
       const data = await res.json();
-      const edges: Array<{ node: { id: string; email?: string | null } }> =
+      if (Array.isArray(data.errors) && data.errors.length > 0) {
+        const fatal = data.errors.filter((e: { message?: string }) => {
+          const m = String(e?.message ?? "").toLowerCase();
+          return !(
+            m.includes("not approved to use the") ||
+            m.includes("not approved to use")
+          );
+        });
+        if (fatal.length > 0) return [];
+      }
+      const edges: Array<{ node: { id: string } }> =
         data.data?.customers?.edges ?? [];
       return edges.map((e) => e.node).filter((n) => !!n?.id);
     };
 
-    const lower = q.toLowerCase();
-    const pickMatch = (nodes: Array<{ id: string; email?: string | null }>): string | null => {
+    const pickMatch = (nodes: Array<{ id: string }>): string | null => {
       if (nodes.length === 0) return null;
-      const exact = nodes.filter((n) => (n.email || "").trim().toLowerCase() === lower);
-      if (exact.length > 0) return exact[0].id;
+      // Without readable email, only accept an unambiguous single search hit.
       return nodes.length === 1 ? nodes[0].id : null;
     };
 
@@ -861,13 +751,14 @@ export async function addCustomerTagsToShopifyCustomer(
 /** Remove pending/denied tags, add approval tags, persist registration (existing Shopify customer — no duplicate create). */
 async function tagOnlyApproveLinkedRegistration(
   admin: AdminGraphQL,
+  shop: string,
   customerGid: string,
   registrationId: string,
   tagsToApply: string[]
 ): Promise<void> {
   await mutateCustomerTags(admin, customerGid, ["status:pending", "status:denied"], tagsToApply);
-  await prisma.registration.update({
-    where: { id: registrationId },
+  await prisma.registration.updateMany({
+    where: { id: registrationId, shop },
     data: {
       status: "approved",
       reviewedAt: new Date(),
@@ -929,20 +820,6 @@ function isProtectedCustomerDataError(errors: unknown): boolean {
     lower.includes("protected customer data") ||
     lower.includes("protected-customer-data")
   );
-}
-
-function buildMinimalRestCustomerPayload(base: Record<string, unknown>): Record<string, unknown> {
-  const minimal: Record<string, unknown> = {
-    email: base.email,
-    tags: base.tags,
-    verified_email: base.verified_email ?? true,
-    send_email_welcome: base.send_email_welcome ?? false,
-  };
-  if (base.password) {
-    minimal.password = base.password;
-    minimal.password_confirmation = base.password_confirmation ?? base.password;
-  }
-  return minimal;
 }
 
 function buildMinimalGraphqlCustomerInput(base: Record<string, unknown>): Record<string, unknown> {
@@ -1021,6 +898,50 @@ async function syncRegistrationFieldsToShopifyCustomer(
   }
 }
 
+/**
+ * Phase 06: Map registration answers → Shopify CUSTOMER metafields after approval.
+ * Best-effort; never fails the approval lifecycle. Status stored in workflow meta.
+ */
+async function syncMappedCustomerMetafieldsAfterApproval(
+  admin: AdminGraphQL,
+  opts: {
+    shop: string;
+    registrationId: string;
+    customerGid: string;
+    registration: {
+      email?: string | null;
+      firstName?: string | null;
+      lastName?: string | null;
+      phone?: string | null;
+      company?: string | null;
+      customData: unknown;
+      status?: string | null;
+    };
+  },
+): Promise<void> {
+  try {
+    const { syncCustomerMetafieldsAfterApprovalBestEffort } = await import(
+      "../lib/customer-metafield-sync.server"
+    );
+    const formFields = await getRegistrationFormFieldsForNote(
+      opts.shop,
+      opts.registration.customData,
+    );
+    await syncCustomerMetafieldsAfterApprovalBestEffort(admin, {
+      shop: opts.shop,
+      registrationId: opts.registrationId,
+      customerGidOrId: opts.customerGid,
+      registration: {
+        ...opts.registration,
+        status: opts.registration.status ?? "approved",
+      },
+      formFields: formFields as unknown as Array<Record<string, unknown>>,
+    });
+  } catch (err) {
+    console.warn("[Approvefy] customer metafield sync hook skipped:", err);
+  }
+}
+
 async function syncExistingCustomerAndApproveRegistration(
   admin: AdminGraphQL,
   registrationId: string,
@@ -1033,6 +954,7 @@ async function syncExistingCustomerAndApproveRegistration(
     company: string | null;
     customData: unknown;
     shop: string;
+    email?: string | null;
   },
   tagsToApply: string[],
   labelMap?: Record<string, string> | null,
@@ -1048,77 +970,32 @@ async function syncExistingCustomerAndApproveRegistration(
     { shopDomain: reg.shop },
   );
 
-  await tagOnlyApproveLinkedRegistration(admin, customerGid, registrationId, tagsToApply);
+  await tagOnlyApproveLinkedRegistration(admin, reg.shop, customerGid, registrationId, tagsToApply);
+
+  await syncMappedCustomerMetafieldsAfterApproval(admin, {
+    shop: reg.shop,
+    registrationId,
+    customerGid,
+    registration: {
+      email: reg.email,
+      firstName: reg.firstName,
+      lastName: reg.lastName,
+      phone: reg.phone,
+      company: reg.company,
+      customData: reg.customData,
+      status: "approved",
+    },
+  });
 }
 
-async function findShopifyCustomerGidByEmailViaRest(
-  email: string,
-  shopDomain?: string,
-  accessToken?: string
-): Promise<string | null> {
-  const q = email.trim();
-  if (!q || !shopDomain || !accessToken) return null;
-  try {
-    const res = await fetch(
-      `https://${shopDomain}/admin/api/${ADMIN_REST_API_VERSION}/customers/search.json?query=${encodeURIComponent(`email:${q}`)}&limit=20`,
-      {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Shopify-Access-Token": accessToken,
-        },
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const list: Array<{ id?: number | string; email?: string | null }> = Array.isArray(data?.customers) ? data.customers : [];
-    const lower = q.toLowerCase();
-    const exact = list.find((c) => c?.email && String(c.email).trim().toLowerCase() === lower);
-    const picked = exact ?? (list.length === 1 ? list[0] : null);
-    if (!picked?.id) return null;
-    return `gid://shopify/Customer/${picked.id}`;
-  } catch {
-    return null;
-  }
-}
-
+/** Phase 07: GraphQL-only customer email lookup (deprecated REST /customers/search.json removed). */
 async function resolveExistingCustomerGidByEmail(
   admin: AdminGraphQL,
   email: string,
-  shopDomain?: string,
-  accessToken?: string
+  _shopDomain?: string,
+  _accessToken?: string
 ): Promise<string | null> {
-  const byGraphql = await findShopifyCustomerGidByEmailIfUnique(admin, email);
-  if (byGraphql) return byGraphql;
-  return findShopifyCustomerGidByEmailViaRest(email, shopDomain, accessToken);
-}
-
-let cachedApprovalEncryptionKey: Buffer | null = null;
-let cachedApprovalEncryptionSecret: string | null = null;
-
-function getEncryptionKey(): Buffer {
-  const secret = process.env.SHOPIFY_API_SECRET || "fallback-secret-key";
-  if (cachedApprovalEncryptionKey && cachedApprovalEncryptionSecret === secret) {
-    return cachedApprovalEncryptionKey;
-  }
-  cachedApprovalEncryptionSecret = secret;
-  cachedApprovalEncryptionKey = scryptSync(secret, "b2b-pwd-salt", 32);
-  return cachedApprovalEncryptionKey;
-}
-
-function decryptPassword(stored: string): string | null {
-  try {
-    if (!stored.startsWith("enc:")) return null;
-    const parts = stored.split(":");
-    const iv = Buffer.from(parts[1], "hex");
-    const encrypted = parts[2];
-    const decipher = createDecipheriv("aes-256-cbc", getEncryptionKey(), iv);
-    let decrypted = decipher.update(encrypted, "hex", "utf-8");
-    decrypted += decipher.final("utf-8");
-    return decrypted;
-  } catch {
-    return null;
-  }
+  return findShopifyCustomerGidByEmailIfUnique(admin, email);
 }
 
 export interface CustomerNode {
@@ -1134,6 +1011,15 @@ export interface CustomerNode {
   formType: string;
   tags: string[];
   createdAt: string;
+  updatedAt: string;
+  /** Phase 04 workflow state & safe diagnostics (additive, backward compatible). */
+  approvalState?: string | null;
+  approvalError?: string | null;
+  approvalVerifiedAt?: string | null;
+  approvalLeaseExpiresAt?: string | null;
+  shopifyCompanyId?: string | null;
+  shopifyCompanyLocationId?: string | null;
+  shopifyCompanyContactId?: string | null;
 }
 
 interface CustomersResponse {
@@ -1187,94 +1073,6 @@ export async function getAvailableFormTypesForShop(shop: string): Promise<string
   }
 }
 
-export function invalidateFormTypesCache(shop: string): void {
-  invalidateCache(shopKey(shop, "formTypes"));
-}
-
-/** Prisma where fragment for registration form type (stored in customData JSON). */
-function buildFormTypeWhere(formType: string | null | undefined): Record<string, unknown> | null {
-  const normalized = String(formType || "").trim().toLowerCase();
-  if (!normalized || normalized === "all" || !KNOWN_FORM_TYPES.has(normalized)) {
-    return null;
-  }
-
-  // Legacy rows may omit `_approvefyFormType`; treat those as wholesale.
-  if (normalized === "wholesale") {
-    return {
-      NOT: {
-        OR: [
-          { customData: { path: [FORM_TYPE_CUSTOM_DATA_KEY], equals: "company" } },
-          { customData: { path: [FORM_TYPE_CUSTOM_DATA_KEY], equals: "multi_step" } },
-        ],
-      },
-    };
-  }
-
-  return {
-    customData: {
-      path: [FORM_TYPE_CUSTOM_DATA_KEY],
-      equals: normalized,
-    },
-  };
-}
-
-function applyRegistrationListFilters(
-  where: Record<string, unknown>,
-  opts: {
-    query?: string;
-    status?: string;
-    from?: string | null;
-    to?: string | null;
-    formType?: string | null;
-  },
-): void {
-  const { query, status, from, to, formType } = opts;
-
-  if (status && status !== "all") {
-    where.status = status;
-  }
-
-  const createdAtFilter: Record<string, Date> = {};
-  if (from) {
-    const fromDate = new Date(from);
-    if (!Number.isNaN(fromDate.getTime())) {
-      createdAtFilter.gte = fromDate;
-    }
-  }
-  if (to) {
-    const toDate = new Date(to);
-    if (!Number.isNaN(toDate.getTime())) {
-      toDate.setHours(23, 59, 59, 999);
-      createdAtFilter.lte = toDate;
-    }
-  }
-  if (Object.keys(createdAtFilter).length > 0) {
-    where.createdAt = createdAtFilter;
-  }
-
-  const andConditions: Record<string, unknown>[] = [];
-  const formTypeWhere = buildFormTypeWhere(formType);
-  if (formTypeWhere) {
-    andConditions.push(formTypeWhere);
-  }
-  if (query) {
-    andConditions.push({
-      OR: [
-        { firstName: { contains: query, mode: "insensitive" } },
-        { lastName: { contains: query, mode: "insensitive" } },
-        { email: { contains: query, mode: "insensitive" } },
-        { company: { contains: query, mode: "insensitive" } },
-        { phone: { contains: query, mode: "insensitive" } },
-      ],
-    });
-  }
-  if (andConditions.length === 1) {
-    Object.assign(where, andConditions[0]);
-  } else if (andConditions.length > 1) {
-    where.AND = andConditions;
-  }
-}
-
 export async function getCustomers(
   shop: string,
   query: string,
@@ -1305,14 +1103,26 @@ export async function getCustomers(
       status: true,
       customData: true,
       createdAt: true,
+      updatedAt: true,
+      registrationType: true,
+      approvalState: true,
+      approvalError: true,
+      approvalVerifiedAt: true,
+      approvalLeaseExpiresAt: true,
+      shopifyCompanyId: true,
+      shopifyCompanyLocationId: true,
+      shopifyCompanyContactId: true,
     } as const;
+
+    // Without a cursor, page>1 would silently re-return page 1 — force first page.
+    const effectivePage = cursorId ? page : 1;
 
     const findManyPromise =
       cursorId && direction === "backward"
         ? prisma.registration
             .findMany({
               where,
-              orderBy: { createdAt: "asc" },
+              orderBy: REGISTRATION_LIST_ORDER_ASC,
               take,
               cursor: { id: cursorId },
               skip: 1,
@@ -1321,7 +1131,7 @@ export async function getCustomers(
             .then((rows) => rows.reverse())
         : prisma.registration.findMany({
             where,
-            orderBy: { createdAt: "desc" },
+            orderBy: REGISTRATION_LIST_ORDER_DESC,
             take,
             ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
             select: listSelect,
@@ -1329,7 +1139,7 @@ export async function getCustomers(
 
     let dbCustomers: Awaited<typeof findManyPromise>;
     let totalCount: number;
-    if (!cursorId && page === 1) {
+    if (!cursorId && effectivePage === 1) {
       dbCustomers = await findManyPromise;
       totalCount =
         dbCustomers.length < take
@@ -1348,6 +1158,7 @@ export async function getCustomers(
       const raw = (c.status || "pending").toLowerCase();
       const tagStatus =
         raw === "approved" ? "approved" : raw === "denied" ? "denied" : "pending";
+      const companyIds = readRegistrationCompanyIds(c);
       return {
         registrationId: c.id,
         id: c.customerId || `db-${c.id}`,
@@ -1356,9 +1167,19 @@ export async function getCustomers(
         email: c.email,
         company: c.company ?? null,
         phone: c.phone ?? null,
-        formType: extractFormTypeFromCustomData(c.customData) ?? "wholesale",
+        formType: readRegistrationType(c) ?? "wholesale",
         tags: [`status:${tagStatus}`],
         createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+        approvalState: c.approvalState ?? null,
+        approvalError: c.approvalError ?? null,
+        approvalVerifiedAt: c.approvalVerifiedAt ? c.approvalVerifiedAt.toISOString() : null,
+        approvalLeaseExpiresAt: c.approvalLeaseExpiresAt
+          ? c.approvalLeaseExpiresAt.toISOString()
+          : null,
+        shopifyCompanyId: companyIds.shopifyCompanyId,
+        shopifyCompanyLocationId: companyIds.shopifyCompanyLocationId,
+        shopifyCompanyContactId: companyIds.shopifyCompanyContactId,
       };
     });
 
@@ -1504,6 +1325,16 @@ export async function reconcileRegistrationApprovalFromShopify(
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    // Never auto-reconcile B2B company registrations purely via email/tag lookup (must run full company approval).
+    if (extractFormTypeFromCustomData(reg.customData) === "company") {
+      await reconcileCompanyRegistration(admin, {
+        shop,
+        registrationId,
+        actorType: "system",
+        persistFindings: true,
+      }).catch(() => {});
+      return false;
+    }
 
     const gid = await resolveExistingCustomerGidByEmail(admin, em, shop, accessToken);
     if (!gid) return false;
@@ -1546,6 +1377,8 @@ export async function reconcileLinkedPendingRegistrationFromShopifyTags(
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    // Never auto-reconcile B2B company registrations purely via customer tag check.
+    if (extractFormTypeFromCustomData(reg.customData) === "company") return false;
 
     const cid = (reg.customerId || "").trim();
     if (!cid.startsWith("gid://shopify/Customer/")) return false;
@@ -1632,13 +1465,15 @@ export async function reconcilePendingRegistrationsForAutoApprovalShop(
 }
 
 /** How customer approval is configured for the shop (used by admin list + storefront config). */
-export async function getCustomerApprovalModeForShop(shop: string): Promise<"auto" | "manual"> {
+export async function getCustomerApprovalModeForShop(
+  shop: string,
+): Promise<"auto" | "manual" | "conditional"> {
   const cacheKey = shopKey(shop, "approvalMode");
   if (shop) {
-    const cached = getCache<"auto" | "manual">(cacheKey);
+    const cached = getCache<"auto" | "manual" | "conditional">(cacheKey);
     if (cached) return cached;
   }
-  let mode: "auto" | "manual" = "manual";
+  let mode: "auto" | "manual" | "conditional" = "manual";
   try {
     const settings = await getCachedAppSettings(shop);
     const parsed = parseCustomerApprovalSettings(settings?.customerApprovalSettings);
@@ -1667,6 +1502,21 @@ export interface ApproveCustomerOpts {
     company?: string | null;
     customData?: Record<string, unknown>;
   };
+  /** Phase 04 audit & workflow options (additive). */
+  actorType?: AuditActorType;
+  actorId?: string | null;
+  operationId?: string;
+  sendNotification?: boolean;
+  companyResolution?: {
+    selectedCompanyId?: string | null;
+    selectedCompanyLocationId?: string | null;
+    createSeparateCompany?: boolean;
+  };
+  /**
+   * Shopify Flow approval method. Defaults from actorType
+   * (`auto_approval` → automatic, else manual). Pass `bulk` from bulk actions.
+   */
+  flowApprovalMethod?: "manual" | "automatic" | "bulk";
 }
 
 export async function approveCustomer(
@@ -1681,16 +1531,67 @@ export async function approveCustomer(
   shopifyCompanyLocationId?: string;
   shopifyCustomerId?: string;
   shopifyCompanyContactId?: string;
+  operationId?: string;
+  approvalState?: string;
+  notificationHandled?: boolean;
 }> {
   const baseTags = opts?.approvedTags ?? (await getApprovedTags(shopDomain || ""));
   let tagsToApply = baseTags.length > 0 ? baseTags : ["status:approved"];
   const labelMap = opts?.customDataLabels ?? null;
   let shopifyCustomerId: string;
 
+  const normalizedShopDomain = (shopDomain || "").trim();
+  if (!normalizedShopDomain) {
+    throw new Error("Shop tenant is required to approve a customer.");
+  }
+
+  const flowApprovalMethod =
+    opts?.flowApprovalMethod ??
+    (opts?.actorType === "auto_approval" ? "automatic" : "manual");
+  const isAutoFlow = flowApprovalMethod === "automatic";
+
+  const emitApprovedFlow = async (args: {
+    registrationId: string;
+    previousStatus: string;
+    customerGidOrId?: string | null;
+    customData?: unknown;
+  }) => {
+    try {
+      const {
+        enqueueFlowOutboxForCurrentStatus,
+        scheduleFlowOutboxDrainBestEffort,
+        runFlowOutboxDrainBatch,
+      } = await import("../lib/shopify-flow-outbox.server");
+      await enqueueFlowOutboxForCurrentStatus({
+        shop: normalizedShopDomain,
+        registrationId: args.registrationId,
+        kind: "approved",
+        fromStatus: args.previousStatus,
+        toStatus: "approved",
+        approvalMethod: flowApprovalMethod,
+        customerGidOrId: args.customerGidOrId,
+        customData: args.customData,
+        actorType: opts?.actorType ?? "merchant_admin",
+        actorId: opts?.actorId ?? null,
+      });
+      if (isAutoFlow) {
+        scheduleFlowOutboxDrainBestEffort({ shop: normalizedShopDomain, limit: 8 });
+      } else {
+        await runFlowOutboxDrainBatch({
+          shop: normalizedShopDomain,
+          limit: 8,
+          concurrency: 1,
+        }).catch(() => {});
+      }
+    } catch (flowErr) {
+      console.warn("[FlowOutbox] approved enqueue skipped:", flowErr);
+    }
+  };
+
   if (id.startsWith("db-")) {
     const registrationId = id.slice(3);
-    const reg = await prisma.registration.findUnique({
-      where: { id: registrationId },
+    const reg = await prisma.registration.findFirst({
+      where: { id: registrationId, shop: normalizedShopDomain },
       select: {
         status: true,
         customerId: true,
@@ -1742,60 +1643,37 @@ export async function approveCustomer(
       "../lib/shopify-company.server"
     );
     if (registrationIsCompanyForm(effectiveCustomData)) {
-      // Decrypt before approve — company approve clears passwordHash after success.
-      const companyPlainPassword = reg.passwordHash ? decryptPassword(reg.passwordHash) : null;
       const companyResult = await approveCompanyRegistration(
         admin,
         registrationId,
         { ...effectiveReg, shop: reg.shop },
         tagsToApply,
-        { shopDomain: shopDomain || reg.shop, accessToken },
+        {
+          shopDomain: shopDomain || reg.shop,
+          accessToken,
+          actorType: opts?.actorType ?? "merchant_admin",
+          actorId: opts?.actorId ?? null,
+          operationId: opts?.operationId,
+          sendNotification: opts?.sendNotification ?? false,
+          companyResolution: opts?.companyResolution,
+        },
       );
-      // Legacy customer accounts: set password on the company contact customer when provided.
-      if (
-        companyPlainPassword &&
-        companyResult.customerGid &&
-        shopDomain &&
-        accessToken
-      ) {
-        const numericId = customerNumericIdFromGid(companyResult.customerGid);
-        if (numericId) {
-          try {
-            const shop = shopDomain.replace(/^https?:\/\//, "").replace(/\/$/, "");
-            const pwdRes = await fetch(
-              `https://${shop}/admin/api/${ADMIN_REST_API_VERSION}/customers/${numericId}.json`,
-              {
-                method: "PUT",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Shopify-Access-Token": accessToken,
-                },
-                body: JSON.stringify({
-                  customer: {
-                    id: Number(numericId),
-                    password: companyPlainPassword,
-                    password_confirmation: companyPlainPassword,
-                  },
-                }),
-              },
-            );
-            if (!pwdRes.ok) {
-              const errBody = await pwdRes.json().catch(() => null);
-              console.warn(
-                "[Approvefy] Company approve: could not set customer password (legacy accounts only):",
-                errBody?.errors ?? pwdRes.status,
-              );
-            }
-          } catch (pwdErr) {
-            console.warn("[Approvefy] Company approve: password update failed:", pwdErr);
-          }
-        }
-      }
+      // Phase 07: Deprecated REST PUT /customers/{id}.json password mutation removed.
+      // Classic customers set passwords directly via Shopify's account activation / login flow.
+      await emitApprovedFlow({
+        registrationId,
+        previousStatus: reg.status,
+        customerGidOrId: companyResult.customerGid,
+        customData: effectiveCustomData,
+      });
       return {
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
         shopifyCustomerId: companyResult.customerGid,
         shopifyCompanyContactId: companyResult.companyContactGid,
+        operationId: companyResult.operationId,
+        approvalState: companyResult.approvalState,
+        notificationHandled: companyResult.notificationHandled,
       };
     }
 
@@ -1829,6 +1707,12 @@ export async function approveCustomer(
           labelMap,
         );
         console.log(`Approved existing linked customer (fields + tags): ${shopifyCustomerId}`);
+        await emitApprovedFlow({
+          registrationId,
+          previousStatus: reg.status,
+          customerGidOrId: shopifyCustomerId,
+          customData: effectiveCustomData,
+        });
         return { shopifyCustomerId };
       }
     }
@@ -1845,142 +1729,21 @@ export async function approveCustomer(
         labelMap,
       );
       console.log(`Approved existing customer by registration email (fields + tags): ${shopifyCustomerId}`);
+      await emitApprovedFlow({
+        registrationId,
+        previousStatus: reg.status,
+        customerGidOrId: shopifyCustomerId,
+        customData: effectiveCustomData,
+      });
       return { shopifyCustomerId };
     }
 
-    // Decrypt the stored password so we can set it on the Shopify customer
-    const storedPwd = reg.passwordHash;
-    const plainPassword = storedPwd ? decryptPassword(storedPwd) : null;
-
     let activationUrl: string | null = null;
 
-    if (plainPassword && shopDomain && accessToken) {
-      const defaultAddress = getDefaultAddressFromRegistration(effectiveReg);
-      const customerPayload: Record<string, unknown> = {
-        first_name: effectiveReg.firstName,
-        last_name: effectiveReg.lastName,
-        email: reg.email,
-        phone: effectivePhone || undefined,
-        note: (await getNoteForShopifyCustomer(effectiveReg, shopDomain || reg.shop, labelMap)) || undefined,
-        tags: tagsToApply.join(", "),
-        password: plainPassword,
-        password_confirmation: plainPassword,
-        verified_email: true,
-        send_email_welcome: false,
-      };
-      if (marketingOptIns.email) {
-        customerPayload.email_marketing_consent = {
-          state: "subscribed",
-          opt_in_level: "single_opt_in",
-        };
-      }
-      if (marketingOptIns.sms && (effectivePhone || "").trim()) {
-        customerPayload.sms_marketing_consent = {
-          state: "subscribed",
-          opt_in_level: "single_opt_in",
-          consent_collected_from: "OTHER",
-        };
-      }
-      if (defaultAddress) {
-        const restCountryCode = resolveCountryCode(defaultAddress.country);
-        const restAddress: Record<string, unknown> = {
-          first_name: defaultAddress.first_name,
-          last_name: defaultAddress.last_name,
-          ...(defaultAddress.address1 && { address1: defaultAddress.address1 }),
-          ...(defaultAddress.city && { city: defaultAddress.city }),
-          ...(defaultAddress.zip && { zip: defaultAddress.zip }),
-          ...(restCountryCode
-            ? { country_code: restCountryCode }
-            : defaultAddress.country
-              ? { country: defaultAddress.country }
-              : {}),
-          ...(defaultAddress.company && { company: defaultAddress.company }),
-          ...(defaultAddress.phone && { phone: defaultAddress.phone }),
-          default: true,
-        };
-        const province = defaultAddress.province?.trim();
-        if (province) {
-          if (province.length <= 3 && /^[A-Za-z0-9]+$/.test(province)) {
-            restAddress.province_code = province.toUpperCase();
-          } else {
-            restAddress.province = province;
-          }
-        }
-        customerPayload.addresses = [restAddress];
-      }
-      const postCustomerRest = async (payload: Record<string, unknown>) => {
-        const res = await fetch(`https://${shopDomain}/admin/api/${ADMIN_REST_API_VERSION}/customers.json`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Shopify-Access-Token": accessToken,
-          },
-          body: JSON.stringify({ customer: payload }),
-        });
-        const data = await res.json();
-        return { res, data };
-      };
-
-      let { res: restRes, data: restData } = await postCustomerRest(customerPayload);
-
-      if ((!restRes.ok || !restData.customer) && customerPayload.addresses) {
-        const retryPayload = { ...customerPayload };
-        delete retryPayload.addresses;
-        const second = await postCustomerRest(retryPayload);
-        restRes = second.res;
-        restData = second.data;
-        if (restRes.ok && restData.customer) {
-          console.warn(
-            "[Approvefy] Customer created via REST without initial address payload (retry after address validation failure)."
-          );
-        }
-      }
-
-      if (!restRes.ok || !restData.customer) {
-        if (containsEmailTakenMessage(restData?.errors)) {
-          const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
-          if (existingByEmail) {
-            shopifyCustomerId = existingByEmail;
-            await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
-            console.log(`Approved existing customer after REST email conflict: ${shopifyCustomerId}`);
-            return { shopifyCustomerId };
-          }
-        }
-        if (isProtectedCustomerDataError(restData?.errors)) {
-          const minimalPayload = buildMinimalRestCustomerPayload(customerPayload);
-          const pcdRetry = await postCustomerRest(minimalPayload);
-          if (pcdRetry.res.ok && pcdRetry.data.customer) {
-            shopifyCustomerId = `gid://shopify/Customer/${pcdRetry.data.customer.id}`;
-            console.warn(
-              "[Approvefy] Customer created via REST with email/tags only (name and phone skipped — Protected Customer Data approval pending)."
-            );
-          } else if (containsEmailTakenMessage(pcdRetry.data?.errors)) {
-            const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
-            if (existingByEmail) {
-              shopifyCustomerId = existingByEmail;
-              await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
-              console.log(`Approved existing customer after REST PCD-retry email conflict: ${shopifyCustomerId}`);
-              return { shopifyCustomerId };
-            }
-            throw new Error("This email is already in use by another customer.");
-          } else {
-            const errMsg = pcdRetry.data.errors
-              ? formatShopifyCustomerError(pcdRetry.data.errors)
-              : "Could not create customer in Shopify. Please try again.";
-            throw new Error(errMsg);
-          }
-        } else {
-          const errMsg = restData.errors
-            ? formatShopifyCustomerError(restData.errors)
-            : "Could not create customer in Shopify. Please try again.";
-          throw new Error(errMsg);
-        }
-      } else {
-        shopifyCustomerId = `gid://shopify/Customer/${restData.customer.id}`;
-        console.log(`Customer created via REST with password: ${shopifyCustomerId}`);
-      }
-    } else {
-      // Fallback: create via GraphQL (no password), generate activation URL
+    // Phase 07: Create customers exclusively via official Admin GraphQL `customerCreate` (2026-10).
+    // Deprecated REST `POST /customers.json` and reversible password writes have been removed;
+    // Classic accounts receive an official Shopify `customerGenerateAccountActivationUrl`.
+    {
       const noteForShopify =
         (await getNoteForShopifyCustomer(effectiveReg, shopDomain || reg.shop, labelMap)) || undefined;
       const input: Record<string, unknown> = {
@@ -1991,6 +1754,8 @@ export async function approveCustomer(
         note: noteForShopify,
         tags: tagsToApply,
       };
+      // CustomerInput (Admin GraphQL 2026-04+) has no `addresses` field.
+      // Addresses are synced after create via customerAddressCreate/Update.
       if (marketingOptIns.email) {
         input.emailMarketingConsent = {
           marketingState: "SUBSCRIBED",
@@ -2012,6 +1777,12 @@ export async function approveCustomer(
             shopifyCustomerId = existingByEmail;
             await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
             console.log(`Approved existing customer after GraphQL email conflict: ${shopifyCustomerId}`);
+            await emitApprovedFlow({
+              registrationId,
+              previousStatus: reg.status,
+              customerGidOrId: shopifyCustomerId,
+              customData: effectiveCustomData,
+            });
             return { shopifyCustomerId };
           }
         }
@@ -2031,6 +1802,12 @@ export async function approveCustomer(
               shopifyCustomerId = existingByEmail;
               await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
               console.log(`Approved existing customer after GraphQL PCD-retry email conflict: ${shopifyCustomerId}`);
+              await emitApprovedFlow({
+                registrationId,
+                previousStatus: reg.status,
+                customerGidOrId: shopifyCustomerId,
+                customData: effectiveCustomData,
+              });
               return { shopifyCustomerId };
             }
             throw new Error("This email is already in use by another customer.");
@@ -2096,9 +1873,9 @@ export async function approveCustomer(
       await mutateCustomerTags(admin, shopifyCustomerId, [], marketingTags);
     }
 
-    // Update registration and clear stored password (Prisma update — reliable vs raw SQL edge cases)
-    await prisma.registration.update({
-      where: { id: registrationId },
+    // Update registration and clear stored password (tenant-scoped)
+    await prisma.registration.updateMany({
+      where: { id: registrationId, shop: normalizedShopDomain },
       data: {
         customerId: shopifyCustomerId,
         status: "approved",
@@ -2107,32 +1884,111 @@ export async function approveCustomer(
       },
     });
     console.log(`Customer created in Shopify on approve: ${shopifyCustomerId}`);
+
+    // Customer metafield mapping AFTER customer GID is durable; BEFORE Flow drain when possible.
+    // Flow approved may still race ahead of metafield sync on crash — documented ordering.
+    await syncMappedCustomerMetafieldsAfterApproval(admin, {
+      shop: normalizedShopDomain,
+      registrationId,
+      customerGid: shopifyCustomerId,
+      registration: {
+        email: effectiveReg.email,
+        firstName: effectiveReg.firstName,
+        lastName: effectiveReg.lastName,
+        phone: effectiveReg.phone,
+        company: effectiveReg.company,
+        customData: effectiveCustomData,
+        status: "approved",
+      },
+    });
+
+    await emitApprovedFlow({
+      registrationId,
+      previousStatus: reg.status,
+      customerGidOrId: shopifyCustomerId,
+      customData: effectiveCustomData,
+    });
     return { activationUrl, shopifyCustomerId };
   }
 
-  // Existing Shopify customer (non db-* id) — sync registration fields + tags + DB
-  shopifyCustomerId = id;
+  // Existing Shopify customer (non db-* id) — normalize numeric & GID identifiers
+  const normalizedCustomerIds = normalizeShopifyCustomerIdentifiers(id);
+  shopifyCustomerId = normalizedCustomerIds.gid ?? id;
 
   const linkedReg = await prisma.registration.findFirst({
     where: {
-      OR: [
-        { customerId: shopifyCustomerId },
-        { customerId: shopifyCustomerId.replace(/^gid:\/\/shopify\/Customer\//, "") },
-      ],
-      ...(shopDomain ? { shop: shopDomain } : {}),
+      shop: normalizedShopDomain,
+      customerId: { in: normalizedCustomerIds.variants.length > 0 ? normalizedCustomerIds.variants : [shopifyCustomerId] },
     },
     orderBy: { createdAt: "desc" },
     select: {
+      id: true,
+      email: true,
       firstName: true,
       lastName: true,
       phone: true,
       note: true,
       company: true,
       customData: true,
+      registrationType: true,
       shop: true,
+      customerId: true,
     },
   });
   if (linkedReg) {
+    // Phase 04 unification: NEVER allow existing Shopify customer GID approval to bypass verified B2B company approval!
+    const linkedType = readRegistrationType(linkedReg);
+    if (linkedType === "company") {
+      const effectiveCustomData =
+        opts?.registrationPatch?.customData && typeof opts.registrationPatch.customData === "object"
+          ? opts.registrationPatch.customData
+          : linkedReg.customData;
+      const formTags = extractFormCustomerTagsFromCustomData(effectiveCustomData);
+      if (formTags.length > 0) {
+        tagsToApply = mergeUniqueCustomerTags(tagsToApply, formTags);
+      }
+      const { approveCompanyRegistration } = await import("../lib/shopify-company.server");
+      const companyResult = await approveCompanyRegistration(
+        admin,
+        linkedReg.id,
+        {
+          email: linkedReg.email,
+          firstName: opts?.registrationPatch?.firstName ?? linkedReg.firstName,
+          lastName: opts?.registrationPatch?.lastName ?? linkedReg.lastName,
+          phone: opts?.registrationPatch?.phone !== undefined ? opts.registrationPatch.phone : linkedReg.phone,
+          company: opts?.registrationPatch?.company !== undefined ? opts.registrationPatch.company : linkedReg.company,
+          customData: effectiveCustomData,
+          shop: linkedReg.shop,
+          customerId: linkedReg.customerId ?? shopifyCustomerId,
+        },
+        tagsToApply,
+        {
+          shopDomain: normalizedShopDomain,
+          accessToken,
+          actorType: opts?.actorType ?? "merchant_admin",
+          actorId: opts?.actorId ?? null,
+          operationId: opts?.operationId,
+          sendNotification: opts?.sendNotification ?? false,
+          companyResolution: opts?.companyResolution,
+        },
+      );
+      await emitApprovedFlow({
+        registrationId: linkedReg.id,
+        previousStatus: "pending",
+        customerGidOrId: companyResult.customerGid ?? shopifyCustomerId,
+        customData: effectiveCustomData,
+      });
+      return {
+        shopifyCompanyId: companyResult.companyGid,
+        shopifyCompanyLocationId: companyResult.locationGid,
+        shopifyCustomerId: companyResult.customerGid ?? shopifyCustomerId,
+        shopifyCompanyContactId: companyResult.companyContactGid,
+        operationId: companyResult.operationId,
+        approvalState: companyResult.approvalState,
+        notificationHandled: companyResult.notificationHandled,
+      };
+    }
+
     const formTags = extractFormCustomerTagsFromCustomData(linkedReg.customData);
     if (formTags.length > 0) {
       tagsToApply = mergeUniqueCustomerTags(tagsToApply, formTags);
@@ -2163,7 +2019,7 @@ export async function approveCustomer(
   try {
     await prisma.$transaction([
       prisma.registration.updateMany({
-        where: { customerId: shopifyCustomerId },
+        where: { shop: normalizedShopDomain, customerId: shopifyCustomerId },
         data: {
           status: "approved",
           reviewedAt: new Date(),
@@ -2194,6 +2050,28 @@ export async function approveCustomer(
   }
 
   console.log(`Customer ${shopifyCustomerId} approved successfully`);
+  if (linkedReg) {
+    await syncMappedCustomerMetafieldsAfterApproval(admin, {
+      shop: normalizedShopDomain,
+      registrationId: linkedReg.id,
+      customerGid: shopifyCustomerId,
+      registration: {
+        email: linkedReg.email,
+        firstName: linkedReg.firstName,
+        lastName: linkedReg.lastName,
+        phone: linkedReg.phone,
+        company: linkedReg.company,
+        customData: linkedReg.customData,
+        status: "approved",
+      },
+    });
+    await emitApprovedFlow({
+      registrationId: linkedReg.id,
+      previousStatus: "pending",
+      customerGidOrId: shopifyCustomerId,
+      customData: linkedReg.customData,
+    });
+  }
   return { activationUrl, shopifyCustomerId };
 }
 
@@ -2202,47 +2080,117 @@ export async function approveCustomer(
 
 export async function denyCustomer(
   admin: AdminGraphQL,
-  id: string
-): Promise<void> {
-  if (id.startsWith("db-")) {
-    const registrationId = id.slice(3);
-    try {
-      await prisma.registration.update({
-        where: { id: registrationId },
-        data: { status: "denied", reviewedAt: new Date() },
-      });
-      console.log(`Registration ${registrationId} denied (DB only)`);
-    } catch (dbError) {
-      console.warn("Could not update registration in DB:", dbError);
-      throw new Error(`Registration not found: ${registrationId}`);
-    }
-    return;
+  id: string,
+  shop: string,
+  opts?: {
+    actorType?: AuditActorType;
+    actorId?: string | null;
+    operationId?: string;
+    sendNotification?: boolean;
+    /** Shopify Flow rejection method (`bulk` for bulk deny). */
+    flowApprovalMethod?: "manual" | "bulk";
+  },
+): Promise<{
+  independentPermissionsRemaining?: boolean;
+  independentRoleCount?: number;
+  safeNotice?: string;
+  notificationHandled?: boolean;
+}> {
+  const normalizedShop = (shop || "").trim();
+  if (!normalizedShop) {
+    throw new Error("Shop tenant is required to deny a customer.");
   }
 
-  // Existing Shopify customer — update tags and DB
-  const customerId = id;
+  const approvedTags = await getApprovedTags(normalizedShop);
+  let targetRegistrationId: string | null = null;
+  let previousStatus: string | null = null;
+  let previousCustomerId: string | null = null;
+  let previousCustomData: unknown = null;
+  if (id.startsWith("db-")) {
+    targetRegistrationId = id.slice(3);
+    const prior = await prisma.registration.findFirst({
+      where: { id: targetRegistrationId, shop: normalizedShop },
+      select: { status: true, customerId: true, customData: true },
+    });
+    previousStatus = prior?.status ?? null;
+    previousCustomerId = prior?.customerId ?? null;
+    previousCustomData = prior?.customData ?? null;
+  } else {
+    const idVariants = normalizeShopifyCustomerIdentifiers(id).variants;
+    const found = await prisma.registration.findFirst({
+      where: {
+        shop: normalizedShop,
+        customerId: { in: idVariants.length > 0 ? idVariants : [id] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, status: true, customerId: true, customData: true },
+    });
+    targetRegistrationId = found?.id ?? null;
+    previousStatus = found?.status ?? null;
+    previousCustomerId = found?.customerId ?? null;
+    previousCustomData = found?.customData ?? null;
+  }
+
+  if (targetRegistrationId) {
+    // Phase 04 shared, lease-coordinated, scoped revocation workflow
+    const result = await executeRejectionOrRevocation(admin, {
+      shop: normalizedShop,
+      registrationId: targetRegistrationId,
+      approvedTagsToRemove: approvedTags,
+      actorType: opts?.actorType ?? "merchant_admin",
+      actorId: opts?.actorId ?? null,
+      operationId: opts?.operationId,
+      sendNotification: opts?.sendNotification ?? false,
+    });
+    if (!result.ok) {
+      throw new Error(result.safeError || "Could not reject or revoke customer approval.");
+    }
+    // Emit rejected only for authoritative status transitions (not already_revoked no-ops).
+    if (previousStatus && previousStatus !== "denied") {
+      try {
+        const {
+          enqueueFlowOutboxForCurrentStatus,
+          runFlowOutboxDrainBatch,
+        } = await import("../lib/shopify-flow-outbox.server");
+        await enqueueFlowOutboxForCurrentStatus({
+          shop: normalizedShop,
+          registrationId: targetRegistrationId,
+          kind: "rejected",
+          fromStatus: previousStatus,
+          toStatus: "denied",
+          approvalMethod: opts?.flowApprovalMethod ?? "manual",
+          customerGidOrId: previousCustomerId,
+          customData: previousCustomData,
+          actorType: opts?.actorType ?? "merchant_admin",
+          actorId: opts?.actorId ?? null,
+        });
+        await runFlowOutboxDrainBatch({
+          shop: normalizedShop,
+          limit: 8,
+          concurrency: 1,
+        }).catch(() => {});
+      } catch (flowErr) {
+        console.warn("[FlowOutbox] rejected enqueue skipped:", flowErr);
+      }
+    }
+    return {
+      independentPermissionsRemaining: result.independentPermissionsRemaining,
+      independentRoleCount: result.independentRoleCount,
+      safeNotice: result.safeError,
+      notificationHandled: opts?.sendNotification === true,
+    };
+  }
+
+  // Fallback for legacy Shopify-only customer without a DB registration row
+  const customerId = normalizeShopifyCustomerIdentifiers(id).gid ?? id;
   await mutateCustomerTags(
     admin,
     customerId,
-    ["status:pending", "status:approved"],
+    mergeUniqueCustomerTags(["status:pending", "status:approved"], approvedTags),
     ["status:denied"],
   );
-
-  try {
-    await prisma.$transaction([
-      prisma.registration.updateMany({
-        where: { customerId },
-        data: {
-          status: "denied",
-          reviewedAt: new Date(),
-        },
-      }),
-    ]);
-  } catch (dbError) {
-    console.warn("Could not update registration record in DB:", dbError);
-  }
-
-  console.log(`Customer ${customerId} denied successfully`);
+  console.log(`Customer ${customerId} denied (Shopify-only fallback)`);
+  return { notificationHandled: false };
 }
 
 // ─── Save Registration to Database ───
@@ -2259,7 +2207,15 @@ export async function saveRegistration(
     passwordHash?: string;
     customData?: Record<string, string>;
     note?: string;
-  }
+  },
+  opts?: {
+    /**
+     * `schedule` (default): queue + background deliver submitted.
+     * `queue-only`: durable marker only (auto-approve will deliver submitted before approved).
+     * `none`: skip Flow emission.
+     */
+    flowEmitMode?: "schedule" | "queue-only" | "none";
+  },
 ) {
   try {
     const createData: Record<string, unknown> = {
@@ -2275,6 +2231,39 @@ export async function saveRegistration(
       note: data.note || null,
       status: "pending",
     };
+    const flowMode = opts?.flowEmitMode ?? "schedule";
+    if (flowMode !== "none") {
+      try {
+        const { createRegistrationWithSubmittedFlowEvent, scheduleFlowOutboxDrainBestEffort } =
+          await import("../lib/shopify-flow-outbox.server");
+        const created = await createRegistrationWithSubmittedFlowEvent({
+          shop,
+          data: {
+            customerId: data.customerId,
+            email: data.email,
+            firstName: data.firstName,
+            lastName: data.lastName,
+            phone: data.phone || null,
+            company: data.company || null,
+            passwordHash: data.passwordHash || null,
+            customData: data.customData,
+            note: data.note || null,
+          },
+        });
+        if (created?.registration?.id) {
+          console.log(`Registration saved to DB: ${created.registration.id}`);
+          if (flowMode === "schedule") {
+            scheduleFlowOutboxDrainBestEffort({ shop, limit: 5 });
+          }
+          return await prisma.registration.findFirst({
+            where: { id: created.registration.id, shop },
+          });
+        }
+      } catch (flowErr) {
+        console.warn("[FlowOutbox] durable submitted create failed, falling back:", flowErr);
+      }
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const registration = await (prisma.registration.create as any)({
       data: createData,
@@ -2442,6 +2431,7 @@ export async function getRegistrationDetails(
   id: string,
   shop: string
 ): Promise<{
+  registrationId: string;
   customerId: string | null;
   firstName: string;
   lastName: string;
@@ -2454,17 +2444,29 @@ export async function getRegistrationDetails(
   createdAt: Date;
   reviewedAt: Date | null;
   reviewedBy: string | null;
+  shopifyCompanyId: string | null;
+  shopifyCompanyLocationId: string | null;
+  shopifyCompanyContactId: string | null;
+  registrationType: string | null;
+  approvalState: string | null;
+  approvalError: string | null;
+  approvalVerifiedAt: Date | null;
+  approvalOperationId: string | null;
+  approvalVersion: number;
+  approvalLeaseExpiresAt: Date | null;
 } | null> {
   const isDbOnly = id.startsWith("db-");
   const registrationId = isDbOnly ? id.slice(3) : null;
+  const idVariants = isDbOnly ? [] : normalizeShopifyCustomerIdentifiers(id).variants;
 
   const where = isDbOnly
     ? { id: registrationId!, shop }
-    : { customerId: id, shop };
+    : { customerId: { in: idVariants.length > 0 ? idVariants : [id] }, shop };
 
   const reg = await prisma.registration.findFirst({
     where,
     select: {
+      id: true,
       customerId: true,
       firstName: true,
       lastName: true,
@@ -2477,11 +2479,23 @@ export async function getRegistrationDetails(
       createdAt: true,
       reviewedAt: true,
       reviewedBy: true,
+      shopifyCompanyId: true,
+      shopifyCompanyLocationId: true,
+      shopifyCompanyContactId: true,
+      registrationType: true,
+      approvalState: true,
+      approvalError: true,
+      approvalVerifiedAt: true,
+      approvalOperationId: true,
+      approvalVersion: true,
+      approvalLeaseExpiresAt: true,
     },
   });
 
   if (!reg) return null;
+  const companyIds = readRegistrationCompanyIds(reg);
   return {
+    registrationId: reg.id,
     customerId: reg.customerId,
     firstName: reg.firstName,
     lastName: reg.lastName,
@@ -2494,63 +2508,16 @@ export async function getRegistrationDetails(
     createdAt: reg.createdAt,
     reviewedAt: reg.reviewedAt,
     reviewedBy: reg.reviewedBy,
-  };
-}
-
-// Lightweight version without customData (for faster initial page load)
-export async function getRegistrationDetailsLite(
-  id: string,
-  shop: string
-): Promise<{
-  customerId: string | null;
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone: string | null;
-  company: string | null;
-  status: string;
-  note: string | null;
-  createdAt: Date;
-  reviewedAt: Date | null;
-  reviewedBy: string | null;
-} | null> {
-  const isDbOnly = id.startsWith("db-");
-  const registrationId = isDbOnly ? id.slice(3) : null;
-
-  const where = isDbOnly
-    ? { id: registrationId!, shop }
-    : { customerId: id, shop };
-
-  const reg = await prisma.registration.findFirst({
-    where,
-    select: {
-      customerId: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      company: true,
-      status: true,
-      note: true,
-      createdAt: true,
-      reviewedAt: true,
-      reviewedBy: true,
-    },
-  });
-
-  if (!reg) return null;
-  return {
-    customerId: reg.customerId,
-    firstName: reg.firstName,
-    lastName: reg.lastName,
-    email: reg.email,
-    phone: reg.phone,
-    company: reg.company,
-    status: reg.status,
-    note: reg.note,
-    createdAt: reg.createdAt,
-    reviewedAt: reg.reviewedAt,
-    reviewedBy: reg.reviewedBy,
+    shopifyCompanyId: companyIds.shopifyCompanyId,
+    shopifyCompanyLocationId: companyIds.shopifyCompanyLocationId,
+    shopifyCompanyContactId: companyIds.shopifyCompanyContactId,
+    registrationType: readRegistrationType(reg),
+    approvalState: reg.approvalState ?? null,
+    approvalError: reg.approvalError ?? null,
+    approvalVerifiedAt: reg.approvalVerifiedAt ?? null,
+    approvalOperationId: reg.approvalOperationId ?? null,
+    approvalVersion: reg.approvalVersion,
+    approvalLeaseExpiresAt: reg.approvalLeaseExpiresAt ?? null,
   };
 }
 
@@ -2794,18 +2761,6 @@ async function syncCustomerDefaultAddress(
   }
 }
 
-// ─── Get registration email (for db-* ids) ───
-
-export async function getRegistrationEmail(dbId: string): Promise<string | null> {
-  if (!dbId.startsWith("db-")) return null;
-  const registrationId = dbId.slice(3);
-  const reg = await prisma.registration.findUnique({
-    where: { id: registrationId },
-    select: { email: true },
-  });
-  return reg?.email ?? null;
-}
-
 type NotificationRecipient = {
   email: string | null;
   firstName: string | null;
@@ -2819,8 +2774,8 @@ export async function getCustomerNotificationRecipient(
 ): Promise<NotificationRecipient> {
   if (customerId.startsWith("db-")) {
     const registrationId = customerId.slice(3);
-    const reg = await prisma.registration.findUnique({
-      where: { id: registrationId },
+    const reg = await prisma.registration.findFirst({
+      where: { id: registrationId, shop },
       select: { email: true, firstName: true },
     });
     return {
@@ -2867,26 +2822,6 @@ export async function getCustomerNotificationRecipient(
   }
 }
 
-/** Get customer email for rejection notification (from Registration or Shopify). */
-export async function getCustomerEmailForRejection(
-  admin: AdminGraphQL,
-  shop: string,
-  customerId: string
-): Promise<string | null> {
-  const recipient = await getCustomerNotificationRecipient(admin, shop, customerId);
-  return recipient.email;
-}
-
-/** Get customer first name for approval/rejection emails. */
-export async function getCustomerFirstNameForEmail(
-  admin: AdminGraphQL,
-  shop: string,
-  customerId: string
-): Promise<string | null> {
-  const recipient = await getCustomerNotificationRecipient(admin, shop, customerId);
-  return recipient.firstName;
-}
-
 // ─── Delete Customer ───
 // deleteMode: "shopify" = Shopify only, "app" = app DB only, "both" = Shopify customer + company + app DB
 
@@ -2910,36 +2845,6 @@ function registrationCustomerIdVariants(customerId: string): string[] {
     if (digits) variants.add(`gid://shopify/Customer/${digits}`);
   }
   return [...variants];
-}
-
-async function resolveCompanyIdsFromShopifyCustomer(
-  admin: AdminGraphQL,
-  customerGid: string,
-): Promise<string[]> {
-  try {
-    const res = await admin.graphql(
-      `#graphql
-      query CompanyIdsFromCustomer($id: ID!) {
-        customer(id: $id) {
-          companyContactProfiles {
-            company { id }
-          }
-        }
-      }`,
-      { variables: { id: customerGid } },
-    );
-    const data = await res.json();
-    const profiles = data.data?.customer?.companyContactProfiles as
-      | Array<{ company?: { id?: string } }>
-      | undefined;
-    if (!Array.isArray(profiles)) return [];
-    return profiles
-      .map((p) => normalizeShopifyCompanyGid(p?.company?.id || ""))
-      .filter(Boolean);
-  } catch (e) {
-    console.warn("[Approvefy] Could not resolve company from customer:", customerGid, e);
-    return [];
-  }
 }
 
 async function deleteShopifyCompanyById(admin: AdminGraphQL, companyGid: string): Promise<void> {
@@ -3002,11 +2907,65 @@ async function deleteShopifyCustomerById(admin: AdminGraphQL, customerGid: strin
   }
 }
 
+/**
+ * Verifies a Shopify B2B Company is NOT shared across multiple contacts or existing orders
+ * before permitting deletion (prevents destructive deletion of shared merchant companies).
+ */
+export async function isShopifyCompanySafeToDelete(
+  admin: AdminGraphQL,
+  companyGid: string
+): Promise<{ safe: boolean; reason?: string }> {
+  try {
+    const res = await admin.graphql(
+      `#graphql
+      query CompanyDeleteSafetyCheck($id: ID!) {
+        company(id: $id) {
+          id
+          contactCount
+          ordersCount {
+            count
+          }
+        }
+      }`,
+      { variables: { id: companyGid } }
+    );
+    const json = await res.json();
+    const company = json?.data?.company as
+      | { id?: string; contactCount?: number; orderCount?: number; ordersCount?: { count?: number } }
+      | null
+      | undefined;
+    if (!company?.id) {
+      return { safe: false, reason: "Company not found or inaccessible." };
+    }
+    const orderCount =
+      typeof company.ordersCount?.count === "number"
+        ? company.ordersCount.count
+        : typeof company.orderCount === "number"
+          ? company.orderCount
+          : 0;
+    if (orderCount > 0) {
+      return { safe: false, reason: "Company has existing orders; refusing to delete." };
+    }
+    if (typeof company.contactCount === "number" && company.contactCount > 1) {
+      return { safe: false, reason: "Company is shared across multiple contacts; refusing to delete." };
+    }
+    return { safe: true };
+  } catch {
+    return { safe: false, reason: "Unable to verify company safety; refusing to delete." };
+  }
+}
+
 export async function deleteCustomer(
   admin: AdminGraphQL,
   id: string,
-  deleteMode: "shopify" | "app" | "both" = "both"
+  deleteMode: "shopify" | "app" | "both" = "both",
+  shop?: string
 ): Promise<void> {
+  const normalizedShop = (shop || "").trim();
+  if (!normalizedShop) {
+    throw new Error("Shop tenant is required to delete a customer.");
+  }
+
   const isDbOnly = id.startsWith("db-");
   const registrationId = isDbOnly ? id.slice(3) : null;
 
@@ -3019,22 +2978,25 @@ export async function deleteCustomer(
 
   let regs: RegRow[] = [];
   if (isDbOnly && registrationId) {
-    const row = await prisma.registration.findUnique({
-      where: { id: registrationId },
+    const row = await prisma.registration.findFirst({
+      where: { id: registrationId, shop: normalizedShop },
       select: { id: true, shop: true, customerId: true, customData: true },
     });
-    if (row) regs = [row];
+    if (!row) {
+      throw new Error("Registration not found.");
+    }
+    regs = [row];
   } else {
     const customerIdVariants = registrationCustomerIdVariants(id);
     regs = await prisma.registration.findMany({
-      where: { customerId: { in: customerIdVariants } },
+      where: { shop: normalizedShop, customerId: { in: customerIdVariants } },
       select: { id: true, shop: true, customerId: true, customData: true },
     });
   }
 
-  const shopForAnalyticsInvalidation = regs[0]?.shop ?? null;
+  const shopForAnalyticsInvalidation = normalizedShop;
 
-  // Delete from Shopify (customer + linked B2B company)
+  // Delete from Shopify (customer + ONLY explicitly linked non-shared B2B company)
   if (deleteMode === "shopify" || deleteMode === "both") {
     const companyIds = new Set<string>();
     const customerIds = new Set<string>();
@@ -3053,14 +3015,14 @@ export async function deleteCustomer(
       if (listCustomerGid) customerIds.add(listCustomerGid);
     }
 
-    // Fallback: company id may be missing from customData — resolve via customer profiles.
-    for (const customerGid of customerIds) {
-      const resolved = await resolveCompanyIdsFromShopifyCustomer(admin, customerGid);
-      for (const companyGid of resolved) companyIds.add(companyGid);
-    }
-
-    // Company first, then customer (company contacts reference the customer).
+    // Safety: NEVER blindly delete companies via resolveCompanyIdsFromShopifyCustomer().
+    // Only delete an explicitly recorded Approvefy company when verified NOT shared and having 0 orders.
     for (const companyGid of companyIds) {
+      const safety = await isShopifyCompanySafeToDelete(admin, companyGid);
+      if (!safety.safe) {
+        console.warn("[Approvefy] Skipping companyDelete for", companyGid, "-", safety.reason);
+        continue;
+      }
       await deleteShopifyCompanyById(admin, companyGid);
     }
     for (const customerGid of customerIds) {
@@ -3068,29 +3030,38 @@ export async function deleteCustomer(
     }
   }
 
-  // Delete from app DB (and Supabase b2b-uploads files for those registrations)
+  // Delete from app DB (strictly tenant-scoped, plus owned Storage files)
   if (deleteMode === "app" || deleteMode === "both") {
     try {
-      if (regs.length === 0 && isDbOnly && registrationId) {
-        await prisma.registration.delete({ where: { id: registrationId } }).catch(() => {});
-      } else {
+      await Promise.all(
+        regs.map(async (reg) => {
+          if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
+            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>);
+          }
+        }),
+      );
+      if (regs.length > 0) {
+        const regIds = regs.map((r) => r.id);
+        const fileRows = await prisma.registrationFile.findMany({
+          where: { shop: normalizedShop, registrationId: { in: regIds } },
+          select: { id: true, bucket: true, objectPath: true },
+        });
         await Promise.all(
-          regs.map(async (reg) => {
-            if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
-              await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>);
-            }
-          }),
+          fileRows.map((f) =>
+            deleteSupabaseFilesFromCustomData({ _file: `storage://${f.bucket}/${f.objectPath}` }).catch(() => {}),
+          ),
         );
-        if (regs.length > 0) {
-          await prisma.registration.deleteMany({
-            where: { id: { in: regs.map((r) => r.id) } },
+        if (fileRows.length > 0) {
+          await prisma.registrationFile.deleteMany({
+            where: { shop: normalizedShop, id: { in: fileRows.map((f) => f.id) } },
           });
         }
+        await prisma.registration.deleteMany({
+          where: { shop: normalizedShop, id: { in: regIds } },
+        });
       }
-      console.log(`Customer ${id} deleted from app DB`);
-      if (shopForAnalyticsInvalidation) {
-        invalidateAnalyticsCache(shopForAnalyticsInvalidation);
-      }
+      console.log(`Customer ${id} deleted from app DB for shop ${normalizedShop}`);
+      invalidateAnalyticsCache(shopForAnalyticsInvalidation);
     } catch {
       /* registration may not exist in DB */
     }

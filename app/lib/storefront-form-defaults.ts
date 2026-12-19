@@ -121,30 +121,6 @@ export function resolveLocalizedStorefrontDescription(
     return loc || null;
 }
 
-/** @deprecated Use resolveLocalizedStorefrontHeading — do not inject English on the API. */
-export function resolveStorefrontHeadingForFormType(
-    formType: string | null | undefined,
-    heading: string | null | undefined,
-): string | null {
-    const trimmed = typeof heading === "string" ? heading.trim() : "";
-    if (trimmed && !isBuiltinEnglishStorefrontHeading(trimmed, formType)) {
-        return trimmed;
-    }
-    return null;
-}
-
-/** @deprecated Use resolveLocalizedStorefrontDescription — do not inject English on the API. */
-export function resolveStorefrontDescriptionForFormType(
-    formType: string | null | undefined,
-    description: string | null | undefined,
-): string | null {
-    const trimmed = typeof description === "string" ? description.trim() : "";
-    if (trimmed && !isBuiltinEnglishStorefrontDescription(trimmed, formType)) {
-        return trimmed;
-    }
-    return null;
-}
-
 /** True when the value is the built-in English submit label (not merchant-customized copy). */
 export function isBuiltinEnglishStorefrontSubmitButton(value: string | null | undefined): boolean {
     const v = (value || "").trim();
@@ -195,8 +171,6 @@ export function normalizeStorefrontCopyForDb(
     if (kind === "description" && isBuiltinEnglishStorefrontDescription(trimmed, formType)) return null;
     return trimmed;
 }
-
-export type StorefrontFormDefaultCopyKey = keyof typeof STOREFRONT_FORM_DEFAULTS_EN;
 
 /** Default heading text for Form Builder fields (written in, not only as placeholder). */
 export function defaultStorefrontHeadingForFormType(formType: string | null | undefined): string {

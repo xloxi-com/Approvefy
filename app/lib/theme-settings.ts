@@ -1,6 +1,34 @@
+import { approvefyFormEl, approvefyFormRoot } from "./appearance-selectors";
+
 export type TextAlignOption = "left" | "center" | "right";
+export type AppearanceMode = "theme_inherit" | "custom";
+export type SpacingDensity = "compact" | "comfortable";
+export type CardLayout = "card" | "borderless";
+export type CardShadowOption = "none" | "soft" | "medium";
+export type InputBorderStyle = "solid" | "underline";
+export type ButtonWidthOption = "full" | "auto";
+export type ButtonStyleOption = "solid" | "outline";
 
 export type ThemeSettings = {
+  appearanceMode: AppearanceMode;
+  formAlign: TextAlignOption;
+  spacingDensity: SpacingDensity;
+  cardLayout: CardLayout;
+  cardBorder: string;
+  cardShadow: CardShadowOption;
+  cardRadius: string;
+  cardPadding: string;
+  labelColor: string;
+  inputText: string;
+  inputHeight: string;
+  inputBorderWidth: string;
+  inputBorderStyle: InputBorderStyle;
+  buttonHeight: string;
+  buttonWidth: ButtonWidthOption;
+  buttonStyle: ButtonStyleOption;
+  successColor: string;
+  /** When true (default in theme inherit), storefront uses theme fonts instead of fontFamily. */
+  inheritThemeFont: boolean;
   fontFamily: string;
   cardBg: string;
   cardText: string;
@@ -37,8 +65,30 @@ export type ThemeSettings = {
 const SYSTEM_FONT_STACK =
   'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
-/** Light preset – default theme. */
+/**
+ * Authoritative professional defaults for new forms, templates (via spread),
+ * Reset to theme defaults, Live Preview, and storefront CSS fallbacks.
+ * Existing saved merchant themeSettings are never silently rewritten.
+ */
 export const THEME_DEFAULTS: ThemeSettings = {
+  appearanceMode: "theme_inherit",
+  formAlign: "center",
+  spacingDensity: "comfortable",
+  cardLayout: "card",
+  cardBorder: "#e2e8f0",
+  cardShadow: "soft",
+  cardRadius: "12px",
+  cardPadding: "32px",
+  labelColor: "#0f172a",
+  inputText: "#0f172a",
+  inputHeight: "44px",
+  inputBorderWidth: "1px",
+  inputBorderStyle: "solid",
+  buttonHeight: "44px",
+  buttonWidth: "full",
+  buttonStyle: "solid",
+  successColor: "#16a34a",
+  inheritThemeFont: true,
   fontFamily: SYSTEM_FONT_STACK,
   cardBg: "#ffffff",
   cardText: "#111827",
@@ -50,16 +100,16 @@ export const THEME_DEFAULTS: ThemeSettings = {
   formDescriptionTextAlignMobile: "center",
   baseFontSize: "14px",
   formTitleFontSize: "28px",
-  formDescriptionFontSize: "15px",
-  labelFontSize: "15px",
-  inputFontSize: "15px",
-  buttonFontSize: "15px",
+  formDescriptionFontSize: "14px",
+  labelFontSize: "14px",
+  inputFontSize: "14px",
+  buttonFontSize: "14px",
   primaryButtonBg: "#111827",
   primaryButtonText: "#ffffff",
   inputBg: "#ffffff",
   inputBorder: "#d1d5db",
   inputRadius: "8px",
-  buttonRadius: "10px",
+  buttonRadius: "8px",
   containerMaxWidth: "700px",
   accentColor: "#003128",
   errorColor: "#dc2626",
@@ -132,9 +182,20 @@ export function choiceGapFromInputFontSize(inputFontSize: string): string {
   return `${Math.max(6, Math.round(base * 0.533))}px`;
 }
 
-/** Sliders / continuous controls — debounce live preview updates. Discrete selects (alignment) apply immediately. */
+/**
+ * Continuous controls (colors, px sizes) — debounce live preview CSS rebuilds.
+ * Discrete selects (alignment, mode, layout, fonts) are omitted so they apply immediately.
+ */
 const THEME_PREVIEW_DEBOUNCED_KEYS: (keyof ThemeSettings)[] = [
-  "fontFamily",
+  "cardBorder",
+  "cardRadius",
+  "cardPadding",
+  "labelColor",
+  "inputText",
+  "inputHeight",
+  "inputBorderWidth",
+  "buttonHeight",
+  "successColor",
   "cardBg",
   "cardText",
   "headingColor",
@@ -162,6 +223,24 @@ export function themePreviewNeedsDebounce(prev: ThemeSettings, next: ThemeSettin
 
 export function themeSettingsEqual(a: ThemeSettings, b: ThemeSettings): boolean {
   return (
+    a.appearanceMode === b.appearanceMode &&
+    a.formAlign === b.formAlign &&
+    a.spacingDensity === b.spacingDensity &&
+    a.cardLayout === b.cardLayout &&
+    a.cardBorder === b.cardBorder &&
+    a.cardShadow === b.cardShadow &&
+    a.cardRadius === b.cardRadius &&
+    a.cardPadding === b.cardPadding &&
+    a.labelColor === b.labelColor &&
+    a.inputText === b.inputText &&
+    a.inputHeight === b.inputHeight &&
+    a.inputBorderWidth === b.inputBorderWidth &&
+    a.inputBorderStyle === b.inputBorderStyle &&
+    a.buttonHeight === b.buttonHeight &&
+    a.buttonWidth === b.buttonWidth &&
+    a.buttonStyle === b.buttonStyle &&
+    a.successColor === b.successColor &&
+    a.inheritThemeFont === b.inheritThemeFont &&
     a.fontFamily === b.fontFamily &&
     a.cardBg === b.cardBg &&
     a.cardText === b.cardText &&
@@ -218,6 +297,64 @@ function normalizeTextAlign(raw: unknown, fallback: TextAlignOption): TextAlignO
   return fallback;
 }
 
+function normalizeEnum<T extends string>(
+  raw: unknown,
+  allowed: readonly T[],
+  fallback: T
+): T {
+  if (typeof raw === "string") {
+    const v = raw.trim() as T;
+    if ((allowed as readonly string[]).includes(v)) return v;
+  }
+  return fallback;
+}
+
+function normalizeBoolean(raw: unknown, fallback: boolean): boolean {
+  if (typeof raw === "boolean") return raw;
+  if (raw === "true" || raw === 1 || raw === "1") return true;
+  if (raw === "false" || raw === 0 || raw === "0") return false;
+  return fallback;
+}
+
+/** Legacy rows saved before appearanceMode existed should keep custom CSS behavior. */
+function normalizeAppearanceMode(raw: unknown, o: Record<string, unknown>): AppearanceMode {
+  if (o.appearanceMode === "theme_inherit" || o.appearanceMode === "custom") {
+    return o.appearanceMode;
+  }
+  if (raw === null || raw === undefined) return THEME_DEFAULTS.appearanceMode;
+  if (typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 0) {
+    return THEME_DEFAULTS.appearanceMode;
+  }
+  return "custom";
+}
+
+function cardShadowCss(shadow: CardShadowOption): string {
+  if (shadow === "none") return "none";
+  if (shadow === "medium") {
+    return "0 4px 6px rgba(15, 23, 42, 0.06), 0 16px 40px -16px rgba(15, 23, 42, 0.18)";
+  }
+  return "0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.08)";
+}
+
+function formAlignMargins(align: TextAlignOption): { marginInline: string; textAlign: string } {
+  // margin-inline accepts 1–2 values (start/end). Four-value shorthands are invalid CSS.
+  if (align === "left") return { marginInline: "0 auto", textAlign: "left" };
+  if (align === "right") return { marginInline: "auto 0", textAlign: "right" };
+  return { marginInline: "auto", textAlign: "left" };
+}
+
+/**
+ * Compact vs comfortable must be clearly visible on storefront.
+ * Values feed both legacy (--approvefy-grid-gap) and current (--approvefy-field-stack-gap) tokens.
+ */
+export function spacingDensityTokens(density: SpacingDensity): {
+  fieldGap: string;
+  gridGap: string;
+} {
+  if (density === "compact") return { fieldGap: "8px", gridGap: "8px" };
+  return { fieldGap: "16px", gridGap: "16px" };
+}
+
 /** Google Fonts that need to be loaded when selected (system fonts like Arial are not included). */
 const GOOGLE_FONT_NAMES = ["Open Sans", "Roboto", "Lato", "Montserrat", "Poppins"];
 
@@ -233,15 +370,66 @@ export function getGoogleFontName(fontFamily: string): string | null {
 
 export function normalizeThemeSettings(raw: unknown): ThemeSettings {
   const o = asRecord(raw);
+  const appearanceMode = normalizeAppearanceMode(raw, o);
+  const inheritThemeFont = normalizeBoolean(
+    o.inheritThemeFont,
+    appearanceMode === "theme_inherit" ? true : THEME_DEFAULTS.inheritThemeFont
+  );
+  const descFallback = normalizeHex(
+    o.formDescriptionColor ?? o.secondaryText,
+    THEME_DEFAULTS.formDescriptionColor
+  );
   return {
+    appearanceMode,
+    formAlign: normalizeTextAlign(o.formAlign, THEME_DEFAULTS.formAlign),
+    spacingDensity: normalizeEnum(
+      o.spacingDensity,
+      ["compact", "comfortable"] as const,
+      THEME_DEFAULTS.spacingDensity
+    ),
+    cardLayout: normalizeEnum(
+      o.cardLayout,
+      ["card", "borderless"] as const,
+      THEME_DEFAULTS.cardLayout
+    ),
+    cardBorder: normalizeHex(o.cardBorder, THEME_DEFAULTS.cardBorder),
+    cardShadow: normalizeEnum(
+      o.cardShadow,
+      ["none", "soft", "medium"] as const,
+      THEME_DEFAULTS.cardShadow
+    ),
+    cardRadius: normalizePx(o.cardRadius, THEME_DEFAULTS.cardRadius, { min: 0, max: 32 }),
+    cardPadding: normalizePx(o.cardPadding, THEME_DEFAULTS.cardPadding, { min: 12, max: 64 }),
+    labelColor: normalizeHex(o.labelColor, THEME_DEFAULTS.labelColor),
+    inputText: normalizeHex(o.inputText, THEME_DEFAULTS.inputText),
+    inputHeight: normalizePx(o.inputHeight, THEME_DEFAULTS.inputHeight, { min: 32, max: 56 }),
+    inputBorderWidth: normalizePx(o.inputBorderWidth, THEME_DEFAULTS.inputBorderWidth, {
+      min: 0,
+      max: 4,
+    }),
+    inputBorderStyle: normalizeEnum(
+      o.inputBorderStyle,
+      ["solid", "underline"] as const,
+      THEME_DEFAULTS.inputBorderStyle
+    ),
+    buttonHeight: normalizePx(o.buttonHeight, THEME_DEFAULTS.buttonHeight, { min: 32, max: 56 }),
+    buttonWidth: normalizeEnum(
+      o.buttonWidth,
+      ["full", "auto"] as const,
+      THEME_DEFAULTS.buttonWidth
+    ),
+    buttonStyle: normalizeEnum(
+      o.buttonStyle,
+      ["solid", "outline"] as const,
+      THEME_DEFAULTS.buttonStyle
+    ),
+    successColor: normalizeHex(o.successColor, THEME_DEFAULTS.successColor),
+    inheritThemeFont,
     fontFamily: normalizeFontFamily(o.fontFamily, THEME_DEFAULTS.fontFamily),
     cardBg: normalizeHex(o.cardBg, THEME_DEFAULTS.cardBg),
     cardText: normalizeHex(o.cardText, THEME_DEFAULTS.cardText),
     headingColor: normalizeHex(o.headingColor, THEME_DEFAULTS.headingColor),
-    formDescriptionColor: normalizeHex(
-      o.formDescriptionColor,
-      THEME_DEFAULTS.formDescriptionColor
-    ),
+    formDescriptionColor: descFallback,
     formTitleTextAlign: normalizeTextAlign(o.formTitleTextAlign, THEME_DEFAULTS.formTitleTextAlign),
     formTitleTextAlignMobile: normalizeTextAlign(
       o.formTitleTextAlignMobile,
@@ -312,238 +500,312 @@ export function normalizeThemeSettings(raw: unknown): ThemeSettings {
   };
 }
 
+function themeVariableBlock(theme: ThemeSettings): string {
+  const align = formAlignMargins(theme.formAlign);
+  const density = spacingDensityTokens(theme.spacingDensity);
+  const inherit = theme.appearanceMode === "theme_inherit";
+  const borderless = theme.cardLayout === "borderless";
+  /* Saved cardBg / cardRadius / cardShadow stay in ThemeSettings for restore when switching back. */
+  const cardBorderWidth = borderless ? "0px" : "1px";
+  const cardShadow = borderless ? "none" : cardShadowCss(theme.cardShadow);
+  const cardRadius = borderless ? "0px" : theme.cardRadius;
+  const cardBorder = borderless ? "transparent" : theme.cardBorder;
+  const accentRgb = hexToRgb(theme.accentColor) ?? "0, 49, 40";
+  const focusRing = `rgba(${accentRgb}, 0.25)`;
+
+  const fontFamily = inherit
+    ? "var(--font-body-family, var(--font-body--family, inherit))"
+    : theme.inheritThemeFont
+      ? "inherit"
+      : theme.fontFamily;
+
+  const pick = (token: string, fallback: string) =>
+    inherit ? `var(${token}, ${fallback})` : fallback;
+
+  const resolvedCardBg = borderless
+    ? "transparent"
+    : inherit
+      ? pick("--color-background", theme.cardBg)
+      : theme.cardBg;
+
+  const vars: Record<string, string> = inherit
+    ? {
+        "--approvefy-font-family": fontFamily,
+        "--approvefy-card-bg": resolvedCardBg,
+        "--approvefy-card-text": pick("--color-foreground", theme.cardText),
+        "--approvefy-heading-color": pick("--color-foreground", theme.headingColor),
+        "--approvefy-secondary-text": pick("--color-foreground-muted", theme.formDescriptionColor),
+        "--approvefy-label-color": pick("--color-foreground", theme.labelColor),
+        "--approvefy-input-text": pick("--color-foreground", theme.inputText),
+        "--approvefy-input-bg": pick("--color-background", theme.inputBg),
+        "--approvefy-input-border": pick("--color-border", theme.inputBorder),
+        "--approvefy-primary-button-bg": pick("--color-button", theme.primaryButtonBg),
+        "--approvefy-primary-button-text": pick("--color-button-text", theme.primaryButtonText),
+        "--approvefy-accent-color": pick("--color-button", theme.accentColor),
+        "--approvefy-error-color": theme.errorColor,
+        "--approvefy-success-color": theme.successColor,
+      }
+    : {
+        "--approvefy-font-family": fontFamily,
+        "--approvefy-card-bg": resolvedCardBg,
+        "--approvefy-card-text": theme.cardText,
+        "--approvefy-heading-color": theme.headingColor,
+        "--approvefy-secondary-text": theme.formDescriptionColor,
+        "--approvefy-label-color": theme.labelColor,
+        "--approvefy-input-text": theme.inputText,
+        "--approvefy-input-bg": theme.inputBg,
+        "--approvefy-input-border": theme.inputBorder,
+        "--approvefy-primary-button-bg": theme.primaryButtonBg,
+        "--approvefy-primary-button-text": theme.primaryButtonText,
+        "--approvefy-accent-color": theme.accentColor,
+        "--approvefy-error-color": theme.errorColor,
+        "--approvefy-success-color": theme.successColor,
+      };
+
+  Object.assign(vars, {
+    "--approvefy-form-max-width": theme.containerMaxWidth,
+    "--approvefy-form-align-margin-inline": align.marginInline,
+    "--approvefy-form-align-text": align.textAlign,
+    "--approvefy-card-border": cardBorder,
+    "--approvefy-card-border-width": cardBorderWidth,
+    "--approvefy-card-shadow": cardShadow,
+    "--approvefy-card-radius": cardRadius,
+    "--approvefy-card-padding": theme.cardPadding,
+    /* New aliases so published snapshots that only set legacy vars still get fresh fallbacks. */
+    "--approvefy-card-pad": theme.cardPadding,
+    "--approvefy-field-gap": density.fieldGap,
+    "--approvefy-grid-gap": density.gridGap,
+    "--approvefy-field-stack-gap": density.gridGap,
+    "--approvefy-base-font-size": theme.baseFontSize,
+    "--approvefy-title-font-size": theme.formTitleFontSize,
+    "--approvefy-desc-font-size": theme.formDescriptionFontSize,
+    "--approvefy-label-font-size": theme.labelFontSize,
+    "--approvefy-input-font-size": theme.inputFontSize,
+    "--approvefy-button-font-size": theme.buttonFontSize,
+    "--approvefy-input-radius":
+      theme.inputBorderStyle === "underline" ? "0px" : theme.inputRadius,
+    "--approvefy-input-height": theme.inputHeight,
+    "--approvefy-control-height": theme.inputHeight,
+    "--approvefy-input-border-width":
+      theme.inputBorderStyle === "underline" ? "0 0 1px 0" : theme.inputBorderWidth,
+    "--approvefy-button-radius": theme.buttonRadius,
+    /* Alias used by status CTAs / legacy base CSS — keep in sync with button radius. */
+    "--approvefy-btn-radius": theme.buttonRadius,
+    "--approvefy-button-height": theme.buttonHeight,
+    "--approvefy-focus-ring": focusRing,
+    "--approvefy-choice-control-size": choiceControlSizeFromInputFontSize(theme.inputFontSize),
+    "--approvefy-choice-gap": choiceGapFromInputFontSize(theme.inputFontSize),
+    "--approvefy-title-text-align": theme.formTitleTextAlign,
+    "--approvefy-title-text-align-mobile": theme.formTitleTextAlignMobile,
+    "--approvefy-desc-text-align": theme.formDescriptionTextAlign,
+    "--approvefy-desc-text-align-mobile": theme.formDescriptionTextAlignMobile,
+  });
+
+  const lines = Object.entries(vars)
+    .map(([key, value]) => `  ${key}: ${value};`)
+    .join("\n");
+
+  return `${approvefyFormRoot()} {\n${lines}\n}`;
+}
+
 export function buildThemeCss(theme: ThemeSettings): string {
-  const {
-    fontFamily,
-    cardBg,
-    cardText,
-    headingColor,
-    formDescriptionColor,
-    formTitleTextAlign,
-    formTitleTextAlignMobile,
-    formDescriptionTextAlign,
-    formDescriptionTextAlignMobile,
-    baseFontSize,
-    formTitleFontSize,
-    formDescriptionFontSize,
-    labelFontSize,
-    inputFontSize,
-    buttonFontSize,
-    primaryButtonBg,
-    primaryButtonText,
-    inputBg,
-    inputBorder,
-    inputRadius,
-    buttonRadius,
-    containerMaxWidth,
-    accentColor,
-    errorColor,
-  } = theme;
-  const accentRgb = hexToRgb(accentColor) ?? "0, 49, 40";
-  const errorRgb = hexToRgb(errorColor) ?? "220, 38, 38";
+  const accentRgb = hexToRgb(theme.accentColor) ?? "0, 49, 40";
+  const errorRgb = hexToRgb(theme.errorColor) ?? "220, 38, 38";
+  const inherit = theme.appearanceMode === "theme_inherit";
+  const borderless = theme.cardLayout === "borderless";
+  const cardLayoutClass = borderless
+    ? `\n${approvefyFormRoot()} {\n  border: none;\n  border-color: transparent;\n  border-radius: 0;\n  box-shadow: none;\n  background: transparent;\n}\n`
+    : "";
 
-  return `/* Apply selected font to all text in the form so it overrides base CSS */
-#custom-registration-container,
-#custom-registration-container * {
-  font-family: ${fontFamily} !important;
+  const fontRule =
+    !inherit && !theme.inheritThemeFont
+      ? `/* Apply selected font to all text in the form so it overrides base CSS */
+${approvefyFormRoot()},
+${approvefyFormRoot(" *")} {
+  font-family: ${theme.fontFamily};
+}
+`
+      : "";
+
+  const baseSizeRule = inherit
+    ? `${approvefyFormRoot()} {
+  font-size: var(--approvefy-base-font-size);
+}
+`
+    : `${approvefyFormRoot()},
+${approvefyFormRoot(" input")},
+${approvefyFormRoot(" select")},
+${approvefyFormRoot(" textarea")},
+${approvefyFormRoot(" button")} {
+  font-size: ${theme.baseFontSize};
+}
+`;
+
+  const titleDescRules = `${approvefyFormRoot(" .approvefy-form-title")},
+${approvefyFormRoot(" h2.approvefy-form-title")},
+${approvefyFormRoot(" h2")} {
+  color: var(--approvefy-heading-color);
+  font-size: var(--approvefy-title-font-size);
+  text-align: var(--approvefy-title-text-align);
 }
 
-#custom-registration-container,
-#custom-registration-container input,
-#custom-registration-container select,
-#custom-registration-container textarea,
-#custom-registration-container button {
-  font-size: ${baseFontSize} !important;
-}
-
-#custom-registration-container,
-[data-approvefy-registration-block] #custom-registration-container {
-  --approvefy-form-max-width: ${containerMaxWidth};
-  background: ${cardBg};
-  color: ${cardText};
-  width: 100%;
-  max-width: ${containerMaxWidth};
-  border-radius: 16px;
-  overflow: visible;
-  box-sizing: border-box;
-  contain: layout;
-  --approvefy-input-font-size: ${inputFontSize};
-  --approvefy-choice-control-size: ${choiceControlSizeFromInputFontSize(inputFontSize)};
-  --approvefy-choice-gap: ${choiceGapFromInputFontSize(inputFontSize)};
-}
-
-#custom-registration-container .approvefy-form-title,
-#custom-registration-container h2.approvefy-form-title,
-#custom-registration-container h2 {
-  display: block !important;
-  visibility: visible !important;
-  color: ${headingColor} !important;
-  font-size: ${formTitleFontSize} !important;
-  line-height: 1.25 !important;
-  margin: 0 0 12px 0 !important;
-  padding: 0 !important;
-  word-break: break-word;
-  overflow-wrap: break-word;
-  text-align: ${formTitleTextAlign} !important;
-}
-
-#custom-registration-container .approvefy-form-description,
-#custom-registration-container .form-description {
-  display: block !important;
-  visibility: visible !important;
-  font-size: ${formDescriptionFontSize} !important;
-  color: ${formDescriptionColor} !important;
-  text-align: ${formDescriptionTextAlign} !important;
+${approvefyFormRoot(" .approvefy-form-description")},
+${approvefyFormRoot(" .form-description")} {
+  font-size: var(--approvefy-desc-font-size);
+  color: var(--approvefy-secondary-text);
+  text-align: var(--approvefy-desc-text-align);
 }
 
 @media (max-width: 749px) {
-  #custom-registration-container .approvefy-form-title,
-  #custom-registration-container h2.approvefy-form-title,
-  #custom-registration-container h2 {
-    text-align: ${formTitleTextAlignMobile} !important;
+  ${approvefyFormRoot(" .approvefy-form-title")},
+  ${approvefyFormRoot(" h2.approvefy-form-title")},
+  ${approvefyFormRoot(" h2")} {
+    text-align: var(--approvefy-title-text-align-mobile);
   }
 
-  #custom-registration-container .approvefy-form-description,
-  #custom-registration-container .form-description {
-    text-align: ${formDescriptionTextAlignMobile} !important;
+  ${approvefyFormRoot(" .approvefy-form-description")},
+  ${approvefyFormRoot(" .form-description")} {
+    text-align: var(--approvefy-desc-text-align-mobile);
   }
+}`;
+
+  const fieldRules = `${approvefyFormRoot(" .custom-form-field > label")} {
+  font-size: var(--approvefy-label-font-size);
+  color: var(--approvefy-label-color);
 }
 
-#custom-registration-container .custom-form-field > label {
-  font-size: ${labelFontSize} !important;
-  color: ${cardText} !important;
+${approvefyFormRoot(" .custom-form-field .custom-help-text")} {
+  color: var(--approvefy-secondary-text);
 }
 
-#custom-registration-container .custom-form-field .custom-help-text {
-  color: ${formDescriptionColor} !important;
+/*
+ * Field spacing tokens are CSS variables only.
+ * Do NOT set gap/display/columns here — base registration-form.css owns layout
+ * (margin-based stack + column-gap) so older published gap rules cannot crush spacing.
+ */
+
+${approvefyFormEl(' .custom-form-field input:not([type="radio"]):not([type="checkbox"])')},
+${approvefyFormEl(" .custom-form-field select")},
+${approvefyFormEl(" .custom-select-trigger")},
+${approvefyFormEl(" .custom-country-select-trigger")} {
+  box-sizing: border-box;
+  font-size: var(--approvefy-input-font-size);
+  height: var(--approvefy-control-height, var(--approvefy-input-height));
+  min-height: var(--approvefy-control-height, var(--approvefy-input-height));
+  padding-block: 0;
+  color: var(--approvefy-input-text);
+  background: var(--approvefy-input-bg);
+  border-color: var(--approvefy-input-border);
+  border-width: var(--approvefy-input-border-width);
+  border-radius: var(--approvefy-input-radius);
 }
 
-#custom-registration-container .custom-radio-item,
-#custom-registration-container .custom-checkbox-item {
-  color: ${cardText};
-  font-size: ${inputFontSize} !important;
-  column-gap: var(--approvefy-choice-gap, 8px);
+${approvefyFormEl(" .custom-form-field textarea")} {
+  box-sizing: border-box;
+  font-size: var(--approvefy-input-font-size);
+  min-height: 96px;
+  color: var(--approvefy-input-text);
+  background: var(--approvefy-input-bg);
+  border-color: var(--approvefy-input-border);
+  border-width: var(--approvefy-input-border-width);
+  border-radius: var(--approvefy-input-radius);
 }
 
-#custom-registration-container .custom-radio-item .custom-option-label-text,
-#custom-registration-container .custom-checkbox-item .custom-option-label-text {
-  font-size: inherit !important;
+${approvefyFormEl(" .custom-phone-wrapper")},
+${approvefyFormEl(" .custom-phone-input-wrap")},
+${approvefyFormEl(" .custom-phone-country-face")},
+${approvefyFormEl(' .custom-phone-wrapper input[type="tel"]')},
+${approvefyFormEl(' .custom-phone-input-wrap input[type="tel"]')} {
+  box-sizing: border-box;
+  height: var(--approvefy-control-height, var(--approvefy-input-height));
+  min-height: var(--approvefy-control-height, var(--approvefy-input-height));
 }
 
-#custom-registration-form .custom-form-field input:not([type="radio"]):not([type="checkbox"]),
-#custom-registration-form .custom-form-field textarea,
-#custom-registration-form .custom-form-field select {
-  font-size: ${inputFontSize} !important;
-  background: ${inputBg};
-  border-color: ${inputBorder};
-  border-radius: ${inputRadius};
-  color: ${cardText};
+${approvefyFormRoot(" .custom-submit-btn")},
+${approvefyFormRoot(" .custom-next-btn")},
+${approvefyFormRoot(" .custom-prev-btn")} {
+  font-size: var(--approvefy-button-font-size);
+  min-height: var(--approvefy-button-height);
+  border-radius: var(--approvefy-button-radius);
+  width: ${theme.buttonWidth === "full" ? "100%" : "auto"};
+}
+${
+  theme.buttonStyle === "outline"
+    ? `${approvefyFormRoot(" .custom-submit-btn")},
+${approvefyFormRoot(" .custom-next-btn")} {
+  background: transparent;
+  color: var(--approvefy-primary-button-bg);
+  border: 1px solid var(--approvefy-primary-button-bg);
+}
+`
+    : `${approvefyFormRoot(" .custom-submit-btn")},
+${approvefyFormRoot(" .custom-next-btn")} {
+  background: var(--approvefy-primary-button-bg);
+  color: var(--approvefy-primary-button-text);
+  border: 1px solid transparent;
+}
+`
 }
 
-#custom-registration-container .custom-submit-btn {
-  background: ${primaryButtonBg};
-  color: ${primaryButtonText};
-  border-radius: ${buttonRadius};
-  font-size: ${buttonFontSize} !important;
+${approvefyFormEl(" .custom-phone-wrapper")},
+${approvefyFormEl(" .custom-phone-input-wrap")} {
+  border-radius: var(--approvefy-input-radius);
+  border-color: var(--approvefy-input-border);
+  background: var(--approvefy-input-bg);
 }
 
-#custom-registration-form .custom-country-select-trigger,
-#custom-registration-form .custom-select-trigger {
-  border-radius: ${inputRadius};
-  font-size: ${inputFontSize} !important;
-}
-
-/* Date field: one rectangle - wrapper uses same radius as other inputs */
-#custom-registration-form .custom-date-input-wrap {
-  border-radius: ${inputRadius};
-  border-color: ${inputBorder};
-}
-
-/* Phone field: one rectangle - wrapper has border/radius, dropdown + input inside (no inner radius/border) */
-#custom-registration-form .custom-phone-wrapper {
-  border-radius: ${inputRadius};
-  border-color: ${inputBorder};
-  background: ${inputBg};
-}
-#custom-registration-form .custom-phone-wrapper input[type="tel"] {
-  border: none !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-#custom-registration-form .custom-phone-country-trigger {
-  border: none !important;
-  border-right: 1px solid ${inputBorder} !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-}
-
-/* Accent color: focus, checkbox, radio */
-#custom-registration-form .custom-form-field input:not([type="radio"]):not([type="checkbox"]):focus,
-#custom-registration-form .custom-form-field select:focus {
-  border-color: ${accentColor};
+${approvefyFormEl(' .custom-form-field input:not([type="radio"]):not([type="checkbox"]):focus')},
+${approvefyFormEl(" .custom-form-field select:focus")},
+${approvefyFormEl(" .custom-date-input-wrap:focus-within")} {
+  border-color: var(--approvefy-accent-color);
   box-shadow: 0 0 0 3px rgba(${accentRgb}, 0.25);
 }
-#custom-registration-form .custom-date-input-wrap:focus-within {
-  border-color: ${accentColor};
-  box-shadow: 0 0 0 3px rgba(${accentRgb}, 0.25);
+
+${approvefyFormRoot(' .custom-radio-item input[type="radio"]:checked')} {
+  border-color: var(--approvefy-accent-color);
+  background-image: radial-gradient(circle at center, var(--approvefy-accent-color) 35%, transparent 36%);
 }
-#custom-registration-form .custom-dropdown-search:focus,
-#custom-registration-form .custom-phone-country-search:focus,
-#custom-registration-form .custom-country-select-search:focus {
-  border-color: ${accentColor};
-  box-shadow: 0 0 0 1px ${accentColor};
-}
-#custom-registration-form .custom-country-select-trigger:focus,
-#custom-registration-form .custom-country-select-trigger.open,
-#custom-registration-form .custom-select-trigger:focus,
-#custom-registration-form .custom-select-trigger.open {
-  border-color: ${accentColor};
-  box-shadow: 0 0 0 1px ${accentColor};
-}
-#custom-registration-container .custom-radio-item input[type="radio"]:hover,
-#custom-registration-container .custom-checkbox-item input[type="checkbox"]:hover {
-  border-color: ${accentColor};
-}
-#custom-registration-container .custom-radio-item input[type="radio"]:focus,
-#custom-registration-container .custom-checkbox-item input[type="checkbox"]:focus {
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(${accentRgb}, 0.25);
-}
-#custom-registration-container .custom-radio-item input[type="radio"]:checked {
-  border-color: ${accentColor};
-  background-image: radial-gradient(circle at center, ${accentColor} 35%, transparent 36%);
-}
-#custom-registration-container .custom-radio-item input[type="radio"]:checked:hover {
-  border-color: ${accentColor};
-  background-image: radial-gradient(circle at center, ${accentColor} 35%, transparent 36%);
-}
-#custom-registration-container .custom-checkbox-item input[type="checkbox"]:checked {
-  border-color: ${accentColor};
-  background: ${accentColor};
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10l4 4 8-8'/%3E%3C/svg%3E");
-}
-#custom-registration-container .custom-checkbox-item input[type="checkbox"]:checked:hover {
-  border-color: ${accentColor};
-  background-color: ${accentColor};
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10l4 4 8-8'/%3E%3C/svg%3E");
+${approvefyFormRoot(' .custom-checkbox-item input[type="checkbox"]:checked')} {
+  border-color: var(--approvefy-accent-color);
+  background: var(--approvefy-accent-color);
 }
 
-/* Error color: required asterisk and validation messages */
-#custom-registration-container .custom-form-field .required {
-  color: ${errorColor};
+${approvefyFormRoot(" .custom-form-field .required")},
+${approvefyFormRoot(" .custom-field-error")},
+${approvefyFormRoot(" .custom-checkbox-error")},
+${approvefyFormRoot(" .custom-phone-error")},
+${approvefyFormRoot(" .custom-file-upload-error")} {
+  color: var(--approvefy-error-color);
 }
-#custom-registration-container .custom-field-error,
-#custom-registration-container .custom-checkbox-error,
-#custom-registration-container .custom-phone-error,
-#custom-registration-container .custom-file-upload-error {
-  color: ${errorColor};
-}
-#custom-registration-container .custom-message.error {
+
+${approvefyFormRoot(" .custom-message.error")} {
   background: rgba(${errorRgb}, 0.12);
-  color: ${errorColor};
+  color: var(--approvefy-error-color);
   border: 1px solid rgba(${errorRgb}, 0.4);
 }
+
+${approvefyFormRoot(" .approvefy-approved-card__accent")},
+${approvefyFormRoot(" .approvefy-success-card")} {
+  --approvefy-success-accent: var(--approvefy-success-color);
+}`;
+
+  const customOnlyDensity = inherit
+    ? ""
+    : `${approvefyFormRoot()} {
+  background: var(--approvefy-card-bg);
+  color: var(--approvefy-card-text);
+  padding: var(--approvefy-card-padding);
+  border-radius: var(--approvefy-card-radius);
+  box-shadow: var(--approvefy-card-shadow);
+  border: var(--approvefy-card-border-width) solid var(--approvefy-card-border);
+}
+`;
+
+  return `/* Auto-generated from Settings — do not edit manually */
+${fontRule}${themeVariableBlock(theme)}
+${cardLayoutClass}${baseSizeRule}${customOnlyDensity}${titleDescRules}
+
+${fieldRules}
 `;
 }
 

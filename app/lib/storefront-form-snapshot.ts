@@ -1,0 +1,506 @@
+/**
+ * Public storefront form snapshot (Liquid-first rendering).
+ * Explicit allowlist only — never serialize full AppSettings / secrets.
+ */
+
+import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-logic";
+import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
+
+export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
+export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = 60_000;
+
+/** UI / validation strings safe to expose on the public storefront. */
+/** Builtin field-type translation keys used as Liquid pack lookups. */
+export const PUBLIC_STOREFRONT_FIELD_TYPE_KEYS = [
+  "first_name",
+  "last_name",
+  "email",
+  "phone",
+  "password",
+  "company",
+  "company_id",
+  "tax_id",
+  "address",
+  "city",
+  "state",
+  "country",
+  "zip_code",
+  "textarea",
+  "text",
+  "number",
+  "url",
+  "dropdown",
+  "radio",
+  "checkbox",
+  "newsletter",
+  "date",
+  "file",
+  "file_upload",
+  "company_tax_information",
+] as const;
+
+export const PUBLIC_STOREFRONT_UI_KEYS = [
+  "submit",
+  "processing",
+  "selectPlaceholder",
+  "phonePlaceholder",
+  "phone_placeholder",
+  "enter_phone",
+  "addressPlaceholder",
+  "address_placeholder",
+  "state_placeholder",
+  "zip_placeholder",
+  "select_placeholder",
+  "selectCountry",
+  "searchCountry",
+  "noCountryFound",
+  "no_country_found",
+  "uploadClickOrDrag",
+  "uploadHintMax",
+  "openCalendar",
+  "chooseDate",
+  "logInTab",
+  "registerTab",
+  "email",
+  "create_your_account",
+  "form_description",
+  "b2b_company_heading",
+  "b2b_company_description",
+  "registration_pending_heading",
+  "registration_pending_message",
+  "continue_shopping",
+  "check_application_status",
+  "application_processing_heading",
+  "application_processing_message",
+  "application_rejected_heading",
+  "status_refresh_checking",
+  "status_refresh_error",
+  "status_refresh_unchanged",
+  "my_account",
+  "approved_account_heading",
+  "approved_account_message",
+  "pending_submitted_account_message",
+  "newsletterOptionEmail",
+  "newsletterOptionSms",
+  "newsletterOptionWhatsapp",
+  "newsletterOptionYes",
+  "required",
+  "invalidEmail",
+  "invalidPhone",
+  "phoneRequired",
+  "phoneTooLong",
+  ...PUBLIC_STOREFRONT_FIELD_TYPE_KEYS,
+] as const;
+
+const SECRET_KEY_RE =
+  /password|secret|token|smtp|credential|apikey|api_key|authorization|private|encryption|supabase|database|access_token|refresh_token|bearer/i;
+
+export type PublicStorefrontField = {
+  type: string;
+  label: string;
+  placeholder?: string;
+  /** True when merchant explicitly cleared placeholder — Liquid must not fall back to label. */
+  placeholderEmpty?: boolean;
+  required?: boolean;
+  enabled?: boolean;
+  width?: string;
+  step?: number;
+  sortKey?: string;
+  translationKey?: string;
+  helpText?: string;
+  textFormat?: string;
+  dateFormat?: string;
+  phoneCountryCode?: string;
+  options?: string[];
+  maxFileCount?: number;
+  maxFileSizeMb?: number;
+  minRequired?: number;
+  newsletterChannels?: Record<string, boolean>;
+  newsletterChannelOrder?: string[];
+  companyTaxInformation?: Record<string, unknown>;
+  /** Public AND/OR show-when rules (no secrets). */
+  conditionalLogic?: ConditionalLogic;
+  /** Public advanced validation rules (no executable expressions). */
+  validation?: FieldValidationConfig;
+};
+
+export type PublicStorefrontFormSnapshot = {
+  schemaVersion: typeof STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION;
+  revision: string;
+  formId: string;
+  formType: string;
+  heading: string;
+  description: string;
+  submitButtonText: string;
+  /** When set, Liquid resolves heading from translations[locale][headingKey]. */
+  headingKey?: string | null;
+  /** When set, Liquid resolves description from translations[locale][descriptionKey]. */
+  descriptionKey?: string | null;
+  /** True when submit button uses the builtin/translated submit label. */
+  submitBuiltin?: boolean;
+  fields: PublicStorefrontField[];
+  appearanceMode: "custom" | "theme_inherit";
+  /** Card chrome mode — Liquid applies borderless class before JS for first-paint parity. */
+  cardLayout?: "card" | "borderless";
+  appearanceCss: string;
+  defaultLanguage: string;
+  languages: string[];
+  translations: Record<string, Record<string, string>>;
+  messages: {
+    pendingTitle: string;
+    pendingMessage: string;
+    successMessage: string;
+  };
+  showAuthTabs: boolean;
+  shopCountryCode?: string;
+};
+
+export type BuildSnapshotInput = {
+  revision: string;
+  formId: string;
+  formType: string;
+  heading: string;
+  description: string;
+  submitButtonText: string;
+  fields: unknown;
+  appearanceMode: "custom" | "theme_inherit";
+  cardLayout?: "card" | "borderless";
+  appearanceCss: string;
+  defaultLanguage: string;
+  languages: string[];
+  formTranslations: Record<string, Record<string, string>> | null | undefined;
+  catalogByLang?: Record<string, Record<string, string>>;
+  catalogEn?: Record<string, string>;
+  messages: PublicStorefrontFormSnapshot["messages"];
+  showAuthTabs: boolean;
+  shopCountryCode?: string;
+  headingKey?: string | null;
+  descriptionKey?: string | null;
+  submitBuiltin?: boolean;
+  /**
+   * When false (New Customer Accounts / disabled / unknown), omit password fields from the
+   * Liquid-first snapshot so the storefront never collects passwords under OTP auth.
+   * Defaults to true only when omitted (Classic / legacy callers).
+   */
+  collectRegistrationPassword?: boolean;
+};
+
+function detectBuiltinSubmit(text: string, packs: Record<string, Record<string, string>>): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.toLowerCase() === "submit") return true;
+  for (const pack of Object.values(packs)) {
+    if (normPackValue(pack.submit) === trimmed) return true;
+  }
+  return false;
+}
+
+function normPackValue(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  return v as Record<string, unknown>;
+}
+
+function str(v: unknown, max = 500): string {
+  if (typeof v !== "string") return "";
+  return v.trim().slice(0, max);
+}
+
+function bool(v: unknown): boolean | undefined {
+  if (typeof v === "boolean") return v;
+  return undefined;
+}
+
+function num(v: unknown): number | undefined {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() && Number.isFinite(Number(v))) return Number(v);
+  return undefined;
+}
+
+function sanitizeOptions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .map((o) => (typeof o === "string" ? o : o != null ? String((o as { text?: string }).text ?? o) : ""))
+    .map((s) => s.trim().slice(0, 200))
+    .filter(Boolean)
+    .slice(0, 100);
+  return out.length ? out : undefined;
+}
+
+function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
+  const o = asRecord(raw);
+  if (!o) return null;
+  const type = str(o.type, 64).toLowerCase();
+  /* Allow field type "password" as a Classic-only marker; still block other secret-like types. */
+  if (!type || (SECRET_KEY_RE.test(type) && type !== "password")) return null;
+  // Never publish password field values; markup may still indicate type for enhancement.
+  const field: PublicStorefrontField = {
+    type,
+    label: str(o.label, 200) || type,
+  };
+  if (Object.prototype.hasOwnProperty.call(o, "placeholder") && typeof o.placeholder === "string") {
+    const placeholder = str(o.placeholder, 200);
+    if (placeholder) {
+      field.placeholder = placeholder;
+    } else {
+      // Merchant explicitly cleared placeholder — do not fall back to label in Liquid.
+      field.placeholderEmpty = true;
+    }
+  } else if (o.placeholderEmpty === true) {
+    field.placeholderEmpty = true;
+  }
+  const required = bool(o.required);
+  if (required != null) field.required = required;
+  const enabled = bool(o.enabled);
+  if (enabled != null) field.enabled = enabled;
+  const width = str(o.width, 8);
+  if (width) field.width = width;
+  const step = num(o.step);
+  if (step != null) field.step = Math.max(1, Math.min(20, Math.floor(step)));
+  const sortKey = str(o.sortKey, 80);
+  if (sortKey) field.sortKey = sortKey;
+  const translationKey = str(o.translationKey, 120);
+  if (translationKey && !SECRET_KEY_RE.test(translationKey)) field.translationKey = translationKey;
+  const helpText = str(o.helpText ?? o.help, 500);
+  if (helpText) field.helpText = helpText;
+  const textFormat = str(o.textFormat, 32);
+  if (textFormat) field.textFormat = textFormat;
+  const dateFormat = str(o.dateFormat, 64);
+  if (dateFormat) field.dateFormat = dateFormat;
+  const phoneCountryCode = str(o.phoneCountryCode, 8).toUpperCase();
+  if (phoneCountryCode) field.phoneCountryCode = phoneCountryCode;
+  const options = sanitizeOptions(o.options);
+  if (options) field.options = options;
+  const maxFileCount = num(o.maxFileCount);
+  if (maxFileCount != null) field.maxFileCount = Math.max(1, Math.min(20, Math.floor(maxFileCount)));
+  const maxFileSizeMb = num(o.maxFileSizeMb ?? o.max_file_size_mb);
+  if (maxFileSizeMb != null) field.maxFileSizeMb = Math.max(1, Math.min(100, Math.floor(maxFileSizeMb)));
+  const minRequired = num(o.minRequired);
+  if (minRequired != null) field.minRequired = Math.max(0, Math.min(50, Math.floor(minRequired)));
+  if (o.newsletterChannels && typeof o.newsletterChannels === "object" && !Array.isArray(o.newsletterChannels)) {
+    const channels: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(o.newsletterChannels as Record<string, unknown>)) {
+      if (!/^(email|sms|whatsapp)$/.test(k)) continue;
+      channels[k] = v !== false && v !== 0 && v !== "false" && v !== "0";
+    }
+    if (Object.keys(channels).length) field.newsletterChannels = channels;
+  }
+  if (Array.isArray(o.newsletterChannelOrder)) {
+    field.newsletterChannelOrder = o.newsletterChannelOrder
+      .map((x) => str(x, 16).toLowerCase())
+      .filter((x) => /^(email|sms|whatsapp)$/.test(x))
+      .slice(0, 3);
+  }
+  if (type === "company_tax_information") {
+    const cti = asRecord(o.companyTaxInformation) || asRecord(o);
+    if (cti) {
+      field.companyTaxInformation = {
+        showCompany: cti.showCompany === true,
+        showCountry: cti.showCountry !== false,
+      };
+    }
+  }
+  const conditionalLogic = sanitizeConditionalLogic(o.conditionalLogic);
+  if (conditionalLogic?.enabled && conditionalLogic.rules.length > 0) {
+    field.conditionalLogic = conditionalLogic;
+  }
+  const validation = publicValidationForSnapshot(o.validation);
+  if (validation) field.validation = validation;
+  return field;
+}
+
+function pickPublicTranslations(
+  locale: string,
+  packs: Record<string, Record<string, string>>,
+  catalogEn: Record<string, string>,
+  fieldKeys: string[],
+): Record<string, string> {
+  const pack = packs[locale] || {};
+  const out: Record<string, string> = {};
+  const keys = new Set<string>([...PUBLIC_STOREFRONT_UI_KEYS, ...fieldKeys]);
+  for (const key of keys) {
+    if (SECRET_KEY_RE.test(key)) continue;
+    const v = str(pack[key] ?? catalogEn[key], 500);
+    if (v) out[key] = v;
+  }
+  return out;
+}
+
+function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
+  return JSON.stringify(snapshot).length;
+}
+
+/**
+ * Build an allowlisted public snapshot for Liquid + progressive JS.
+ * Returns null if the payload cannot be bounded under the metafield budget.
+ */
+export function buildPublicStorefrontFormSnapshot(
+  input: BuildSnapshotInput,
+): { snapshot: PublicStorefrontFormSnapshot; bytes: number } | { error: string } {
+  const collectPassword = input.collectRegistrationPassword !== false;
+  const rawFields = Array.isArray(input.fields) ? input.fields : [];
+  const fields: PublicStorefrontField[] = [];
+  for (const raw of rawFields) {
+    const f = sanitizePublicField(raw);
+    if (!f) continue;
+    if (f.type === "password") {
+      /* Classic only — never publish password markup for New Customer Accounts / OTP. */
+      if (!collectPassword) continue;
+      fields.push({ ...f, enabled: true });
+      continue;
+    }
+    if (f.enabled === false) continue;
+    fields.push(f);
+  }
+
+  const fieldKeys = [
+    ...fields.map((f) => f.translationKey).filter((k): k is string => !!k),
+    ...fields.map((f) => f.type).filter(Boolean),
+    ...fields.flatMap((f) => {
+      const keys: string[] = [];
+      if (f.translationKey) keys.push(`${f.translationKey}_placeholder`);
+      if (f.type) keys.push(`${f.type}_placeholder`);
+      return keys;
+    }),
+  ];
+
+  const languages = (input.languages || [])
+    .map((c) => str(c, 16).toLowerCase())
+    .filter(Boolean);
+  const uniqLangs = [...new Set(languages.length ? languages : [input.defaultLanguage || "en"])];
+  if (!uniqLangs.includes("en")) uniqLangs.unshift("en");
+
+  const formTranslations = input.formTranslations || {};
+  const catalogEn = input.catalogEn || {};
+  const catalogByLang = input.catalogByLang || {};
+
+  const mergedPacks: Record<string, Record<string, string>> = { ...formTranslations };
+  for (const [lang, pack] of Object.entries(catalogByLang)) {
+    mergedPacks[lang] = { ...(pack || {}), ...(mergedPacks[lang] || {}) };
+  }
+  mergedPacks.en = { ...catalogEn, ...(mergedPacks.en || {}) };
+
+  let translations: Record<string, Record<string, string>> = {};
+  for (const lang of uniqLangs) {
+    translations[lang] = pickPublicTranslations(lang, mergedPacks, catalogEn, fieldKeys);
+  }
+
+  const heading = str(input.heading, 200);
+  const description = str(input.description, 2000);
+  const submitButtonText = str(input.submitButtonText, 100) || "Submit";
+  const formType = str(input.formType, 40) || "wholesale";
+  // Only set keys when caller detected builtins (or explicit). null = custom merchant copy.
+  const headingKey =
+    input.headingKey === undefined
+      ? undefined
+      : input.headingKey === null
+        ? null
+        : str(input.headingKey, 64) || null;
+  const descriptionKey =
+    input.descriptionKey === undefined
+      ? undefined
+      : input.descriptionKey === null
+        ? null
+        : str(input.descriptionKey, 64) || null;
+  const submitBuiltin =
+    typeof input.submitBuiltin === "boolean"
+      ? input.submitBuiltin
+      : detectBuiltinSubmit(submitButtonText, mergedPacks);
+
+  let snapshot: PublicStorefrontFormSnapshot = {
+    schemaVersion: STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION,
+    revision: str(input.revision, 40) || String(Date.now()),
+    formId: str(input.formId, 80),
+    formType,
+    heading,
+    description,
+    submitButtonText,
+    headingKey,
+    descriptionKey,
+    submitBuiltin,
+    fields,
+    appearanceMode: input.appearanceMode === "theme_inherit" ? "theme_inherit" : "custom",
+    cardLayout: input.cardLayout === "borderless" ? "borderless" : "card",
+    appearanceCss: String(input.appearanceCss || "").slice(0, 50_000),
+    defaultLanguage: str(input.defaultLanguage, 16) || "en",
+    languages: uniqLangs,
+    translations,
+    messages: {
+      pendingTitle: str(input.messages?.pendingTitle, 300),
+      pendingMessage: str(input.messages?.pendingMessage, 2000),
+      successMessage: str(input.messages?.successMessage, 2000),
+    },
+    showAuthTabs: input.showAuthTabs === true,
+  };
+  if (input.shopCountryCode) {
+    snapshot.shopCountryCode = str(input.shopCountryCode, 8).toUpperCase();
+  }
+
+  // Bound size: drop non-default locale packs, then help texts, then CSS.
+  let bytes = snapshotByteLength(snapshot);
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    const keep = new Set([snapshot.defaultLanguage, "en"]);
+    translations = Object.fromEntries(
+      Object.entries(snapshot.translations).filter(([lang]) => keep.has(lang)),
+    );
+    snapshot = { ...snapshot, translations };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    snapshot = {
+      ...snapshot,
+      fields: snapshot.fields.map(({ helpText: _h, ...rest }) => rest),
+    };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    snapshot = { ...snapshot, appearanceCss: "" };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    return { error: `Public snapshot exceeds ${STOREFRONT_FORM_SNAPSHOT_MAX_CHARS} chars (${bytes})` };
+  }
+
+  return { snapshot, bytes };
+}
+
+export function isValidPublicStorefrontFormSnapshot(raw: unknown): raw is PublicStorefrontFormSnapshot {
+  const o = asRecord(raw);
+  if (!o) return false;
+  if (o.schemaVersion !== STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION) return false;
+  if (typeof o.revision !== "string" || !o.revision) return false;
+  if (typeof o.formId !== "string") return false;
+  if (!Array.isArray(o.fields) || o.fields.length === 0) return false;
+  if (o.appearanceMode !== "custom" && o.appearanceMode !== "theme_inherit") return false;
+  if (typeof o.appearanceCss !== "string") return false;
+  if (!Array.isArray(o.languages)) return false;
+  if (!o.translations || typeof o.translations !== "object") return false;
+  return true;
+}
+
+/** Test helper: ensure serialized snapshot never embeds secret-like keys/values. */
+export function assertSnapshotHasNoSecrets(snapshot: PublicStorefrontFormSnapshot): string[] {
+  const json = JSON.stringify(snapshot);
+  const hits: string[] = [];
+  if (/sk_live|shpat_|BEGIN PRIVATE KEY|smtp:\/\//i.test(json)) {
+    hits.push("credential_pattern");
+  }
+  const walk = (node: unknown, path: string) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach((v, i) => walk(v, `${path}[${i}]`));
+      return;
+    }
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (SECRET_KEY_RE.test(k) && k.toLowerCase() !== "password") {
+        // type:"password" is allowed as a field type marker; no value stored.
+        hits.push(`${path}.${k}`);
+      }
+      walk(v, `${path}.${k}`);
+    }
+  };
+  walk(snapshot, "snapshot");
+  return hits;
+}
