@@ -7,6 +7,7 @@
  * - CSV formula injection neutralization
  * - Tenant ownership verification for registration file downloads
  * - Bounded in-memory sliding-window rate limiter
+ * - Sensitive error and log sanitization
  * - Outbound email suppression check for staging/local environments
  */
 
@@ -111,20 +112,51 @@ export function validateUploadedFileBuffer(
 }
 
 /**
+ * Computes the canonical 16-hex SHA-256 tenant hash for a normalized shop domain.
+ */
+export function computeTenantShopHash(shop: string): string {
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) {
+    throw new Error("Shop domain is required for tenant-scoped Storage paths.");
+  }
+  return createHash("sha256").update(normalizedShop, "utf8").digest("hex").slice(0, 16);
+}
+
+/**
+ * Validates a Supabase/local Storage bucket identifier (blocks path traversal, slashes, and control chars).
+ */
+export function isSafeStorageBucketName(bucket: string): boolean {
+  if (!bucket || typeof bucket !== "string") return false;
+  if (bucket !== bucket.trim()) return false;
+  if (bucket.includes("..") || bucket.includes("/") || bucket.includes("\\")) return false;
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/.test(bucket);
+}
+
+/**
  * Builds a collision-proof, traversal-proof, tenant-scoped Storage object key.
- * Example: `tenants/<16-hex-shop-hash>/registrations/<uuid>.pdf`
+ * Example: `tenants/<16-hex-shop-hash>/registrations/<ts>-<uuid>.pdf`
  */
 export function buildTenantScopedStoragePath(
   shop: string,
   mime: AllowedUploadMime
 ): string {
-  const normalizedShop = shop.trim().toLowerCase();
-  if (!normalizedShop) {
-    throw new Error("Shop domain is required for tenant-scoped Storage paths.");
-  }
-  const shopHash = createHash("sha256").update(normalizedShop, "utf8").digest("hex").slice(0, 16);
+  const shopHash = computeTenantShopHash(shop);
   const ext = extensionForMime(mime);
   return `tenants/${shopHash}/registrations/${Date.now()}-${randomUUID()}.${ext}`;
+}
+
+/**
+ * Defense-in-depth check: when an object path lives under `tenants/<16-hex-shop-hash>/...`,
+ * it MUST match the authenticated shop's hash. Legacy pre-tenant paths (`registrations/...`)
+ * still require database ownership verification by the caller.
+ */
+export function isTenantStoragePathAllowedForShop(objectPath: string, shop: string): boolean {
+  if (!isSafeRelativeStoragePath(objectPath)) return false;
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) return false;
+  const tenantMatch = objectPath.match(/^tenants\/([0-9a-f]{16})\//);
+  if (!tenantMatch) return true;
+  return tenantMatch[1] === computeTenantShopHash(normalizedShop);
 }
 
 /**
@@ -351,6 +383,24 @@ export function sanitizeEmailAttributeUrl(
   } catch {
     return null;
   }
+}
+
+/**
+ * Redacts potential secrets, tokens, connection strings, signed Storage URLs, and encrypted values from server error logs.
+ */
+export function sanitizeErrorForLog(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "unknown error");
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, "postgresql://[REDACTED]")
+    .replace(/https?:\/\/[^\s'"]*\/storage\/v1\/object\/(?:sign|upload\/sign)\/[^\s'"]+/gi, "[SIGNED_STORAGE_URL_REDACTED]")
+    .replace(/([?&](?:token|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)=)[^&\s'"]+/gi, "$1[REDACTED]")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/shp(?:at|ca|ss|ua)_[A-Za-z0-9_-]+/g, "shp_[REDACTED]")
+    .replace(/sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g, "sb_[REDACTED]")
+    .replace(/sbp_[A-Za-z0-9_-]+/g, "sbp_[REDACTED]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT_REDACTED]")
+    .replace(/enc:(?:v[12]:)?[A-Za-z0-9+/=_:-]+/gi, "enc:[REDACTED]")
+    .slice(0, 300);
 }
 
 /**

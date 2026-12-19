@@ -3,13 +3,17 @@ import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { Buffer } from "node:buffer";
 import {
+  MAX_UPLOAD_BYTES,
   buildTenantScopedStoragePath,
   extractFileUrlsFromCustomData,
   isSafeRelativeStoragePath,
+  isSafeStorageBucketName,
+  isTenantStoragePathAllowedForShop,
+  sanitizeErrorForLog,
   validateUploadedFileBuffer,
 } from "./security.server";
 
-const DEFAULT_BUCKET = process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads";
+const DEFAULT_BUCKET = (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
 
 function getLocalStorageRoot(): string | null {
   const dir = (process.env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
@@ -17,24 +21,65 @@ function getLocalStorageRoot(): string | null {
   return path.resolve(dir);
 }
 
-function getSupabaseClient() {
+/**
+ * Rejects public/anon/publishable Supabase keys even if accidentally placed in a server env var.
+ */
+function isRejectedPublicSupabaseKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed) return true;
+  if (/^sb_publishable_/i.test(trimmed)) return true;
+  const parts = trimmed.split(".");
+  if (parts.length === 3 && parts[0].startsWith("eyJ")) {
+    try {
+      const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+      const parsed = JSON.parse(payloadJson) as { role?: unknown };
+      const role = String(parsed.role || "").trim().toLowerCase();
+      if (role === "anon" || role === "authenticated") {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves privileged server-side Supabase Storage credentials.
+ * Security invariant (Phase 08A / Phase 2):
+ * - NEVER falls back to `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`.
+ * - Requires server-side `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`.
+ * - Rejects publishable or `anon` JWT role keys fail-closed.
+ */
+export function resolvePrivilegedSupabaseConfig(
+  env: NodeJS.ProcessEnv = process.env
+): { supabaseUrl: string; supabaseKey: string } | null {
   // Fail-closed: in local staging with local storage adapter configured, never talk to remote Supabase.
   if (getLocalStorageRoot()) return null;
-  const supabaseUrl = (process.env.SUPABASE_URL || "").trim();
+  const supabaseUrl = (env.SUPABASE_URL || "").trim();
   const supabaseKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    env.SUPABASE_SECRET_KEY ||
+    env.SUPABASE_SERVICE_ROLE_KEY ||
     ""
   ).trim();
   if (!supabaseUrl || !supabaseKey) return null;
-  return createClient(supabaseUrl, supabaseKey, {
+  if (isRejectedPublicSupabaseKey(supabaseKey)) return null;
+  try {
+    const u = new URL(supabaseUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  } catch {
+    return null;
+  }
+  return { supabaseUrl, supabaseKey };
+}
+
+function getSupabaseClient(env: NodeJS.ProcessEnv = process.env) {
+  const cfg = resolvePrivilegedSupabaseConfig(env);
+  if (!cfg) return null;
+  return createClient(cfg.supabaseUrl, cfg.supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
-
-export const supabase = getSupabaseClient();
 
 /**
  * Phase 13H.2 — Mint a Supabase signed upload URL (valid ~2 hours; upsert disabled).
@@ -51,8 +96,8 @@ export async function createSignedUploadUrl(opts: {
   if (getLocalStorageRoot()) {
     return { ok: false, error: "Remote signed upload unavailable in local storage mode." };
   }
-  if (!isSafeRelativeStoragePath(opts.objectPath)) {
-    return { ok: false, error: "Unsafe object path." };
+  if (!isSafeStorageBucketName(opts.bucket) || !isSafeRelativeStoragePath(opts.objectPath)) {
+    return { ok: false, error: "Unsafe storage bucket or object path." };
   }
   const client = getSupabaseClient();
   if (!client) return { ok: false, error: "Storage credentials are not configured." };
@@ -74,17 +119,54 @@ export async function createSignedUploadUrl(opts: {
   }
 }
 
+function parseTotalSizeFromContentRange(header: string | null): number | null {
+  if (!header) return null;
+  const match = header.match(/bytes\s+(?:\d+-\d+|\*)\/(\d+)/i);
+  if (!match) return null;
+  const total = Number(match[1]);
+  return Number.isSafeInteger(total) && total >= 0 ? total : null;
+}
+
+async function readCappedHeadFromResponse(res: Response, maxHead: number): Promise<Buffer> {
+  if (!res.body) {
+    const ab = await res.arrayBuffer();
+    return Buffer.from(ab).subarray(0, maxHead);
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalRead = 0;
+  try {
+    while (totalRead < maxHead) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const needed = maxHead - totalRead;
+      const slice = value.byteLength > needed ? value.subarray(0, needed) : value;
+      chunks.push(Buffer.from(slice));
+      totalRead += slice.byteLength;
+      if (totalRead >= maxHead) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalRead);
+}
+
 /**
  * Bounded head inspect for verification (magic bytes + size).
- * Prefers Range request; falls back to capped download if Range ignored.
+ * Uses authenticated HTTP `Range: bytes=0-<maxHead-1>` against Supabase Storage so
+ * 25 MB objects are never buffered into server/Worker memory just to verify magic bytes.
  */
 export async function inspectStoredObjectHead(opts: {
   bucket: string;
   objectPath: string;
   maxHeadBytes?: number;
+  fetchImpl?: typeof fetch;
 }): Promise<{ ok: true; byteSize: number; head: Buffer } | { ok: false; error: string }> {
   const maxHead = Math.max(8, Math.min(256, opts.maxHeadBytes ?? 64));
-  if (!isSafeRelativeStoragePath(opts.objectPath)) {
+  if (!isSafeStorageBucketName(opts.bucket) || !isSafeRelativeStoragePath(opts.objectPath)) {
     return { ok: false, error: "Unsafe object path." };
   }
 
@@ -96,6 +178,9 @@ export async function inspectStoredObjectHead(opts: {
       return { ok: false, error: "Uploaded object not found." };
     }
     const st = fs.statSync(abs);
+    if (st.size > MAX_UPLOAD_BYTES) {
+      return { ok: false, error: "Stored object exceeds maximum allowed size." };
+    }
     const fd = fs.openSync(abs, "r");
     try {
       const len = Math.min(maxHead, st.size);
@@ -107,40 +192,68 @@ export async function inspectStoredObjectHead(opts: {
     }
   }
 
-  const client = getSupabaseClient();
-  if (!client) return { ok: false, error: "Storage backend not configured." };
+  const cfg = resolvePrivilegedSupabaseConfig();
+  if (!cfg) return { ok: false, error: "Storage backend not configured." };
 
-  // Prefer metadata + bounded download. Avoid buffering full 25 MB in the function.
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch;
   try {
-    const { data: listed, error: listErr } = await client.storage.from(opts.bucket).list(
-      opts.objectPath.includes("/") ? opts.objectPath.slice(0, opts.objectPath.lastIndexOf("/")) : "",
-      { search: opts.objectPath.split("/").pop(), limit: 20 },
-    );
-    let byteSize: number | null = null;
-    if (!listErr && Array.isArray(listed)) {
-      const base = opts.objectPath.split("/").pop();
-      const hit = listed.find((f) => f.name === base);
-      if (hit && typeof hit.metadata?.size === "number") {
-        byteSize = hit.metadata.size;
-      } else if (hit && typeof (hit as { size?: number }).size === "number") {
-        byteSize = (hit as { size?: number }).size as number;
+    const baseUrl = cfg.supabaseUrl.replace(/\/+$/, "");
+    const encodedObjectPath = opts.objectPath
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    const objectUrl = `${baseUrl}/storage/v1/object/${encodeURIComponent(opts.bucket)}/${encodedObjectPath}`;
+
+    const res = await fetchFn(objectUrl, {
+      method: "GET",
+      headers: {
+        apikey: cfg.supabaseKey,
+        Authorization: `Bearer ${cfg.supabaseKey}`,
+        Range: `bytes=0-${maxHead - 1}`,
+      },
+    });
+
+    if (res.status === 416) {
+      // Range Not Satisfiable on bytes=0-N implies a 0-byte object.
+      await res.body?.cancel().catch(() => {});
+      return { ok: true, byteSize: 0, head: Buffer.alloc(0) };
+    }
+
+    if (!res.ok && res.status !== 206) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, error: "Uploaded object not found." };
+    }
+
+    let byteSize = parseTotalSizeFromContentRange(res.headers.get("content-range"));
+    if (byteSize == null && res.status === 200) {
+      const cl = res.headers.get("content-length");
+      if (cl && /^\d+$/.test(cl.trim())) {
+        byteSize = Number(cl.trim());
       }
     }
 
-    const { data, error } = await client.storage.from(opts.bucket).download(opts.objectPath);
-    if (error || !data) {
-      return { ok: false, error: "Uploaded object not found." };
+    const head = await readCappedHeadFromResponse(res, maxHead);
+
+    if (byteSize == null) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: infoData, error: infoErr } = await client.storage
+          .from(opts.bucket)
+          .info(opts.objectPath);
+        if (!infoErr && infoData && typeof infoData.size === "number") {
+          byteSize = infoData.size;
+        }
+      }
     }
-    // Stream-ish: arrayBuffer then slice — Storage SDK returns Blob; cap retained head only.
-    const ab = await data.arrayBuffer();
-    const full = Buffer.from(ab);
-    if (byteSize == null) byteSize = full.byteLength;
-    // If download returned more than expected product max, treat as failure (abuse).
-    if (full.byteLength > 25 * 1024 * 1024) {
+
+    if (byteSize == null) {
+      return { ok: false, error: "Unable to verify stored object size." };
+    }
+    if (byteSize > MAX_UPLOAD_BYTES) {
       return { ok: false, error: "Stored object exceeds maximum allowed size." };
     }
-    const head = full.subarray(0, Math.min(maxHead, full.byteLength));
-    return { ok: true, byteSize, head: Buffer.from(head) };
+
+    return { ok: true, byteSize, head };
   } catch {
     return { ok: false, error: "Failed to inspect stored object." };
   }
@@ -148,7 +261,7 @@ export async function inspectStoredObjectHead(opts: {
 
 /** Idempotent Storage object deletion (local or remote). */
 export async function deleteStorageObject(bucket: string, objectPath: string): Promise<void> {
-  if (!isSafeRelativeStoragePath(objectPath)) return;
+  if (!isSafeStorageBucketName(bucket) || !isSafeRelativeStoragePath(objectPath)) return;
   const localRoot = getLocalStorageRoot();
   if (localRoot) {
     const bucketRoot = path.resolve(localRoot, bucket);
@@ -186,6 +299,9 @@ export async function uploadFileToSupabase(
   }
 
   const bucketName = (opts?.bucket || process.env.SUPABASE_UPLOAD_BUCKET || DEFAULT_BUCKET).trim();
+  if (!isSafeStorageBucketName(bucketName)) {
+    return { url: null, error: "Storage bucket name failed safety validation." };
+  }
   const objectPath = opts?.shop
     ? buildTenantScopedStoragePath(opts.shop, validated.mime)
     : `registrations/${Date.now()}-${fileName.replace(/[^a-zA-Z0-9.\-_]/g, "_")}`;
@@ -226,37 +342,31 @@ export async function uploadFileToSupabase(
         upsert: false,
       });
 
-    if (error) {
-      console.error("[Approvefy Storage] Upload failed:", error.message);
+    if (error || !data?.path) {
+      console.error("[Approvefy Storage] Upload failed:", sanitizeErrorForLog(error?.message || "upload_error"));
       return { url: null, error: "File upload failed." };
     }
 
-    const usePrivateScheme =
-      (process.env.APPROVEFY_STORAGE_PRIVATE_MODE || "").trim() === "1" ||
-      bucketName.endsWith("-private");
-
-    if (usePrivateScheme) {
-      return {
-        url: `storage://${bucketName}/${data.path}`,
-        storagePath: data.path,
-        error: null,
-      };
+    if (!isSafeRelativeStoragePath(data.path)) {
+      return { url: null, error: "Storage backend returned an unsafe path." };
     }
 
-    const { data: publicUrlData } = client.storage
-      .from(bucketName)
-      .getPublicUrl(data.path);
-
-    return { url: publicUrlData.publicUrl, storagePath: data.path, error: null };
+    // Security invariant (Phase 08A / Phase 2): ALWAYS emit private `storage://` references.
+    // Never generate public URLs and never allow an environment flag to re-enable public customer document storage.
+    return {
+      url: `storage://${bucketName}/${data.path}`,
+      storagePath: data.path,
+      error: null,
+    };
   } catch (err) {
-    console.error("[Approvefy Storage] Unexpected upload error:", err instanceof Error ? err.message : "unknown");
+    console.error("[Approvefy Storage] Unexpected upload error:", sanitizeErrorForLog(err));
     return { url: null, error: "File upload failed." };
   }
 }
 
 /**
  * Parses either a `storage://<bucket>/<path>` URI or a Supabase Storage URL
- * into `{ bucket, objectPath }` while strictly rejecting path traversal.
+ * into `{ bucket, objectPath }` while strictly rejecting bucket/path traversal.
  */
 export function parseStorageReference(
   rawUrlOrRef: string
@@ -270,7 +380,7 @@ export function parseStorageReference(
     if (slash <= 0) return null;
     const bucket = rest.slice(0, slash).trim();
     const objectPath = rest.slice(slash + 1).split("?")[0].trim();
-    if (!bucket || !isSafeRelativeStoragePath(objectPath)) return null;
+    if (!isSafeStorageBucketName(bucket) || !isSafeRelativeStoragePath(objectPath)) return null;
     return { bucket, objectPath, isLegacyPublicUrl: false };
   }
 
@@ -280,14 +390,48 @@ export function parseStorageReference(
   } catch {
     return null;
   }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const configuredSupaUrl = (process.env.SUPABASE_URL || "").trim();
+  const isLocalDiskMode = Boolean(getLocalStorageRoot());
+  if (configuredSupaUrl && !isLocalDiskMode) {
+    try {
+      const trustedOrigin = new URL(configuredSupaUrl).origin.toLowerCase();
+      if (parsed.origin.toLowerCase() !== trustedOrigin) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    // In local-storage mode or without SUPABASE_URL configured, accept only *.supabase.co
+    // (or explicitly configured SUPABASE_URL origin) — never arbitrary external hosts or metadata IPs.
+    const hostLower = parsed.hostname.toLowerCase();
+    let matchesConfigured = false;
+    if (configuredSupaUrl) {
+      try {
+        matchesConfigured = parsed.origin.toLowerCase() === new URL(configuredSupaUrl).origin.toLowerCase();
+      } catch {
+        matchesConfigured = false;
+      }
+    }
+    if (!matchesConfigured && !hostLower.endsWith(".supabase.co")) {
+      return null;
+    }
+  }
   const match = parsed.pathname.match(
     /^\/storage\/v1\/object\/(public|authenticated|sign)\/([^/]+)\/(.+)$/
   );
   if (!match) return null;
   const visibility = match[1];
-  const bucket = decodeURIComponent(match[2]);
-  const objectPath = decodeURIComponent(match[3]);
-  if (!bucket || !isSafeRelativeStoragePath(objectPath)) return null;
+  let bucket: string;
+  let objectPath: string;
+  try {
+    bucket = decodeURIComponent(match[2]);
+    objectPath = decodeURIComponent(match[3]);
+  } catch {
+    return null;
+  }
+  if (!isSafeStorageBucketName(bucket) || !isSafeRelativeStoragePath(objectPath)) return null;
   return {
     bucket,
     objectPath,
@@ -296,7 +440,7 @@ export function parseStorageReference(
 }
 
 /**
- * Extracts the storage object path from a Supabase public URL or `storage://` URI.
+ * Extracts the storage object path from a Supabase legacy URL or `storage://` URI.
  */
 export function getStoragePathFromPublicUrl(url: string): string | null {
   const ref = parseStorageReference(url);
@@ -310,11 +454,16 @@ export function getStoragePathFromPublicUrl(url: string): string | null {
  * - Legacy public Supabase Storage URLs (downloaded via authenticated server-side client)
  */
 export async function downloadFileFromStorage(
-  rawUrlOrRef: string
+  rawUrlOrRef: string,
+  opts?: { expectedShop?: string }
 ): Promise<{ ok: true; buffer: Buffer; contentType: string } | { ok: false; status: number; error: string }> {
   const ref = parseStorageReference(rawUrlOrRef);
   if (!ref) {
     return { ok: false, status: 400, error: "Invalid or unsafe storage reference." };
+  }
+
+  if (opts?.expectedShop && !isTenantStoragePathAllowedForShop(ref.objectPath, opts.expectedShop)) {
+    return { ok: false, status: 403, error: "Cross-tenant storage path access denied." };
   }
 
   const localRoot = getLocalStorageRoot();
@@ -333,12 +482,17 @@ export async function downloadFileFromStorage(
     };
   }
 
-  const supabaseHost = process.env.SUPABASE_URL
-    ? new URL(process.env.SUPABASE_URL).hostname.toLowerCase()
-    : null;
-  if (!rawUrlOrRef.startsWith("storage://")) {
+  let supabaseHost: string | null = null;
+  if (process.env.SUPABASE_URL) {
     try {
-      const parsed = new URL(rawUrlOrRef);
+      supabaseHost = new URL(process.env.SUPABASE_URL).hostname.toLowerCase();
+    } catch {
+      supabaseHost = null;
+    }
+  }
+  if (!rawUrlOrRef.trim().startsWith("storage://")) {
+    try {
+      const parsed = new URL(rawUrlOrRef.trim());
       if (!supabaseHost || parsed.hostname.toLowerCase() !== supabaseHost) {
         return { ok: false, status: 403, error: "URL host not allowed." };
       }
@@ -367,6 +521,7 @@ export async function downloadFileFromStorage(
 
 /**
  * Generates a short-lived signed URL (default 60s) for authenticated private Storage downloads.
+ * Callers MUST NOT log the returned signed URL.
  */
 export async function createSignedStorageUrl(
   rawUrlOrRef: string,
@@ -381,7 +536,7 @@ export async function createSignedStorageUrl(
     .from(ref.bucket)
     .createSignedUrl(ref.objectPath, clampedTtl);
   if (error || !data?.signedUrl) {
-    return { url: null, error: error?.message || "Failed to sign URL." };
+    return { url: null, error: "Failed to sign URL." };
   }
   return { url: data.signedUrl, error: null };
 }
@@ -424,9 +579,9 @@ export async function deleteSupabaseFilesFromCustomData(
   for (const [bucket, paths] of refsByBucket.entries()) {
     try {
       const { error } = await client.storage.from(bucket).remove(paths);
-      if (error) console.error("[Approvefy Storage] Bulk delete error:", error.message);
+      if (error) console.error("[Approvefy Storage] Bulk delete error:", sanitizeErrorForLog(error.message));
     } catch (err) {
-      console.error("[Approvefy Storage] Delete exception:", err instanceof Error ? err.message : "unknown");
+      console.error("[Approvefy Storage] Delete exception:", sanitizeErrorForLog(err));
     }
   }
 }

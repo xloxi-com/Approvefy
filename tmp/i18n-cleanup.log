@@ -1,6 +1,0 @@
-
-> check:i18n
-> node scripts/verify-i18n-coverage.mjs
-
-Storefront EN keys: 138
-I18N VERIFY PASS

@@ -1,0 +1,146 @@
+name: Approvefy CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "feature/**"
+      - "hotfix/**"
+  pull_request:
+
+# Least-privilege permissions: read-only checkout; never expose write tokens or production secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify-app-and-postgres:
+    name: Node 22, Prisma, Lint, Security & Ephemeral PostgreSQL 17
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: approvefy_v2_staging
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d approvefy_v2_staging"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      CI: "true"
+      NODE_ENV: test
+      APPROVEFY_DEV_ENV: local
+      APPROVEFY_DISABLE_OUTBOUND_EMAIL: "1"
+      DATABASE_URL: postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging
+      DIRECT_URL: postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging
+      SHOPIFY_API_KEY: ci_ephemeral_dummy_shopify_api_key
+      SHOPIFY_API_SECRET: ci_ephemeral_dummy_shopify_secret_32_chars_minimum_0000
+      SHOPIFY_APP_URL: https://ci-ephemeral.example.invalid
+      SCOPES: read_customers,write_customers,read_companies,write_companies
+      APPROVEFY_MASTER_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      SUPABASE_URL: https://ci-ephemeral-project.supabase.co
+      SUPABASE_SECRET_KEY: sb_secret_ci_ephemeral_test_only_not_real_000000000000
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies from lockfile
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply Prisma migrations to isolated ephemeral PostgreSQL
+        run: npx prisma migrate deploy
+
+      - name: Verify internationalization coverage
+        run: npm run check:i18n
+
+      - name: Verify storefront asset consistency
+        run: npm run check:storefront
+
+      - name: Run React Router typegen and TypeScript check
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Phase 2 security, caching, Storage, and PostgreSQL concurrency suites
+        run: >-
+          node --test
+          tests/security/phase2-private-storage-security.test.mjs
+          tests/security/phase2-config-cache-isolation.test.mjs
+          tests/security/phase2-quota-concurrency.test.mjs
+          tests/security/phase03b-security-remediation.test.mjs
+          tests/security/phase03c-additive-db-and-persistence.test.mjs
+          tests/security/phase04c-flow-outbox.test.mjs
+          tests/security/phase08-durable-grant-recovery.test.mjs
+          tests/security/phase13h2-secure-direct-upload.test.mjs
+          tests/security/phase13j7e-offline-refresh-coordinator.test.mjs
+          tests/security/phase13j7e1-token-exchange-race.test.mjs
+          tests/security/phase17-pcd-privacy-controls.test.mjs
+          tests/security/db-backup-guards.test.mjs
+          tests/security/dev-safety-guards.test.mjs
+
+      - name: Run full repository unit, security, and integration test suite
+        run: npm test
+
+      - name: Build production SSR and client bundles
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+  verify-rust-checkout-wasm:
+    name: Shopify Checkout Validation Rust & WASM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable toolchain with wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: extensions/checkout-validation
+
+      - name: Run checkout-validation unit tests
+        run: cargo test --manifest-path extensions/checkout-validation/Cargo.toml --locked
+
+      - name: Verify checkout-validation release WASM target compilation
+        run: cargo check --manifest-path extensions/checkout-validation/Cargo.toml --target wasm32-unknown-unknown --release --locked

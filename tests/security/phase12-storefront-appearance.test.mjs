@@ -146,7 +146,7 @@ test("Reset to theme defaults uses THEME_DEFAULTS and confirm dialog", () => {
 test("persistShopAppearance updates only theme/CSS/template and invalidates cache", () => {
   const src = fs.readFileSync(path.join(root, "app/routes/app.form-builder.tsx"), "utf8");
   const fn = src.match(
-    /async function persistShopAppearance\([\s\S]*?\n\}\n\nexport const action/,
+    /async function persistShopAppearance\([\s\S]*?\r?\n\}\r?\n\r?\nexport const action/,
   )?.[0];
   assert.ok(fn, "persistShopAppearance function body not found");
   assert.match(fn, /themeSettings:\s*themeForStore/);

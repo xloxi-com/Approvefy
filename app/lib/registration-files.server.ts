@@ -209,7 +209,7 @@ export async function downloadOwnedRegistrationFileById(
     return { ok: false as const, status: 404, error: "File not found." };
   }
   const storageRef = `storage://${record.bucket}/${record.objectPath}`;
-  const dl = await downloadFileFromStorage(storageRef);
+  const dl = await downloadFileFromStorage(storageRef, { expectedShop: record.shop || shop });
   if (!dl.ok) return dl;
   return {
     ok: true as const,

@@ -24,12 +24,20 @@ import {
   type PlanRegistrationQuota,
 } from "./plan-limits";
 
+type RegistrationCounterDb = {
+  registration: Pick<typeof prisma.registration, "count">;
+};
+
 /** Count registration rows created this UTC month for quota enforcement. */
-export async function countShopRegistrationsThisMonth(shop: string): Promise<number> {
+export async function countShopRegistrationsThisMonth(
+  shop: string,
+  opts?: { now?: Date; db?: RegistrationCounterDb },
+): Promise<number> {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return 0;
-  const { start, end } = getUtcMonthRange();
-  return prisma.registration.count({
+  const db = opts?.db ?? prisma;
+  const { start, end } = getUtcMonthRange(opts?.now);
+  return db.registration.count({
     where: {
       shop: key,
       createdAt: { gte: start, lt: end },
@@ -40,8 +48,9 @@ export async function countShopRegistrationsThisMonth(shop: string): Promise<num
 export async function getPlanRegistrationQuota(
   shop: string,
   plan: MerchantPlanId,
+  opts?: { now?: Date; db?: RegistrationCounterDb },
 ): Promise<PlanRegistrationQuota> {
-  const usedThisMonth = await countShopRegistrationsThisMonth(shop);
+  const usedThisMonth = await countShopRegistrationsThisMonth(shop, opts);
   if (planHasUnlimitedRegistrations(plan)) {
     return {
       plan,
@@ -61,8 +70,11 @@ export async function getPlanRegistrationQuota(
   };
 }
 
-export async function basicPlanRegistrationQuotaExceeded(shop: string): Promise<boolean> {
-  const count = await countShopRegistrationsThisMonth(shop);
+export async function basicPlanRegistrationQuotaExceeded(
+  shop: string,
+  opts?: { now?: Date; db?: RegistrationCounterDb },
+): Promise<boolean> {
+  const count = await countShopRegistrationsThisMonth(shop, opts);
   return count >= BASIC_MONTHLY_REGISTRATION_LIMIT;
 }
 

@@ -21,7 +21,7 @@ import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
-    saveRegistration,
+    type saveRegistration,
     checkEmailExists,
     checkPhoneExists,
     approveCustomer,
@@ -34,6 +34,7 @@ import {
     reconcileLinkedPendingRegistrationFromShopifyTags,
     shopifyCustomerHasAnyConfiguredApprovalTag,
 } from "../models/approval.server";
+import { persistNewRegistrationAtomically } from "../lib/registration-quota-concurrency.server";
 import { getRegistrationAfterSubmitSettings } from "../lib/customer-approval-settings.server";
 import {
     approvalDecisionAuditMeta,
@@ -1362,10 +1363,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 registration = null;
             }
         }
+        let intentsAlreadyClaimed = false;
         if (!registration) {
-            registration = await saveRegistration(
+            const atomicPersist = await persistNewRegistrationAtomically({
                 shop,
-                {
+                merchantPlan,
+                hasUserEmail,
+                userEmail: hasUserEmail ? email : undefined,
+                ownerForWrite,
+                data: {
                     email: persistedEmail,
                     firstName,
                     lastName,
@@ -1377,11 +1383,98 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
                     customerId: ownerForWrite || undefined,
                 },
-                {
-                    // Auto-approve delivers submitted → approved in order via awaitPriorSubmitted.
-                    flowEmitMode: approvalMode === "auto" ? "queue-only" : "schedule",
-                },
-            );
+                // Auto-approve delivers submitted → approved in order via awaitPriorSubmitted.
+                flowEmitMode: approvalMode === "auto" ? "queue-only" : "schedule",
+                formContext: formConfigRow
+                    ? {
+                          formId: formConfigRow.id,
+                          formName: formConfigRow.name,
+                          formType: formConfigRow.formType,
+                      }
+                    : undefined,
+                claimUploadIntents:
+                    pendingClaimIntents.length > 0 && pendingClaimAttemptId
+                        ? {
+                              attemptId: pendingClaimAttemptId,
+                              intents: pendingClaimIntents,
+                          }
+                        : undefined,
+            });
+
+            if (!atomicPersist.ok) {
+                if (atomicPersist.reason === "quota_exceeded") {
+                    return new Response(
+                        JSON.stringify({
+                            error: "plan_limit_reached",
+                            message: basicPlanRegistrationLimitMessage(),
+                        }),
+                        {
+                            status: 403,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+                if (atomicPersist.reason === "duplicate_email") {
+                    return new Response(
+                        JSON.stringify({
+                            error: atomicPersist.errorCode,
+                        }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+                if (atomicPersist.reason === "duplicate_phone") {
+                    return new Response(
+                        JSON.stringify({
+                            error: "Unable to save your application. Please contact the store for help.",
+                        }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+                if (atomicPersist.reason === "upload_claim_failed") {
+                    return new Response(
+                        JSON.stringify({
+                            error: "Failed to attach uploaded documents. Please retry registration.",
+                        }),
+                        {
+                            status: 409,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+                return new Response(
+                    JSON.stringify({
+                        error: atomicPersist.error || "Failed to save registration. Please try again.",
+                    }),
+                    {
+                        status: 400,
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    },
+                );
+            }
+
+            registration = atomicPersist.registration;
+            intentsAlreadyClaimed = atomicPersist.intentsClaimed;
         }
 
         if (!registration) {
@@ -1396,9 +1489,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             });
         }
 
-        // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows.
+        // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows
+        // for ownerForWrite in-place re-application updates (new rows already claimed atomically above).
         // Short DB transaction only (no Storage I/O / Shopify API inside).
-        if (pendingClaimIntents.length > 0 && pendingClaimAttemptId) {
+        if (!intentsAlreadyClaimed && pendingClaimIntents.length > 0 && pendingClaimAttemptId) {
             const registrationId = registration.id;
             const intentIds = pendingClaimIntents.map((i) => i.id);
             try {
