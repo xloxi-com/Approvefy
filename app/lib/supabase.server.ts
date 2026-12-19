@@ -2,12 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { Buffer } from "node:buffer";
+import type { PrismaClient } from "@prisma/client";
+import prisma from "../db.server";
 import {
   MAX_UPLOAD_BYTES,
   buildTenantScopedStoragePath,
   extractFileUrlsFromCustomData,
   isSafeRelativeStoragePath,
   isSafeStorageBucketName,
+  isServerMintedTenantRegistrationPathForShop,
   isTenantStoragePathAllowedForShop,
   sanitizeErrorForLog,
   validateUploadedFileBuffer,
@@ -541,47 +544,278 @@ export async function createSignedStorageUrl(
   return { url: data.signedUrl, error: null };
 }
 
-/**
- * Collects all Storage file URLs/paths from registration customData and deletes them safely.
- */
-export async function deleteSupabaseFilesFromCustomData(
-  customData: Record<string, unknown> | null
-): Promise<void> {
-  if (!customData) return;
-  const refsByBucket = new Map<string, string[]>();
+/** Buckets Approvefy writes registration uploads to; references to any other bucket are never trusted. */
+export function getAllowedStorageBuckets(): ReadonlySet<string> {
+  const allowed = new Set<string>(["b2b-uploads"]);
+  if (isSafeStorageBucketName(DEFAULT_BUCKET)) allowed.add(DEFAULT_BUCKET);
+  return allowed;
+}
 
-  for (const raw of extractFileUrlsFromCustomData(customData)) {
-    const parsed = parseStorageReference(raw);
-    if (!parsed) continue;
-    const list = refsByBucket.get(parsed.bucket) || [];
-    list.push(parsed.objectPath);
-    refsByBucket.set(parsed.bucket, list);
+/** `RegistrationFile.migrationStatus` values accepted as verified ownership evidence. */
+export const TRUSTED_REGISTRATION_FILE_STATUSES: ReadonlySet<string> = new Set([
+  "active",
+  "verified_legacy",
+]);
+
+export type StorageOwnershipDb = {
+  registrationFile?: Pick<PrismaClient["registrationFile"], "findFirst">;
+};
+
+export type StorageRefOwnershipDenial =
+  | "invalid_ref"
+  | "unauthorized_bucket"
+  | "cross_tenant_path"
+  | "owned_by_other_tenant"
+  | "owned_by_other_registration"
+  | "deleted_registration_file"
+  | "unclaimed_upload_object"
+  | "unverified_legacy_file"
+  | "ownership_check_failed";
+
+export type StorageRefOwnershipResult =
+  | {
+      ok: true;
+      ref: { bucket: string; objectPath: string; isLegacyPublicUrl: boolean };
+      via: "tenant_path" | "registration_file";
+      registrationFileId?: string;
+    }
+  | {
+      ok: false;
+      reason: StorageRefOwnershipDenial;
+      ref?: { bucket: string; objectPath: string; isLegacyPublicUrl: boolean };
+      isUnresolvedLegacy?: boolean;
+    };
+
+export interface DeleteCustomDataFilesReport {
+  deletedCount: number;
+  skippedCount: number;
+  unresolvedLegacyRefs: Array<{
+    bucket: string;
+    objectPath: string;
+    reason: StorageRefOwnershipDenial;
+  }>;
+}
+
+/**
+ * Verifies whether a Storage reference may be downloaded or deleted on behalf of `shop`.
+ *
+ * Security invariants:
+ * - `Registration.customData` NEVER establishes Storage ownership on its own.
+ * - Absence of another shop's reference NEVER establishes ownership (orphaned files fail closed).
+ * - Uses indexed `RegistrationFile` (`@@unique([bucket, objectPath])`) lookups only — zero cross-shop
+ *   or full-table `Registration.customData` scans.
+ * - Verified legacy documents (`registrations/...` with an active or `verified_legacy` `RegistrationFile`
+ *   row owned by `shop` and matching `registrationId` when supplied) are preserved.
+ * - Unresolved legacy files without `RegistrationFile` evidence fail closed (`unverified_legacy_file`).
+ */
+export async function verifyStorageRefOwnershipForShop(
+  rawUrlOrRef: string,
+  shop: string,
+  opts?: { db?: StorageOwnershipDb; registrationId?: string | null },
+): Promise<StorageRefOwnershipResult> {
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  const ref = typeof rawUrlOrRef === "string" ? parseStorageReference(rawUrlOrRef) : null;
+  if (!ref || !normalizedShop) return { ok: false, reason: "invalid_ref" };
+  if (!getAllowedStorageBuckets().has(ref.bucket)) {
+    return { ok: false, reason: "unauthorized_bucket", ref, isUnresolvedLegacy: false };
+  }
+  if (!isTenantStoragePathAllowedForShop(ref.objectPath, normalizedShop)) {
+    return { ok: false, reason: "cross_tenant_path", ref, isUnresolvedLegacy: false };
   }
 
-  if (refsByBucket.size === 0) return;
+  const expectedRegId = (opts?.registrationId || "").trim();
+  const db = opts?.db ?? (prisma as unknown as StorageOwnershipDb);
+  const canQueryFileTable = typeof db?.registrationFile?.findFirst === "function";
+  const isLegacyPreTenantPath = !ref.objectPath.startsWith("tenants/");
+
+  if (canQueryFileTable) {
+    try {
+      const ownedActive = await db.registrationFile!.findFirst({
+        where: {
+          shop: normalizedShop,
+          bucket: ref.bucket,
+          objectPath: ref.objectPath,
+          deletedAt: null,
+        },
+        select: {
+          id: true,
+          shop: true,
+          registrationId: true,
+          migrationStatus: true,
+          deletedAt: true,
+        },
+      });
+
+      if (ownedActive) {
+        const status = String(ownedActive.migrationStatus || "active").trim();
+        if (!TRUSTED_REGISTRATION_FILE_STATUSES.has(status)) {
+          return {
+            ok: false,
+            reason: "unverified_legacy_file",
+            ref,
+            isUnresolvedLegacy: true,
+          };
+        }
+        if (
+          expectedRegId &&
+          ownedActive.registrationId &&
+          ownedActive.registrationId !== expectedRegId
+        ) {
+          return {
+            ok: false,
+            reason: "owned_by_other_registration",
+            ref,
+            isUnresolvedLegacy: false,
+          };
+        }
+        return {
+          ok: true,
+          ref,
+          via: "registration_file",
+          registrationFileId: ownedActive.id,
+        };
+      }
+
+      const anyRow = await db.registrationFile!.findFirst({
+        where: {
+          bucket: ref.bucket,
+          objectPath: ref.objectPath,
+        },
+        select: {
+          shop: true,
+          deletedAt: true,
+        },
+      });
+
+      if (anyRow) {
+        if (String(anyRow.shop || "").trim().toLowerCase() !== normalizedShop) {
+          return {
+            ok: false,
+            reason: "owned_by_other_tenant",
+            ref,
+            isUnresolvedLegacy: false,
+          };
+        }
+        if (anyRow.deletedAt != null) {
+          return {
+            ok: false,
+            reason: "deleted_registration_file",
+            ref,
+            isUnresolvedLegacy: false,
+          };
+        }
+      }
+    } catch (err) {
+      console.error("[Approvefy Storage] Ownership check failed:", sanitizeErrorForLog(err));
+      return {
+        ok: false,
+        reason: "ownership_check_failed",
+        ref,
+        isUnresolvedLegacy: isLegacyPreTenantPath,
+      };
+    }
+  }
+
+  if (isServerMintedTenantRegistrationPathForShop(ref.objectPath, normalizedShop)) {
+    return { ok: true, ref, via: "tenant_path" };
+  }
+
+  if (ref.objectPath.startsWith("tenants/")) {
+    return {
+      ok: false,
+      reason: "unclaimed_upload_object",
+      ref,
+      isUnresolvedLegacy: false,
+    };
+  }
+
+  // Legacy pre-tenant path without trusted RegistrationFile evidence: fail closed.
+  return {
+    ok: false,
+    reason: "unverified_legacy_file",
+    ref,
+    isUnresolvedLegacy: true,
+  };
+}
+
+/**
+ * Deletes Storage objects referenced by a registration's customData (or by trusted
+ * `RegistrationFile` rows passed as `{ _file: "storage://..." }`) that `shop` verifiably owns.
+ * Forged, cross-tenant, unauthorized-bucket, orphaned, or unresolved legacy references are never
+ * deleted and are reported without modifying existing data.
+ */
+export async function deleteSupabaseFilesFromCustomData(
+  customData: Record<string, unknown> | null,
+  opts: { shop: string; registrationId?: string | null; db?: StorageOwnershipDb },
+): Promise<DeleteCustomDataFilesReport> {
+  const report: DeleteCustomDataFilesReport = {
+    deletedCount: 0,
+    skippedCount: 0,
+    unresolvedLegacyRefs: [],
+  };
+  if (!customData) return report;
+
+  const refsByBucket = new Map<string, Set<string>>();
+
+  for (const raw of extractFileUrlsFromCustomData(customData)) {
+    if (!parseStorageReference(raw)) continue;
+    const verdict = await verifyStorageRefOwnershipForShop(raw, opts.shop, {
+      db: opts.db,
+      registrationId: opts.registrationId,
+    });
+    if (!verdict.ok) {
+      report.skippedCount += 1;
+      if (verdict.isUnresolvedLegacy && verdict.ref) {
+        report.unresolvedLegacyRefs.push({
+          bucket: verdict.ref.bucket,
+          objectPath: verdict.ref.objectPath,
+          reason: verdict.reason,
+        });
+      }
+      continue;
+    }
+    const parsed = verdict.ref;
+    const set = refsByBucket.get(parsed.bucket) || new Set<string>();
+    set.add(parsed.objectPath);
+    refsByBucket.set(parsed.bucket, set);
+  }
+
+  if (report.skippedCount > 0) {
+    console.warn(
+      `[Approvefy Storage] Preserved ${report.skippedCount} non-deletable Storage reference(s) (unresolvedLegacy=${report.unresolvedLegacyRefs.length}).`,
+    );
+  }
+  if (refsByBucket.size === 0) return report;
 
   const localRoot = getLocalStorageRoot();
   if (localRoot) {
-    for (const [bucket, paths] of refsByBucket.entries()) {
+    for (const [bucket, pathSet] of refsByBucket.entries()) {
       const bucketRoot = path.resolve(localRoot, bucket);
-      for (const objPath of paths) {
+      for (const objPath of pathSet) {
         const targetAbs = path.resolve(bucketRoot, ...objPath.split("/"));
         if (targetAbs.startsWith(bucketRoot + path.sep) && fs.existsSync(targetAbs)) {
           fs.unlinkSync(targetAbs);
+          report.deletedCount += 1;
         }
       }
     }
-    return;
+    return report;
   }
 
   const client = getSupabaseClient();
-  if (!client) return;
-  for (const [bucket, paths] of refsByBucket.entries()) {
+  if (!client) return report;
+  for (const [bucket, pathSet] of refsByBucket.entries()) {
+    const paths = [...pathSet];
     try {
       const { error } = await client.storage.from(bucket).remove(paths);
-      if (error) console.error("[Approvefy Storage] Bulk delete error:", sanitizeErrorForLog(error.message));
+      if (error) {
+        console.error("[Approvefy Storage] Bulk delete error:", sanitizeErrorForLog(error.message));
+      } else {
+        report.deletedCount += paths.length;
+      }
     } catch (err) {
       console.error("[Approvefy Storage] Delete exception:", sanitizeErrorForLog(err));
     }
   }
+  return report;
 }

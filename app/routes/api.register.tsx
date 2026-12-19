@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
 import {
@@ -43,7 +43,11 @@ import {
 } from "../lib/automatic-approval-rules";
 import { appendApprovalAuditLog } from "../lib/approval-audit.server";
 
-import { uploadFileToSupabase } from "../lib/supabase.server";
+import { parseStorageReference, uploadFileToSupabase } from "../lib/supabase.server";
+import {
+    containsClientStorageReference,
+    sanitizeDownloadFilename,
+} from "../lib/security.server";
 import {
     claimVerifiedIntentsInTx,
     isDirectUploadEnabled,
@@ -391,6 +395,26 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const attemptToken =
             typeof attemptTokenRaw === "string" ? attemptTokenRaw.trim() : "";
 
+        const formFields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
+        const storefrontFields = filterFieldsForFormType(formFields, resolvedFormType);
+        const configuredFileFieldKeys = new Set<string>();
+        for (let fi = 0; fi < storefrontFields.length; fi++) {
+            const rawField = storefrontFields[fi];
+            if (!rawField || typeof rawField !== "object") continue;
+            const field = rawField as Record<string, unknown>;
+            const fType = normalizeFieldTypeKey(field.type);
+            if (fType !== "file" && fType !== "file_upload") continue;
+            const submitName = getCustomFieldSubmitName(field, fi);
+            if (submitName) configuredFileFieldKeys.add(submitName);
+            const resolvedKey = resolveFieldKey({
+                type: fType,
+                sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+                translationKey: typeof field.translationKey === "string" ? field.translationKey : null,
+                label: typeof field.label === "string" ? field.label : null,
+            });
+            if (resolvedKey) configuredFileFieldKeys.add(resolvedKey);
+        }
+
         // Extract custom fields from Form Builder (custom_*)
         let customFields: Record<string, string> = {};
         const seenKeys = new Set<string>();
@@ -427,6 +451,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 f.data == null,
                         );
                         if (directUploadOn && intentItems.length > 0) {
+                            if (intentItems.length !== items.length) {
+                                return new Response(
+                                    JSON.stringify({ error: "Invalid file upload reference." }),
+                                    {
+                                        status: 400,
+                                        headers: {
+                                            "Content-Type": "application/json",
+                                            "Access-Control-Allow-Origin": "*",
+                                        },
+                                    },
+                                );
+                            }
                             // Reject forged storage URLs / object paths mixed into the payload.
                             for (const item of items) {
                                 if (!item || typeof item !== "object") continue;
@@ -462,6 +498,39 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             (f) => f && f.data != null && f.type && f.size != null
                         );
                         if (fileItems.length > 0) {
+                            if (fileItems.length !== items.length) {
+                                return new Response(
+                                    JSON.stringify({ error: "Invalid file upload reference." }),
+                                    {
+                                        status: 400,
+                                        headers: {
+                                            "Content-Type": "application/json",
+                                            "Access-Control-Allow-Origin": "*",
+                                        },
+                                    },
+                                );
+                            }
+                            for (const item of items) {
+                                if (!item || typeof item !== "object") continue;
+                                const rec = item as Record<string, unknown>;
+                                if (
+                                    typeof rec.url === "string" ||
+                                    typeof rec.objectPath === "string" ||
+                                    typeof rec.storagePath === "string" ||
+                                    typeof rec.bucket === "string"
+                                ) {
+                                    return new Response(
+                                        JSON.stringify({ error: "Invalid file upload reference." }),
+                                        {
+                                            status: 400,
+                                            headers: {
+                                                "Content-Type": "application/json",
+                                                "Access-Control-Allow-Origin": "*",
+                                            },
+                                        },
+                                    );
+                                }
+                            }
                             // Validate up-front so we fail fast before kicking off uploads.
                             for (const file of fileItems) {
                                 if (!ALLOWED_MIME.includes(file.type!)) {
@@ -495,6 +564,34 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
 
                 if (!isFileField) {
+                    const trimmedVal = value.trim();
+                    if (configuredFileFieldKeys.has(key)) {
+                        if (trimmedVal !== "" && trimmedVal !== "[]") {
+                            return new Response(
+                                JSON.stringify({ error: "Invalid file upload reference." }),
+                                {
+                                    status: 400,
+                                    headers: {
+                                        "Content-Type": "application/json",
+                                        "Access-Control-Allow-Origin": "*",
+                                    },
+                                },
+                            );
+                        }
+                        continue;
+                    }
+                    if (containsClientStorageReference(value)) {
+                        return new Response(
+                            JSON.stringify({ error: "Invalid file upload reference." }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
                     // Store original value in customData
                     customFields[key] = value;
                 }
@@ -572,6 +669,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
+        type PendingServerUploadedFile = {
+            fieldKey: string;
+            bucket: string;
+            objectPath: string;
+            originalFilename: string;
+            mimeType: string;
+            byteSize: number;
+            sha256: string;
+        };
+        let pendingServerUploadedFiles: PendingServerUploadedFile[] = [];
+
         if (fileFieldsToUpload.length > 0) {
             const flat = fileFieldsToUpload.flatMap((field) =>
                 field.files.map((file) => ({ field, file }))
@@ -582,7 +690,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         ? file.data!.split(",")[1]
                         : file.data!;
                     const buffer = Buffer.from(base64Data, "base64");
-                    return uploadFileToSupabase(buffer, file.name || "upload", file.type!, { shop });
+                    const uploaded = await uploadFileToSupabase(buffer, file.name || "upload", file.type!, { shop });
+                    return {
+                        uploaded,
+                        byteSize: buffer.byteLength,
+                        sha256: createHash("sha256").update(buffer).digest("hex"),
+                    };
                 })
             );
 
@@ -592,13 +705,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 const processed: Array<{ name?: string; type?: string; size?: number; url: string }> = [];
                 for (let i = 0; i < field.files.length; i += 1) {
                     const file = field.files[i];
-                    const result = uploads[cursor];
+                    const { uploaded: result, byteSize, sha256 } = uploads[cursor];
                     cursor += 1;
                     if (result.error || !result.url) {
                         console.error("File upload failed:", result.error);
                         uploadErrors[field.key] =
                             result.error || `Failed to upload file "${file.name || field.key}"`;
                         continue;
+                    }
+                    const parsedUploadedRef = parseStorageReference(result.url);
+                    if (parsedUploadedRef) {
+                        pendingServerUploadedFiles.push({
+                            fieldKey: field.key.slice(0, 128),
+                            bucket: parsedUploadedRef.bucket,
+                            objectPath: parsedUploadedRef.objectPath,
+                            originalFilename: sanitizeDownloadFilename(file.name || "upload"),
+                            mimeType: file.type || "application/octet-stream",
+                            byteSize,
+                            sha256,
+                        });
                     }
                     processed.push({
                         name: file.name,
@@ -616,8 +741,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
-        const formFields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
-        const storefrontFields = filterFieldsForFormType(formFields, resolvedFormType);
         const payloadForConditions: Record<string, unknown> = {
             email,
             firstName,
@@ -668,6 +791,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
             }
             pendingClaimIntents = pendingClaimIntents.filter((i) => keptIntentIds.has(i.id));
+        }
+        if (pendingServerUploadedFiles.length > 0) {
+            const remainingKeys = new Set(Object.keys(customFields));
+            pendingServerUploadedFiles = pendingServerUploadedFiles.filter((f) =>
+                remainingKeys.has(f.fieldKey),
+            );
         }
         const customFieldsNote = buildRegistrationStoredNoteJson(
             storefrontFields as Parameters<typeof buildRegistrationStoredNoteJson>[0],
@@ -1554,6 +1683,45 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         },
                     },
                 );
+            }
+        }
+
+        // Record indexed RegistrationFile ownership rows for server-side base64 uploads.
+        if (pendingServerUploadedFiles.length > 0) {
+            const registrationId = registration.id;
+            const storageProvider = process.env.APPROVEFY_LOCAL_STORAGE_DIR?.trim()
+                ? "local_private"
+                : "supabase_private";
+            for (const uploadedFile of pendingServerUploadedFiles) {
+                try {
+                    await prisma.registrationFile.upsert({
+                        where: {
+                            bucket_objectPath: {
+                                bucket: uploadedFile.bucket,
+                                objectPath: uploadedFile.objectPath,
+                            },
+                        },
+                        update: {},
+                        create: {
+                            shop,
+                            registrationId,
+                            fieldKey: uploadedFile.fieldKey,
+                            storageProvider,
+                            bucket: uploadedFile.bucket,
+                            objectPath: uploadedFile.objectPath,
+                            originalFilename: uploadedFile.originalFilename,
+                            mimeType: uploadedFile.mimeType,
+                            byteSize: uploadedFile.byteSize,
+                            sha256: uploadedFile.sha256,
+                            migrationStatus: "active",
+                        },
+                    });
+                } catch (fileMetaErr) {
+                    console.warn(
+                        "[api.register] server-upload metadata record warning:",
+                        fileMetaErr instanceof Error ? fileMetaErr.message : "error",
+                    );
+                }
             }
         }
 

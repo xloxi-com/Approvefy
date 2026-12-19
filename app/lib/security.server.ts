@@ -160,6 +160,22 @@ export function isTenantStoragePathAllowedForShop(objectPath: string, shop: stri
 }
 
 /**
+ * True only when `objectPath` matches Approvefy's server-minted tenant registration path layout
+ * (`tenants/<16-hex-shop-hash>/registrations/<file>.(jpg|jpeg|png|pdf)`) for `shop`.
+ * Excludes direct-upload temp keys (`tenants/<hash>/uploads/tmp/...`) and pre-tenant legacy paths.
+ */
+export function isServerMintedTenantRegistrationPathForShop(objectPath: string, shop: string): boolean {
+  if (!isSafeRelativeStoragePath(objectPath)) return false;
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) return false;
+  const match = objectPath.match(
+    /^tenants\/([0-9a-f]{16})\/registrations\/[a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|pdf)$/i,
+  );
+  if (!match) return false;
+  return match[1] === computeTenantShopHash(normalizedShop);
+}
+
+/**
  * Rejects path traversal, backslashes, control characters, absolute paths, and Windows reserved names.
  */
 export function isSafeRelativeStoragePath(objectPath: string): boolean {
@@ -234,6 +250,77 @@ export function extractFileUrlsFromCustomData(customData: unknown): string[] {
     visit(v);
   }
   return urls;
+}
+
+const CLIENT_STORAGE_URI_PATTERN = /storage:\/\//i;
+const CLIENT_STORAGE_LOCATOR_KEYS = new Set(["storagePath", "objectPath"]);
+
+function stringTargetsApprovefyStorage(raw: string): boolean {
+  if (CLIENT_STORAGE_URI_PATTERN.test(raw)) return true;
+  if (!/\/storage\/v1\/object\//i.test(raw)) return false;
+
+  const configuredBucket = (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
+  const allowedBuckets = new Set(["b2b-uploads", configuredBucket]);
+
+  let configuredOrigin = "";
+  const configuredSupaUrl = (process.env.SUPABASE_URL || "").trim();
+  if (configuredSupaUrl) {
+    try {
+      configuredOrigin = new URL(configuredSupaUrl).origin.toLowerCase();
+    } catch {
+      configuredOrigin = "";
+    }
+  }
+
+  const urlMatches = raw.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  for (const candidate of urlMatches) {
+    try {
+      const u = new URL(candidate);
+      if (configuredOrigin && u.origin.toLowerCase() === configuredOrigin && /\/storage\/v1\/object\//i.test(u.pathname)) {
+        return true;
+      }
+      const pathMatch = u.pathname.match(/^\/storage\/v1\/object\/(?:public|authenticated|sign)\/([^/]+)\//i);
+      if (pathMatch) {
+        const bucket = decodeURIComponent(pathMatch[1]);
+        if (allowedBuckets.has(bucket)) return true;
+      }
+    } catch {
+      /* ignore malformed URL fragment */
+    }
+  }
+  return false;
+}
+
+/**
+ * True when an untrusted (storefront-submitted) value carries an Approvefy Storage reference or
+ * file-object locator (`storage://`, Approvefy Storage object URL, or `storagePath`/`objectPath`).
+ * Normal non-file custom field values (text, URLs, external links, multi-select arrays, ordinary JSON)
+ * return false.
+ */
+export function containsClientStorageReference(value: unknown, depth = 0): boolean {
+  if (depth > 16) return false;
+  if (typeof value === "string") {
+    if (stringTargetsApprovefyStorage(value)) return true;
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return containsClientStorageReference(JSON.parse(trimmed), depth + 1);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsClientStorageReference(item, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (CLIENT_STORAGE_LOCATOR_KEYS.has(key) && typeof item === "string" && item.trim()) return true;
+      if (containsClientStorageReference(item, depth + 1)) return true;
+    }
+  }
+  return false;
 }
 
 /**

@@ -2,14 +2,13 @@ import type { LoaderFunctionArgs } from "react-router";
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import {
-  isTenantStoragePathAllowedForShop,
   sanitizeDownloadFilename,
   sanitizeErrorForLog,
   validateUploadedFileBuffer,
 } from "../lib/security.server";
 import {
   downloadFileFromStorage,
-  parseStorageReference,
+  verifyStorageRefOwnershipForShop,
 } from "../lib/supabase.server";
 import { appendPersonalDataAccessLog } from "../lib/personal-data-access-log.server";
 
@@ -121,8 +120,10 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   // Support tenant-owned Storage URL / `storage://` references directly
   if (storageRef) {
-    const parsedRef = parseStorageReference(storageRef);
-    if (!parsedRef || !isTenantStoragePathAllowedForShop(parsedRef.objectPath, shop)) {
+    const ownership = await verifyStorageRefOwnershipForShop(storageRef, shop, {
+      registrationId: reg.id,
+    });
+    if (!ownership.ok) {
       void appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
@@ -131,7 +132,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         resourceType: "registration_file",
         resourceId: reg.id,
         outcome: "denied",
-        metadata: { via: "customer_file", reason: "invalid_or_cross_tenant_ref" },
+        metadata: {
+          via: "customer_file",
+          reason: ownership.reason,
+          unresolvedLegacy: ownership.isUnresolvedLegacy === true,
+        },
       });
       return new Response("File not found", { status: 403, headers: PRIVATE_CUSTOMER_FILE_HEADERS });
     }

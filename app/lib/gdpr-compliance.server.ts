@@ -13,7 +13,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import prisma from "../db.server";
-import { deleteSupabaseFilesFromCustomData } from "./supabase.server";
+import { deleteSupabaseFilesFromCustomData, type StorageOwnershipDb } from "./supabase.server";
 import { fulfillCustomerDataRequest } from "./gdpr-data-request.server";
 
 export type ComplianceTopic =
@@ -93,7 +93,10 @@ export async function processComplianceWebhook(
   payload: CompliancePayload,
   deps?: {
     db?: typeof prisma;
-    deleteFiles?: (customData: Record<string, unknown> | null) => Promise<void>;
+    deleteFiles?: (
+      customData: Record<string, unknown> | null,
+      opts: { shop: string; registrationId?: string | null; db?: StorageOwnershipDb },
+    ) => Promise<unknown>;
   }
 ): Promise<ComplianceResult> {
   const db = deps?.db ?? prisma;
@@ -169,7 +172,11 @@ export async function processComplianceWebhook(
     await Promise.all(
       rows.map(async (row) => {
         if (row.customData && typeof row.customData === "object" && !Array.isArray(row.customData)) {
-          await deleteFiles(row.customData as Record<string, unknown>).catch(() => {});
+          await deleteFiles(row.customData as Record<string, unknown>, {
+            shop,
+            registrationId: row.id,
+            db,
+          }).catch(() => {});
         }
       })
     );
@@ -179,11 +186,14 @@ export async function processComplianceWebhook(
     if (db.registrationFile) {
       const fileRows = await db.registrationFile.findMany({
         where: { shop, registrationId: { in: rowIds } },
-        select: { id: true, bucket: true, objectPath: true },
+        select: { id: true, registrationId: true, bucket: true, objectPath: true },
       });
       await Promise.all(
         fileRows.map((f) =>
-          deleteFiles({ _file: `storage://${f.bucket}/${f.objectPath}` }).catch(() => {})
+          deleteFiles(
+            { _file: `storage://${f.bucket}/${f.objectPath}` },
+            { shop, registrationId: f.registrationId, db },
+          ).catch(() => {})
         )
       );
       if (fileRows.length > 0) {
@@ -260,7 +270,11 @@ export async function processComplianceWebhook(
     await Promise.all(
       regs.map(async (row) => {
         if (row.customData && typeof row.customData === "object" && !Array.isArray(row.customData)) {
-          await deleteFiles(row.customData as Record<string, unknown>).catch(() => {});
+          await deleteFiles(row.customData as Record<string, unknown>, {
+            shop,
+            registrationId: row.id,
+            db,
+          }).catch(() => {});
         }
       })
     );
@@ -269,11 +283,14 @@ export async function processComplianceWebhook(
     if (db.registrationFile) {
       const fileRows = await db.registrationFile.findMany({
         where: { shop },
-        select: { bucket: true, objectPath: true },
+        select: { registrationId: true, bucket: true, objectPath: true },
       });
       await Promise.all(
         fileRows.map((f) =>
-          deleteFiles({ _file: `storage://${f.bucket}/${f.objectPath}` }).catch(() => {})
+          deleteFiles(
+            { _file: `storage://${f.bucket}/${f.objectPath}` },
+            { shop, registrationId: f.registrationId, db },
+          ).catch(() => {})
         )
       );
     }

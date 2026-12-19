@@ -206,7 +206,10 @@ describe("Phase 03B — 2. Private Storage Application Adapter, Upload Validatio
       });
 
       // Deletion removes object cleanly (works for both nested object and JSON string customData)
-      await storageMod.deleteSupabaseFilesFromCustomData({ tax_doc: { url: uploaded.url } });
+      await storageMod.deleteSupabaseFilesFromCustomData(
+        { tax_doc: { url: uploaded.url } },
+        { shop: "merchant-alpha.myshopify.com" },
+      );
       const dlAfter = await storageMod.downloadFileFromStorage(uploaded.url);
       assert.equal(dlAfter.ok, false);
       assert.equal(dlAfter.status, 404);
@@ -422,8 +425,8 @@ describe("Phase 03B — 4. GDPR Compliance Webhooks (HMAC, Tenant Scoping, Post-
 
       const deps = {
         db: mockDb,
-        deleteFiles: async (customData) => {
-          await storageMod.deleteSupabaseFilesFromCustomData(customData);
+        deleteFiles: async (customData, opts) => {
+          await storageMod.deleteSupabaseFilesFromCustomData(customData, opts);
         },
       };
 

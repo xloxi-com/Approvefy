@@ -3,18 +3,16 @@ import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import {
   ALLOWED_UPLOAD_MIMES,
-  isTenantStoragePathAllowedForShop,
   registrationRowsOwnFileRef,
   sanitizeDownloadFilename,
   sanitizeErrorForLog,
 } from "../lib/security.server";
 import {
   downloadFileFromStorage,
-  parseStorageReference,
+  verifyStorageRefOwnershipForShop,
 } from "../lib/supabase.server";
 import {
   downloadOwnedRegistrationFileById,
-  findOwnedRegistrationFileByRef,
 } from "../lib/registration-files.server";
 import { appendPersonalDataAccessLog } from "../lib/personal-data-access-log.server";
 
@@ -118,44 +116,83 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     });
   }
 
-  const parsedRef = parseStorageReference(fileUrl);
-  if (!parsedRef || !isTenantStoragePathAllowedForShop(parsedRef.objectPath, shop)) {
+  let targetReg: { id: string; customData: unknown } | null = null;
+  if (registrationIdParam) {
+    if (registrationIdParam.startsWith("gid://")) {
+      targetReg = await prisma.registration.findFirst({
+        where: { shop, customerId: registrationIdParam },
+        select: { id: true, customData: true },
+      });
+    } else {
+      const normalizedRegId = registrationIdParam.startsWith("db-")
+        ? registrationIdParam.slice(3)
+        : registrationIdParam;
+      targetReg = await prisma.registration.findFirst({
+        where: { id: normalizedRegId, shop },
+        select: { id: true, customData: true },
+      });
+      if (!targetReg && !registrationIdParam.startsWith("db-")) {
+        targetReg = await prisma.registration.findFirst({
+          where: { shop, customerId: registrationIdParam },
+          select: { id: true, customData: true },
+        });
+      }
+    }
+  }
+
+  const expectedRegistrationId = targetReg
+    ? targetReg.id
+    : registrationIdParam && !registrationIdParam.startsWith("gid://")
+      ? registrationIdParam.startsWith("db-")
+        ? registrationIdParam.slice(3)
+        : registrationIdParam
+      : null;
+
+  const ownership = await verifyStorageRefOwnershipForShop(fileUrl, shop, {
+    registrationId: expectedRegistrationId,
+  });
+  if (!ownership.ok) {
     void appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
       action: "download_file",
       resourceType: "registration_file",
-      resourceId: registrationIdParam || null,
+      resourceId: targetReg?.id || registrationIdParam || null,
       outcome: "denied",
-      metadata: { reason: "invalid_or_cross_tenant_ref" },
+      metadata: {
+        reason: ownership.reason,
+        unresolvedLegacy: ownership.isUnresolvedLegacy === true,
+      },
     });
     return new Response("URL or storage reference not allowed", {
       status: 403,
       headers: PRIVATE_DOWNLOAD_BASE_HEADERS,
     });
   }
+  const parsedRef = ownership.ref;
 
-  // Phase 03C: check structured RegistrationFile ownership first, then fall back to legacy Registration.customData
-  const ownedFileRow = await findOwnedRegistrationFileByRef(shop, fileUrl);
-  if (!ownedFileRow) {
-    const normalizedRegId = registrationIdParam
-      ? registrationIdParam.startsWith("db-")
-        ? registrationIdParam.slice(3)
-        : registrationIdParam
-      : "";
-    const whereClause = normalizedRegId
-      ? {
-          shop,
-          OR: [{ id: normalizedRegId }, { customerId: registrationIdParam }],
-        }
-      : { shop };
+  // Indexed RegistrationFile ownership is authoritative; tenant_path fallback requires a single
+  // indexed registration lookup (never an unbounded shop-wide customData scan).
+  if (ownership.via !== "registration_file") {
+    if (!targetReg) {
+      void appendPersonalDataAccessLog({
+        shop,
+        actorType: "merchant_admin",
+        actorId: session?.id ?? null,
+        action: "download_file",
+        resourceType: "registration_file",
+        resourceId: registrationIdParam || null,
+        outcome: "denied",
+        metadata: { reason: registrationIdParam ? "not_owned" : "missing_registration_context" },
+      });
+      return new Response("File not found", {
+        status: 404,
+        headers: PRIVATE_DOWNLOAD_BASE_HEADERS,
+      });
+    }
 
-    const tenantRows = await prisma.registration.findMany({
-      where: whereClause,
-      select: { customData: true },
-    });
-
+    const tenantRows = [targetReg];
     const canonicalStorageUri = `storage://${parsedRef.bucket}/${parsedRef.objectPath}`;
     const ownsFile =
       registrationRowsOwnFileRef(tenantRows, fileUrl) ||
@@ -169,7 +206,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         actorId: session?.id ?? null,
         action: "download_file",
         resourceType: "registration_file",
-        resourceId: registrationIdParam || null,
+        resourceId: targetReg.id,
         outcome: "denied",
         metadata: { reason: "not_owned" },
       });
@@ -180,6 +217,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
   }
 
+  const resolvedResourceId = ownership.registrationFileId || targetReg?.id || registrationIdParam || null;
+
   try {
     const dl = await downloadFileFromStorage(fileUrl, { expectedShop: shop });
     if (!dl.ok) {
@@ -189,7 +228,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         actorId: session?.id ?? null,
         action: "download_file",
         resourceType: "registration_file",
-        resourceId: ownedFileRow?.id || registrationIdParam || null,
+        resourceId: resolvedResourceId,
         outcome: "error",
         metadata: { status: dl.status },
       });
@@ -205,9 +244,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       actorId: session?.id ?? null,
       action: "download_file",
       resourceType: "registration_file",
-      resourceId: ownedFileRow?.id || registrationIdParam || null,
+      resourceId: resolvedResourceId,
       outcome: "success",
-      metadata: { via: "url_ref" },
+      metadata: { via: ownership.via },
     });
 
     const disposition =
