@@ -40,3 +40,4 @@ debug-*.log
 app/debug-*.log
 tmp_out.txt
 loader_response.html
+.vercel
