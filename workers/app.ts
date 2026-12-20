@@ -5,7 +5,6 @@
 import { createRequestHandler } from "react-router";
 import {
   applyCloudflareEnv,
-  resolveWorkersDatabaseUrl,
   type CloudflareWorkerEnv,
 } from "../app/lib/cloudflare-env.server";
 import {
@@ -17,6 +16,7 @@ import {
   applyPreviewSecurityHeaders,
   assertPreviewRequestAllowed,
 } from "../app/lib/preview-shop-allowlist.server";
+import { assertCloudflareRuntimeIsolation } from "../app/lib/cloudflare-production-guard.server";
 
 declare module "react-router" {
   export interface AppLoadContext {
@@ -87,11 +87,15 @@ function finalizeWorkersResponse(
   return streamed;
 }
 
-export default {
-  async fetch(request: Request, env: CloudflareWorkerEnv, ctx: WorkerExecutionContext) {
+async function handleWorkerFetch(
+  request: Request,
+  env: CloudflareWorkerEnv,
+  ctx: WorkerExecutionContext,
+): Promise<Response> {
     applyCloudflareEnv(env);
 
     try {
+      assertCloudflareRuntimeIsolation();
       assertPreviewRequestAllowed(request);
     } catch (error) {
       if (error instanceof Response) {
@@ -101,10 +105,19 @@ export default {
       throw error;
     }
 
-    const connectionString = resolveWorkersDatabaseUrl(env);
-    const prisma = connectionString
-      ? createRequestScopedPrismaClient(connectionString)
-      : undefined;
+    const connectionString = env.HYPERDRIVE?.connectionString?.trim() || "";
+    if (!connectionString) {
+      const unavailable = new Response("Service Unavailable: Hyperdrive is not configured.", {
+        status: 503,
+        headers: {
+          "Cache-Control": "private, no-store, max-age=0",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+      applyPreviewSecurityHeaders(unavailable.headers);
+      return unavailable;
+    }
+    const prisma = createRequestScopedPrismaClient(connectionString);
     const store: WorkersRequestStore = {
       prisma,
       waitUntil: (promise) => ctx.waitUntil(promise),
@@ -129,5 +142,38 @@ export default {
       }
       throw error;
     }
+}
+
+export default {
+  fetch: handleWorkerFetch,
+
+  // Cron stays inactive until wrangler triggers are approved at cutover.
+  // The drain route remains fail-closed unless APPROVEFY_FLOW_OUTBOX_CRON_ENABLED=1.
+  async scheduled(
+    _controller: { cron: string; scheduledTime: number },
+    env: CloudflareWorkerEnv,
+    ctx: WorkerExecutionContext,
+  ) {
+    applyCloudflareEnv(env);
+    if ((process.env.APPROVEFY_FLOW_OUTBOX_CRON_ENABLED || "").trim() !== "1") {
+      return;
+    }
+    const secret = (process.env.CRON_SECRET || process.env.APPROVEFY_FLOW_OUTBOX_DRAIN_TOKEN || "").trim();
+    if (secret.length < 16) {
+      return;
+    }
+    const appUrl = String(process.env.SHOPIFY_APP_URL || "").replace(/\/+$/, "");
+    if (!appUrl) {
+      return;
+    }
+    const drainRequest = new Request(`${appUrl}/api/internal/flow-outbox-drain`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ runRetention: true }),
+    });
+    await handleWorkerFetch(drainRequest, env, ctx);
   },
 };

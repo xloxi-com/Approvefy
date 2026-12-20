@@ -43,6 +43,14 @@ const prisma = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_U
 const SHOP_A = "analytics-funnel-a.myshopify.com";
 const SHOP_B = "analytics-funnel-b.myshopify.com";
 
+async function resetAnalyticsRateLimits() {
+  await prisma.rateLimitBucket.deleteMany({
+    where: { shop: { in: [SHOP_A, SHOP_B] } },
+  });
+}
+
+await resetAnalyticsRateLimits();
+
 async function ensureForm(shop, formId, name) {
   await prisma.formConfig.upsert({
     where: { id: formId },
@@ -392,6 +400,7 @@ test("16. CSV still sanitizes formulas and includes tracked metrics", () => {
 });
 
 test("cleanup prisma", async () => {
+  await resetAnalyticsRateLimits();
   await prisma.$disconnect();
   Object.keys(process.env).forEach((k) => {
     if (!(k in PREV_ENV)) delete process.env[k];

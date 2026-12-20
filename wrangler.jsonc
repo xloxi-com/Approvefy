@@ -11,7 +11,9 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
   },
   "upload_source_maps": true,
   "vars": {
@@ -40,5 +42,42 @@
       // Local wrangler only. Isolated staging Postgres, never production.
       "localConnectionString": "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging"
     }
-  ]
+  ],
+  // Production Worker is prepared here and must not be deployed until the owner
+  // approves the release gate. Build with CLOUDFLARE_ENV=production.
+  "env": {
+    "production": {
+      "name": "approvefy-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "head_sampling_rate": 1 },
+        "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+      },
+      "placement": {
+        "region": "aws:ap-southeast-1"
+      },
+      "vars": {
+        "APPROVEFY_RUNTIME": "cloudflare",
+        "NODE_ENV": "production",
+        "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
+        // Cutover URL is owner-selected. Keep workers.dev unpublished until then.
+        "SHOPIFY_APP_URL": "https://approvefy-production.nirojannirojan68.workers.dev",
+        "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+        "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+        "APPROVEFY_WORKER_NAME": "approvefy-production",
+        "APPROVEFY_PREVIEW_BUILD": "0",
+        "APPROVEFY_PREVIEW_BUILD_TARGET": "production"
+      },
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE",
+          // Fail closed until a production Hyperdrive config is created for the
+          // existing production Supabase project. Never reuse preview or other apps.
+          "id": "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID"
+        }
+      ]
+    }
+  }
 }

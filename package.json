@@ -5,6 +5,7 @@
     "build": "node scripts/prisma-generate-safe.cjs --force && react-router build",
     "build:cloudflare": "node scripts/build-cloudflare.cjs",
     "build:cloudflare:preview": "node scripts/build-cloudflare.cjs --preview",
+    "build:cloudflare:production": "node scripts/build-cloudflare.cjs --production",
     "vercel-build": "prisma generate && react-router build",
     "postinstall": "node scripts/prisma-generate-safe.cjs",
     "dev": "node scripts/dev-localhost.cjs",

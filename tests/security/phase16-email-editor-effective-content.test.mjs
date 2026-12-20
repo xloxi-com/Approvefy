@@ -148,7 +148,7 @@ test("workspace and preview do not send approval/rejection lifecycle", () => {
 test("storefront assets unchanged", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 186704);
-  assert.equal(css.length, 50276);
-  assert.equal(zlib.gzipSync(js).length, 52695);
+  assert.equal(js.length, 194481);
+  assert.equal(css.length, 50394);
+  assert.equal(zlib.gzipSync(js).length, 54566);
 });

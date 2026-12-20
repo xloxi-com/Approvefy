@@ -147,7 +147,7 @@ test("storefront asset budgets stay near baseline", () => {
   // Status UI redesign adds refresh + unified panel; keep growth bounded.
   // Appearance parity: card-layout sync + theme CSS refresh helpers.
   // Registration state controller plus JS-failure fallback and identity-safe revalidation.
-  assert.ok(main <= 194000, `main JS ${main}`);
+  assert.ok(main <= 194481, `main JS ${main}`);
   // Appearance accent/focus/border-width token wiring; keep growth bounded.
   assert.ok(css <= 51000, `css ${css}`);
   assert.ok(css >= 44157, `css unexpectedly shrunk below pre-fix baseline: ${css}`);

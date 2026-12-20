@@ -21,7 +21,7 @@ jobs:
   verify-app-and-postgres:
     name: Node 22, Prisma, Lint, Security & Ephemeral PostgreSQL 17
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -178,6 +178,11 @@ jobs:
         env:
           NODE_ENV: production
         run: npm run build
+
+      - name: Build Cloudflare Workers production bundle
+        env:
+          NODE_ENV: production
+        run: npm run build:cloudflare:production
 
   verify-rust-checkout-wasm:
     name: Shopify Checkout Validation Rust & WASM

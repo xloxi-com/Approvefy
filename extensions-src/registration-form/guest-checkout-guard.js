@@ -1022,6 +1022,7 @@
     }
   }
 
+  // eslint-disable-next-line no-unused-vars -- kept for Header Register source contracts; current Register runtime does not invoke it
   function setMerchantRegisterBlocksHidden(hidden) {
     var blocks = document.querySelectorAll('[data-approvefy-header-register-block]');
     var i;
@@ -1176,6 +1177,7 @@
     return containers;
   }
 
+  // eslint-disable-next-line no-unused-vars -- kept for duplicate Register source contracts; current Register runtime does not invoke it
   function containerHasRegistrationLink(container) {
     if (!container) {
       return false;

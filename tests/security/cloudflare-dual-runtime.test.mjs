@@ -57,7 +57,22 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(wrangler, /APPROVEFY_PREVIEW_ALLOWED_SHOP/);
     assert.match(wrangler, /test-kqnmlfaz\.myshopify\.com/);
     assert.match(wrangler, /APPROVEFY_DURABLE_RATE_LIMIT/);
+    assert.match(wrangler, /"name": "approvefy-production"/);
+    assert.match(wrangler, /REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID/);
+    assert.match(wrangler, /"APPROVEFY_PREVIEW_BUILD": "0"/);
+    const productionBlock = wrangler.slice(wrangler.indexOf('"approvefy-production"'));
+    assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_TEST_BILLING/);
+    assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_ALLOWED_SHOP/);
+    assert.doesNotMatch(productionBlock, /1c8fe8a2a9034ada83d59e8bad200b45/);
     assert.match(read("workers/app.ts"), /assertPreviewRequestAllowed/);
+    assert.match(read("workers/app.ts"), /assertCloudflareRuntimeIsolation/);
+    assert.match(read("workers/app.ts"), /Hyperdrive is not configured/);
+    assert.match(read("workers/app.ts"), /async scheduled\(/);
+    assert.doesNotMatch(wrangler, /"crons"/);
+    assert.equal(
+      JSON.parse(read("package.json")).scripts["build:cloudflare:production"],
+      "node scripts/build-cloudflare.cjs --production",
+    );
     assert.match(read("app/shopify.server.ts"), /assertShopAllowedForPreview/);
     assert.match(read("app/lib/gdpr-compliance.server.ts"), /isShopAllowedForPreview/);
     assert.doesNotMatch(wrangler, /supabase\.co/);
@@ -76,7 +91,7 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(db, /prismaClientSingleton/);
     assert.match(db, /getRequestScopedPrisma/);
     assert.match(read("workers/app.ts"), /prisma\.\$disconnect/);
-    assert.match(read("workers/app.ts"), /HYPERDRIVE|resolveWorkersDatabaseUrl/);
+    assert.match(read("workers/app.ts"), /HYPERDRIVE/);
   });
 
   test("Sharp, theme CLI, bundled assets, and waitUntil shims are present", () => {
@@ -141,5 +156,76 @@ describe("Cloudflare dual-runtime compatibility", () => {
       if (previousShop === undefined) delete process.env.SHOPIFY_APP_URL;
       else process.env.SHOPIFY_APP_URL = previousShop;
     }
+  });
+
+  test("Cloudflare production isolation rejects preview billing, allowlists, and Storage", async () => {
+    const guard = await loadTsModule("app/lib/cloudflare-production-guard.server.ts", {
+      keepServerModules: ["cloudflare-production-guard.server"],
+    });
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-preview",
+        SHOPIFY_APP_URL: "https://approvefy-preview.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://ipuvtyqtrlilycehinab.supabase.co",
+        APPROVEFY_PREVIEW_TEST_BILLING: "1",
+      }),
+      null,
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-preview",
+        SHOPIFY_APP_URL: "https://approvefy-preview.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+      }),
+      "preview-production-storage",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-production",
+        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+        APPROVEFY_PREVIEW_BUILD: "0",
+      }),
+      null,
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-production",
+        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+        APPROVEFY_PREVIEW_TEST_BILLING: "1",
+      }),
+      "production-preview-billing",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-production",
+        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://ipuvtyqtrlilycehinab.supabase.co",
+      }),
+      "production-preview-storage",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy",
+        SHOPIFY_APP_URL: "https://approvefy.nirojannirojan68.workers.dev",
+        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+      }),
+      "production-worker-name",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-preview",
+        SHOPIFY_APP_URL: "https://approvefy-preview.nirojannirojan68.workers.dev",
+      }),
+      "preview-missing-storage",
+    );
   });
 });

@@ -74,6 +74,7 @@
     return rest.charAt(0) === '/' ? rest : '/' + rest;
   }
 
+  // eslint-disable-next-line no-unused-vars -- kept for storefront locale helper contracts
   function withApprovefyLocalePrefix(relativePath, fallback) {
     return stripApprovefyLocalePrefix(relativePath, fallback);
   }
@@ -313,7 +314,9 @@
       if (jsFallback) jsFallback.setAttribute('hidden', 'hidden');
       var jsLoading = document.querySelector('[data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-loading]');
       if (jsLoading) jsLoading.removeAttribute('hidden');
-    } catch (eHideFallback) {}
+    } catch (eHideFallback) {
+      /* ignore */
+    }
 
     /* Stabilize layout before form paint (locale change / refresh scrollbar jump). */
     try {
@@ -1878,7 +1881,9 @@
         if (liveId !== '0' && analytics !== String(liveId)) return false;
         if (liveId === '0') liveId = analytics;
       } else if (analytics === '0' && stamped !== '0') return false;
-    } catch (eAnalyticsId) {}
+    } catch (eAnalyticsId) {
+      /* ignore */
+    }
     if (String(liveId) !== stamped || (cfg.customerLoggedIn && liveId === '0')) return false;
     var mount = registrationMountNode();
     if (!mount) return true;
@@ -4692,6 +4697,7 @@
         void eSess;
       }
     }
+    // eslint-disable-next-line no-unused-vars -- pending UI now requires an authoritative server registration
     function readLoggedInPendingSubmittedSession() {
       try {
         if (window.sessionStorage && cfg.customerLoggedIn) {
@@ -5760,6 +5766,7 @@
           refreshThemeCssFromConfig(backendCustomCss);
         }
       } catch (eRefreshCss) {
+        /* ignore */
       }
     } else {
       var existingThemeStyle = document.getElementById('customer-approval-theme-style');
@@ -5772,6 +5779,7 @@
           styleEl.appendChild(document.createTextNode(scopeThemeCssToForm(backendCustomCss)));
           document.head.appendChild(styleEl);
         } catch (e) {
+          /* ignore */
         }
       }
     }
@@ -5787,7 +5795,9 @@
         fontLink.rel = 'stylesheet';
         fontLink.href = 'https://fonts.googleapis.com/css2?family=' + fontFamilyParam + ':wght@400;500;600;700&display=swap';
         document.head.appendChild(fontLink);
-      } catch (e) {}
+      } catch (e) {
+        /* ignore */
+      }
     }
 
     if (initSeq !== approvefyInitSeq) return;
@@ -8404,7 +8414,9 @@
       window.__approvefyRegistrationScriptLoaded = window.__approvefyRegistrationRuntimeReady = false;
       try {
         if (window.__approvefyShowEligibilityFallback) window.__approvefyShowEligibilityFallback();
-      } catch (eFallback) {}
+      } catch (eFallback) {
+        /* ignore */
+      }
     }
   }
 
