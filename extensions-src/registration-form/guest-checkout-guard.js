@@ -260,6 +260,9 @@
     };
   }
   var guardTranslations = null;
+  var guardRegisterExperienceState = '';
+  var guardRegisterStateResolved = false;
+  var guardRegisterVerificationFailed = false;
   function guardLocaleParam() {
     var loc = (document.documentElement.lang || '').toLowerCase().split('-')[0];
     if (!loc) {
@@ -275,6 +278,54 @@
     if (v != null && String(v).trim() !== '') return String(v).trim();
     return fallback;
   }
+  function applyRegisterExperienceFromConfig(data) {
+    var loggedIn = resolveCustomerLoggedIn();
+    var auth = data && data.customerAuth;
+    var state =
+      auth && typeof auth.experienceState === 'string' ? String(auth.experienceState).trim() : '';
+    if (!loggedIn) {
+      guardRegisterExperienceState = 'guest';
+      guardRegisterStateResolved = true;
+      guardRegisterVerificationFailed = false;
+      return;
+    }
+    // HMAC-backed customerAuth.experienceState only. Tags, cache, and browser IDs never approve.
+    if (state && state !== 'guest') {
+      guardRegisterExperienceState = state;
+      guardRegisterStateResolved = true;
+      guardRegisterVerificationFailed = false;
+      return;
+    }
+    guardRegisterExperienceState = '';
+    guardRegisterStateResolved = false;
+    guardRegisterVerificationFailed = !!data;
+  }
+
+  function resolveRegisterLinkVisibility() {
+    if (!registrationDestinationIsAvailable()) {
+      return 'hide';
+    }
+    if (!resolveCustomerLoggedIn()) {
+      return 'show';
+    }
+    if (guardRegisterVerificationFailed) {
+      return 'fallback';
+    }
+    if (!guardRegisterStateResolved) {
+      return 'unresolved';
+    }
+    if (
+      guardRegisterExperienceState === 'approved_wholesale' ||
+      guardRegisterExperienceState === 'approved_b2b_verified'
+    ) {
+      return 'hide';
+    }
+    if (!guardRegisterExperienceState || guardRegisterExperienceState === 'guest') {
+      return 'fallback';
+    }
+    return 'show';
+  }
+
   function applyGuardConfig(data) {
     guardTranslations = (data && data.translations) || null;
     var cas = data && data.customerApprovalSettings;
@@ -294,6 +345,7 @@
         guardConfig.accountVersion = customerAuth.accountVersion;
       }
     }
+    applyRegisterExperienceFromConfig(data);
     if (data && typeof data.storefrontLoginUrl === 'string') {
       if (!guardConfig || typeof guardConfig !== 'object') {
         guardConfig = {};
@@ -387,6 +439,16 @@
             registrationDestinationAvailable: liquidGuard.registrationDestinationAvailable !== false,
           };
         }
+        if (!guardRegisterStateResolved) {
+          if (resolveCustomerLoggedIn()) {
+            guardRegisterVerificationFailed = true;
+          } else {
+            guardRegisterExperienceState = 'guest';
+            guardRegisterStateResolved = true;
+            guardRegisterVerificationFailed = false;
+          }
+        }
+        syncApprovefyRegisterLinks();
         return guardConfig;
       });
   }
@@ -449,6 +511,10 @@
       var id = resolveLoggedInShopifyCustomerId();
       if (id && id !== knownId) {
         window.clearInterval(timer);
+        guardRegisterStateResolved = false;
+        guardRegisterVerificationFailed = false;
+        guardRegisterExperienceState = '';
+        syncApprovefyRegisterLinks();
         guardReady = fetchGuardConfigFromNetwork();
         return;
       }
@@ -976,6 +1042,296 @@
     }
   }
 
+  function registerLinkDestinationHref() {
+    var dest = '';
+    if (guardConfig && guardConfig.guestCheckoutRedirectUrl) {
+      dest = String(guardConfig.guestCheckoutRedirectUrl).trim();
+    }
+    if (!dest || isUnsafeRegistrationRedirectUrl(dest)) {
+      dest = registrationPageFallback();
+    }
+    return localeAwareStorefrontPath(dest || DEFAULT_REGISTRATION_PAGE_PATH);
+  }
+
+  function hrefMatchesRegistrationDestination(href) {
+    var parts = normalizeHrefParts(href);
+    if (!parts) {
+      return false;
+    }
+    if (parts.origin && parts.origin !== String(window.location.origin || '').toLowerCase()) {
+      return false;
+    }
+    var dests = [registrationPageFallback(), DEFAULT_REGISTRATION_PAGE_PATH];
+    if (guardConfig && guardConfig.guestCheckoutRedirectUrl) {
+      dests.push(String(guardConfig.guestCheckoutRedirectUrl).trim());
+    }
+    if (cfg && cfg.registrationPagePath) {
+      dests.push(String(cfg.registrationPagePath).trim());
+    }
+    var i;
+    for (i = 0; i < dests.length; i++) {
+      var raw = dests[i];
+      if (!raw) continue;
+      var candidate = raw.indexOf('/') === 0 || raw.indexOf('http') === 0 ? raw : '/' + raw;
+      var destParts = normalizeHrefParts(candidate);
+      if (destParts && parts.pathNoLocale === destParts.pathNoLocale) {
+        return true;
+      }
+    }
+    return parts.pathNoLocale.indexOf('/pages/customer-registration') !== -1;
+  }
+
+  function isThemeAccountMenuScope(el) {
+    if (!el || !el.closest || isShopifyAccountComponent(el)) {
+      return false;
+    }
+    return !!(
+      isInsideThemeHeader(el) ||
+      el.closest(
+        'menu-drawer, header-drawer, .menu-drawer, #menu-drawer, .drawer, [data-menu-drawer], .header__drawer',
+      )
+    );
+  }
+
+  function isAccountMenuSignalHref(href) {
+    var parts = normalizeHrefParts(href);
+    if (!parts) {
+      return false;
+    }
+    var p = parts.pathNoLocale;
+    if (p.indexOf('/account/logout') !== -1) {
+      return true;
+    }
+    if (p === '/account' || p.indexOf('/account/') === 0) {
+      return true;
+    }
+    return /\/(?:orders|profile)(?:\/|$)/.test(p);
+  }
+
+  function accountMenuContainerFromLink(link) {
+    if (!link || !link.closest) {
+      return null;
+    }
+    return link.closest(
+      'ul, ol, [role="menu"], [role="list"], .header__submenu, .menu-drawer__menu, .menu-drawer__account, details > ul, details > ol, details > div',
+    );
+  }
+
+  function setRegisterControlVisible(el, visible) {
+    if (!el) {
+      return;
+    }
+    var host = el;
+    if (el.parentNode && String(el.parentNode.nodeName || '').toLowerCase() === 'li') {
+      host = el.parentNode;
+    }
+    if (visible) {
+      host.removeAttribute('hidden');
+      host.removeAttribute('aria-hidden');
+      el.removeAttribute('hidden');
+      el.removeAttribute('aria-hidden');
+      el.removeAttribute('data-approvefy-register-unresolved');
+    } else {
+      host.setAttribute('hidden', '');
+      host.setAttribute('aria-hidden', 'true');
+      el.setAttribute('hidden', '');
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function applyRegisterHref(el) {
+    if (!el || !el.setAttribute) {
+      return;
+    }
+    var href = registerLinkDestinationHref();
+    if (href && el.getAttribute('href') !== href) {
+      el.setAttribute('href', href);
+    }
+  }
+
+  function findThemeAccountMenuContainers() {
+    var links = document.querySelectorAll(
+      'header a[href], header-component a[href], .header a[href], .shopify-section-header a[href], menu-drawer a[href], header-drawer a[href], .menu-drawer a[href], #menu-drawer a[href], .header__drawer a[href]',
+    );
+    var containers = [];
+    var i;
+    var link;
+    var container;
+    for (i = 0; i < links.length; i++) {
+      link = links[i];
+      if (!link || !isThemeAccountMenuScope(link)) {
+        continue;
+      }
+      if (!isAccountMenuSignalHref(link.getAttribute('href') || link.href || '')) {
+        continue;
+      }
+      container = accountMenuContainerFromLink(link);
+      if (!container || isShopifyAccountComponent(container)) {
+        continue;
+      }
+      if (containers.indexOf(container) === -1) {
+        containers.push(container);
+      }
+    }
+    return containers;
+  }
+
+  function containerHasRegistrationLink(container) {
+    if (!container) {
+      return false;
+    }
+    var links = container.querySelectorAll('a[href]');
+    var i;
+    for (i = 0; i < links.length; i++) {
+      if (
+        links[i].getAttribute('data-approvefy-account-menu-register') === '1' ||
+        hrefMatchesRegistrationDestination(links[i].getAttribute('href') || links[i].href || '')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findAccountMenuTemplateLink(container) {
+    var links = container.querySelectorAll('a[href]');
+    var profile = null;
+    var orders = null;
+    var first = null;
+    var i;
+    var link;
+    var href;
+    var path;
+    for (i = 0; i < links.length; i++) {
+      link = links[i];
+      if (!link || link.getAttribute('data-approvefy-account-menu-register') === '1') {
+        continue;
+      }
+      href = link.getAttribute('href') || link.href || '';
+      if (!first) {
+        first = link;
+      }
+      var parts = normalizeHrefParts(href);
+      path = parts ? parts.pathNoLocale : '';
+      if (/\/profile(?:\/|$)/.test(path)) {
+        profile = link;
+      } else if (!orders && /\/orders(?:\/|$)/.test(path)) {
+        orders = link;
+      }
+    }
+    return profile || orders || first;
+  }
+
+  function cloneAccountMenuRegisterItem(template, href, label) {
+    var source = template;
+    var parent = template.parentNode;
+    var clone;
+    var anchor;
+    if (parent && String(parent.nodeName || '').toLowerCase() === 'li') {
+      source = parent;
+      clone = source.cloneNode(true);
+      anchor = clone.querySelector('a[href]') || clone.querySelector('a');
+    } else {
+      clone = template.cloneNode(true);
+      anchor = clone;
+    }
+    if (!anchor) {
+      return null;
+    }
+    clone.removeAttribute('id');
+    anchor.removeAttribute('id');
+    anchor.setAttribute('href', href);
+    anchor.setAttribute('data-approvefy-account-menu-register', '1');
+    anchor.setAttribute('aria-label', label);
+    if (anchor.childNodes.length === 1 && anchor.firstChild && anchor.firstChild.nodeType === 3) {
+      anchor.firstChild.nodeValue = label;
+    } else {
+      anchor.textContent = label;
+    }
+    return clone;
+  }
+
+  function insertAccountMenuRegisterItem(container, href, label) {
+    var template = findAccountMenuTemplateLink(container);
+    if (!template || !template.parentNode) {
+      return null;
+    }
+    var clone = cloneAccountMenuRegisterItem(template, href, label);
+    if (!clone) {
+      return null;
+    }
+    var anchorEl =
+      String(template.parentNode.nodeName || '').toLowerCase() === 'li' ? template.parentNode : template;
+    if (anchorEl.nextSibling) {
+      anchorEl.parentNode.insertBefore(clone, anchorEl.nextSibling);
+    } else {
+      anchorEl.parentNode.appendChild(clone);
+    }
+    return clone;
+  }
+
+  function syncLightDomAccountMenuRegister(visible) {
+    var containers = findThemeAccountMenuContainers();
+    var href = registerLinkDestinationHref();
+    var label = translateGuard('registerNow', translateGuard('account_menu_register', 'Register'));
+    var i;
+    var j;
+    var container;
+    var links;
+    var link;
+    var extras;
+    for (i = 0; i < containers.length; i++) {
+      container = containers[i];
+      extras = container.querySelectorAll('a[data-approvefy-account-menu-register="1"]');
+      for (j = 1; j < extras.length; j++) {
+        if (extras[j] && extras[j].parentNode) {
+          var extraHost =
+            extras[j].parentNode && String(extras[j].parentNode.nodeName || '').toLowerCase() === 'li'
+              ? extras[j].parentNode
+              : extras[j];
+          if (extraHost.parentNode) {
+            extraHost.parentNode.removeChild(extraHost);
+          }
+        }
+      }
+      links = container.querySelectorAll('a[href]');
+      var found = false;
+      for (j = 0; j < links.length; j++) {
+        link = links[j];
+        if (
+          link.getAttribute('data-approvefy-account-menu-register') === '1' ||
+          hrefMatchesRegistrationDestination(link.getAttribute('href') || link.href || '')
+        ) {
+          found = true;
+          applyRegisterHref(link);
+          setRegisterControlVisible(link, visible);
+        }
+      }
+      if (visible && !found) {
+        insertAccountMenuRegisterItem(container, href, label);
+      }
+    }
+  }
+
+  function syncHeaderRegisterBlocks(visible) {
+    var blocks = document.querySelectorAll('[data-approvefy-header-register-block]');
+    var i;
+    for (i = 0; i < blocks.length; i++) {
+      applyRegisterHref(blocks[i]);
+      setRegisterControlVisible(blocks[i], visible);
+    }
+    syncMerchantHeaderRegisterBlockLabels();
+  }
+
+  function syncApprovefyRegisterLinks() {
+    var mode = resolveRegisterLinkVisibility();
+    var visible = mode === 'show' || mode === 'fallback';
+    // Native <shopify-account> Orders/Profile live in Shopify-controlled UI.
+    // Never enter that shadow root; only theme-controlled light-DOM menus are updated.
+    syncHeaderRegisterBlocks(visible);
+    syncLightDomAccountMenuRegister(visible);
+  }
+
   /**
    * Hyper / Horizon / Theme Store headers use Shopify's native <shopify-account>.
    * Never hides or touches private Shadow DOM of that component.
@@ -1028,7 +1384,6 @@
       }
     }
     restoreOriginalAccountControls();
-    setMerchantRegisterBlocksHidden(false);
   }
 
   /**
@@ -1724,13 +2079,14 @@
     if (experience === 'approvefy_account_menu') {
       restoreHeaderAccountIconHrefs();
       syncLegacyAccountMenuPreference();
+      syncApprovefyRegisterLinks();
       return;
     }
     if (shouldRedirectSignInLinks()) {
       publishAccountMenuCapabilityHint('direct_registration');
       schedulePatchHeaderAccountIconHrefs();
       scheduleApplyShopifyAccountSignInUrl();
-      syncMerchantHeaderRegisterBlockLabels();
+      syncApprovefyRegisterLinks();
       return;
     }
     restoreHeaderAccountIconHrefs();
@@ -1738,7 +2094,7 @@
       experience === 'shopify_default' ? 'shopify_default' : '',
     );
     scheduleApplyShopifyAccountSignInUrl();
-    syncMerchantHeaderRegisterBlockLabels();
+    syncApprovefyRegisterLinks();
   }
 
   var headerAccountHrefPatchTimer = null;
@@ -3107,6 +3463,7 @@
       maybeRedirectUnapprovedFromAccount();
       maybeLeaveDisabledRegistrationPage();
       maybeCompletePendingPostLogin();
+      syncApprovefyRegisterLinks();
       if (shouldInterceptCheckout()) {
         coverBuyItNowButtons();
       } else {
@@ -3124,4 +3481,21 @@
   } else {
     runInitialGuardTasks();
   }
+
+  window.addEventListener('pageshow', function (ev) {
+    if (!ev || ev.persisted !== true) {
+      return;
+    }
+    if (resolveCustomerLoggedIn()) {
+      guardRegisterStateResolved = false;
+      guardRegisterVerificationFailed = false;
+      guardRegisterExperienceState = '';
+      guardReady = fetchGuardConfigFromNetwork();
+      return;
+    }
+    guardRegisterExperienceState = 'guest';
+    guardRegisterStateResolved = true;
+    guardRegisterVerificationFailed = false;
+    syncApprovefyRegisterLinks();
+  });
 })();

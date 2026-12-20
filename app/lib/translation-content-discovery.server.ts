@@ -94,6 +94,7 @@ const VALIDATION_CORE = [
   "invalid_response",
   "error_message",
   "error_occurred",
+  "registration_save_failed",
   "email_already_registered",
   "email_pending_approval",
   "email_already_pending_registration",

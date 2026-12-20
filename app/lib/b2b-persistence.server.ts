@@ -110,6 +110,20 @@ export function normalizeShopifyCustomerIdentifiers(raw: string | null | undefin
   return { numericId: null, gid: null, variants: [trimmed] };
 }
 
+/** True when both values identify the same Shopify customer (numeric ID or GID). */
+export function shopifyCustomerIdsMatch(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  const a = typeof left === "string" ? left.trim() : "";
+  const b = typeof right === "string" ? right.trim() : "";
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const leftIds = normalizeShopifyCustomerIdentifiers(a);
+  const rightIds = normalizeShopifyCustomerIdentifiers(b);
+  return Boolean(leftIds.gid && rightIds.gid && leftIds.gid === rightIds.gid);
+}
+
 function cleanOptionalString(val: unknown): string | null {
   if (typeof val !== "string") return null;
   const t = val.trim();

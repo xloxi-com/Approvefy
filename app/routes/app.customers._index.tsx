@@ -361,10 +361,10 @@ export function shouldRevalidate({
   if (formMethod && formMethod.toUpperCase() !== "GET") {
     return true;
   }
-  // Skip redundant GET revalidation on the same route + query.
-  // Search/filter/pagination still revalidate because `search` changes.
-  if (currentUrl.pathname === nextUrl.pathname && currentUrl.search === nextUrl.search) {
-    return false;
+  // Storefront registrations commit outside this Admin session. Same-path GET
+  // revisits, refreshes, and revalidator calls must reload list + counts from DB.
+  if (currentUrl.pathname !== nextUrl.pathname || currentUrl.search !== nextUrl.search) {
+    return true;
   }
   return defaultShouldRevalidate;
 }
@@ -514,7 +514,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       pageSize,
       totalCount: customersData.totalCount,
     },
-    { headers: { "Server-Timing": `db;dur=${dbMs}` } }
+    {
+      headers: {
+        "Server-Timing": `db;dur=${dbMs}`,
+        "Cache-Control": "private, no-cache, no-store, must-revalidate",
+      },
+    }
   );
 };
 
@@ -871,6 +876,19 @@ export default function Index() {
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const shopify = useAppBridge();
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        revalidator.revalidate();
+      }
+    };
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    window.addEventListener("pageshow", refreshIfVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.removeEventListener("pageshow", refreshIfVisible);
+    };
+  }, [revalidator]);
   const [searchParams] = useSearchParams();
   const nav = useCallback(
     (path: string) => mergeEmbedParamsForAppPath(path, searchParams),

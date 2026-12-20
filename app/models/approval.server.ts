@@ -44,6 +44,7 @@ import {
   normalizeShopifyCustomerIdentifiers,
   readRegistrationCompanyIds,
   readRegistrationType,
+  shopifyCustomerIdsMatch,
 } from "../lib/b2b-persistence.server";
 import {
   applyRegistrationListFilters,
@@ -2335,7 +2336,7 @@ export async function checkEmailExists(
     // Logged-in/verified owner: allow only if all claimed rows belong to same owner.
     for (const r of dbRecords) {
       const cid = r.customerId?.trim() || null;
-      if (cid && cid !== owning) return true;
+      if (cid && !shopifyCustomerIdsMatch(cid, owning)) return true;
     }
     // Unclaimed rows (customerId null) for this email: guests still conflict with each other above.
     // A verified Shopify owner for this email may claim/update those rows — not a duplicate.
@@ -2362,7 +2363,7 @@ export async function checkEmailExists(
     const data = await res.json();
     const edges: Array<{ node: { id: string } }> = data.data?.customers?.edges ?? [];
     if (edges.length === 0) return false;
-    return edges.some((e) => e.node.id !== owning);
+    return edges.some((e) => !shopifyCustomerIdsMatch(e.node.id, owning));
   } catch {
     return false;
   }
@@ -2397,7 +2398,7 @@ export async function checkPhoneExists(
     }
     for (const r of dbRecords) {
       const cid = r.customerId?.trim() || null;
-      if (cid && cid !== owning) return true;
+      if (cid && !shopifyCustomerIdsMatch(cid, owning)) return true;
     }
     return false;
   }
@@ -2417,7 +2418,7 @@ export async function checkPhoneExists(
     const edges: Array<{ node: { id: string } }> = data.data?.customers?.edges ?? [];
     if (edges.length === 0) return false;
     if (owning) {
-      return edges.some((e) => e.node.id !== owning);
+      return edges.some((e) => !shopifyCustomerIdsMatch(e.node.id, owning));
     }
     if (edges.length === 1) return false;
     return true;

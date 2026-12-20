@@ -710,6 +710,7 @@
     invalidResponse: 'invalid_response',
     heading: 'heading',
     phoneAlreadyRegistered: 'phone_already_registered',
+    registrationSaveFailed: 'registration_save_failed',
     phoneRequired: 'phone_required',
     invalidPhone: 'invalid_phone',
     phoneTooLong: 'phone_too_long',
@@ -814,6 +815,7 @@
       invalidResponse: 'Invalid response from server',
       heading: 'Heading',
       phoneAlreadyRegistered: 'This phone number is already registered. Please use a different number.',
+      registrationSaveFailed: 'Unable to save your application. Please contact the store for help.',
       phoneRequired: 'Phone number is required.',
       invalidPhone: 'Enter a valid phone number.',
       phoneTooLong: 'Phone number cannot exceed 15 digits.',
@@ -898,6 +900,7 @@
       invalidResponse: 'R\u00e9ponse invalide du serveur',
       heading: 'Titre',
       phoneAlreadyRegistered: 'Ce num\u00e9ro de t\u00e9l\u00e9phone est d\u00e9j\u00e0 enregistr\u00e9. Veuillez en utiliser un autre.',
+      registrationSaveFailed: 'Impossible d\u2019enregistrer votre demande. Veuillez contacter la boutique pour obtenir de l\u2019aide.',
       phoneRequired: 'Le num\u00e9ro de t\u00e9l\u00e9phone est obligatoire.',
       invalidPhone: 'Saisissez un num\u00e9ro de t\u00e9l\u00e9phone valide.',
       phoneTooLong: 'Le num\u00e9ro de t\u00e9l\u00e9phone ne peut pas d\u00e9passer 15 chiffres.',
@@ -1146,7 +1149,9 @@
     if (!msg || typeof msg !== 'string') return msg;
     var trimmed = msg.trim();
     var uiKey = null;
-    if (TRANSLATIONS.en[trimmed]) uiKey = trimmed;
+    if (trimmed === 'Unable to save your application. Please contact the store for help.') {
+      uiKey = 'registrationSaveFailed';
+    } else if (TRANSLATIONS.en[trimmed]) uiKey = trimmed;
     else {
       for (var k in UI_KEY_TO_BACKEND) { if (UI_KEY_TO_BACKEND[k] === trimmed) { uiKey = k; break; } }
     }
@@ -5558,10 +5563,9 @@
 
     // Do not treat Shopify tag `status:pending` alone as "form already submitted": the
     // customers_create webhook tags new accounts before they fill this form, which would
-    // hide the form prematurely. Show this screen when Approvefy has a pending DB row for
-    // this logged-in customer (config) and/or the session flag right after POST. If the
-    // merchant removed the pending application in the app, the server returns false — then
-    // clear the session flag so the registration form shows again (not a stuck pending card).
+    // hide the form prematurely. Show this screen only when the server authoritatively
+    // reports a pending registration for this logged-in customer. Browser session flags
+    // must never paint "Application under review" after refresh.
     var casPendingGate = config && config.customerApprovalSettings;
     var pendingFromServer =
       config && Object.prototype.hasOwnProperty.call(config, 'loggedInCustomerHasPendingRegistration')
@@ -5574,9 +5578,7 @@
       cfg.customerLoggedIn &&
       registrationUiState !== 'approved' &&
       registrationUiState !== 'rejected' &&
-      (registrationUiState === 'pending' ||
-        pendingFromServer === true ||
-        (pendingFromServer !== false && readLoggedInPendingSubmittedSession()));
+      (registrationUiState === 'pending' || pendingFromServer === true);
     if (showLoggedInPendingSubmittedView) {
       mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
       return;
@@ -8209,7 +8211,19 @@
           data = { error: (invResp && invResp !== 'invalidResponse') ? invResp : 'Invalid response from server' };
         }
         
-        var okSuccess = response.ok && (data.success === true || data.success === 'true');
+        var persistedRegistrationId =
+          data && data.registrationId != null ? String(data.registrationId).trim() : '';
+        if (
+          response.ok &&
+          (data.success === true || data.success === 'true') &&
+          !persistedRegistrationId
+        ) {
+          data.error = 'registration_save_failed';
+        }
+        var okSuccess =
+          response.ok &&
+          (data.success === true || data.success === 'true') &&
+          persistedRegistrationId.length > 0;
         if (okSuccess) {
           // First-sign-in form: honor Shopify's absolute continue URL when present.
           var shopifyContinue =

@@ -372,6 +372,24 @@ function createMockShopifyAdmin(initial = {}) {
         const input = variables.input;
         const coInput = input.company;
         const locInput = input.companyLocation;
+        if (
+          coInput?.externalId &&
+          !/^[A-Za-z0-9!@#$%^&*()[\]{}\\/?<>_~,.;:'`"-]+$/.test(String(coInput.externalId))
+        ) {
+          return respond({
+            companyCreate: {
+              company: null,
+              userErrors: [
+                {
+                  field: ["input", "company", "externalId"],
+                  message:
+                    "External Id can only contain numbers, letters, and some special characters (!@#$%^&*(){}[]\\/?<>_-~,.;:'`\")",
+                  code: "INVALID",
+                },
+              ],
+            },
+          });
+        }
         const coId = nextId("Company");
         const locId = nextId("CompanyLocation");
         const roles =
@@ -747,6 +765,40 @@ describe("Phase 04 — 1. Application & Unit Tests (State Machine, Role Discover
     );
     assert.equal(grantErr.code, "CHECKOUT_GRANT_SYNC_FAILED");
     assert.equal(grantErr.retryable, true);
+
+    const charsetErr = stateMod.classifyAndSanitizeShopifyError(
+      new Error(
+        "External Id can only contain numbers, letters, and some special characters (!@#$%^&*(){}[]\\/?<>_-~,.;:'`\")",
+      ),
+    );
+    assert.equal(charsetErr.code, "VALIDATION_ERROR");
+    assert.equal(charsetErr.retryable, true);
+    assert.equal(charsetErr.targetState, "recoverable_failure");
+    assert.equal(charsetErr.safeMessage.includes("UNKNOWN_ERROR"), false);
+    assert.match(charsetErr.safeMessage, /Company ID|External ID|Retry approval/i);
+
+    const takenErr = stateMod.classifyAndSanitizeShopifyError(
+      new Error("External ID has already been taken"),
+    );
+    assert.equal(takenErr.code, "EXTERNAL_ID_CONFLICT");
+  });
+
+  test("Shopify company External ID sanitizer converts spaces and rejects empty values", () => {
+    assert.equal(stateMod.toShopifyCompanyExternalId("Acme Design"), "Acme-Design");
+    assert.equal(stateMod.toShopifyCompanyExternalId("  Acme--Design  "), "Acme--Design");
+    assert.equal(stateMod.toShopifyCompanyExternalId("-Acme-"), "-Acme-");
+    assert.equal(stateMod.toShopifyCompanyExternalId("Acme_123"), "Acme_123");
+    assert.equal(stateMod.toShopifyCompanyExternalId("   "), null);
+    assert.equal(stateMod.toShopifyCompanyExternalId("+++"), null);
+    assert.equal(stateMod.toShopifyCompanyExternalId("@@@"), "@@@");
+    assert.equal(stateMod.toShopifyCompanyExternalId("Acme+Design"), "Acme-Design");
+    assert.equal(stateMod.toShopifyCompanyExternalId("Acme Design"), stateMod.toShopifyCompanyExternalId("Acme Design"));
+    const longValidId = `ID-${"A".repeat(240)}`;
+    assert.equal(stateMod.toShopifyCompanyExternalId(longValidId), longValidId);
+    const tooLong = stateMod.classifyAndSanitizeShopifyError(
+      new Error("External ID is too long"),
+    );
+    assert.equal(tooLong.code, "VALIDATION_ERROR");
   });
 
   test("Admin UI status descriptor enables retry ONLY for recoverable failures and locks active operations", () => {
@@ -1252,14 +1304,24 @@ describe("Phase 04 — 2. Real Local PostgreSQL 17.9 + Mocked Shopify GraphQL In
     assert.equal(attempt1.approvalState, "recoverable_failure");
     assert.equal(state.companyCreateCount, 1);
 
-    // Retry MUST reconcile the already-created Shopify company and MUST NOT call companyCreate a 2nd time!
+    // Retry MUST NOT treat matching company name alone as ownership, and MUST NOT create a duplicate.
     const attempt2 = await engineMod.executeVerifiedCompanyApproval(admin, {
       shop: SHOP_A,
       registrationId: reg.id,
       db: prisma,
     });
-    assert.equal(attempt2.ok, true);
+    assert.equal(attempt2.ok, false);
+    assert.equal(attempt2.approvalState, "manual_review_required");
     assert.equal(state.companyCreateCount, 1, "Duplicate companyCreate MUST be prevented on timeout retry");
+    const timeoutCompanyId = [...state.companies.keys()][0];
+    const selectedAfterReview = await engineMod.executeVerifiedCompanyApproval(admin, {
+      shop: SHOP_A,
+      registrationId: reg.id,
+      companyResolution: { selectedCompanyId: timeoutCompanyId },
+      db: prisma,
+    });
+    assert.equal(selectedAfterReview.ok, true);
+    assert.equal(state.companyCreateCount, 1, "Merchant-confirmed recovery MUST reuse the timed-out company");
 
     // Part B: Crash mid-flight AFTER intermediate IDs persisted -> retry reuses persisted IDs with 0 duplicate creates
     const reg2 = await seedCompanyRegistration({ company: "Midflight Crash Co" });
@@ -1692,5 +1754,201 @@ describe("Phase 04 — 2. Real Local PostgreSQL 17.9 + Mocked Shopify GraphQL In
       where: { shop: SHOP_A, registrationId: regWholesale.id },
     });
     assert.equal(remainingAudits.length, 0);
+  });
+
+  test("company External ID with spaces is sanitized, classified, and retried without duplicate Shopify records", async () => {
+    const spacedExternalId = "Acme Design";
+    const sanitizedExternalId = "Acme-Design";
+    const reg = await seedCompanyRegistration({
+      company: "Acme Design Co",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: spacedExternalId,
+      },
+    });
+
+    const charsetMessage =
+      "External Id can only contain numbers, letters, and some special characters (!@#$%^&*(){}[]\\/?<>_-~,.;:'`\")";
+    const classified = stateMod.classifyAndSanitizeShopifyError(new Error(charsetMessage));
+    assert.equal(classified.code, "VALIDATION_ERROR");
+    assert.equal(classified.targetState, "recoverable_failure");
+
+    const { admin, state } = createMockShopifyAdmin();
+    const first = await engineMod.executeVerifiedCompanyApproval(admin, {
+      shop: SHOP_A,
+      registrationId: reg.id,
+      db: prisma,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.status, "approved");
+    assert.equal(first.approvalState, "verified_approved");
+    assert.equal(state.companyCreateCount, 1);
+
+    const created = [...state.companies.values()].find((co) => co.name === "Acme Design Co");
+    assert.ok(created);
+    assert.equal(created.externalId, sanitizedExternalId);
+    assert.notEqual(created.externalId, spacedExternalId);
+    assert.equal(created.locations.length, 1);
+    assert.equal(created.contacts.length, 1);
+
+    const dbApproved = await prisma.registration.findUnique({ where: { id: reg.id } });
+    assert.equal(dbApproved.status, "approved");
+    assert.equal(dbApproved.approvalState, "verified_approved");
+    assert.equal(dbApproved.shopifyCompanyId, created.id);
+    assert.equal(typeof dbApproved.customData?.companyId, "string");
+    assert.equal(dbApproved.customData.companyId, spacedExternalId);
+
+    const retryApproved = await engineMod.executeVerifiedCompanyApproval(admin, {
+      shop: SHOP_A,
+      registrationId: reg.id,
+      db: prisma,
+    });
+    assert.equal(retryApproved.ok, false);
+    assert.equal(retryApproved.errorCode, "INELIGIBLE_STATE");
+    assert.equal(state.companyCreateCount, 1, "Retry after verified approval MUST NOT create a duplicate company");
+    assert.equal([...state.companies.values()].filter((co) => co.name === "Acme Design Co").length, 1);
+
+    const failedReg = await seedCompanyRegistration({
+      company: "Recover External Id Co",
+      approvalState: "recoverable_failure",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: "Recover External",
+        _approvefyV2Workflow: {
+          pendingRemoteCreateStep: "company",
+          pendingRemoteCompanyName: "Recover External Id Co",
+          pendingRemoteExternalId: "Recover External",
+          lastOutcomeCode: "UNKNOWN_ERROR",
+        },
+      },
+    });
+    const { admin: adminRecover, state: stateRecover } = createMockShopifyAdmin();
+    const recovered = await engineMod.executeVerifiedCompanyApproval(adminRecover, {
+      shop: SHOP_A,
+      registrationId: failedReg.id,
+      db: prisma,
+    });
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.approvalState, "verified_approved");
+    assert.equal(stateRecover.companyCreateCount, 1);
+    const recoveredCompany = [...stateRecover.companies.values()][0];
+    assert.equal(recoveredCompany.externalId, "Recover-External");
+
+    const recoveredRetry = await engineMod.executeVerifiedCompanyApproval(adminRecover, {
+      shop: SHOP_A,
+      registrationId: failedReg.id,
+      db: prisma,
+    });
+    assert.equal(recoveredRetry.ok, false);
+    assert.equal(recoveredRetry.errorCode, "INELIGIBLE_STATE");
+    assert.equal(stateRecover.companyCreateCount, 1, "Partial-sync recovery MUST reuse the sanitized company");
+  });
+
+  test("sanitized External ID collisions and name-only matches never auto-associate an unrelated company", async () => {
+    const collisionReg = await seedCompanyRegistration({
+      company: "Collision Co",
+      approvalState: "recoverable_failure",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: "Acme Design",
+        _approvefyV2Workflow: {
+          pendingRemoteCreateStep: "company",
+          pendingRemoteCompanyName: "Collision Co",
+          pendingRemoteExternalId: "Acme-Design",
+        },
+      },
+    });
+    const { admin, state } = createMockShopifyAdmin({
+      companies: [
+        {
+          id: "gid://shopify/Company/7401",
+          name: "Collision Co",
+          externalId: "Acme-Design",
+          locations: [{ id: "gid://shopify/CompanyLocation/8401", name: "HQ" }],
+          contacts: [],
+        },
+      ],
+    });
+    const collision = await engineMod.executeVerifiedCompanyApproval(admin, {
+      shop: SHOP_A,
+      registrationId: collisionReg.id,
+      db: prisma,
+    });
+    assert.equal(collision.ok, false);
+    assert.equal(collision.approvalState, "manual_review_required");
+    assert.equal(collision.errorCode, "EXTERNAL_ID_CONFLICT");
+    assert.equal(state.companyCreateCount, 0);
+    assert.equal(state.companies.get("gid://shopify/Company/7401").contacts.length, 0);
+    const collisionRow = await prisma.registration.findUnique({ where: { id: collisionReg.id } });
+    assert.equal(collisionRow.status, "pending");
+    assert.equal(collisionRow.customData.companyId, "Acme Design");
+
+    const nameOnlyReg = await seedCompanyRegistration({
+      company: "Name Only Co",
+      approvalState: "recoverable_failure",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: "NAME-ONLY-1",
+        _approvefyV2Workflow: {
+          pendingRemoteCreateStep: "company",
+          pendingRemoteCompanyName: "Name Only Co",
+        },
+      },
+    });
+    const { admin: adminName, state: stateName } = createMockShopifyAdmin({
+      companies: [
+        {
+          id: "gid://shopify/Company/7402",
+          name: "Name Only Co",
+          externalId: "UNRELATED-ID",
+          locations: [{ id: "gid://shopify/CompanyLocation/8402", name: "HQ" }],
+          contacts: [],
+        },
+      ],
+    });
+    const nameOnly = await engineMod.executeVerifiedCompanyApproval(adminName, {
+      shop: SHOP_A,
+      registrationId: nameOnlyReg.id,
+      db: prisma,
+    });
+    assert.equal(nameOnly.ok, false);
+    assert.equal(nameOnly.approvalState, "manual_review_required");
+    assert.equal(stateName.companyCreateCount, 0);
+    assert.equal(stateName.companies.get("gid://shopify/Company/7402").contacts.length, 0);
+
+    const emptySanitizedReg = await seedCompanyRegistration({
+      company: "Empty Sanitized Co",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: "+++",
+      },
+    });
+    const { admin: adminEmpty, state: stateEmpty } = createMockShopifyAdmin();
+    const emptySanitized = await engineMod.executeVerifiedCompanyApproval(adminEmpty, {
+      shop: SHOP_A,
+      registrationId: emptySanitizedReg.id,
+      db: prisma,
+    });
+    assert.equal(emptySanitized.ok, true);
+    const emptyCompany = [...stateEmpty.companies.values()][0];
+    assert.equal(emptyCompany.externalId, null);
+    const emptyRow = await prisma.registration.findUnique({ where: { id: emptySanitizedReg.id } });
+    assert.equal(emptyRow.customData.companyId, "+++");
+
+    const legacyReg = await seedCompanyRegistration({
+      company: "Legacy Hyphen Co",
+      customData: {
+        _approvefyFormType: "company",
+        companyId: "Acme--Design",
+      },
+    });
+    const { admin: adminLegacy, state: stateLegacy } = createMockShopifyAdmin();
+    const legacy = await engineMod.executeVerifiedCompanyApproval(adminLegacy, {
+      shop: SHOP_A,
+      registrationId: legacyReg.id,
+      db: prisma,
+    });
+    assert.equal(legacy.ok, true);
+    assert.equal([...stateLegacy.companies.values()][0].externalId, "Acme--Design");
   });
 });

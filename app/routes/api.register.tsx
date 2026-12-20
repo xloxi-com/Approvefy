@@ -36,6 +36,8 @@ import {
     shopifyCustomerHasAnyConfiguredApprovalTag,
 } from "../models/approval.server";
 import { persistNewRegistrationAtomically } from "../lib/registration-quota-concurrency.server";
+import { invalidateAnalyticsCache } from "../models/registration-analytics.server";
+import { shopifyCustomerIdsMatch } from "../lib/b2b-persistence.server";
 import { getRegistrationAfterSubmitSettings } from "../lib/customer-approval-settings.server";
 import {
     approvalDecisionAuditMeta,
@@ -1126,7 +1128,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (phoneExists) {
                 return new Response(
                     JSON.stringify({
-                        error: "Unable to save your application. Please contact the store for help.",
+                        error: "phone_already_registered",
                     }),
                     {
                         status: 400,
@@ -1354,10 +1356,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             });
             if (existingRow) {
                 const ecid = existingRow.customerId?.trim() || null;
-                if (ecid && ecid !== ownerForWrite) {
+                if (ecid && !shopifyCustomerIdsMatch(ecid, ownerForWrite)) {
                     return new Response(
                         JSON.stringify({
-                            error: "Unable to save your application. Please contact the store for help.",
+                            error: "registration_save_failed",
                         }),
                         {
                             status: 400,
@@ -1455,7 +1457,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             try {
                 const fallbackRow = existingRows.find((r) => {
                     const cid = (r.customerId || "").trim();
-                    return !cid || cid === ownerForWrite;
+                    return !cid || shopifyCustomerIdsMatch(cid, ownerForWrite);
                 });
                 if (fallbackRow) {
                     const updatedFallback = await prisma.registration.updateMany({
@@ -1564,7 +1566,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 if (atomicPersist.reason === "duplicate_phone") {
                     return new Response(
                         JSON.stringify({
-                            error: "Unable to save your application. Please contact the store for help.",
+                            error: "phone_already_registered",
                         }),
                         {
                             status: 400,
@@ -1591,7 +1593,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
                 return new Response(
                     JSON.stringify({
-                        error: atomicPersist.error || "Failed to save registration. Please try again.",
+                        error: "registration_save_failed",
                     }),
                     {
                         status: 400,
@@ -1609,7 +1611,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         if (!registration) {
             return new Response(JSON.stringify({
-                error: "Failed to save registration. Please try again."
+                error: "registration_save_failed"
             }), {
                 status: 400,
                 headers: {
@@ -1618,6 +1620,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
             });
         }
+
+        // Counts and the Customers list always read the database, but any leftover
+        // isolate-local analytics key must be dropped after a durable commit.
+        invalidateAnalyticsCache(shop);
 
         // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows
         // for ownerForWrite in-place re-application updates (new rows already claimed atomically above).
@@ -1672,6 +1678,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 } catch {
                     /* best-effort compensation */
                 }
+                invalidateAnalyticsCache(shop);
                 return new Response(
                     JSON.stringify({
                         error: "Failed to attach uploaded documents. Please retry registration.",
@@ -1982,7 +1989,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     } catch (error) {
         console.error("Customer registration error:", error instanceof Error ? error.message : "Unknown error");
         return new Response(JSON.stringify({
-            error: "Registration failed. Please try again.",
+            error: "error_message",
         }), {
             status: 400,
             headers: {

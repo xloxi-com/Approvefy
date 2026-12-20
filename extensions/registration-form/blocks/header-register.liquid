@@ -53,6 +53,11 @@
   aria-label="{{ label | escape }}"
   data-approvefy-header-register-block
   {% if label_locked %}data-approvefy-label-locked="1"{% endif %}
+  {% if customer and request.design_mode != true %}
+    hidden
+    aria-hidden="true"
+    data-approvefy-register-unresolved="1"
+  {% endif %}
   {{ block.shopify_attributes }}
 >
   <span class="approvefy-account-register-alt__text">{{ label | escape }}</span>

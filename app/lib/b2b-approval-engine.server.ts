@@ -37,6 +37,8 @@ import {
   normalizeApprovalState,
   readWorkflowMeta,
   sanitizeDiagnosticMessage,
+  shopifyCompanyExternalIdsEqual,
+  toShopifyCompanyExternalId,
   writeWorkflowMeta,
   type ApprovalErrorCode,
   type ApprovalState,
@@ -1323,10 +1325,11 @@ export async function executeVerifiedCompanyApproval(
     reg.company ??
     (typeof baseCustomData.company === "string" ? baseCustomData.company : "")
   ).trim();
-  const companyExternalId =
+  const rawCompanyExternalId =
     (typeof baseCustomData.companyId === "string" ? baseCustomData.companyId.trim() : "") ||
     (typeof baseCustomData.company_id === "string" ? baseCustomData.company_id.trim() : "") ||
     null;
+  const companyExternalId = toShopifyCompanyExternalId(rawCompanyExternalId);
 
   // Step 2: Validate registration eligibility
   const regType = readRegistrationType({
@@ -1527,8 +1530,12 @@ export async function executeVerifiedCompanyApproval(
       }
     }
     if (!customerSnapshot) {
+      const pendingBeforeCustomerCreate = readWorkflowMeta(customData).pendingRemoteCreateStep;
       await persistProgressFenced("before_customer_create", {
-        workflowPatch: { pendingRemoteCreateStep: "customer" },
+        workflowPatch:
+          !pendingBeforeCustomerCreate || pendingBeforeCustomerCreate === "customer"
+            ? { pendingRemoteCreateStep: "customer" }
+            : undefined,
       });
 
       const createCustomerMutation = `#graphql
@@ -1700,7 +1707,8 @@ export async function executeVerifiedCompanyApproval(
         const extConflicts =
           Boolean(companyExternalId) &&
           Boolean(only.company.externalId) &&
-          only.company.externalId!.toLowerCase() !== companyExternalId!.toLowerCase();
+          !shopifyCompanyExternalIdsEqual(only.company.externalId, companyExternalId) &&
+          !shopifyCompanyExternalIdsEqual(only.company.externalId, rawCompanyExternalId);
 
         if (!nameMatches || extConflicts) {
           writeWorkflowMeta(customData, { candidateCompanies: candidates });
@@ -1725,25 +1733,36 @@ export async function executeVerifiedCompanyApproval(
           `external_id:"${escapeShopifySearchLiteral(companyExternalId)}"`,
         );
         const exactExt = byExt.filter(
-          (c) => (c.externalId || "").toLowerCase() === companyExternalId.toLowerCase(),
+          (c) =>
+            shopifyCompanyExternalIdsEqual(c.externalId, companyExternalId) ||
+            shopifyCompanyExternalIdsEqual(c.externalId, rawCompanyExternalId),
         );
         if (exactExt.length === 1) {
           const match = exactExt[0];
-          const wasPendingOurCreate =
-            workflowMetaNow.pendingRemoteCreateStep === "company" &&
+          const nameMatches =
             normalizeNameForMatch(match.name) === normalizeNameForMatch(effectiveCompanyName);
+          const wasPendingOurCreate =
+            workflowMetaNow.pendingRemoteCreateStep === "company" && nameMatches;
           const alreadyHasCustomer = match.contacts.some((ct) => ct.customerId === customerGid);
           const hasOtherContacts = match.contacts.some(
             (ct) => ct.customerId && ct.customerId !== customerGid,
           );
+          const contactCount = match.contactCount ?? match.contacts.length;
+          const occupiedByOthers = hasOtherContacts || (contactCount > 0 && !alreadyHasCustomer);
+          // Sanitized External ID alone is never ownership proof. Auto-reuse only when the
+          // remote ID is the original Company ID and this registration has additional evidence.
+          const originalExternalIdMatch = shopifyCompanyExternalIdsEqual(
+            match.externalId,
+            rawCompanyExternalId,
+          );
 
-          if (wasPendingOurCreate && !hasOtherContacts) {
+          if (alreadyHasCustomer && nameMatches) {
+            companyGid = match.id;
+            companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
+          } else if (wasPendingOurCreate && originalExternalIdMatch && !occupiedByOthers) {
             companyGid = match.id;
             companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
             writeWorkflowMeta(customData, { companyCreatedByApprovefy: true });
-          } else if (alreadyHasCustomer) {
-            companyGid = match.id;
-            companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
           } else {
             writeWorkflowMeta(customData, {
               candidateCompanies: [
@@ -1791,10 +1810,15 @@ export async function executeVerifiedCompanyApproval(
             (ct) => ct.customerId && ct.customerId !== customerGid,
           );
           const hasOurContact = candidate.contacts.some((ct) => ct.customerId === customerGid);
-          if (!hasOtherContact && (hasOurContact || (candidate.contactCount ?? 0) === 0)) {
+          const extConflicts =
+            Boolean(companyExternalId) &&
+            Boolean(candidate.externalId) &&
+            !shopifyCompanyExternalIdsEqual(candidate.externalId, companyExternalId) &&
+            !shopifyCompanyExternalIdsEqual(candidate.externalId, rawCompanyExternalId);
+          // Matching company name alone is never sufficient proof of ownership.
+          if (hasOurContact && !hasOtherContact && !extConflicts) {
             companyGid = candidate.id;
             companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
-            writeWorkflowMeta(customData, { companyCreatedByApprovefy: true });
           } else {
             writeWorkflowMeta(customData, {
               candidateCompanies: [
@@ -1812,7 +1836,7 @@ export async function executeVerifiedCompanyApproval(
               targetState: "manual_review_required",
               retryable: false,
               safeMessage:
-                "A previous company creation timed out and a matching company already belongs to another contact. Manual review is required.",
+                "A previous company creation may have completed. Matching company name alone is not enough to confirm ownership. Review the company association before retrying.",
             });
           }
         } else if (exactMatches.length > 1) {
