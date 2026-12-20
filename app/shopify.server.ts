@@ -3,13 +3,12 @@ import {
   AppDistribution,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
-import prisma from "./db.server";
 import { runAppInstallSetup } from "./lib/app-install.server";
 import { resolveAppOAuthScopes } from "./lib/app-scopes.server";
 import { invalidateAppSubscriptionCache } from "./lib/app-subscription.server";
 import { invalidateMerchantPlanCache } from "./lib/merchant-plan.server";
 import { scheduleBackgroundTask } from "./lib/background-task.server";
-import { FencedPrismaSessionStorage } from "./lib/fenced-prisma-session-storage.server";
+import { createShopifySessionStorage } from "./lib/shopify-session-storage.server";
 import { prewarmOfflineSessionBeforeAdminAuth } from "./lib/offline-session-prewarm.server";
 import { SHOPIFY_ADMIN_API_VERSION } from "./lib/shopify-api-version";
 import { POLARIS_URL } from "./polaris";
@@ -57,7 +56,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   // Phase 13J.7E: fenced wrapper; when APPROVEFY_OFFLINE_REFRESH_COORDINATOR is off,
   // delegates to stock PrismaSessionStorage behaviour unchanged.
-  sessionStorage: new FencedPrismaSessionStorage(prisma),
+  sessionStorage: createShopifySessionStorage(),
   distribution: AppDistribution.AppStore,
   polarisUrl: POLARIS_URL,
   future: {

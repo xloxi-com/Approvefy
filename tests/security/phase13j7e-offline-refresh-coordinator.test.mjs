@@ -310,7 +310,9 @@ test("valid-token loadSession performs zero lease touches", async () => {
 
 test("shopify.server wires FencedPrismaSessionStorage", () => {
   const src = read("app/shopify.server.ts");
-  assert.match(src, /FencedPrismaSessionStorage/);
+  const factory = read("app/lib/shopify-session-storage.server.ts");
+  assert.match(src, /createShopifySessionStorage/);
+  assert.match(factory, /FencedPrismaSessionStorage/);
   assert.doesNotMatch(src, /sessionStorage:\s*new PrismaSessionStorage/);
 });
 

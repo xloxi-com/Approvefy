@@ -113,6 +113,15 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(db, /getRequestScopedPrisma/);
     assert.match(read("workers/app.ts"), /prisma\.\$disconnect/);
     assert.match(read("workers/app.ts"), /HYPERDRIVE/);
+    assert.match(read("app/shopify.server.ts"), /createShopifySessionStorage/);
+    assert.match(
+      read("app/lib/shopify-session-storage.server.ts"),
+      /RequestScopedShopifySessionStorage/,
+    );
+    assert.match(
+      read("app/lib/shopify-session-storage.server.ts"),
+      /isCloudflareWorkersRuntime/,
+    );
   });
 
   test("Sharp, theme CLI, bundled assets, and waitUntil shims are present", () => {
