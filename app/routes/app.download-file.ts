@@ -57,7 +57,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     try {
       const dlById = await downloadOwnedRegistrationFileById(shop, fileIdParam);
       if (!dlById.ok) {
-        void appendPersonalDataAccessLog({
+        await appendPersonalDataAccessLog({
           shop,
           actorType: "merchant_admin",
           actorId: session?.id ?? null,
@@ -72,7 +72,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           headers: PRIVATE_DOWNLOAD_BASE_HEADERS,
         });
       }
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -152,7 +152,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     registrationId: expectedRegistrationId,
   });
   if (!ownership.ok) {
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
@@ -176,7 +176,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // indexed registration lookup (never an unbounded shop-wide customData scan).
   if (ownership.via !== "registration_file") {
     if (!targetReg) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -200,7 +200,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       registrationRowsOwnFileRef(tenantRows, parsedRef.objectPath);
 
     if (!ownsFile) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -222,7 +222,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   try {
     const dl = await downloadFileFromStorage(fileUrl, { expectedShop: shop });
     if (!dl.ok) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -238,7 +238,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       });
     }
 
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,

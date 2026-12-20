@@ -8,6 +8,7 @@
 
 import { createHmac, randomBytes, createHash } from "node:crypto";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   REGISTER_RATE_EMAIL_LIMIT,
   REGISTER_RATE_EMAIL_WINDOW_MS,
@@ -348,7 +349,7 @@ export async function checkRegisterShopRateLimit(opts: {
   if (!inc.ok) {
     return { allowed: false, remaining: 0, retryAfterSeconds: 30, mode: "unavailable", count: 0, reason: "unavailable" };
   }
-  void maybeCleanupOpportunistic(shop, opts.db ?? prisma);
+  scheduleBackgroundTask(maybeCleanupOpportunistic(shop, opts.db ?? prisma));
   return evaluateResults(inc.results, "durable");
 }
 
@@ -440,7 +441,7 @@ export async function checkConfigShopRateLimit(opts: {
       ? { allowed: true, remaining: local.remaining, retryAfterSeconds: 0, mode: "emergency_local", count: 0 }
       : { allowed: false, remaining: 0, retryAfterSeconds: local.retryAfterSeconds, mode: "emergency_local", count: 30, reason: "limited" };
   }
-  void maybeCleanupOpportunistic(shop, opts.db ?? prisma);
+  scheduleBackgroundTask(maybeCleanupOpportunistic(shop, opts.db ?? prisma));
   return evaluateResults(inc.results, "durable");
 }
 

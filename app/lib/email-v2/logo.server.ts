@@ -1,4 +1,5 @@
 import { assertSafePublicHttpUrl } from "../security.server";
+import { isCloudflareWorkersRuntime } from "../runtime.server";
 
 const LOGO_FETCH_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; Shopify-App/1.0; +https://shopify.com)",
@@ -40,6 +41,13 @@ export async function resolveLogoUrlForEmail(
     if (!isSvg) return url;
 
     const w = Math.min(400, Math.max(80, maxWidthPx));
+    if (isCloudflareWorkersRuntime()) {
+      // Sharp is a native Node binary and cannot run on Workers. Merchant logos
+      // are PNG/JPG/WebP; SVG is already rejected at save. Do not emit an SVG
+      // URL into email HTML if a remote host still returns SVG content.
+      console.warn(`${logPrefix} SVG logo conversion is unavailable on Cloudflare Workers.`);
+      return "";
+    }
     const { default: sharp } = await import("sharp");
     const pngBuf = await sharp(buf, { density: 200 })
       .resize(w, Math.ceil(w / 2), { fit: "inside", withoutEnlargement: true })

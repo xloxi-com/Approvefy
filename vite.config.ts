@@ -1,6 +1,72 @@
+import { cloudflare } from "@cloudflare/vite-plugin";
 import { reactRouter } from "@react-router/dev/vite";
-import { defineConfig, type UserConfig } from "vite";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+
+const repoRoot = path.dirname(fileURLToPath(import.meta.url));
+const isCloudflareBuild = process.env.APPROVEFY_RUNTIME === "cloudflare";
+
+function cloudflareRuntimeAliases(): Plugin {
+  const workersEntry = path.resolve(repoRoot, "app/entry.server.workers.tsx");
+  const workersShopifyAdapter = path.resolve(
+    repoRoot,
+    "app/lib/shopify-cf-adapter.server.ts",
+  );
+  const prismaWasmClient = path.resolve(
+    repoRoot,
+    "node_modules/.prisma/client/wasm.js",
+  );
+  const prismaWasmLoader = path.resolve(
+    repoRoot,
+    "node_modules/.prisma/client/wasm-worker-loader.mjs",
+  );
+  const sharpStub = path.resolve(repoRoot, "app/lib/sharp-workers-stub.ts");
+
+  return {
+    name: "approvefy-cloudflare-runtime-aliases",
+    enforce: "pre",
+    resolveId(source) {
+      // Client bundles must keep browser-safe React Router resolution.
+      if (this.environment?.name === "client") return null;
+      if (
+        source === "@shopify/shopify-app-react-router/adapters/node" ||
+        source.endsWith("/adapters/node")
+      ) {
+        return workersShopifyAdapter;
+      }
+      if (
+        source.endsWith("/app/entry.server.tsx") ||
+        source.endsWith("\\app\\entry.server.tsx") ||
+        source === "./entry.server" ||
+        source === "./entry.server.tsx" ||
+        source.endsWith("/entry.server") ||
+        source.endsWith("/entry.server.tsx")
+      ) {
+        return workersEntry;
+      }
+      // Prisma's default CJS entry resolves to the native Node engine. Workers
+      // must bundle the wasm client generated with engineType = "client".
+      if (
+        source === ".prisma/client/default" ||
+        source === ".prisma/client" ||
+        source === ".prisma/client/index" ||
+        source === "@prisma/client" ||
+        source === "@prisma/client/default"
+      ) {
+        return prismaWasmClient;
+      }
+      if (source === "#wasm-engine-loader" || source === "#wasm-compiler-loader") {
+        return prismaWasmLoader;
+      }
+      if (source === "sharp") {
+        return sharpStub;
+      }
+      return null;
+    },
+  };
+}
 
 // Related: https://github.com/remix-run/remix/issues/2835#issuecomment-1144102176
 // Replace the HOST env var with SHOPIFY_APP_URL so that it doesn't break the Vite server.
@@ -49,6 +115,13 @@ export default defineConfig({
     },
   },
   plugins: [
+    // Cloudflare plugin must run before reactRouter() and only on the Workers build.
+    ...(isCloudflareBuild
+      ? [
+          cloudflare({ viteEnvironment: { name: "ssr" } }),
+          cloudflareRuntimeAliases(),
+        ]
+      : []),
     reactRouter(),
     tsconfigPaths(),
   ],

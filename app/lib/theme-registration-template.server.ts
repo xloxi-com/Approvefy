@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { scheduleBackgroundTask } from "./background-task.server";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
+import { WORKERS_REGISTRATION_PAGE_TEMPLATE } from "./workers-bundled-assets.generated";
 import { REGISTRATION_PAGE_HANDLE } from "./registration-page.constants";
 import {
   blockTypeMatchesApprovefyBlock,
@@ -26,6 +29,10 @@ const REGISTRATION_PAGE_TEMPLATE_FILE = `templates/${REGISTRATION_PAGE_TEMPLATE}
 
 function readBundledRegistrationPageTemplate(): string | null {
   try {
+    if (isCloudflareWorkersRuntime()) {
+      const raw = WORKERS_REGISTRATION_PAGE_TEMPLATE.trim();
+      return raw || null;
+    }
     const filePath = path.join(
       process.cwd(),
       "theme",
@@ -741,6 +748,12 @@ export async function upsertThemeFileByFilename(
   if (isThemeFileWriteKnownDenied()) {
     return { ok: false, userErrors: [], accessDenied: true };
   }
+  // App Store / preview apps do not have Shopify's theme-file exemption.
+  // Theme app extensions are the supported path; do not retry themeFilesUpsert.
+  if (isCloudflareWorkersRuntime()) {
+    markThemeFileWriteAccessDenied();
+    return { ok: false, userErrors: [], accessDenied: true };
+  }
   try {
     const res = await admin.graphql(
       `#graphql
@@ -1439,9 +1452,12 @@ export async function createCustomerRegistrationPageTemplate(
     }
 
     if (!quick) {
-      void removeRegistrationFormFromDefaultPageTemplate(admin, themeId).catch((err) => {
-        console.warn("[ThemeRegistrationTemplate] default page cleanup failed:", err);
-      });
+      scheduleBackgroundTask(
+        removeRegistrationFormFromDefaultPageTemplate(admin, themeId),
+        (err) => {
+          console.warn("[ThemeRegistrationTemplate] default page cleanup failed:", err);
+        },
+      );
     }
 
     if (!quick && (await tryCliPushRegistrationTemplate(templateBody))) {

@@ -1,6 +1,8 @@
 import type { Config } from "@react-router/dev/config";
 import { vercelPreset } from "@vercel/react-router/vite";
 
+const isCloudflareBuild = process.env.APPROVEFY_RUNTIME === "cloudflare";
+
 const KNOWN_PROD_HOSTS = new Set([
   "approvefy.vercel.app",
   "approvefy-prod.vercel.app",
@@ -61,6 +63,10 @@ const allowedActionOrigins = resolveDevAllowedActionOrigins();
 
 export default {
   ssr: true,
-  presets: [vercelPreset()],
+  // Dual-runtime: Vercel keeps vercelPreset. Cloudflare builds omit it and
+  // enable the Vite Environment API required by @cloudflare/vite-plugin.
+  ...(isCloudflareBuild
+    ? { future: { v8_viteEnvironmentApi: true } }
+    : { presets: [vercelPreset()] }),
   ...(allowedActionOrigins ? { allowedActionOrigins } : {}),
 } satisfies Config;

@@ -396,6 +396,44 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
+async function assertSafePublicHostname(
+  rawHost: string,
+  opts?: { skipDns?: boolean },
+): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return { ok: false, error: "Local/internal hostnames are blocked." };
+  }
+  if (isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      return { ok: false, error: "Private or reserved IP addresses are blocked." };
+    }
+    return { ok: true, host };
+  }
+  if (!opts?.skipDns) {
+    try {
+      const addresses = await lookup(host, { all: true });
+      if (!addresses || addresses.length === 0) {
+        return { ok: false, error: "Hostname did not resolve." };
+      }
+      for (const entry of addresses) {
+        if (isPrivateOrReservedIp(entry.address)) {
+          return { ok: false, error: "Hostname resolves to a private or reserved IP address." };
+        }
+      }
+    } catch {
+      return { ok: false, error: "Hostname DNS resolution failed." };
+    }
+  }
+  return { ok: true, host };
+}
+
 /**
  * Validates that a URL is safe for server-side outbound HTTP(S) fetching (blocks SSRF).
  */
@@ -415,38 +453,35 @@ export async function assertSafePublicHttpUrl(
   if (parsed.username || parsed.password) {
     return { ok: false, error: "Credentials in URL are not allowed." };
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal")
-  ) {
-    return { ok: false, error: "Local/internal hostnames are blocked." };
-  }
-  if (isIP(host)) {
-    if (isPrivateOrReservedIp(host)) {
-      return { ok: false, error: "Private or reserved IP addresses are blocked." };
-    }
-    return { ok: true, url: parsed };
-  }
-  if (!opts?.skipDns) {
-    try {
-      const addresses = await lookup(host, { all: true });
-      if (!addresses || addresses.length === 0) {
-        return { ok: false, error: "Hostname did not resolve." };
-      }
-      for (const entry of addresses) {
-        if (isPrivateOrReservedIp(entry.address)) {
-          return { ok: false, error: "Hostname resolves to a private or reserved IP address." };
-        }
-      }
-    } catch {
-      return { ok: false, error: "Hostname DNS resolution failed." };
-    }
-  }
+  const hostCheck = await assertSafePublicHostname(parsed.hostname, opts);
+  if (!hostCheck.ok) return hostCheck;
   return { ok: true, url: parsed };
+}
+
+/** SMTP submission ports Workers and the app will open. Port 25 is blocked. */
+export const ALLOWED_SMTP_PORTS = [465, 587, 2465, 2525, 2587] as const;
+
+/**
+ * Validates a merchant-controlled SMTP host/port before save or send (blocks SSRF).
+ */
+export async function assertSafePublicSmtpHost(
+  rawHost: string,
+  port: number,
+  opts?: { skipDns?: boolean },
+): Promise<{ ok: true; host: string; port: number } | { ok: false; error: string }> {
+  const host = String(rawHost || "").trim();
+  if (!host || /[\s/\\]/.test(host) || host.includes("://") || host.includes("@")) {
+    return { ok: false, error: "Invalid SMTP host." };
+  }
+  if (!Number.isInteger(port) || !(ALLOWED_SMTP_PORTS as readonly number[]).includes(port)) {
+    return {
+      ok: false,
+      error: "SMTP port must be 465, 587, 2465, 2525, or 2587.",
+    };
+  }
+  const hostCheck = await assertSafePublicHostname(host, opts);
+  if (!hostCheck.ok) return hostCheck;
+  return { ok: true, host: hostCheck.host, port };
 }
 
 /**

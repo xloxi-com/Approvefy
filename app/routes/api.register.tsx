@@ -2,6 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { createHash, randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import {
     REGISTRATION_ABUSE_GENERIC_ERROR,
     REGISTRATION_HONEYPOT_FIELD,
@@ -1730,12 +1731,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             const { attributeAnalyticsSubmission, readAnalyticsSessionKeyFromFormData } = await import(
                 "../lib/registration-analytics-session.server"
             );
-            void attributeAnalyticsSubmission({
+            scheduleBackgroundTask(attributeAnalyticsSubmission({
                 shop,
                 formId: submittedFormId || null,
                 sessionKeyRaw: readAnalyticsSessionKeyFromFormData(formData),
                 registrationId: registration.id,
-            });
+            }));
         } catch (analyticsAttrErr) {
             console.warn(
                 "[api.register] analytics attribution skipped:",
@@ -1763,16 +1764,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         if (ownerForWrite && approvalMode !== "auto") {
             // Fire-and-forget: pending tag + per-form tags for manual approval shops.
-            void addPendingStatusTagToShopifyCustomer(admin, ownerForWrite).catch((e) => {
+            scheduleBackgroundTask(addPendingStatusTagToShopifyCustomer(admin, ownerForWrite), (e) => {
                 console.warn("[api.register] background tagsAdd status:pending failed:", e);
             });
             if (formCustomerTags.length > 0) {
-                void addCustomerTagsToShopifyCustomer(admin, ownerForWrite, formCustomerTags).catch((e) => {
+                scheduleBackgroundTask(addCustomerTagsToShopifyCustomer(admin, ownerForWrite, formCustomerTags), (e) => {
                     console.warn("[api.register] background form customer tags failed:", e);
                 });
             }
         } else if (ownerForWrite && approvalMode === "auto" && formCustomerTags.length > 0) {
-            void addCustomerTagsToShopifyCustomer(admin, ownerForWrite, formCustomerTags).catch((e) => {
+            scheduleBackgroundTask(addCustomerTagsToShopifyCustomer(admin, ownerForWrite, formCustomerTags), (e) => {
                 console.warn("[api.register] background form customer tags failed:", e);
             });
         }
@@ -1934,7 +1935,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
             // Approval email is best-effort — skip if verified company engine already dispatched it (no duplicates!).
             if (!notificationAlreadyHandled && hasUserEmail && email?.trim()) {
-                void (async () => {
+                scheduleBackgroundTask((async () => {
                     try {
                         const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
                         await sendApprovalEmail(shop, email.trim(), {
@@ -1949,7 +1950,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             emailErr,
                         );
                     }
-                })();
+                })());
             }
             successMessage =
                 "Thank you for registering! Your account is ready. You can log in and start browsing and ordering products.";

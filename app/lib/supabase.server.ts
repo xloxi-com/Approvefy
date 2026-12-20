@@ -15,10 +15,13 @@ import {
   sanitizeErrorForLog,
   validateUploadedFileBuffer,
 } from "./security.server";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
 
 const DEFAULT_BUCKET = (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
 
 function getLocalStorageRoot(): string | null {
+  // Workers have no durable local disk. Keep private Supabase Storage.
+  if (isCloudflareWorkersRuntime()) return null;
   const dir = (process.env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   if (!dir) return null;
   return path.resolve(dir);

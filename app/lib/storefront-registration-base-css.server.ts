@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
+import { WORKERS_STOREFRONT_REGISTRATION_CSS } from "./workers-bundled-assets.generated";
 
 let cached: string | null = null;
 
 /** Compiled storefront extension stylesheet for Form Builder live preview. */
 export function getStorefrontRegistrationBaseCss(): string {
+  if (isCloudflareWorkersRuntime()) {
+    return WORKERS_STOREFRONT_REGISTRATION_CSS;
+  }
   const file = path.join(
     process.cwd(),
     "extensions",

@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
+import { assertSafePublicSmtpHost } from "../lib/security.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -46,6 +47,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         JSON.stringify({ error: "host and fromEmail are required" }),
         { status: 400, headers: { "Content-Type": "application/json" } }
       );
+    }
+    const smtpCheck = await assertSafePublicSmtpHost(host, port);
+    if (!smtpCheck.ok) {
+      return new Response(JSON.stringify({ error: smtpCheck.error }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
     await upsertSmtpSettings(shop, {
       host,

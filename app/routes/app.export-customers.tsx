@@ -50,7 +50,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ]);
 
   if (error) {
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
@@ -161,7 +161,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const csv = [headerLine, ...dataLines].join("\r\n");
 
   const filename = `customers-export-full-${new Date().toISOString().slice(0, 10)}.csv`;
-  void appendPersonalDataAccessLog({
+  await appendPersonalDataAccessLog({
     shop,
     actorType: "merchant_admin",
     actorId: session?.id ?? null,

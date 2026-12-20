@@ -10,6 +10,7 @@ import {
   isDirectUploadEnabled,
   maybeLazyCleanupUploads,
 } from "../lib/upload-intent.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import {
   authenticateUploadAppProxy,
   loadFormConfigForUpload,
@@ -73,7 +74,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
     }
 
-    void maybeLazyCleanupUploads(auth.shop);
+    scheduleBackgroundTask(maybeLazyCleanupUploads(auth.shop));
 
     const result = await authorizeDirectUpload({
       shop: auth.shop,

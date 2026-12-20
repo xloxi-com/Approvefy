@@ -58,7 +58,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     typeof reg.customData !== "object" ||
     Array.isArray(reg.customData)
   ) {
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
@@ -124,7 +124,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       registrationId: reg.id,
     });
     if (!ownership.ok) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -144,7 +144,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     try {
       const dl = await downloadFileFromStorage(storageRef, { expectedShop: shop });
       if (!dl.ok) {
-        void appendPersonalDataAccessLog({
+        await appendPersonalDataAccessLog({
           shop,
           actorType: "merchant_admin",
           actorId: session?.id ?? null,
@@ -159,7 +159,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
           headers: PRIVATE_CUSTOMER_FILE_HEADERS,
         });
       }
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -201,7 +201,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const validated = validateUploadedFileBuffer(buf, null);
   const safeMime = validated.ok ? validated.mime : "application/octet-stream";
 
-  void appendPersonalDataAccessLog({
+  await appendPersonalDataAccessLog({
     shop,
     actorType: "merchant_admin",
     actorId: session?.id ?? null,

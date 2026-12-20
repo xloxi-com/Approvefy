@@ -16,6 +16,7 @@ import {
   resolveHasActiveAppSubscription,
 } from "../lib/app-billing-gate.server";
 import { runAppInstallSetup } from "../lib/app-install.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { scheduleStorefrontFormSnapshotEnsure } from "../lib/storefront-form-snapshot.server";
 import {
   mergeEmbedParamsForAppPath,
@@ -54,7 +55,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   );
   enforceAppBillingGate(request, hasActiveSubscription);
 
-  void runAppInstallSetup(admin, session.shop, session.accessToken, session.scope);
+  scheduleBackgroundTask(
+    runAppInstallSetup(admin, session.shop, session.accessToken, session.scope),
+    (error) => {
+      console.error("[app] install setup failed:", error);
+    },
+  );
   // Independent of installSetupDone — existing stores get a public Liquid snapshot without a Form Builder save.
   scheduleStorefrontFormSnapshotEnsure(admin, session.shop);
 

@@ -488,7 +488,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       resolveMerchantPlanForAdmin(admin, shop),
     ]);
     if (!details) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -501,7 +501,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       return { errorKey: "customerNotFound" as const };
     }
 
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
@@ -610,7 +610,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       const rawMode = (formData.get("deleteMode") as string | null)?.trim() || "both";
       const deleteMode = rawMode === "shopify" || rawMode === "app" || rawMode === "both" ? rawMode : "both";
       await deleteCustomer(admin, id, deleteMode, shop);
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,

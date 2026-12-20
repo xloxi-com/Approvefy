@@ -1,18 +1,18 @@
 import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { getRequestScopedPrisma } from "./lib/request-context.server";
+import { isCloudflareWorkersRuntime } from "./lib/runtime.server";
 
 /**
- * Single PrismaClient per process (dev + production).
+ * Dual-runtime Prisma access.
  *
- * Why a global singleton:
- * - In development, Vite/HMR re-evaluates server modules and would otherwise spawn
- *   a new PrismaClient (and a new pool of DB connections) on every reload.
- * - In serverless production (Vercel), each warm lambda instance reuses one client.
+ * Vercel/Node: one PrismaClient per process using the native engine and the
+ * existing DATABASE_URL pool settings.
  *
- * Connection notes (see .env / .env.example):
- * - DATABASE_URL must point at Supabase's pooled port (6543) with
- *   `?pgbouncer=true&connection_limit=1`. PgBouncer transaction-mode is what makes
- *   serverless safe — Prisma must not open more than one socket per lambda.
- * - DIRECT_URL (port 5432, session-mode) is reserved for `prisma migrate deploy`.
+ * Cloudflare Workers: request-scoped PrismaClient + `@prisma/adapter-pg`.
+ * Hyperdrive provides the Postgres connection string. A module-level client
+ * would hang later requests because Workers cannot reuse sockets across I/O
+ * contexts. Prisma major version is unchanged (6.19.x).
  */
 declare global {
   // eslint-disable-next-line no-var
@@ -52,12 +52,43 @@ const prismaClientSingleton = (): PrismaClient => {
   });
 };
 
-const globalForPrisma = globalThis as unknown as { prismaGlobal?: PrismaClient };
-
-const prisma: PrismaClient = globalForPrisma.prismaGlobal ?? prismaClientSingleton();
-
-if (!globalForPrisma.prismaGlobal) {
-  globalForPrisma.prismaGlobal = prisma;
+export function createRequestScopedPrismaClient(connectionString: string): PrismaClient {
+  const adapter = new PrismaPg({
+    connectionString,
+    max: 1,
+    idleTimeoutMillis: 0,
+    connectionTimeoutMillis: 10_000,
+  });
+  return new PrismaClient({
+    adapter,
+    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  });
 }
+
+function resolvePrismaClient(): PrismaClient {
+  if (isCloudflareWorkersRuntime()) {
+    const requestClient = getRequestScopedPrisma();
+    if (!requestClient) {
+      throw new Error(
+        "Prisma was used outside a Cloudflare request context or Hyperdrive is not configured.",
+      );
+    }
+    return requestClient;
+  }
+
+  const globalForPrisma = globalThis as unknown as { prismaGlobal?: PrismaClient };
+  if (!globalForPrisma.prismaGlobal) {
+    globalForPrisma.prismaGlobal = prismaClientSingleton();
+  }
+  return globalForPrisma.prismaGlobal;
+}
+
+const prisma: PrismaClient = new Proxy({} as PrismaClient, {
+  get(_target, property) {
+    const client = resolvePrismaClient();
+    const value = Reflect.get(client, property, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});
 
 export default prisma;

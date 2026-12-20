@@ -1,0 +1,133 @@
+/**
+ * Cloudflare Workers entry. Vercel continues to use React Router's Node/Vercel
+ * handler. This file is loaded only by the Cloudflare Vite plugin / Wrangler.
+ */
+import { createRequestHandler } from "react-router";
+import {
+  applyCloudflareEnv,
+  resolveWorkersDatabaseUrl,
+  type CloudflareWorkerEnv,
+} from "../app/lib/cloudflare-env.server";
+import {
+  workersRequestAls,
+  type WorkersRequestStore,
+} from "../app/lib/request-context.server";
+import { createRequestScopedPrismaClient } from "../app/db.server";
+import {
+  applyPreviewSecurityHeaders,
+  assertPreviewRequestAllowed,
+} from "../app/lib/preview-shop-allowlist.server";
+
+declare module "react-router" {
+  export interface AppLoadContext {
+    cloudflare: {
+      env: CloudflareWorkerEnv;
+      ctx: WorkerExecutionContext;
+    };
+  }
+}
+
+type WorkerExecutionContext = {
+  waitUntil(promise: Promise<unknown>): void;
+};
+
+let requestHandler:
+  | ReturnType<typeof createRequestHandler>
+  | undefined;
+
+function getRequestHandler() {
+  if (!requestHandler) {
+    requestHandler = createRequestHandler(
+      // eslint-disable-next-line import/no-unresolved -- React Router Cloudflare virtual module
+      () => import("virtual:react-router/server-build"),
+      import.meta.env.MODE,
+    );
+  }
+  return requestHandler;
+}
+
+async function settlePendingTasks(store: WorkersRequestStore): Promise<void> {
+  while (store.pendingTasks.length > 0) {
+    const batch = store.pendingTasks.splice(0, store.pendingTasks.length);
+    await Promise.allSettled(batch);
+  }
+}
+
+async function disconnectRequestPrisma(
+  store: WorkersRequestStore,
+  prisma: ReturnType<typeof createRequestScopedPrismaClient> | undefined,
+): Promise<void> {
+  await settlePendingTasks(store);
+  if (prisma) {
+    await prisma.$disconnect().catch(() => undefined);
+  }
+}
+
+function finalizeWorkersResponse(
+  response: Response,
+  cleanup: () => Promise<void>,
+  ctx: WorkerExecutionContext,
+): Response {
+  if (!response.body) {
+    ctx.waitUntil(cleanup());
+    return response;
+  }
+
+  // Streamed SSR keeps the invocation alive while the client reads the body.
+  // Disconnect Prisma only after the stream ends and waitUntil work settles.
+  const { readable, writable } = new TransformStream();
+  ctx.waitUntil(
+    response.body.pipeTo(writable).then(
+      () => cleanup(),
+      () => cleanup(),
+    ),
+  );
+  const streamed = new Response(readable, response);
+  applyPreviewSecurityHeaders(streamed.headers);
+  return streamed;
+}
+
+export default {
+  async fetch(request: Request, env: CloudflareWorkerEnv, ctx: WorkerExecutionContext) {
+    applyCloudflareEnv(env);
+
+    try {
+      assertPreviewRequestAllowed(request);
+    } catch (error) {
+      if (error instanceof Response) {
+        applyPreviewSecurityHeaders(error.headers);
+        return error;
+      }
+      throw error;
+    }
+
+    const connectionString = resolveWorkersDatabaseUrl(env);
+    const prisma = connectionString
+      ? createRequestScopedPrismaClient(connectionString)
+      : undefined;
+    const store: WorkersRequestStore = {
+      prisma,
+      waitUntil: (promise) => ctx.waitUntil(promise),
+      pendingTasks: [],
+    };
+    const cleanup = () => disconnectRequestPrisma(store, prisma);
+
+    try {
+      const response = await workersRequestAls.run(store, () =>
+        getRequestHandler()(request, {
+          cloudflare: { env, ctx },
+        }),
+      );
+      const finalized = finalizeWorkersResponse(response, cleanup, ctx);
+      applyPreviewSecurityHeaders(finalized.headers);
+      return finalized;
+    } catch (error) {
+      ctx.waitUntil(cleanup());
+      if (error instanceof Response) {
+        applyPreviewSecurityHeaders(error.headers);
+        return error;
+      }
+      throw error;
+    }
+  },
+};

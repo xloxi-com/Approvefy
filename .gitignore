@@ -11,6 +11,7 @@ node_modules
 /app/public/build
 /prisma/dev.sqlite
 /prisma/dev.sqlite-journal
+/prisma/.tmp-workers-schema.prisma
 database.sqlite
 
 .env
@@ -57,5 +58,6 @@ tmp/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+/build/server/.dev.vars
 worker-configuration.d.ts
 

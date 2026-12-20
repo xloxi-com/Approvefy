@@ -55,6 +55,16 @@ function canReuseGeneratedClient(rootDir = process.cwd()) {
         reason: `Existing Prisma Client version (${saved.prismaClientVersion}) differs from installed @prisma/client (${current.prismaClientVersion}).`,
       };
     }
+    const generatedIndexPath = path.join(clientDir, "index.js");
+    const generatedIndex = fs.existsSync(generatedIndexPath)
+      ? fs.readFileSync(generatedIndexPath, "utf8")
+      : "";
+    if (/"engineType":\s*"client"/.test(generatedIndex)) {
+      return {
+        reusable: false,
+        reason: "Existing Prisma Client was generated for the Workers rust-free engine.",
+      };
+    }
     return { reusable: true, reason: "Verified matching schema SHA-256 and @prisma/client version." };
   } catch {
     return { reusable: false, reason: "Could not parse freshness metadata JSON." };

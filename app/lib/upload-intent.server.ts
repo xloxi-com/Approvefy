@@ -13,6 +13,7 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import fs from "node:fs";
 import path from "node:path";
 import prisma from "../db.server";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
 import {
   ALLOWED_UPLOAD_MIMES,
   MAX_UPLOAD_BYTES,
@@ -82,11 +83,14 @@ export function getUploadBucket(): string {
 }
 
 export function getLocalStorageRoot(): string | null {
+  // Workers have no durable local disk. Keep private Supabase Storage.
+  if (isCloudflareWorkersRuntime()) return null;
   const dir = (process.env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   return dir ? path.resolve(dir) : null;
 }
 
 export function resolveUploadTransportMode(env: NodeJS.ProcessEnv = process.env): UploadTransportMode {
+  if (isCloudflareWorkersRuntime(env)) return REMOTE_SIGNED_UPLOAD_MODE;
   const dir = (env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   if (dir) return LOCAL_SIGNED_UPLOAD_MODE;
   return REMOTE_SIGNED_UPLOAD_MODE;

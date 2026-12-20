@@ -15,6 +15,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import prisma from "../db.server";
 import { deleteSupabaseFilesFromCustomData, type StorageOwnershipDb } from "./supabase.server";
 import { fulfillCustomerDataRequest } from "./gdpr-data-request.server";
+import { isShopAllowedForPreview } from "./preview-shop-allowlist.server";
 
 export type ComplianceTopic =
   | "customers/data_request"
@@ -531,6 +532,13 @@ export async function handleShopifyComplianceRequest(request: Request): Promise<
 
   if (typeof payload.shop_domain !== "string" || !payload.shop_domain.trim()) {
     return new Response("Bad Request", { status: 400 });
+  }
+
+  // HMAC already verified. Isolated preview acknowledges Shopify's delivery
+  // without processing unauthorized shops, so compliance retries stay healthy
+  // and no merchant or preview data is mutated for those shops.
+  if (!isShopAllowedForPreview(payload.shop_domain)) {
+    return new Response("OK", { status: 200 });
   }
 
   try {

@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   appendApprovalAuditLog,
   type AuditActorType,
@@ -1003,16 +1004,19 @@ export function scheduleFlowOutboxDrainBestEffort(args?: {
   shop?: string | null;
   limit?: number;
 }): void {
-  void runFlowOutboxDrainBatch({
-    shop: args?.shop,
-    limit: args?.limit ?? 5,
-    concurrency: 1,
-  }).catch((err) => {
-    console.warn(
-      "[FlowOutbox] opportunistic drain failed:",
-      sanitizeError(err instanceof Error ? err.message : String(err)),
-    );
-  });
+  scheduleBackgroundTask(
+    runFlowOutboxDrainBatch({
+      shop: args?.shop,
+      limit: args?.limit ?? 5,
+      concurrency: 1,
+    }),
+    (err) => {
+      console.warn(
+        "[FlowOutbox] opportunistic drain failed:",
+        sanitizeError(err instanceof Error ? err.message : String(err)),
+      );
+    },
+  );
 }
 
 export async function deleteFlowOutboxForShop(

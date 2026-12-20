@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
 import { authenticate } from "../shopify.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import prisma from "../db.server";
 import { getAnalytics } from "../models/registration-analytics.server";
 import { REGISTRATION_PAGE_HANDLE, REGISTRATION_PAGE_PATH } from "./registration-page.constants";
@@ -118,7 +119,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         editedFormsBundle.status === "fulfilled" ? editedFormsBundle.value : false;
       if (merchantEdited) {
         formReviewed = true;
-        void markOnboardingFormReviewed(shop).catch((err) => {
+        scheduleBackgroundTask(markOnboardingFormReviewed(shop), (err) => {
           console.warn("[Home] markOnboardingFormReviewed recovery failed:", err);
         });
       }
@@ -151,13 +152,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         (!pageExists || !registrationStorefrontReady || needsSuffixSync);
 
       if (needsRegistrationPageEnsure && !shouldSkipEnsureRegistrationStorefront(shop)) {
-        void ensureRegistrationStorefrontPage(admin, shop).catch((error) => {
+        scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (error) => {
           console.warn("[Home] ensureRegistrationStorefrontPage background failed:", error);
         });
       }
 
       if (themeSetup.registrationFormOnDefaultPage) {
-        void cleanRegistrationFormOffDefaultPageTemplate(admin).catch((err) => {
+        scheduleBackgroundTask(cleanRegistrationFormOffDefaultPageTemplate(admin), (err) => {
           console.warn("[Home] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
         });
       }
@@ -185,7 +186,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       !registrationStorefrontReady && !registrationThemeTemplateFileExists;
 
     if (!themeSetup.appEmbedEnabled && themeSetup.themeCheckAvailable) {
-      void ensureAppEmbedEnabled(admin).catch((err) => {
+      scheduleBackgroundTask(ensureAppEmbedEnabled(admin), (err) => {
         console.warn("[Home] ensureAppEmbedEnabled background failed:", err);
       });
     }

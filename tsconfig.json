@@ -3,9 +3,10 @@
     "env.d.ts",
     "**/*.ts",
     "**/*.tsx",
+    "workers/**/*.ts",
     ".react-router/types/**/*"
   ],
-  "exclude": ["node_modules"],
+  "exclude": ["node_modules", "tmp"],
   "compilerOptions": {
     "lib": [
       "DOM",

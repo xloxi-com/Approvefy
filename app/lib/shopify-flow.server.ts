@@ -14,6 +14,7 @@
  */
 
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   appendApprovalAuditLog,
   type AuditActorType,
@@ -354,26 +355,29 @@ export function scheduleShopifyFlowDelivery(args: {
   previousStatus?: string | null;
   approvalMethod?: FlowApprovalMethod;
 }): void {
-  void (async () => {
-    if (args.awaitPriorSubmitted) {
-      await deliverPriorSubmittedIfQueued({
-        shop: args.shop,
-        registrationId: args.registrationId,
-        formId: args.formId,
-        formName: args.formName,
-        formType: args.formType,
-        actorType: args.actorType,
-        actorId: args.actorId,
-        admin: args.admin,
-      });
-    }
-    await deliverShopifyFlowTrigger(args);
-  })().catch((err) => {
-    console.warn(
-      "[ShopifyFlow] background delivery failed:",
-      sanitizeFlowLog(err instanceof Error ? err.message : String(err)),
-    );
-  });
+  scheduleBackgroundTask(
+    (async () => {
+      if (args.awaitPriorSubmitted) {
+        await deliverPriorSubmittedIfQueued({
+          shop: args.shop,
+          registrationId: args.registrationId,
+          formId: args.formId,
+          formName: args.formName,
+          formType: args.formType,
+          actorType: args.actorType,
+          actorId: args.actorId,
+          admin: args.admin,
+        });
+      }
+      await deliverShopifyFlowTrigger(args);
+    })(),
+    (err) => {
+      console.warn(
+        "[ShopifyFlow] background delivery failed:",
+        sanitizeFlowLog(err instanceof Error ? err.message : String(err)),
+      );
+    },
+  );
 }
 
 /**
@@ -430,7 +434,7 @@ export function scheduleDeferredSubmittedDelivery(args: {
   actorId?: string | null;
   admin?: AdminGraphqlClient | null;
 }): void {
-  void deliverPriorSubmittedIfQueued(args).catch((err) => {
+  scheduleBackgroundTask(deliverPriorSubmittedIfQueued(args), (err) => {
     console.warn(
       "[ShopifyFlow] deferred submitted delivery failed:",
       sanitizeFlowLog(err instanceof Error ? err.message : String(err)),
