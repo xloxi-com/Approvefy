@@ -9,6 +9,7 @@ export interface AnalyticsResponse {
     pending: number;
     approved: number;
     denied: number;
+    failed?: boolean;
 }
 
 export function invalidateAnalyticsCache(shop: string): void {
@@ -20,7 +21,10 @@ export async function getAnalytics(shop: string): Promise<AnalyticsResponse> {
         const key = shopKey(shop, "analytics");
         if (shop) {
             const cached = getCache<AnalyticsResponse>(key);
-            if (cached && typeof cached.approved === "number") return cached;
+            // Zero totals are not reused: the first registration must appear on the next load.
+            if (cached && typeof cached.approved === "number" && cached.total > 0) {
+                return cached;
+            }
         }
 
         const groups = await prisma.registration.groupBy({
@@ -49,6 +53,6 @@ export async function getAnalytics(shop: string): Promise<AnalyticsResponse> {
         return result;
     } catch (error) {
         console.error("Error fetching analytics:", error);
-        return { total: 0, pending: 0, approved: 0, denied: 0 };
+        return { total: 0, pending: 0, approved: 0, denied: 0, failed: true };
     }
 }

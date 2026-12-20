@@ -16,6 +16,7 @@ import {
   useFetcher,
   useNavigate,
   useNavigation,
+  useRevalidator,
   useSearchParams,
 } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -48,6 +49,16 @@ import {
   syncPendingCheckoutGrantOutbox,
 } from "../lib/b2b-approval-engine.server";
 import { planCustomerDashboardRowActions } from "../lib/customer-list-row-actions";
+import {
+  customersExportEnabled,
+  resolveCustomersListView,
+} from "../lib/customers-empty-state";
+import { getCachedAppSettings } from "../lib/cached-settings.server";
+import { parseCustomerApprovalSettings } from "../lib/customer-approval-settings.server";
+import {
+  isOnboardingFormReviewed,
+  shopHasMerchantEditedForm,
+} from "../lib/onboarding-status.server";
 interface Customer {
   registrationId: string;
   id: string;
@@ -396,25 +407,27 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     !from &&
     !to;
 
-  const [availableFormTypes, initialCustomersData, initialAnalytics, approvalMode] = await Promise.all([
-    getAvailableFormTypesForShop(shop),
-    getCustomers(
-      shop,
-      query,
-      status,
-      from || null,
-      to || null,
-      pageSize,
-      page,
-      cursor || null,
-      direction,
-      preliminaryFormTypeFilter,
-    ),
-    getAnalytics(shop),
-    canReconcileListNow && !isPrefetch
-      ? getCustomerApprovalModeForShop(shop)
-      : Promise.resolve("manual" as const),
-  ]);
+  const [availableFormTypes, initialCustomersData, initialAnalytics, approvalMode, appSettings] =
+    await Promise.all([
+      getAvailableFormTypesForShop(shop),
+      getCustomers(
+        shop,
+        query,
+        status,
+        from || null,
+        to || null,
+        pageSize,
+        page,
+        cursor || null,
+        direction,
+        preliminaryFormTypeFilter,
+      ),
+      getAnalytics(shop),
+      canReconcileListNow && !isPrefetch
+        ? getCustomerApprovalModeForShop(shop)
+        : Promise.resolve("manual" as const),
+      getCachedAppSettings(shop),
+    ]);
 
   const formType = normalizeFormTypeFilter(rawFormTypeParam, availableFormTypes);
   const effectiveFormTypeFilter = formType === "all" ? null : formType;
@@ -476,11 +489,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
   }
 
+  const approvalSettings = parseCustomerApprovalSettings(
+    appSettings?.customerApprovalSettings,
+  );
+  let formConfigured = isOnboardingFormReviewed(approvalSettings);
+  if (!formConfigured) {
+    formConfigured = await shopHasMerchantEditedForm(shop);
+  }
+
   return data(
     {
       customers: customersData.customers,
       error: customersData.error,
       analytics,
+      analyticsFailed: analytics.failed === true,
+      formConfigured,
       query,
       status,
       formType,
@@ -826,6 +849,8 @@ export default function Index() {
     page: initialPage,
     pageSize,
     totalCount,
+    analyticsFailed,
+    formConfigured,
   } = useLoaderData<typeof loader>();
   const adminUi = useAdminUiStrings();
   const adminUiLanguage = useAdminUiLanguage();
@@ -844,6 +869,7 @@ export default function Index() {
   const submit = useSubmit();
   const navigate = useNavigate();
   const navigation = useNavigation();
+  const revalidator = useRevalidator();
   const shopify = useAppBridge();
   const [searchParams] = useSearchParams();
   const nav = useCallback(
@@ -1628,8 +1654,26 @@ export default function Index() {
   const hasFormTypeApplied = showFormTypeFilter && formTypeFilter !== "all";
   const hasDateFilter = Boolean(fromDate || toDate);
   const hasSearchFilter = Boolean(searchValue.trim());
-  const hasAppliedFilters =
-    hasStatusFilter || hasFormTypeApplied || hasDateFilter || hasSearchFilter;
+  const hasNonSearchFilters = hasStatusFilter || hasFormTypeApplied || hasDateFilter;
+  const hasAppliedFilters = hasNonSearchFilters || hasSearchFilter;
+  const listView = resolveCustomersListView({
+    loading: reloadInFlight && !error && analyticsFailed !== true,
+    loadError: Boolean(error),
+    analyticsFailed: analyticsFailed === true,
+    registrationTotal: analytics.total,
+    filteredTotal: totalCount,
+    pageResultCount: customers.length,
+    hasSearch: hasSearchFilter,
+    hasNonSearchFilters,
+  });
+  const exportEnabled = customersExportEnabled({
+    loadError: Boolean(error),
+    analyticsFailed: analyticsFailed === true,
+    registrationTotal: analytics.total,
+  });
+  const showOnboardingEmpty = listView === "onboarding";
+  const showBlockingState =
+    listView === "onboarding" || listView === "error" || listView === "loading";
   const activeFilterCount =
     Number(hasStatusFilter) + Number(hasFormTypeApplied) + Number(hasDateFilter);
   const filterButtonLabel =
@@ -1659,18 +1703,20 @@ export default function Index() {
 
   return (
   <s-page heading={adminUi.pageHeading} inlineSize="large">
-      <s-button
-        slot="secondary-actions"
-        type="button"
-        variant="secondary"
-        icon="export"
-        onClick={() => {
-          setExportScope("all");
-          setShowExportModal(true);
-        }}
-      >
-        {adminUi.exportLabel}
-      </s-button>
+      {exportEnabled ? (
+        <s-button
+          slot="secondary-actions"
+          type="button"
+          variant="secondary"
+          icon="export"
+          onClick={() => {
+            setExportScope("all");
+            setShowExportModal(true);
+          }}
+        >
+          {adminUi.exportLabel}
+        </s-button>
+      ) : null}
 
       {actionErrorMessage ? (
         <s-banner tone="critical" heading={custUi.actionFailed} dismissible>
@@ -1687,13 +1733,7 @@ export default function Index() {
         </s-banner>
       ) : null}
 
-      {error ? (
-        <s-banner tone="critical" heading={adminUi.error}>
-          {error}
-        </s-banner>
-      ) : null}
-
-      {selectedResources.length === 0 && hasAppliedFilters ? (
+      {selectedResources.length === 0 && hasAppliedFilters && !showBlockingState ? (
         <s-stack direction="inline" gap="small-200">
           {hasSearchFilter ? (
             <s-clickable-chip
@@ -1750,6 +1790,59 @@ export default function Index() {
             handleTabChange(index < 0 ? 0 : index);
           }}
         />
+        {listView === "loading" ? (
+          <s-section padding="base" accessibilityLabel={adminUi.loading}>
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-spinner accessibilityLabel={adminUi.loading} />
+              <s-text color="subdued">{adminUi.loadingEllipsis}</s-text>
+            </s-stack>
+          </s-section>
+        ) : null}
+
+        {listView === "error" ? (
+          <s-section padding="base">
+            <s-empty-state heading={custUi.customersLoadError}>
+              <s-icon slot="graphic" type="alert-triangle" tone="warning" />
+              <s-text slot="subheading">
+                {error || custUi.customersLoadErrorBody}
+              </s-text>
+              <s-button
+                slot="primary-action"
+                type="button"
+                variant="primary"
+                loading={revalidator.state !== "idle"}
+                onClick={() => revalidator.revalidate()}
+              >
+                {adminUi.retry}
+              </s-button>
+            </s-empty-state>
+          </s-section>
+        ) : null}
+
+        {showOnboardingEmpty ? (
+          <s-section padding="base">
+            <s-empty-state heading={adminUi.noCustomers}>
+              <s-icon slot="graphic" type="person" />
+              <s-text slot="subheading">{custUi.emptyOnboardingBody}</s-text>
+              <s-button
+                slot="primary-action"
+                variant="primary"
+                href={nav("/app/form-config")}
+              >
+                {formConfigured ? custUi.viewRegistrationForm : custUi.setUpRegistrationForm}
+              </s-button>
+              <s-button
+                slot="secondary-actions"
+                variant="secondary"
+                href={nav("/app")}
+              >
+                {custUi.viewSetupGuide}
+              </s-button>
+            </s-empty-state>
+          </s-section>
+        ) : null}
+
+        {!showBlockingState ? (
         <s-section padding="none" accessibilityLabel={custUi.customersTableAria}>
         <s-table
           paginate
@@ -1970,13 +2063,46 @@ export default function Index() {
             </s-grid>
           )}
 
-          {customers.length === 0 ? (
-            <s-empty-state heading={adminUi.noCustomers}>
-              <s-text slot="subheading">{custUi.emptyTryFilters}</s-text>
-              <s-button slot="primary-action" variant="primary" onClick={handleResetAllFilters}>
-                {custUi.resetFilters}
-              </s-button>
-            </s-empty-state>
+          {listView === "search-empty" || listView === "filter-empty" ? (
+            <s-table-body>
+              <s-empty-state
+                heading={
+                  listView === "search-empty"
+                    ? custUi.noCustomersFound
+                    : custUi.noMatchingCustomers
+                }
+              >
+                <s-icon slot="graphic" type="search" />
+                <s-text slot="subheading">
+                  {listView === "search-empty" ? custUi.emptyTrySearch : custUi.emptyTryFilters}
+                </s-text>
+                <s-button
+                  slot="primary-action"
+                  type="button"
+                  variant="primary"
+                  onClick={
+                    listView === "search-empty" ? handleClearSearchFilter : handleResetAllFilters
+                  }
+                >
+                  {listView === "search-empty" ? custUi.clearSearch : custUi.resetFilters}
+                </s-button>
+              </s-empty-state>
+            </s-table-body>
+          ) : customers.length === 0 ? (
+            <s-table-body>
+              <s-empty-state heading={custUi.noCustomersFound}>
+                <s-icon slot="graphic" type="search" />
+                <s-text slot="subheading">{custUi.emptyTryFilters}</s-text>
+                <s-button
+                  slot="primary-action"
+                  type="button"
+                  variant="primary"
+                  onClick={handleResetAllFilters}
+                >
+                  {custUi.resetFilters}
+                </s-button>
+              </s-empty-state>
+            </s-table-body>
           ) : (
             <>
               <s-table-header-row>
@@ -2053,6 +2179,7 @@ export default function Index() {
           )}
         </s-table>
         </s-section>
+        ) : null}
       </s-stack>
 
       <s-modal
