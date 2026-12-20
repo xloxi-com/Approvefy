@@ -21,7 +21,7 @@
     "build:storefront": "node scripts/build-storefront-assets.mjs",
     "check:storefront": "node scripts/build-storefront-assets.mjs --check",
     "check:i18n": "node scripts/verify-i18n-coverage.mjs",
-    "test": "node --test \"tests/**/*.test.mjs\"",
+    "test": "node scripts/run-node-tests.cjs",
     "test:storefront:e2e": "node tests/storefront/e2e.mjs",
     "config:use": "shopify app config use",
     "env": "shopify app env",

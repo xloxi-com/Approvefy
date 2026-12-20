@@ -1055,10 +1055,13 @@ export default function Index() {
         });
       }
       pendingMutationIdsRef.current = [];
+      if (data.actionType === "DELETE") {
+        clearSelection();
+      }
     } else {
       setShowToast(false);
     }
-  }, [mutationFetcher.state, mutationFetcher.data]);
+  }, [mutationFetcher.state, mutationFetcher.data, clearSelection]);
 
   useEffect(() => {
     const el = bulkDeleteModalRef.current;
@@ -1388,6 +1391,7 @@ export default function Index() {
   };
 
   const handleConfirmDelete = (mode: CustomerDeleteMode) => {
+    if (mutationFetcher.state !== "idle" || selectedResources.length === 0) return;
     setShowDeleteModal(false);
     setBulkDeleteStep("choose");
     setBulkDeletePendingMode(null);
@@ -1417,7 +1421,7 @@ export default function Index() {
 
   const handleSingleDeleteConfirm = useCallback(
     (mode: CustomerDeleteMode) => {
-      if (!singleDeleteCustomerId) return;
+      if (!singleDeleteCustomerId || mutationFetcher.state !== "idle") return;
       setSingleDeleteCustomerId(null);
       setSingleDeleteStep("choose");
       setSingleDeletePendingMode(null);
@@ -1429,6 +1433,24 @@ export default function Index() {
     },
     [singleDeleteCustomerId, mutationFetcher],
   );
+
+  useEffect(() => {
+    if (mutationFetcher.state !== "idle") return;
+    if (customers.length > 0 || initialPage <= 1) return;
+    if (totalCount <= 0) return;
+    const lastValidPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (initialPage <= lastValidPage) return;
+    const formData = buildListFormData({ page: lastValidPage });
+    submit(formData, { method: "get", action: "/app/customers" });
+  }, [
+    mutationFetcher.state,
+    customers.length,
+    initialPage,
+    totalCount,
+    pageSize,
+    buildListFormData,
+    submit,
+  ]);
 
   const denyMsg =
     actionData?.actionType === "DENY" || actionData?.actionType === "RETRY_REVOCATION"

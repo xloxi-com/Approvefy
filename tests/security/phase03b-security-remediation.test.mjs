@@ -396,7 +396,7 @@ describe("Phase 03B — 4. GDPR Compliance Webhooks (HMAC, Tenant Scoping, Post-
         });
 
       const mockDb = {
-        $transaction: async (ops) => Promise.all(ops),
+        $transaction: async (ops) => (typeof ops === "function" ? ops(mockDb) : Promise.all(ops)),
         registration: {
           count: async ({ where }) => filterRegs(where).length,
           findMany: async ({ where }) => filterRegs(where),

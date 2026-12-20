@@ -11,6 +11,8 @@ import prisma from "../db.server";
 import { normalizeTenantShop } from "./b2b-persistence.server";
 import { parsePrivacySettings, type PrivacySettings } from "./privacy-settings";
 import { appendPersonalDataAccessLog } from "./personal-data-access-log.server";
+import { deleteShopRegistrations } from "./registration-delete.server";
+import { deleteSupabaseFilesFromCustomData } from "./supabase.server";
 
 export type RetentionCleanupReport = {
   shop: string;
@@ -21,6 +23,38 @@ export type RetentionCleanupReport = {
   preservedApproved: number;
   errors: string[];
 };
+
+async function cleanupOwnedRegistrationStorage(
+  db: typeof prisma,
+  shop: string,
+  candidates: Array<{ id: string; customData?: unknown }>,
+) {
+  await Promise.all(
+    candidates.map(async (row) => {
+      if (row.customData && typeof row.customData === "object" && !Array.isArray(row.customData)) {
+        await deleteSupabaseFilesFromCustomData(row.customData as Record<string, unknown>, {
+          shop,
+          registrationId: row.id,
+          db,
+        }).catch(() => {});
+      }
+    }),
+  );
+  if ((db as any).registrationFile) {
+    const fileRows = await (db as any).registrationFile.findMany({
+      where: { shop, registrationId: { in: candidates.map((c) => c.id) } },
+      select: { registrationId: true, bucket: true, objectPath: true },
+    });
+    await Promise.all(
+      fileRows.map((f: { registrationId: string; bucket: string; objectPath: string }) =>
+        deleteSupabaseFilesFromCustomData(
+          { _file: `storage://${f.bucket}/${f.objectPath}` },
+          { shop, registrationId: f.registrationId, db },
+        ).catch(() => {}),
+      ),
+    );
+  }
+}
 
 function assertStagingSafeDatabase(url: string) {
   const allow =
@@ -75,24 +109,29 @@ export async function runPrivacyRetentionCleanup(input: {
         status: { in: ["denied", "rejected"] },
         updatedAt: { lt: cutoff },
       },
-      select: { id: true, status: true },
+      select: { id: true, status: true, customData: true },
     });
     wouldDelete.rejectedRegistrations = candidates.length;
     if (!dryRun && candidates.length > 0) {
       try {
         const ids = candidates.map((c) => c.id);
-        if ((db as any).registrationFile) {
-          await (db as any).registrationFile.deleteMany({
-            where: { shop, registrationId: { in: ids } },
-          });
+        await cleanupOwnedRegistrationStorage(db, shop, candidates);
+        const erase = async (client: typeof db) => {
+          if ((client as any).approvalAuditLog) {
+            await (client as any).approvalAuditLog.deleteMany({
+              where: { shop, registrationId: { in: ids } },
+            });
+          }
+          return deleteShopRegistrations({ shop, registrationIds: ids, db: client as any });
+        };
+        const erased =
+          typeof (db as any).$transaction === "function"
+            ? await (db as any).$transaction((tx: typeof db) => erase(tx && (tx as any).registration ? tx : db))
+            : await erase(db);
+        if (erased.remaining > 0) {
+          throw new Error("rejected_cleanup_incomplete");
         }
-        if ((db as any).approvalAuditLog) {
-          await (db as any).approvalAuditLog.deleteMany({
-            where: { shop, registrationId: { in: ids } },
-          });
-        }
-        const r = await db.registration.deleteMany({ where: { shop, id: { in: ids } } });
-        deleted.rejectedRegistrations = r.count;
+        deleted.rejectedRegistrations = erased.deleted;
       } catch (e) {
         errors.push(e instanceof Error ? e.message.slice(0, 200) : "rejected_cleanup_failed");
       }
@@ -108,19 +147,29 @@ export async function runPrivacyRetentionCleanup(input: {
         status: "pending",
         createdAt: { lt: cutoff },
       },
-      select: { id: true, approvalState: true },
+      select: { id: true, approvalState: true, customData: true },
     });
     wouldDelete.pendingRegistrations = candidates.length;
     if (!dryRun && candidates.length > 0) {
       try {
         const ids = candidates.map((c) => c.id);
-        if ((db as any).registrationFile) {
-          await (db as any).registrationFile.deleteMany({
-            where: { shop, registrationId: { in: ids } },
-          });
+        await cleanupOwnedRegistrationStorage(db, shop, candidates);
+        const erase = async (client: typeof db) => {
+          if ((client as any).approvalAuditLog) {
+            await (client as any).approvalAuditLog.deleteMany({
+              where: { shop, registrationId: { in: ids } },
+            });
+          }
+          return deleteShopRegistrations({ shop, registrationIds: ids, db: client as any });
+        };
+        const erased =
+          typeof (db as any).$transaction === "function"
+            ? await (db as any).$transaction((tx: typeof db) => erase(tx && (tx as any).registration ? tx : db))
+            : await erase(db);
+        if (erased.remaining > 0) {
+          throw new Error("pending_cleanup_incomplete");
         }
-        const r = await db.registration.deleteMany({ where: { shop, id: { in: ids } } });
-        deleted.pendingRegistrations = r.count;
+        deleted.pendingRegistrations = erased.deleted;
       } catch (e) {
         errors.push(e instanceof Error ? e.message.slice(0, 200) : "pending_cleanup_failed");
       }

@@ -5,6 +5,7 @@
 
 import prisma from "../db.server";
 import { invalidateAnalyticsCache } from "./registration-analytics.server";
+import { deleteShopRegistrations } from "../lib/registration-delete.server";
 import { deleteSupabaseFilesFromCustomData } from "../lib/supabase.server";
 import { formatNoteForShopify, isFileUploadValue, shouldOmitFromShopifyCustomerNote } from "../lib/format-note";
 import {
@@ -2960,7 +2961,7 @@ export async function deleteCustomer(
   id: string,
   deleteMode: "shopify" | "app" | "both" = "both",
   shop?: string
-): Promise<void> {
+): Promise<{ dbDeleted: number }> {
   const normalizedShop = (shop || "").trim();
   if (!normalizedShop) {
     throw new Error("Shop tenant is required to delete a customer.");
@@ -3031,47 +3032,46 @@ export async function deleteCustomer(
   }
 
   // Delete from app DB (strictly tenant-scoped, plus owned Storage files)
+  let dbDeleted = 0;
   if (deleteMode === "app" || deleteMode === "both") {
-    try {
-      await Promise.all(
-        regs.map(async (reg) => {
-          if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
-            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>, {
-              shop: normalizedShop,
-              registrationId: reg.id,
-            });
-          }
-        }),
-      );
-      if (regs.length > 0) {
-        const regIds = regs.map((r) => r.id);
-        const fileRows = await prisma.registrationFile.findMany({
-          where: { shop: normalizedShop, registrationId: { in: regIds } },
-          select: { id: true, registrationId: true, bucket: true, objectPath: true },
-        });
-        await Promise.all(
-          fileRows.map((f) =>
-            deleteSupabaseFilesFromCustomData(
-              { _file: `storage://${f.bucket}/${f.objectPath}` },
-              { shop: normalizedShop, registrationId: f.registrationId },
-            ).catch(() => {}),
-          ),
-        );
-        if (fileRows.length > 0) {
-          await prisma.registrationFile.deleteMany({
-            where: { shop: normalizedShop, id: { in: fileRows.map((f) => f.id) } },
+    await Promise.all(
+      regs.map(async (reg) => {
+        if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
+          await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>, {
+            shop: normalizedShop,
+            registrationId: reg.id,
           });
         }
-        await prisma.registration.deleteMany({
-          where: { shop: normalizedShop, id: { in: regIds } },
-        });
+      }),
+    );
+    if (regs.length > 0) {
+      const regIds = regs.map((r) => r.id);
+      const fileRows = await prisma.registrationFile.findMany({
+        where: { shop: normalizedShop, registrationId: { in: regIds } },
+        select: { id: true, registrationId: true, bucket: true, objectPath: true },
+      });
+      await Promise.all(
+        fileRows.map((f) =>
+          deleteSupabaseFilesFromCustomData(
+            { _file: `storage://${f.bucket}/${f.objectPath}` },
+            { shop: normalizedShop, registrationId: f.registrationId },
+          ).catch(() => {}),
+        ),
+      );
+      const erased = await deleteShopRegistrations({
+        shop: normalizedShop,
+        registrationIds: regIds,
+      });
+      dbDeleted = erased.deleted;
+      if (erased.remaining > 0) {
+        throw new Error("Customer registration could not be deleted.");
       }
-      console.log(`Customer ${id} deleted from app DB for shop ${normalizedShop}`);
-      invalidateAnalyticsCache(shopForAnalyticsInvalidation);
-    } catch {
-      /* registration may not exist in DB */
     }
+    console.log(`Customer ${id} deleted from app DB for shop ${normalizedShop}`);
+    invalidateAnalyticsCache(shopForAnalyticsInvalidation);
   }
+
+  return { dbDeleted };
 }
 
 export { getAnalytics } from "./registration-analytics.server";

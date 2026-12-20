@@ -176,8 +176,9 @@ describe("Customers empty state", () => {
 
   test("does not reuse a cached zero analytics total after the first registration", () => {
     const analytics = read("app/models/registration-analytics.server.ts");
-    assert.match(analytics, /cached\.total > 0/);
+    assert.match(analytics, /prisma\.registration\.groupBy/);
     assert.match(analytics, /failed: true/);
+    assert.doesNotMatch(analytics, /getCache/);
   });
 
   test("keeps tenant isolation, existing customer actions, and preview-safe routing", () => {

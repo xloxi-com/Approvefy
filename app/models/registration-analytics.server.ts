@@ -2,7 +2,7 @@
  * Registration counts for admin dashboard — isolated so routes like `/app` do not import the full approval model.
  */
 import prisma from "../db.server";
-import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "../lib/cache.server";
+import { shopKey, invalidateCache } from "../lib/cache.server";
 
 export interface AnalyticsResponse {
     total: number;
@@ -18,15 +18,9 @@ export function invalidateAnalyticsCache(shop: string): void {
 
 export async function getAnalytics(shop: string): Promise<AnalyticsResponse> {
     try {
-        const key = shopKey(shop, "analytics");
-        if (shop) {
-            const cached = getCache<AnalyticsResponse>(key);
-            // Zero totals are not reused: the first registration must appear on the next load.
-            if (cached && typeof cached.approved === "number" && cached.total > 0) {
-                return cached;
-            }
-        }
-
+        // Always read from the database. In-memory cache is isolate-local on
+        // Cloudflare and Vercel, so a delete on one instance must not leave
+        // another instance serving stale Total/Pending/Approved/Rejected counts.
         const groups = await prisma.registration.groupBy({
             by: ["status"],
             where: { shop },
@@ -46,11 +40,7 @@ export async function getAnalytics(shop: string): Promise<AnalyticsResponse> {
             else if (st === "denied") denied += g._count.status;
         }
 
-        const result = { total, pending, approved, denied };
-        if (shop) {
-            setCache(key, result, CACHE_TTL.analytics);
-        }
-        return result;
+        return { total, pending, approved, denied };
     } catch (error) {
         console.error("Error fetching analytics:", error);
         return { total: 0, pending: 0, approved: 0, denied: 0, failed: true };
