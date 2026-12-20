@@ -122,6 +122,22 @@
   if pack != blank and pack.processing != blank
     assign processing_text = pack.processing
   endif
+  assign loading_text = 'Loading...'
+  if pack != blank and pack.loading_form != blank
+    assign loading_text = pack.loading_form
+  endif
+  assign fallback_error_text = 'An error occurred. Please try again.'
+  if pack != blank and pack.error_occurred != blank
+    assign fallback_error_text = pack.error_occurred
+  endif
+  assign fallback_retry_text = 'Retry'
+  if pack != blank and pack.upload_retry != blank
+    assign fallback_retry_text = pack.upload_retry
+  endif
+  assign hold_logged_in_form = false
+  if customer
+    assign hold_logged_in_form = true
+  endif
 %}
 
 {%- if snap != blank and snap_fields != blank and snap_fields.size > 0 -%}
@@ -141,7 +157,61 @@
     data-approvefy-form-type="{{ snap.formType | escape }}"
     data-approvefy-appearance-mode="{{ appearance_mode | escape }}"
     data-approvefy-locale="{{ locale_primary | escape }}"
+    {% if hold_logged_in_form %}data-approvefy-awaiting-eligibility="1"{% endif %}
   >
+    {%- if hold_logged_in_form -%}
+      <div
+        class="approvefy-form-loading"
+        data-approvefy-eligibility-loading
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+      >
+        <p class="form-description ap-sr-only">{{ loading_text | escape }}</p>
+      </div>
+      <div
+        class="approvefy-form-loading"
+        data-approvefy-eligibility-fallback
+        hidden
+        role="alert"
+      >
+        <p class="form-description">{{ fallback_error_text | escape }}</p>
+        <a class="custom-submit-btn" href="{{ request.path | default: routes.root_url | escape }}">{{ fallback_retry_text | escape }}</a>
+      </div>
+      <noscript>
+        <style>
+          [data-approvefy-eligibility-loading] { display: none !important; }
+          [data-approvefy-eligibility-fallback] { display: flex !important; }
+        </style>
+      </noscript>
+      <script>
+        (function () {
+          var root = document.querySelector('[data-approvefy-registration-root][data-approvefy-awaiting-eligibility="1"]');
+          window.__approvefyShowEligibilityFallback = function () {
+            if (window.__approvefyRegistrationRuntimeReady) return;
+            var scope = root || document;
+            var loading = scope.querySelector('[data-approvefy-eligibility-loading]');
+            var fallback = scope.querySelector('[data-approvefy-eligibility-fallback]');
+            var hold = scope.querySelector('[data-approvefy-eligibility-form]');
+            if (loading) loading.setAttribute('hidden', 'hidden');
+            if (hold) {
+              hold.setAttribute('hidden', 'hidden');
+              hold.setAttribute('aria-hidden', 'true');
+            }
+            if (fallback) fallback.removeAttribute('hidden');
+          };
+          if (window.__approvefyRegistrationScriptFailed) window.__approvefyShowEligibilityFallback();
+          function armEligibilityWatchdog() {
+            window.setTimeout(function () {
+              if (!window.__approvefyRegistrationRuntimeReady) window.__approvefyShowEligibilityFallback();
+            }, 8000);
+          }
+          if (document.readyState === 'complete') armEligibilityWatchdog();
+          else window.addEventListener('load', armEligibilityWatchdog);
+        })();
+      </script>
+      <div data-approvefy-eligibility-form hidden aria-hidden="true" style="display:none !important">
+    {%- endif -%}
     {%- if heading_text != blank -%}
       <h2 class="approvefy-form-title">{{ heading_text | escape }}</h2>
     {%- endif -%}
@@ -200,6 +270,9 @@
       </button>
       <div class="custom-message approvefy-form-footer-message" id="{{ message_id_attr | escape }}" data-approvefy-form-message role="status" aria-live="polite"></div>
     </form>
+    {%- if hold_logged_in_form -%}
+      </div>
+    {%- endif -%}
   </div>
   <script type="application/json" id="{{ snap_script_id | escape }}" data-approvefy-storefront-snapshot>
     {{ snap | json }}

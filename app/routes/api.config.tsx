@@ -298,11 +298,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                   })()
                 : Promise.resolve(null);
 
-        const storefrontCustomerTagsPromise =
-            verifiedShop && pendingCheckDigits
-                ? fetchStorefrontCustomerTags(verifiedShop, pendingCheckDigits, admin ?? null)
-                : Promise.resolve(null);
-
         if (!admin) {
              console.warn(`App Proxy Auth failed for shop ${shop}. Proceeding with public access for config.`);
         }
@@ -365,6 +360,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
               });
 
         const settingsPromise = shop ? getCachedAppSettings(shop) : Promise.resolve(null);
+
+        // Live tags stay on the shared config payload: checkout guard reuses this response.
+        // Registration-row experience state does not consume tags, but checkout authorization does.
+        const storefrontCustomerTagsPromise =
+            doPendingRegistrationLookup
+                ? fetchStorefrontCustomerTags(verifiedShop, pendingCheckDigits, admin ?? null)
+                : Promise.resolve(null);
 
         const [formConfigResult, settings, pendingForCustomerRow, storefrontCustomerTags] =
             await Promise.all([
@@ -478,7 +480,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             } else if (hasPersistedCountry) {
                 // DB already synced — warm cache; do not call Admin API (~200–400ms saved per request).
                 if (cacheKey) setShopCountryCache(cacheKey, { code: shopCountryCode, at: Date.now() });
-            } else if (admin) {
+            } else if (admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
                 const shopRes = await admin.graphql(
                     `#graphql
                     query getShopCountry { shop { billingAddress { countryCodeV2 } } }`
@@ -509,13 +511,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         } catch { /* ignore */ }
 
         let marketCountryCodes: string[] | null = null;
-        if (admin && shop) {
+        const loggedInStatusResolvedFromRegistration = Boolean(
+            doPendingRegistrationLookup && pendingForCustomerRow,
+        );
+        if (admin && shop && !loggedInStatusResolvedFromRegistration) {
             marketCountryCodes = await fetchActiveMarketCountryCodes(admin, shop);
         }
 
         // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested or plan-locked.
         if (
             admin &&
+            !loggedInStatusResolvedFromRegistration &&
             config.fields.length === 0 &&
             !requestedFormId &&
             !(config as { formPlanLocked?: boolean }).formPlanLocked
@@ -784,18 +790,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             .split(",")
             .map((t) => t.trim().toLowerCase())
             .filter(Boolean);
-        const hasApprovedTag = Boolean(
+        const tagsUnavailable =
+            doPendingRegistrationLookup &&
+            !pendingForCustomerRow &&
+            storefrontCustomerTags === null;
+        const hasApprovedTagFromShopify = Boolean(
             Array.isArray(storefrontCustomerTags) &&
                 storefrontCustomerTags.some((t) =>
                     configuredApprovedTags.includes(String(t || "").trim().toLowerCase()),
                 ),
         );
-        const customerExperienceState = deriveCustomerExperienceState({
+        const derivedExperienceState = deriveCustomerExperienceState({
             isAuthenticated: doPendingRegistrationLookup,
-            hasApprovedTag,
+            hasApprovedTag: hasApprovedTagFromShopify,
             registration: pendingForCustomerRow,
             checkoutProtectionMode: b2bSettingsParsed.checkoutProtectionMode ?? "off",
         });
+        // Missing Admin tags with no registration row is unknown, never eligible.
+        const customerExperienceState = tagsUnavailable ? "" : derivedExperienceState;
+        const hasApprovedTag = hasApprovedTagFromShopify;
         const casRawObj =
             settings &&
             typeof (settings as { customerApprovalSettings?: unknown }).customerApprovalSettings === "object"

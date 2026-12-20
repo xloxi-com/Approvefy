@@ -238,7 +238,7 @@ window.__approvefySignInRedirectEnabled = true;
 
   function configCacheKeyForCustomer(resolvedLoggedInCustomerId) {
     return (
-      'customer_approval_config_v18_' +
+      'customer_approval_config_v21_' +
       shop +
       '_' +
       embedFormId +
@@ -417,7 +417,8 @@ window.__approvefySignInRedirectEnabled = true;
     } else {
       refreshPromise = initialConfigFetch();
     }
-    window.__approvefyConfigPromise = refreshPromise.catch(function () {
+    window.__approvefyConfigPromise = refreshPromise.catch(function (err) {
+      if (cfg.customerLoggedIn === true) throw err;
       return cachedConfig;
     });
   } else if (knownLoggedIn) {
@@ -446,16 +447,18 @@ window.__approvefySignInRedirectEnabled = true;
   {% if approvefy_load_form %}
   (  function paintCachedFormHtmlEarly() {
     if (!window.__APPROVEFY_APP_EMBED_ENABLED || window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return;
+    if (cfg.customerLoggedIn === true) return;
     var mount = document.querySelector(
       '[data-approvefy-registration-block] .approvefy-registration-mount'
     );
     if (!mount || mount.getAttribute('data-approvefy-prepainted') === '1') return;
     if (mount.getAttribute('data-approvefy-embed-checked') === '1') return;
     if (!mount.closest('[data-approvefy-registration-block]')) return;
+    if (mount.querySelector('[data-approvefy-awaiting-eligibility]')) return;
     try {
       if (!window.sessionStorage) return;
       var htmlKey =
-        'customer_approval_rendered_form_v18_' +
+        'customer_approval_rendered_form_v21_' +
         shop +
         '_' +
         embedFormId +
@@ -464,11 +467,11 @@ window.__approvefySignInRedirectEnabled = true;
         '_' +
         (cacheCustomerKey || '0');
       var raw = sessionStorage.getItem(htmlKey);
-      if (!raw && window.localStorage) raw = localStorage.getItem(htmlKey);
       if (!raw) return;
       var parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.html !== 'string' || !parsed.html.trim()) return;
       if (parsed.ts && Date.now() - parsed.ts > 30 * 60 * 1000) return;
+      if (parsed.html.indexOf('approvefy-status-panel') !== -1) return;
       mount.innerHTML = parsed.html;
       mount.setAttribute('data-approvefy-prepainted', '1');
       var blockRoot = mount.closest('[data-approvefy-registration-block]');
@@ -490,7 +493,7 @@ window.__approvefySignInRedirectEnabled = true;
 {% if approvefy_form_assets_in_head %}
   <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};</script>
   {{ 'registration-form.js' | asset_url | preload_tag: as: 'script' }}
-  <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high"></script>
+  <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high" onerror="window.__approvefyRegistrationScriptFailed=1;if(window.__approvefyShowEligibilityFallback)window.__approvefyShowEligibilityFallback();"></script>
 {% endif %}
 {% unless request.design_mode %}
 <script src="{{ 'guest-checkout-guard.js' | asset_url }}" defer></script>

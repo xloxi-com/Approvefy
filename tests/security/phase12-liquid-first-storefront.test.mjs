@@ -201,7 +201,7 @@ test("storefront JS enhances Liquid HTML without mandatory config for first pain
   assert.match(jsSrc, /readLiquidStorefrontSnapshot/);
   assert.match(jsSrc, /enableLiquidSubmitWhenReady/);
   assert.match(jsSrc, /Progressive enhancement: never replace Liquid-rendered form HTML/);
-  assert.match(jsSrc, /Config fetch is background enrichment only/);
+  assert.match(jsSrc, /Logged-in customers wait for/);
   // Enhancement must not strip input placeholders from Liquid-rendered fields.
   assert.doesNotMatch(jsSrc, /removeAttribute\(\s*['"]placeholder['"]\s*\)/);
   assert.match(jsSrc, /function resolveTextFieldPlaceholder/);

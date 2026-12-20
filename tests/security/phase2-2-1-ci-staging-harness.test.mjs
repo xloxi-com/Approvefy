@@ -253,6 +253,7 @@ describe("Phase 2.2.1 — synthetic tenant fixture", () => {
       "ci.yml services.postgres must provision the staging instance marker via initdb -c"
     );
     assert.match(ciYaml, /APPROVEFY_STAGING_PG_CONTAINER_PORT:\s*"5432"/);
+    assert.match(ciYaml, /net\.ipv4\.ip_local_reserved_ports=55433,55439,55440/);
     assert.match(ciYaml, /postgresql-17/);
     assert.match(ciYaml, /APPROVEFY_PG_BIN_DIR=\/usr\/lib\/postgresql\/17\/bin/);
     assert.match(ciYaml, /cargo build --manifest-path extensions\/checkout-validation\/Cargo.toml --target wasm32-unknown-unknown --release --locked/);

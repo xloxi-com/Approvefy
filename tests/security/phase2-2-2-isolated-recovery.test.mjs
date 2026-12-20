@@ -103,6 +103,7 @@ function createSourceCluster(root) {
   const init = run(tool("initdb"), ["-D", dataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
   assert.equal(init.status, 0, init.stderr || init.stdout);
   workspace.confineClusterUnixSockets(dataDir);
+  rehearsal.assertRecoveryPortFreeSync(SOURCE_PORT);
   const start = spawnSync(tool("pg_ctl"), ["-D", dataDir, "-l", logFile, "-o", `-h 127.0.0.1 -p ${SOURCE_PORT}`, "start"], {
     encoding: "utf8",
     stdio: "ignore",

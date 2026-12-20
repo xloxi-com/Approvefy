@@ -24,8 +24,9 @@ const UPLOAD_JS = "extensions/registration-form/assets/registration-form-upload.
 const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 
 /** Raised for appearance parity card-layout sync + theme CSS refresh helpers. */
-const JS_RAW_CEILING = 187_000;
-const JS_GZIP_CEILING = 53_500;
+/** Raised for the storefront registration state controller and identity-safe revalidation. */
+const JS_RAW_CEILING = 194_000;
+const JS_GZIP_CEILING = 54_500;
 /** Raised for appearance accent/focus/border-width token wiring in base CSS. */
 const CSS_RAW_CEILING = 51_000;
 

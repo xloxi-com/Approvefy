@@ -411,6 +411,22 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   align-items: center;
   justify-content: center;
 }
+[data-approvefy-eligibility-form][hidden],
+[data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-form],
+[data-approvefy-eligibility-loading][hidden],
+[data-approvefy-eligibility-fallback][hidden] {
+  display: none !important;
+}
+[data-approvefy-eligibility-error],
+[data-approvefy-eligibility-fallback]:not([hidden]) {
+  min-height: 12rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+}
 
 [data-approvefy-registration-root].is-loading .form-description { margin-bottom: 0; display: flex; align-items: center; justify-content: center; }
 .custom-loading-row, #btn-loading.custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
