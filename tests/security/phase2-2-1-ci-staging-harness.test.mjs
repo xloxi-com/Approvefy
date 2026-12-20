@@ -256,6 +256,7 @@ describe("Phase 2.2.1 — synthetic tenant fixture", () => {
     assert.match(ciYaml, /postgresql-17/);
     assert.match(ciYaml, /APPROVEFY_PG_BIN_DIR=\/usr\/lib\/postgresql\/17\/bin/);
     assert.match(ciYaml, /cargo build --manifest-path extensions\/checkout-validation\/Cargo.toml --target wasm32-unknown-unknown --release --locked/);
+    assert.match(ciYaml, /shopify-function-trampoline-x86_64-linux-v2\.0\.1\.gz/);
     assert.match(ciYaml, /function-runner-x86_64-linux-v9\.2\.4\.gz/);
     assert.match(ciYaml, /FUNCTION_RUNNER_BIN=/);
     assert.match(ciYaml, /node --test --test-concurrency=1/);

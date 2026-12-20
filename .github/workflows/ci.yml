@@ -119,6 +119,18 @@ jobs:
       - name: Build checkout-validation WASM for function-runner tests
         run: cargo build --manifest-path extensions/checkout-validation/Cargo.toml --target wasm32-unknown-unknown --release --locked
 
+      - name: Trampoline checkout-validation WASM for Shopify Function API imports
+        run: |
+          mkdir -p "$RUNNER_TEMP/shopify-function-trampoline"
+          curl -fsSL -o "$RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" \
+            "https://github.com/Shopify/shopify-function-wasm-api/releases/download/shopify_function_trampoline/v2.0.1/shopify-function-trampoline-x86_64-linux-v2.0.1.gz"
+          echo "f4206dd7cbddc06b7e7996fdb7c7d93c79d8f01f35c5f5f34935f04feb9b519e  $RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" | sha256sum -c -
+          gunzip -c "$RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" > "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline"
+          chmod +x "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline"
+          WASM="extensions/checkout-validation/target/wasm32-unknown-unknown/release/checkout-validation.wasm"
+          "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline" --input "$WASM" --output "$WASM.trampolined"
+          mv "$WASM.trampolined" "$WASM"
+
       - name: Install Shopify function-runner for WASM tests
         run: |
           mkdir -p "$RUNNER_TEMP/function-runner"
