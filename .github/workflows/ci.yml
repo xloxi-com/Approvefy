@@ -101,6 +101,7 @@ jobs:
         run: >-
           node --test --test-concurrency=1
           tests/security/phase2-2-1-ci-staging-harness.test.mjs
+          tests/security/phase2-2-2-isolated-recovery.test.mjs
           tests/security/phase2-private-storage-security.test.mjs
           tests/security/phase2-config-cache-isolation.test.mjs
           tests/security/phase2-quota-concurrency.test.mjs
