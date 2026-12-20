@@ -51,8 +51,34 @@ test("custom filters update before submitting, and empty sections are suppressed
   assert.match(route, /report\.daily\.some\(\(row\) => row\.submissions > 0\)/);
   assert.match(route, /report\.forms\.length > 0/);
   assert.match(route, /report\.countries\.length > 0/);
-  assert.match(route, /m\.sessionFunnel\?\.collectionStartedAtIso/);
+  assert.match(route, /funnel\?\.collectionStartedAtIso/);
   assert.match(route, /ui\.trackingCoverage/);
+});
+
+test("KPI grid and form filter use valid Polaris values", () => {
+  assert.match(
+    route,
+    /@container \(inline-size > 380px\) 1fr 1fr, \(inline-size > 720px\) 1fr 1fr 1fr 1fr, 1fr/,
+  );
+  assert.doesNotMatch(route, /'repeat\(/);
+  assert.doesNotMatch(route, /@container \(inline-size > \d+px\).*, @container/);
+  assert.match(route, /const ALL_FORMS_VALUE = "all"/);
+  assert.match(route, /<s-option value=\{ALL_FORMS_VALUE\}>\{ui\.allForms\}<\/s-option>/);
+  assert.doesNotMatch(route, /<s-option value="">/);
+  assert.match(route, /formId: selectedFormId === ALL_FORMS_VALUE \? null : selectedFormId/);
+  assert.doesNotMatch(route, /style=\{\{/);
+  assert.doesNotMatch(route, /<svg/);
+});
+
+test("empty dashboards keep zero KPIs and one compact empty state", () => {
+  assert.match(route, /report\.allTime\.submitted === 0/);
+  assert.match(route, /ui\.emptyTitle/);
+  assert.match(route, /ui\.emptyFilterTitle/);
+  assert.match(route, /<s-empty-state heading=\{shopEmpty \? ui\.emptyTitle : ui\.emptyFilterTitle\}>/);
+  assert.match(route, /formatRatePercent\(report\.metrics\.approvalRateOfReviewed\)/);
+  assert.match(route, /ui\.aboutMetrics/);
+  assert.match(route, /<details>/);
+  assert.match(route, /<summary>\{ui\.aboutMetrics\}<\/summary>[\s\S]*ui\.overviewNote/);
 });
 
 test("analytics retains authentication and private CSV responses", () => {
@@ -67,7 +93,7 @@ test("all eight admin languages contain the new dashboard labels", async () => {
   const { getConversionAnalyticsUiStrings } = await loadTsModule("app/lib/conversion-analytics-ui-i18n.ts");
   for (const language of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
     const ui = getConversionAnalyticsUiStrings(language);
-    for (const key of ["trendHeading", "trendDetails", "trendGrouped", "overviewNote", "formDisabled", "moreDetails", "collectionDisabled", "collectionNone"]) {
+    for (const key of ["trendHeading", "trendDetails", "trendGrouped", "overviewNote", "formDisabled", "moreDetails", "collectionDisabled", "collectionNone", "emptyTitle", "emptyBody", "emptyFilterTitle", "emptyFilterBody", "aboutMetrics", "statusHeading", "metricSubmissions", "colShare"]) {
       assert.ok(typeof ui[key] === "string" && ui[key].length > 0, language + ":" + key);
     }
     assert.doesNotMatch(ui.collectionDisabled, /APPROVEFY_ANALYTICS_COLLECTION/);

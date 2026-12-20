@@ -253,6 +253,8 @@ describe("Phase 2.2.1 — synthetic tenant fixture", () => {
       "ci.yml services.postgres must provision the staging instance marker via initdb -c"
     );
     assert.match(ciYaml, /APPROVEFY_STAGING_PG_CONTAINER_PORT:\s*"5432"/);
+    assert.match(ciYaml, /postgresql-17/);
+    assert.match(ciYaml, /APPROVEFY_PG_BIN_DIR=\/usr\/lib\/postgresql\/17\/bin/);
     assert.match(ciYaml, /node --test --test-concurrency=1/);
     assert.match(ciYaml, /node --test --test-concurrency=1 "tests\/\*\*\/\*\.test\.mjs"/);
     const migrateIdx = ciYaml.indexOf("npx prisma migrate deploy");
@@ -281,8 +283,19 @@ describe("Phase 2.2.1 — synthetic tenant fixture", () => {
       "(SELECT count(*) FROM public.\"Registration\" WHERE shop='merchant-beta.myshopify.com') || ',' || " +
       "(SELECT count(*) FROM public.\"AppSettings\" WHERE shop IN ('merchant-alpha.myshopify.com','merchant-beta.myshopify.com'))";
 
+    // Native local staging reports server port 55433. Docker-published CI Postgres reports
+    // inet_server_port()=5432 and is accepted only when the workflow declaration is preserved.
+    const declaredContainerPort = process.env.APPROVEFY_STAGING_PG_CONTAINER_PORT;
     const run = () =>
-      spawnSync(process.execPath, [SETUP_SCRIPT, "--seed-only"], { cwd: repoRoot, encoding: "utf8", env: cleanEnv() });
+      spawnSync(process.execPath, [SETUP_SCRIPT, "--seed-only"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: cleanEnv(
+          declaredContainerPort
+            ? { APPROVEFY_STAGING_PG_CONTAINER_PORT: declaredContainerPort }
+            : {}
+        ),
+      });
 
     const first = run();
     assert.equal(first.status, 0, first.stderr || first.stdout);

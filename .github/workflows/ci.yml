@@ -79,6 +79,15 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Install PostgreSQL 17 binaries for isolated recovery tests
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-17
+          sudo pg_ctlcluster 17 main stop || true
+          echo "APPROVEFY_PG_BIN_DIR=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
+
       - name: Apply Prisma migrations to isolated ephemeral PostgreSQL
         run: npx prisma migrate deploy
 
