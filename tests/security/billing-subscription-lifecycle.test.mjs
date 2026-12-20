@@ -13,6 +13,20 @@ function read(rel) {
   return fs.readFileSync(path.join(repoRoot, rel), "utf8");
 }
 
+function readPreviewToml(preferredRel) {
+  const candidates = [
+    preferredRel,
+    "tmp/shopify-preview-config/shopify.app.toml",
+    "tmp/shopify-preview-app/approvefy-preview/shopify.app.toml",
+    "tests/fixtures/shopify-preview/shopify.app.toml",
+  ];
+  for (const rel of candidates) {
+    const abs = path.join(repoRoot, rel);
+    if (fs.existsSync(abs)) return fs.readFileSync(abs, "utf8");
+  }
+  throw new Error("Preview Shopify app config is missing from tmp and tests/fixtures.");
+}
+
 describe("Shopify subscription lifecycle", () => {
   test("keeps official monthly prices and a Shopify-managed 7-day trial", () => {
     assert.equal(plans.SUBSCRIPTION_AMOUNT_USD.basic, "4.99");
@@ -180,7 +194,7 @@ describe("billing source contracts", () => {
     const subscribe = read("app/lib/billing-subscribe.server.ts");
     const gate = read("app/lib/app-billing-gate.server.ts");
     const wrangler = read("wrangler.jsonc");
-    const previewToml = read("tmp/shopify-preview-config/shopify.app.toml");
+    const previewToml = readPreviewToml("tmp/shopify-preview-config/shopify.app.toml");
     const productionToml = read("shopify.app.toml");
 
     assert.match(subscribe, /appSubscriptionCreate/);
@@ -283,7 +297,7 @@ describe("billing source contracts", () => {
 
   test("keeps production Shopify billing URLs and preview identities isolated", () => {
     const productionToml = read("shopify.app.toml");
-    const previewToml = read("tmp/shopify-preview-app/approvefy-preview/shopify.app.toml");
+    const previewToml = readPreviewToml("tmp/shopify-preview-app/approvefy-preview/shopify.app.toml");
     const wrangler = read("wrangler.jsonc");
     assert.match(productionToml, /d915bdc3b1b08393f68636970989c5e8/);
     assert.doesNotMatch(productionToml, /d45d785991a477fcd9ce2bdca1d1d691/);

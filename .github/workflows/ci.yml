@@ -21,7 +21,7 @@ jobs:
   verify-app-and-postgres:
     name: Node 22, Prisma, Lint, Security & Ephemeral PostgreSQL 17
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
       contents: read
 
@@ -105,6 +105,29 @@ jobs:
 
       - name: Run ESLint
         run: npm run lint
+
+      - name: Install Rust stable toolchain with wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: extensions/checkout-validation
+
+      - name: Build checkout-validation WASM for function-runner tests
+        run: cargo build --manifest-path extensions/checkout-validation/Cargo.toml --target wasm32-unknown-unknown --release --locked
+
+      - name: Install Shopify function-runner for WASM tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/function-runner"
+          curl -fsSL -o "$RUNNER_TEMP/function-runner/function-runner.gz" \
+            "https://github.com/Shopify/function-runner/releases/download/v9.2.4/function-runner-x86_64-linux-v9.2.4.gz"
+          echo "d2ec87aee3d79673331ef1111d1ebbdc1187212a2d539235a04d3dc80b2d1fbe  $RUNNER_TEMP/function-runner/function-runner.gz" | sha256sum -c -
+          gunzip -c "$RUNNER_TEMP/function-runner/function-runner.gz" > "$RUNNER_TEMP/function-runner/function-runner"
+          chmod +x "$RUNNER_TEMP/function-runner/function-runner"
+          echo "FUNCTION_RUNNER_BIN=$RUNNER_TEMP/function-runner/function-runner" >> "$GITHUB_ENV"
 
       - name: Run Phase 2 security, caching, Storage, and PostgreSQL concurrency suites
         run: >-

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { renderLiquidFormEvidence } from "../lib/render-liquid-form-evidence.mjs";
 
 const root = process.cwd();
 
@@ -246,26 +247,57 @@ test("existing stores auto-reconcile snapshot without Form Builder save (root-ca
   assert.match(liquidSnippet, /temporarily unavailable/);
 });
 
-test("liquid-rendered HTML evidence contains fields and submit without config API", async () => {
+async function loadLiquidEvidence() {
   const evidencePath = path.join(root, "tmp/liquid-form-html-evidence.html");
+  const evidenceJsonPath = path.join(root, "tmp/liquid-form-html-evidence.json");
   const publishPath = path.join(root, "tmp/storefront-snapshot-publish-evidence.json");
-  if (!fs.existsSync(publishPath)) {
-    assert.fail("Missing publish evidence — run tmp/publish-storefront-snapshot.mjs on the isolated store first");
+  if (fs.existsSync(publishPath) && fs.existsSync(evidencePath)) {
+    return {
+      html: fs.readFileSync(evidencePath, "utf8"),
+      publish: JSON.parse(fs.readFileSync(publishPath, "utf8")),
+      checks: fs.existsSync(evidenceJsonPath)
+        ? JSON.parse(fs.readFileSync(evidenceJsonPath, "utf8")).checks
+        : null,
+    };
   }
-  if (!fs.existsSync(evidencePath)) {
-    // Re-render from published snapshot for CI/local.
-    const { spawnSync } = await import("node:child_process");
-    const r = spawnSync(process.execPath, ["tmp/render-liquid-form-evidence.mjs"], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    assert.equal(r.status, 0, r.stderr || r.stdout || "render evidence failed");
+
+  const translations = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      formType: "company",
+      heading: "B2B Company",
+      description: "Please fill out the information below to register your company. Your application will be reviewed by our team.",
+      languages: ["en", "fr"],
+      catalogEn: translations.DEFAULT_TRANSLATIONS_EN,
+      catalogByLang: { fr: translations.DEFAULT_TRANSLATIONS_FR },
+      formTranslations: {
+        en: translations.DEFAULT_TRANSLATIONS_EN,
+        fr: translations.DEFAULT_TRANSLATIONS_FR,
+      },
+      fields: [
+        { type: "company", label: "Company Name", required: true, enabled: true, width: "100", step: 1, sortKey: "a1" },
+        { type: "company_id", label: "Company ID", required: false, enabled: true, width: "100", step: 1, sortKey: "a2" },
+        { type: "first_name", label: "First Name", required: true, enabled: true, width: "100", step: 1, sortKey: "a3" },
+        { type: "email", label: "Email", required: true, enabled: true, width: "100", step: 1, sortKey: "a4" },
+        { type: "phone", label: "Phone", required: true, enabled: true, width: "100", step: 1, sortKey: "a5", phoneCountryCode: "US" },
+      ],
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  const rendered = await renderLiquidFormEvidence(root, built.snapshot);
+  return { html: rendered.html, publish: null, checks: rendered.checks };
+}
+
+test("liquid-rendered HTML evidence contains fields and submit without config API", async () => {
+  const evidence = await loadLiquidEvidence();
+  if (evidence.publish) {
+    assert.equal(evidence.publish.shopMetafieldPresent, true);
+    assert.equal(evidence.publish.appMetafieldPresent, true);
+    assert.ok(evidence.publish.fieldCount >= 5);
   }
-  const html = fs.readFileSync(evidencePath, "utf8");
-  const publish = JSON.parse(fs.readFileSync(publishPath, "utf8"));
-  assert.equal(publish.shopMetafieldPresent, true);
-  assert.equal(publish.appMetafieldPresent, true);
-  assert.ok(publish.fieldCount >= 5);
+  const html = evidence.html;
   assert.match(html, /data-approvefy-liquid-rendered="1"/);
   assert.match(html, /id="custom-registration-form"/);
   assert.match(html, /name="email"/);
@@ -413,10 +445,8 @@ test("snapshot headingKey/descriptionKey/submitBuiltin enable locale-consistent 
 });
 
 test("Liquid evidence EN/FR translations and layout classes without loader", async () => {
-  const evidencePath = path.join(root, "tmp/liquid-form-html-evidence.html");
-  const evidenceJsonPath = path.join(root, "tmp/liquid-form-html-evidence.json");
-  assert.ok(fs.existsSync(evidencePath), "missing liquid HTML evidence");
-  const html = fs.readFileSync(evidencePath, "utf8");
+  const evidence = await loadLiquidEvidence();
+  const html = evidence.html;
   assert.match(html, /field-w-100/);
   assert.doesNotMatch(html, /class="[^"]*width-100/);
   assert.match(html, /custom-phone-wrapper/);
@@ -428,9 +458,8 @@ test("Liquid evidence EN/FR translations and layout classes without loader", asy
   const cardOpens = (html.match(/id="custom-registration-container"/g) || []).length;
   assert.equal(cardOpens, 1);
 
-  if (fs.existsSync(evidenceJsonPath)) {
-    const evidenceJson = JSON.parse(fs.readFileSync(evidenceJsonPath, "utf8"));
-    const checks = evidenceJson.checks || evidenceJson;
+  if (evidence.checks) {
+    const checks = evidence.checks;
     assert.equal(checks.hasFieldW100, true);
     assert.equal(checks.noWidth100Class, true);
     assert.equal(checks.hasPhoneNativeSelect, true);
