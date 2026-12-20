@@ -117,6 +117,34 @@ async function handleWorkerFetch(
       applyPreviewSecurityHeaders(unavailable.headers);
       return unavailable;
     }
+    if (
+      (process.env.APPROVEFY_WORKER_NAME || "").trim().toLowerCase() ===
+      "approvefy-production"
+    ) {
+      const normalizedConnection = connectionString.toLowerCase();
+      if (
+        normalizedConnection.includes("ipuvtyqtrlilycehinab") ||
+        normalizedConnection.includes("1c8fe8a2a9034ada83d59e8bad200b45") ||
+        normalizedConnection.includes("127.0.0.1:55433") ||
+        normalizedConnection.includes("localhost:55433") ||
+        normalizedConnection.includes("approvefy_v2_staging") ||
+        normalizedConnection.includes(":6543") ||
+        normalizedConnection.includes("replace_with_production_approvefy_hyperdrive_id")
+      ) {
+        const unavailable = new Response(
+          "Service Unavailable: Production Hyperdrive binding is invalid.",
+          {
+            status: 503,
+            headers: {
+              "Cache-Control": "private, no-store, max-age=0",
+              "X-Content-Type-Options": "nosniff",
+            },
+          },
+        );
+        applyPreviewSecurityHeaders(unavailable.headers);
+        return unavailable;
+      }
+    }
     const prisma = createRequestScopedPrismaClient(connectionString);
     const store: WorkersRequestStore = {
       prisma,

@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+
+const require = createRequire(import.meta.url);
+const {
+  stripJsoncComments,
+  validateProductionWranglerConfig,
+} = require("../../scripts/validate-cloudflare-production-config.cjs");
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -59,14 +66,28 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(wrangler, /APPROVEFY_DURABLE_RATE_LIMIT/);
     assert.match(wrangler, /"name": "approvefy-production"/);
     assert.match(wrangler, /REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID/);
+    assert.match(wrangler, /REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME/);
     assert.match(wrangler, /"APPROVEFY_PREVIEW_BUILD": "0"/);
     const productionBlock = wrangler.slice(wrangler.indexOf('"approvefy-production"'));
+    assert.match(productionBlock, /"workers_dev": false/);
+    assert.match(productionBlock, /"preview_urls": false/);
+    assert.doesNotMatch(
+      productionBlock,
+      /"SHOPIFY_APP_URL": "https:\/\/[^"]*workers\.dev/,
+    );
     assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_TEST_BILLING/);
     assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_ALLOWED_SHOP/);
     assert.doesNotMatch(productionBlock, /1c8fe8a2a9034ada83d59e8bad200b45/);
+    assert.match(productionBlock, /caching-disabled/);
     assert.match(read("workers/app.ts"), /assertPreviewRequestAllowed/);
     assert.match(read("workers/app.ts"), /assertCloudflareRuntimeIsolation/);
     assert.match(read("workers/app.ts"), /Hyperdrive is not configured/);
+    assert.match(read("workers/app.ts"), /Production Hyperdrive binding is invalid/);
+    assert.match(read("scripts/validate-cloudflare-production-config.cjs"), /workers_dev must remain false/);
+    assert.equal(
+      JSON.parse(read("package.json")).scripts["validate:cloudflare:production"],
+      "node scripts/validate-cloudflare-production-config.cjs",
+    );
     assert.match(read("workers/app.ts"), /async scheduled\(/);
     assert.doesNotMatch(wrangler, /"crons"/);
     assert.equal(
@@ -75,7 +96,7 @@ describe("Cloudflare dual-runtime compatibility", () => {
     );
     assert.match(read("app/shopify.server.ts"), /assertShopAllowedForPreview/);
     assert.match(read("app/lib/gdpr-compliance.server.ts"), /isShopAllowedForPreview/);
-    assert.doesNotMatch(wrangler, /supabase\.co/);
+    assert.doesNotMatch(stripJsoncComments(wrangler), /supabase\.co/);
     assert.equal(fs.existsSync(path.join(repoRoot, "app/entry.server.tsx")), true);
     assert.equal(fs.existsSync(path.join(repoRoot, "app/entry.server.workers.tsx")), true);
     assert.match(read("app/entry.server.tsx"), /@vercel\/react-router\/entry\.server/);
@@ -181,34 +202,66 @@ describe("Cloudflare dual-runtime compatibility", () => {
       }),
       "preview-production-storage",
     );
+    const productionFixture = {
+      APPROVEFY_RUNTIME: "cloudflare",
+      APPROVEFY_WORKER_NAME: "approvefy-production",
+      SHOPIFY_APP_URL: "https://production-worker.example.invalid",
+      SHOPIFY_API_KEY: "d915bdc3b1b08393f68636970989c5e8",
+      SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+      APPROVEFY_PREVIEW_BUILD: "0",
+    };
+    assert.equal(guard.cloudflareIsolationFailure(productionFixture), null);
     assert.equal(
       guard.cloudflareIsolationFailure({
-        APPROVEFY_RUNTIME: "cloudflare",
-        APPROVEFY_WORKER_NAME: "approvefy-production",
-        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
-        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
-        APPROVEFY_PREVIEW_BUILD: "0",
-      }),
-      null,
-    );
-    assert.equal(
-      guard.cloudflareIsolationFailure({
-        APPROVEFY_RUNTIME: "cloudflare",
-        APPROVEFY_WORKER_NAME: "approvefy-production",
-        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
-        SUPABASE_URL: "https://yxdupqvjaubmqrolppkx.supabase.co",
+        ...productionFixture,
         APPROVEFY_PREVIEW_TEST_BILLING: "1",
       }),
       "production-preview-billing",
     );
     assert.equal(
       guard.cloudflareIsolationFailure({
-        APPROVEFY_RUNTIME: "cloudflare",
-        APPROVEFY_WORKER_NAME: "approvefy-production",
-        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
+        ...productionFixture,
         SUPABASE_URL: "https://ipuvtyqtrlilycehinab.supabase.co",
       }),
       "production-preview-storage",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        SHOPIFY_APP_URL: "https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME",
+      }),
+      "production-placeholder-hostname",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
+      }),
+      "production-workers-dev-hostname",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        SHOPIFY_API_KEY: "d45d785991a477fcd9ce2bdca1d1d691",
+      }),
+      "production-preview-shopify-identity",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        DATABASE_URL: "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging",
+      }),
+      "production-preview-database",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_WORKER_NAME: "approvefy-preview",
+        SHOPIFY_APP_URL: "https://approvefy-preview.nirojannirojan68.workers.dev",
+        SHOPIFY_API_KEY: "d915bdc3b1b08393f68636970989c5e8",
+        SUPABASE_URL: "https://ipuvtyqtrlilycehinab.supabase.co",
+      }),
+      "preview-production-shopify-identity",
     );
     assert.equal(
       guard.cloudflareIsolationFailure({
@@ -226,6 +279,101 @@ describe("Cloudflare dual-runtime compatibility", () => {
         SHOPIFY_APP_URL: "https://approvefy-preview.nirojannirojan68.workers.dev",
       }),
       "preview-missing-storage",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        VERCEL: "1",
+        APPROVEFY_RUNTIME: "",
+        SHOPIFY_APP_URL: "https://approvefy.vercel.app",
+        SHOPIFY_API_KEY: "d915bdc3b1b08393f68636970989c5e8",
+      }),
+      null,
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        SHOPIFY_APP_URL: "",
+      }),
+      "production-missing-hostname",
+    );
+    assert.equal(
+      guard.cloudflareIsolationFailure({
+        ...productionFixture,
+        SHOPIFY_API_KEY: "",
+      }),
+      "production-missing-shopify-identity",
+    );
+  });
+
+  test("Wrangler host scan ignores comments and production validator fails closed", () => {
+    const wrangler = read("wrangler.jsonc");
+    const commentOnly = wrangler.replace(
+      "// Use the production direct Postgres origin on port 5432, not the pooler.",
+      "// Origin: db.example-ref.supabase.co:5432 (direct, not pooler 6543).",
+    );
+    const embeddedHost = `${stripJsoncComments(wrangler)}\n{"SUPABASE_URL":"https://example-ref.supabase.co"}`;
+    assert.equal(/supabase\.co/.test(commentOnly), true);
+    assert.doesNotMatch(stripJsoncComments(commentOnly), /supabase\.co/);
+    assert.match(stripJsoncComments(embeddedHost), /supabase\.co/);
+    assert.equal(
+      validateProductionWranglerConfig(commentOnly),
+      "approvefy-production hostname is missing, unresolved, or invalid. Keep the owner-selected hostname placeholder until the owner chooses it.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(embeddedHost),
+      "wrangler.jsonc must not embed Supabase hostnames in configuration values.",
+    );
+
+    const validSynthetic = `{
+      "name": "approvefy-preview",
+      "env": {
+        "production": {
+          "name": "approvefy-production",
+          "workers_dev": false,
+          "preview_urls": false,
+          "vars": {
+            "SHOPIFY_APP_URL": "https://production-worker.example.invalid",
+            "APPROVEFY_WORKER_NAME": "approvefy-production",
+            "APPROVEFY_PREVIEW_BUILD": "0"
+          },
+          "hyperdrive": [
+            {
+              "binding": "HYPERDRIVE",
+              // Create with --caching-disabled --sslmode require.
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        }
+      }
+    }`;
+    assert.equal(validateProductionWranglerConfig(validSynthetic), null);
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          "https://production-worker.example.invalid",
+          "https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME",
+        ),
+      ),
+      "approvefy-production hostname is missing, unresolved, or invalid. Keep the owner-selected hostname placeholder until the owner chooses it.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID",
+        ),
+      ),
+      "approvefy-production Hyperdrive binding is missing or invalid.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace('"workers_dev": false', '"workers_dev": true'),
+      ),
+      "approvefy-production workers_dev must remain false.",
+    );
+    assert.match(
+      validateProductionWranglerConfig(wrangler) || "",
+      /hostname is missing, unresolved, or invalid/,
     );
   });
 });
