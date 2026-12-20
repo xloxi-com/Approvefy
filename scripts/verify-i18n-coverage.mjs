@@ -76,6 +76,7 @@ const ADMIN_GETTERS = [
   { file: "app/lib/email-customizer-ui-i18n.ts", fn: "getEmailCustomizerUiStrings" },
   { file: "app/lib/email-management-ui-i18n.ts", fn: "getEmailManagementUiStrings" },
   { file: "app/lib/pricing-ui-i18n.ts", fn: "getPricingUiStrings" },
+  { file: "app/lib/preview-test-billing-ui.ts", fn: "getPreviewTestBillingUiStrings" },
   { file: "app/lib/smtp-setup-ui-i18n.ts", fn: "getSmtpSetupUiStrings" },
   { file: "app/lib/settings-ui-i18n.ts", fn: "getSettingsStoreUiStrings" },
   { file: "app/lib/settings-nav-ui-i18n.ts", fn: "getSettingsNavUiStrings" },

@@ -220,6 +220,17 @@ describe("billing source contracts", () => {
     assert.match(pricing, /trialEligible/);
     assert.match(pricing, /pendingApproval/);
     assert.match(pricing, /fetcher\.state !== "idle"/);
+    assert.match(pricing, /tier\.features\.slice\(0, 6\)/);
+    assert.match(pricing, /minBlockSize="60px"/);
+    assert.match(pricing, /variant=\{isCurrentPlan \? "secondary" : "primary"\}/);
+    assert.doesNotMatch(pricing, /monthlyAfterTrial/);
+    assert.doesNotMatch(pricing, /isSelected \|\| tier\.highlight \? "primary" : "secondary"/);
+    const tiers = read("app/lib/pricing-tiers.ts");
+    assert.match(tiers, /"1 registration form"/);
+    assert.match(tiers, /"30 customers\/month"/);
+    assert.match(tiers, /"Unlimited forms"/);
+    assert.match(tiers, /"File upload fields"/);
+    assert.match(tiers, /badge: "Most popular"/);
   });
 
   test("storefront and admin gates still require a verified subscription", () => {
@@ -278,6 +289,20 @@ describe("billing source contracts", () => {
     assert.doesNotMatch(productionToml, /d45d785991a477fcd9ce2bdca1d1d691/);
     assert.match(previewToml, /d45d785991a477fcd9ce2bdca1d1d691/);
     assert.match(previewToml, /app_subscriptions\/update/);
+    assert.match(previewToml, /https:\/\/approvefy-preview\.nirojannirojan68\.workers\.dev\/app/);
+    assert.doesNotMatch(previewToml, /FAQ/);
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, "tmp/shopify-preview-app/approvefy-preview/extensions/app-home")),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, "tmp/shopify-preview-app/approvefy-preview/extensions/app-tools")),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, "extensions/app-home")),
+      false,
+    );
     assert.match(wrangler, /"name": "approvefy-preview"/);
     assert.match(wrangler, /1c8fe8a2a9034ada83d59e8bad200b45/);
     assert.match(wrangler, /test-kqnmlfaz\.myshopify\.com/);

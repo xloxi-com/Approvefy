@@ -7,6 +7,39 @@ import tsconfigPaths from "vite-tsconfig-paths";
 
 const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 const isCloudflareBuild = process.env.APPROVEFY_RUNTIME === "cloudflare";
+const isPreviewBillingBuild = process.env.APPROVEFY_PREVIEW_BUILD === "1";
+
+function previewTestBillingIsolation(): Plugin {
+  const stubServer = path.resolve(repoRoot, "app/lib/preview-test-billing.stub.server.ts");
+  const stubPanel = path.resolve(repoRoot, "app/components/PreviewTestModePanel.stub.tsx");
+  return {
+    name: "approvefy-preview-test-billing-isolation",
+    enforce: "pre",
+    resolveId(source) {
+      if (isPreviewBillingBuild) return null;
+      if (
+        source.endsWith("/preview-test-billing.server") ||
+        source.endsWith("\\preview-test-billing.server") ||
+        source.endsWith("/preview-test-billing.server.ts") ||
+        source.endsWith("\\preview-test-billing.server.ts") ||
+        source === "./preview-test-billing.server" ||
+        source === "../lib/preview-test-billing.server"
+      ) {
+        return stubServer;
+      }
+      if (
+        source.endsWith("/PreviewTestModePanel") ||
+        source.endsWith("\\PreviewTestModePanel") ||
+        source.endsWith("/PreviewTestModePanel.tsx") ||
+        source.endsWith("\\PreviewTestModePanel.tsx") ||
+        source === "../components/PreviewTestModePanel"
+      ) {
+        return stubPanel;
+      }
+      return null;
+    },
+  };
+}
 
 function cloudflareRuntimeAliases(): Plugin {
   const workersEntry = path.resolve(repoRoot, "app/entry.server.workers.tsx");
@@ -114,7 +147,13 @@ export default defineConfig({
       allow: ["app", "node_modules"],
     },
   },
+  define: {
+    "process.env.APPROVEFY_PREVIEW_BUILD": JSON.stringify(
+      isPreviewBillingBuild ? "1" : "0",
+    ),
+  },
   plugins: [
+    previewTestBillingIsolation(),
     // Cloudflare plugin must run before reactRouter() and only on the Workers build.
     ...(isCloudflareBuild
       ? [

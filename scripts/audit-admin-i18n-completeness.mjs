@@ -216,6 +216,7 @@ function parsePackModule(filePath) {
     "const EN: EmailCustomizerUiStrings",
     "const EN: EmailManagementUiStrings",
     "const EN: PricingUiStrings",
+    "const EN: PreviewTestBillingUiStrings",
     "const EN: SmtpSetupUiStrings",
     "const EN: CustomerActionUiStrings",
   ];
@@ -258,6 +259,7 @@ const PACKS = [
   "app/lib/email-customizer-ui-i18n.ts",
   "app/lib/email-management-ui-i18n.ts",
   "app/lib/pricing-ui-i18n.ts",
+  "app/lib/preview-test-billing-ui.ts",
   "app/lib/pricing-tier-content-i18n.ts",
   "app/lib/smtp-setup-ui-i18n.ts",
   "app/lib/customer-action-ui-i18n.ts",

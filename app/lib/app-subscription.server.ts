@@ -369,7 +369,19 @@ export async function shopHasActiveAppSubscription(
 
   const cacheKey = billingCacheKey(key);
   const cached = getCache<boolean>(cacheKey);
-  if (cached !== undefined) return cached;
+  if (cached === true) return true;
+  if (cached === false) {
+    try {
+      const preview = await import("./preview-test-billing.server");
+      if (typeof preview.resolvePreviewSimulatedPlanForShop === "function") {
+        const simulated = await preview.resolvePreviewSimulatedPlanForShop(key);
+        if (simulated) return true;
+      }
+    } catch {
+      /* Production builds alias this module to a no-op stub. */
+    }
+    return false;
+  }
 
   const snapshot = await queryBillingSnapshot(admin, key);
   setCache(billingSnapshotCacheKey(key), snapshot, SUBSCRIPTION_CACHE_TTL_MS);
@@ -378,6 +390,17 @@ export async function shopHasActiveAppSubscription(
     if (snapshot.ok) await persistVerifiedBillingState(key, snapshot.plan);
     return true;
   }
+
+  try {
+    const preview = await import("./preview-test-billing.server");
+    if (typeof preview.resolvePreviewSimulatedPlanForShop === "function") {
+      const simulated = await preview.resolvePreviewSimulatedPlanForShop(key);
+      if (simulated) return true;
+    }
+  } catch {
+    /* Production builds alias this module to a no-op stub. */
+  }
+
   if (!snapshot.ok) {
     return false;
   }

@@ -11,6 +11,8 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const previewBuild = process.argv.includes("--preview");
+
 function run(command, args, extraEnv = {}) {
   const result = spawnSync(command, args, {
     stdio: "inherit",
@@ -46,6 +48,7 @@ const build = spawnSync(
     env: {
       ...process.env,
       APPROVEFY_RUNTIME: "cloudflare",
+      APPROVEFY_PREVIEW_BUILD: previewBuild ? "1" : "0",
       NODE_ENV: "production",
       // Never copy local `.env` secrets into the Worker build output.
       CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",

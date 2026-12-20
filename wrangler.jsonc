@@ -23,7 +23,11 @@
     "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
     "APPROVEFY_DISABLE_OUTBOUND_EMAIL": "1",
     "APPROVEFY_PREVIEW_ALLOWED_SHOP": "test-kqnmlfaz.myshopify.com",
-    "APPROVEFY_DURABLE_RATE_LIMIT": "1"
+    "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+    "APPROVEFY_WORKER_NAME": "approvefy-preview",
+    "APPROVEFY_PREVIEW_BUILD": "1",
+    "APPROVEFY_PREVIEW_BUILD_TARGET": "preview",
+    "APPROVEFY_PREVIEW_TEST_BILLING": "1"
   },
   // Required Worker secrets are listed in docs/cloudflare-isolated-preview-plan.md
   // and `.dev.vars.example`. Do not commit secret values.

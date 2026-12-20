@@ -8,6 +8,7 @@ import {
   type AdminGraphql,
 } from "./app-subscription.server";
 import { invalidatePlanDerivedCaches } from "./merchant-plan.server";
+import * as previewTestBilling from "./preview-test-billing.server";
 import {
   syncMerchantPlanAfterBillingApproval,
   syncMerchantPlanFromActiveSubscription,
@@ -18,6 +19,13 @@ import {
   mergeEmbedParamsForServerPath,
   mergeEmbedParamsPreservingBilling,
 } from "./shopify-embed-navigation";
+
+async function simulatedPlanActive(shop: string): Promise<boolean> {
+  if (typeof previewTestBilling.resolvePreviewSimulatedPlanForShop !== "function") {
+    return false;
+  }
+  return (await previewTestBilling.resolvePreviewSimulatedPlanForShop(shop)) != null;
+}
 
 /** Resolve whether the shop has an active paid plan (Shopify subscription). */
 export async function resolveHasActiveAppSubscription(
@@ -44,11 +52,12 @@ export async function resolveHasActiveAppSubscription(
     invalidatePlanDerivedCaches(shop);
     const plan = await syncMerchantPlanFromActiveSubscription(admin, shop, { force: true });
     if (plan != null) return true;
-    return false;
+    return simulatedPlanActive(shop);
   }
 
   const syncedPlan = await syncMerchantPlanFromActiveSubscription(admin, shop);
   if (syncedPlan != null) return true;
+  if (await simulatedPlanActive(shop)) return true;
 
   return shopHasActiveAppSubscription(admin, shop);
 }
