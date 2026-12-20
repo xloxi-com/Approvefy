@@ -51,6 +51,11 @@ export type ConversionAnalyticsUiStrings = {
   collectionNone: string;
   collectionDisabled: string;
   trendHeading: string;
+  trendDetails: string;
+  trendGrouped: string;
+  overviewNote: string;
+  formDisabled: string;
+  moreDetails: string;
   formsHeading: string;
   countriesHeading: string;
   colDay: string;
@@ -115,10 +120,14 @@ const EN: ConversionAnalyticsUiStrings = {
   trackingCoverage:
     "Tracking coverage is limited to visitors who grant analytics consent and shops with collection enabled. Untracked registrations are excluded from session conversion rates.",
   collectionStart: "Tracking data available from",
-  collectionNone: "No tracked sessions yet in this shop.",
-  collectionDisabled:
-    "Session collection is disabled on this environment (APPROVEFY_ANALYTICS_COLLECTION).",
-  trendHeading: "Submissions by day (UTC)",
+  collectionNone: "No tracked-session data available.",
+  collectionDisabled: "Session tracking is currently disabled.",
+  trendHeading: "Registration trend (UTC)",
+  trendDetails: "View trend data",
+  trendGrouped: "Longer ranges group consecutive days into bars.",
+  overviewNote: "Current status of registrations in range. Approval rate is based on approved and rejected registrations; approval time is based on approvals completed in range.",
+  formDisabled: "Disabled",
+  moreDetails: "More details",
   formsHeading: "Form performance",
   countriesHeading: "Business country (accepted registrations)",
   colDay: "Day (UTC)",
@@ -187,10 +196,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "Le suivi est limité aux visiteurs qui consentent aux analyses et aux boutiques où la collecte est activée. Les inscriptions non suivies sont exclues des taux de conversion de session.",
     collectionStart: "Données de suivi disponibles à partir du",
-    collectionNone: "Aucune session suivie pour le moment dans cette boutique.",
-    collectionDisabled:
-      "La collecte de sessions est désactivée sur cet environnement (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Soumissions par jour (UTC)",
+    collectionNone: "Aucune donnée de session suivie disponible.",
+    collectionDisabled: "Le suivi des sessions est actuellement désactivé.",
+    trendHeading: "Évolution des inscriptions (UTC)",
+    trendDetails: "Voir les données",
+    trendGrouped: "Les périodes longues regroupent les jours consécutifs en barres.",
+    overviewNote: "Statut actuel des inscriptions de la période. Le taux concerne les inscriptions approuvées et refusées ; le délai concerne les approbations effectuées pendant la période.",
+    formDisabled: "Désactivé",
+    moreDetails: "Plus de détails",
     formsHeading: "Performance des formulaires",
     countriesHeading: "Pays de l'entreprise (inscriptions acceptées)",
     colDay: "Jour (UTC)",
@@ -256,10 +269,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "Das Tracking beschränkt sich auf Besucher mit Analyse-Einwilligung und Shops mit aktivierter Erfassung. Nicht getrackte Registrierungen fließen nicht in die Session-Conversion-Raten ein.",
     collectionStart: "Tracking-Daten verfügbar ab",
-    collectionNone: "In diesem Shop noch keine getrackten Sessions.",
-    collectionDisabled:
-      "Die Session-Erfassung ist in dieser Umgebung deaktiviert (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Einreichungen pro Tag (UTC)",
+    collectionNone: "Keine Trackingdaten verfügbar.",
+    collectionDisabled: "Das Sitzungstracking ist derzeit deaktiviert.",
+    trendHeading: "Anmeldetrend (UTC)",
+    trendDetails: "Trenddaten anzeigen",
+    trendGrouped: "Längere Zeiträume fassen aufeinanderfolgende Tage in Balken zusammen.",
+    overviewNote: "Aktueller Status der Anmeldungen im Zeitraum. Die Quote basiert auf genehmigten und abgelehnten Anmeldungen; die Dauer auf Genehmigungen im Zeitraum.",
+    formDisabled: "Deaktiviert",
+    moreDetails: "Weitere Details",
     formsHeading: "Formularleistung",
     countriesHeading: "Geschäftsland (angenommene Registrierungen)",
     colDay: "Tag (UTC)",
@@ -325,10 +342,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "El seguimiento se limita a visitantes que conceden consentimiento de análisis y a tiendas con la recopilación activada. Los registros no rastreados se excluyen de las tasas de conversión de sesión.",
     collectionStart: "Datos de seguimiento disponibles desde",
-    collectionNone: "Aún no hay sesiones rastreadas en esta tienda.",
-    collectionDisabled:
-      "La recopilación de sesiones está desactivada en este entorno (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Envíos por día (UTC)",
+    collectionNone: "No hay datos de sesiones rastreadas disponibles.",
+    collectionDisabled: "El seguimiento de sesiones está desactivado.",
+    trendHeading: "Tendencia de registros (UTC)",
+    trendDetails: "Ver datos de tendencia",
+    trendGrouped: "Los periodos largos agrupan días consecutivos en barras.",
+    overviewNote: "Estado actual de los registros del periodo. La tasa se basa en registros aprobados y rechazados; el tiempo, en aprobaciones realizadas en el periodo.",
+    formDisabled: "Desactivado",
+    moreDetails: "Más detalles",
     formsHeading: "Rendimiento de formularios",
     countriesHeading: "País de la empresa (registros aceptados)",
     colDay: "Día (UTC)",
@@ -394,10 +415,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "Il tracciamento è limitato ai visitatori che concedono il consenso alle analisi e ai negozi con raccolta abilitata. Le registrazioni non tracciate sono escluse dai tassi di conversione della sessione.",
     collectionStart: "Dati di tracciamento disponibili dal",
-    collectionNone: "Nessuna sessione tracciata ancora in questo negozio.",
-    collectionDisabled:
-      "La raccolta delle sessioni è disabilitata in questo ambiente (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Invii per giorno (UTC)",
+    collectionNone: "Nessun dato di sessioni tracciate disponibile.",
+    collectionDisabled: "Il tracciamento delle sessioni è disattivato.",
+    trendHeading: "Andamento delle registrazioni (UTC)",
+    trendDetails: "Mostra dati dell’andamento",
+    trendGrouped: "I periodi più lunghi raggruppano giorni consecutivi in barre.",
+    overviewNote: "Stato attuale delle registrazioni nel periodo. Il tasso si basa sulle registrazioni approvate e rifiutate; il tempo sulle approvazioni completate nel periodo.",
+    formDisabled: "Disattivato",
+    moreDetails: "Altri dettagli",
     formsHeading: "Prestazioni dei moduli",
     countriesHeading: "Paese dell'azienda (registrazioni accettate)",
     colDay: "Giorno (UTC)",
@@ -463,10 +488,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "Tracking is beperkt tot bezoekers die toestemming voor analyses geven en shops met verzameling ingeschakeld. Niet-getraceerde registraties worden uitgesloten van sessieconversiepercentages.",
     collectionStart: "Trackinggegevens beschikbaar vanaf",
-    collectionNone: "Nog geen getraceerde sessies in deze shop.",
-    collectionDisabled:
-      "Sessieverzameling is uitgeschakeld in deze omgeving (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Inzendingen per dag (UTC)",
+    collectionNone: "Geen gegevens van gevolgde sessies beschikbaar.",
+    collectionDisabled: "Sessietracking is momenteel uitgeschakeld.",
+    trendHeading: "Registratietrend (UTC)",
+    trendDetails: "Trendgegevens bekijken",
+    trendGrouped: "Langere perioden groeperen opeenvolgende dagen in balken.",
+    overviewNote: "Huidige status van registraties in de periode. Het percentage is gebaseerd op goedgekeurde en afgewezen registraties; de tijd op goedkeuringen in de periode.",
+    formDisabled: "Uitgeschakeld",
+    moreDetails: "Meer details",
     formsHeading: "Formulierprestaties",
     countriesHeading: "Bedrijfsland (geaccepteerde registraties)",
     colDay: "Dag (UTC)",
@@ -532,10 +561,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "Śledzenie obejmuje wyłącznie odwiedzających, którzy wyrazili zgodę na analitykę, oraz sklepy ze włączonym zbieraniem. Nieśledzone rejestracje są wykluczone ze wskaźników konwersji sesji.",
     collectionStart: "Dane śledzenia dostępne od",
-    collectionNone: "Brak jeszcze śledzonych sesji w tym sklepie.",
-    collectionDisabled:
-      "Zbieranie sesji jest wyłączone w tym środowisku (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Zgłoszenia według dnia (UTC)",
+    collectionNone: "Brak dostępnych danych śledzonych sesji.",
+    collectionDisabled: "Śledzenie sesji jest obecnie wyłączone.",
+    trendHeading: "Trend rejestracji (UTC)",
+    trendDetails: "Pokaż dane trendu",
+    trendGrouped: "Dłuższe okresy grupują kolejne dni w słupki.",
+    overviewNote: "Aktualny status zgłoszeń z okresu. Wskaźnik uwzględnia zatwierdzone i odrzucone zgłoszenia, a czas dotyczy zatwierdzeń w okresie.",
+    formDisabled: "Wyłączony",
+    moreDetails: "Więcej informacji",
     formsHeading: "Wydajność formularzy",
     countriesHeading: "Kraj firmy (zaakceptowane rejestracje)",
     colDay: "Dzień (UTC)",
@@ -601,10 +634,14 @@ const BY_LANG: Record<Lang, ConversionAnalyticsUiStrings> = {
     trackingCoverage:
       "O rastreio limita-se a visitantes que concedem consentimento de análises e a lojas com recolha ativada. Registos não rastreados são excluídos das taxas de conversão de sessão.",
     collectionStart: "Dados de rastreio disponíveis a partir de",
-    collectionNone: "Ainda não há sessões rastreadas nesta loja.",
-    collectionDisabled:
-      "A recolha de sessões está desativada neste ambiente (APPROVEFY_ANALYTICS_COLLECTION).",
-    trendHeading: "Submissões por dia (UTC)",
+    collectionNone: "Não há dados de sessões acompanhadas disponíveis.",
+    collectionDisabled: "O acompanhamento de sessões está desativado.",
+    trendHeading: "Tendência de registos (UTC)",
+    trendDetails: "Ver dados da tendência",
+    trendGrouped: "Os períodos mais longos agrupam dias consecutivos em barras.",
+    overviewNote: "Estado atual dos registos do período. A taxa considera os registos aprovados e rejeitados; o tempo considera as aprovações concluídas no período.",
+    formDisabled: "Desativado",
+    moreDetails: "Mais detalhes",
     formsHeading: "Desempenho dos formulários",
     countriesHeading: "País da empresa (registos aceites)",
     colDay: "Dia (UTC)",

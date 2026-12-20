@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { Form, useLoaderData, useNavigation, useSearchParams } from "react-router";
 import { authenticate } from "../shopify.server";
@@ -9,11 +9,14 @@ import {
 import {
   formatDurationSeconds,
   formatRatePercent,
-  METRIC_DEFINITIONS,
 } from "../lib/conversion-analytics";
-import { getConversionAnalyticsUiStrings } from "../lib/conversion-analytics-ui-i18n";
+import { getConversionAnalyticsUiStrings, type ConversionAnalyticsUiStrings } from "../lib/conversion-analytics-ui-i18n";
 import { useAdminUiLanguage } from "../lib/use-admin-ui";
 import prisma from "../db.server";
+import { isCoreLanguageCode } from "../lib/languages";
+import { readPolarisFieldValue } from "../lib/polaris-field-events";
+import { groupDailySubmissions } from "../lib/analytics-trend";
+import type { ConversionAnalyticsReport } from "../lib/conversion-analytics.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -71,21 +74,197 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
 };
 
-function MetricCard({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-}) {
+type Ui = ConversionAnalyticsUiStrings;
+type AnalyticsData = Awaited<ReturnType<typeof loader>>;
+type Filters = NonNullable<Exclude<AnalyticsData, Response>>["query"];
+
+function MetricCard({ label, value }: { label: string; value: string }) {
   return (
-    <s-section padding="base">
+    <s-box border="base" borderRadius="base" padding="base">
       <s-stack gap="small-200">
-        <s-heading>{label}</s-heading>
-        <s-text type="strong">{value}</s-text>
-        {hint ? <s-paragraph color="subdued">{hint}</s-paragraph> : null}
+        <s-text color="subdued">{label}</s-text>
+        <s-heading>{value}</s-heading>
+      </s-stack>
+    </s-box>
+  );
+}
+
+function AnalyticsFilters({
+  query, forms, ui, loading,
+}: {
+  query: Filters;
+  forms: NonNullable<Exclude<AnalyticsData, Response>>["forms"];
+  ui: Ui;
+  loading: boolean;
+}) {
+  const [preset, setPreset] = useState(query.preset);
+  const [startDate, setStartDate] = useState(query.startDate);
+  const [endDate, setEndDate] = useState(query.endDate);
+  const [formId, setFormId] = useState(query.formId);
+  const custom = preset === "custom";
+
+  return (
+    <s-section>
+      <Form method="get">
+        <s-stack gap="small">
+          <s-grid
+            gap="small"
+            alignItems="end"
+            gridTemplateColumns={custom
+              ? "@container (inline-size > 640px) 'repeat(2, minmax(0, 1fr))', 1fr"
+              : "@container (inline-size > 640px) 'minmax(0, 1fr) minmax(0, 1fr) auto', 1fr"}
+          >
+            <s-select label={ui.rangeLabel} name="preset" value={preset}
+              onChange={(e) => setPreset(readPolarisFieldValue(e))}>
+              <s-option value="7d">{ui.range7d}</s-option>
+              <s-option value="30d">{ui.range30d}</s-option>
+              <s-option value="90d">{ui.range90d}</s-option>
+              <s-option value="custom">{ui.rangeCustom}</s-option>
+            </s-select>
+            <s-select label={ui.formFilter} name="formId" value={formId}
+              onChange={(e) => setFormId(readPolarisFieldValue(e))}>
+              <s-option value="">{ui.allForms}</s-option>
+              {forms.map((f) => (
+                <s-option key={f.id} value={f.id}>
+                  {f.enabled ? f.name : `${f.name} (${ui.formDisabled})`}
+                </s-option>
+              ))}
+              {formId && !forms.some((f) => f.id === formId) ? (
+                <s-option value={formId}>{ui.unavailable}</s-option>
+              ) : null}
+            </s-select>
+            {!custom ? (
+              <s-button type="submit" variant="primary" loading={loading} disabled={loading}>{ui.applyRange}</s-button>
+            ) : null}
+          </s-grid>
+          {custom ? (
+            <s-grid gap="small" alignItems="end" gridTemplateColumns="@container (inline-size > 640px) 'minmax(0, 1fr) minmax(0, 1fr) auto', 1fr">
+              <s-date-field label={ui.startDate} name="startDate" value={startDate}
+                onChange={(e) => setStartDate(readPolarisFieldValue(e))} required />
+              <s-date-field label={ui.endDate} name="endDate" value={endDate}
+                onChange={(e) => setEndDate(readPolarisFieldValue(e))} required />
+              <s-button type="submit" variant="primary" loading={loading} disabled={loading || !startDate || !endDate}>{ui.applyRange}</s-button>
+            </s-grid>
+          ) : null}
+        </s-stack>
+      </Form>
+    </s-section>
+  );
+}
+
+function MetricTable({ rows, ui }: { rows: Array<[string, string]>; ui: Ui }) {
+  return (
+    <s-table>
+      <s-table-header-row>
+        <s-table-header listSlot="primary">{ui.colMetric}</s-table-header>
+        <s-table-header format="numeric">{ui.colValue}</s-table-header>
+      </s-table-header-row>
+      <s-table-body>
+        {rows.map(([label, value]) => (
+          <s-table-row key={label}>
+            <s-table-cell>{label}</s-table-cell>
+            <s-table-cell>{value}</s-table-cell>
+          </s-table-row>
+        ))}
+      </s-table-body>
+    </s-table>
+  );
+}
+
+function SubmissionTrend({ report, ui, number }: {
+  report: Pick<ConversionAnalyticsReport, "daily"> & {
+    metrics: { range: Pick<ConversionAnalyticsReport["metrics"]["range"], "startDateUtc" | "endDateUtcInclusive"> };
+  }; ui: Ui; number: (value: number) => string;
+}) {
+  const { startDateUtc, endDateUtcInclusive } = report.metrics.range;
+  const buckets = groupDailySubmissions(startDateUtc, endDateUtcInclusive, report.daily);
+  if (!buckets.length) return null;
+  const maximum = Math.max(1, ...buckets.map((bucket) => bucket.submissions));
+  return (
+    <s-section heading={ui.trendHeading}>
+      <s-stack gap="small">
+        <s-text color="subdued">{startDateUtc} – {endDateUtcInclusive}</s-text>
+        {buckets.some((bucket) => bucket.startDate !== bucket.endDate) ? (
+          <s-text color="subdued">{ui.trendGrouped}</s-text>
+        ) : null}
+        {/* Polaris has no chart component; the visual has a keyboard-accessible data table below. */}
+        <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 }}>
+          <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", fontVariantNumeric: "tabular-nums" }}>
+            <s-text color="subdued">{number(maximum)}</s-text>
+            <s-text color="subdued">0</s-text>
+          </div>
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: `repeat(${buckets.length}, minmax(0, 1fr))`,
+            gap: 3, alignItems: "end", height: 104,
+            borderBottom: "1px solid currentColor",
+          }}>
+            {buckets.map((bucket) => (
+              <div key={bucket.startDate} title={`${bucket.startDate} – ${bucket.endDate}: ${number(bucket.submissions)}`}
+                style={{ height: `${bucket.submissions / maximum * 100}%`, background: "currentColor", borderRadius: "3px 3px 0 0", opacity: 0.75 }} />
+            ))}
+          </div>
+        </div>
+        <details>
+          <summary>{ui.trendDetails}</summary>
+          <s-box paddingBlockStart="small">
+            <s-table>
+              <s-table-header-row>
+                <s-table-header listSlot="primary">{ui.rangeLabel} (UTC)</s-table-header>
+                <s-table-header format="numeric">{ui.colSubmissions}</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {buckets.map((bucket) => (
+                  <s-table-row key={bucket.startDate}>
+                    <s-table-cell>{bucket.startDate === bucket.endDate ? bucket.startDate : `${bucket.startDate} – ${bucket.endDate}`}</s-table-cell>
+                    <s-table-cell>{number(bucket.submissions)}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          </s-box>
+        </details>
+      </s-stack>
+    </s-section>
+  );
+}
+
+function SessionConversion({ metrics: m, ui, number }: {
+  metrics: Omit<ConversionAnalyticsReport["metrics"], "range">; ui: Ui; number: (value: number) => string;
+}) {
+  const tracked = Boolean(m.sessionFunnel?.collectionStartedAtIso);
+  const count = (value: number | null) => value == null ? ui.unavailable : number(value);
+  return (
+    <s-section heading={ui.sessionFunnelHeading}>
+      <s-stack gap="small">
+        {!m.sessionFunnel ? <s-text color="subdued">{ui.unavailable}</s-text> : null}
+        {m.sessionFunnel && !m.sessionFunnel.collectionEnabled ? (
+          <s-text color="subdued">{ui.collectionDisabled}</s-text>
+        ) : null}
+        {tracked ? (
+          <>
+            <s-grid gap="small" gridTemplateColumns="@container (inline-size > 600px) 'repeat(3, minmax(0, 1fr))', 1fr">
+              <MetricCard label={ui.metricFormViews} value={count(m.formViews)} />
+              <MetricCard label={ui.metricTrackedSubmissions} value={count(m.trackedSubmissions)} />
+              <MetricCard label={ui.metricSubmissionConversion} value={formatRatePercent(m.submissionConversion)} />
+            </s-grid>
+            <details>
+              <summary>{ui.moreDetails}</summary>
+              <s-box paddingBlockStart="small">
+                <s-stack gap="small">
+                  <MetricTable ui={ui} rows={[
+                    [ui.metricFormStarts, count(m.formStarts)],
+                    [ui.metricViewToStart, formatRatePercent(m.viewToStart)],
+                    [ui.metricStartToSubmit, formatRatePercent(m.startToSubmit)],
+                  ]} />
+                  <s-text color="subdued">{ui.collectionStart} {m.sessionFunnel?.collectionStartedAtIso?.slice(0, 10)} (UTC)</s-text>
+                  <s-paragraph color="subdued">{ui.sessionFunnelNote}</s-paragraph>
+                </s-stack>
+              </s-box>
+            </details>
+            <s-paragraph color="subdued">{ui.trackingCoverage}</s-paragraph>
+          </>
+        ) : m.sessionFunnel?.collectionEnabled ? <s-text color="subdued">{ui.collectionNone}</s-text> : null}
       </s-stack>
     </s-section>
   );
@@ -95,6 +274,8 @@ export default function AnalyticsPage() {
   const { forms, report, error, query } = useLoaderData<typeof loader>();
   const adminLang = useAdminUiLanguage();
   const ui = useMemo(() => getConversionAnalyticsUiStrings(adminLang), [adminLang]);
+  const formatter = useMemo(() => new Intl.NumberFormat(isCoreLanguageCode(adminLang) ? adminLang : "en"), [adminLang]);
+  const number = (value: number) => formatter.format(value);
   const [searchParams] = useSearchParams();
   const navigation = useNavigation();
   const loading = navigation.state === "loading";
@@ -105,232 +286,48 @@ export default function AnalyticsPage() {
     return `?${params.toString()}`;
   }, [searchParams]);
 
-  const m = report?.metrics;
-  const cohortEmpty = !m || m.cohort.submitted === 0;
-  const showCustom = query.preset === "custom";
-
   return (
     <s-page heading={ui.pageHeading} inlineSize="large">
-      <s-link slot="secondary-actions" href={exportHref}>
-        {ui.exportCsv}
-      </s-link>
+      {report && !error ? (
+        <s-link slot="secondary-actions" href={exportHref}>{ui.exportCsv}</s-link>
+      ) : null}
+      <s-query-container>
+        <s-stack gap="base">
+          <AnalyticsFilters key={JSON.stringify(query)} query={query} forms={forms} ui={ui} loading={loading} />
+          {error ? <s-banner tone="critical" heading={ui.loadFailed}>{error}</s-banner> : null}
+          {loading && !report ? <s-spinner accessibilityLabel={ui.loading} /> : null}
 
-      <s-stack gap="base">
-        <s-paragraph color="subdued">{ui.subtitle}</s-paragraph>
-        <s-paragraph color="subdued">{ui.timezoneNote}</s-paragraph>
-
-        <s-section heading={ui.rangeLabel}>
-          <Form method="get">
-            <s-stack gap="base">
-              <s-stack direction="inline" gap="small" alignItems="end">
-                <s-select label={ui.rangeLabel} name="preset" value={query.preset}>
-                  <s-option value="7d">{ui.range7d}</s-option>
-                  <s-option value="30d">{ui.range30d}</s-option>
-                  <s-option value="90d">{ui.range90d}</s-option>
-                  <s-option value="custom">{ui.rangeCustom}</s-option>
-                </s-select>
-                <s-select label={ui.formFilter} name="formId" value={query.formId}>
-                  <s-option value="">{ui.allForms}</s-option>
-                  {forms.map((f) => (
-                    <s-option key={f.id} value={f.id}>
-                      {f.enabled ? f.name : `${f.name} (disabled)`}
-                    </s-option>
-                  ))}
-                </s-select>
-                <s-button type="submit" variant="primary" loading={loading}>
-                  {ui.applyRange}
-                </s-button>
-              </s-stack>
-              {showCustom ? (
-                <s-stack direction="inline" gap="small">
-                  <s-text-field label={ui.startDate} name="startDate" value={query.startDate} />
-                  <s-text-field label={ui.endDate} name="endDate" value={query.endDate} />
+          {report ? (
+            <>
+              <s-section>
+                <s-stack gap="base">
+                  <s-grid gap="small"
+                    gridTemplateColumns="@container (inline-size > 860px) 'repeat(4, minmax(0, 1fr))', @container (inline-size > 420px) 'repeat(2, minmax(0, 1fr))', 1fr">
+                    <MetricCard label={ui.metricSubmissions} value={number(report.metrics.cohort.submitted)} />
+                    <MetricCard label={ui.metricPending} value={number(report.metrics.cohort.pending)} />
+                    <MetricCard label={ui.metricApproved} value={number(report.metrics.cohort.approved)} />
+                    <MetricCard label={ui.metricRejected} value={number(report.metrics.cohort.denied)} />
+                  </s-grid>
+                  <s-grid gap="small" gridTemplateColumns="@container (inline-size > 480px) 'repeat(2, minmax(0, 1fr))', 1fr">
+                    <MetricCard label={ui.metricApprovalRateReviewed} value={formatRatePercent(report.metrics.approvalRateOfReviewed)} />
+                    <MetricCard label={ui.metricMedianApprovalTime} value={formatDurationSeconds(report.metrics.medianApprovalTimeSeconds)} />
+                  </s-grid>
+                  {report.metrics.cohort.submitted === 0 ? (
+                    <s-stack gap="small-200">
+                      <s-heading>{ui.emptyTitle}</s-heading>
+                      <s-text color="subdued">{ui.emptyBody}</s-text>
+                    </s-stack>
+                  ) : null}
+                  <s-text color="subdued">{ui.overviewNote}</s-text>
                 </s-stack>
+              </s-section>
+
+              {report.daily.some((row) => row.submissions > 0) ? (
+                <SubmissionTrend report={report} ui={ui} number={number} />
               ) : null}
-            </s-stack>
-          </Form>
-        </s-section>
 
-        {error ? (
-          <s-banner tone="critical" heading={ui.loadFailed}>
-            {error}
-          </s-banner>
-        ) : null}
-
-        {loading && !report ? <s-spinner accessibilityLabel={ui.loading} /> : null}
-
-        {m ? (
-          <>
-            <s-grid
-              gap="base"
-              gridTemplateColumns="@container (inline-size <= 640px) 1fr, 1fr 1fr 1fr 1fr"
-            >
-              <MetricCard label={ui.metricSubmissions} value={String(m.cohort.submitted)} />
-              <MetricCard label={ui.metricPending} value={String(m.cohort.pending)} />
-              <MetricCard label={ui.metricApproved} value={String(m.cohort.approved)} />
-              <MetricCard label={ui.metricRejected} value={String(m.cohort.denied)} />
-            </s-grid>
-
-            <s-grid
-              gap="base"
-              gridTemplateColumns="@container (inline-size <= 640px) 1fr, 1fr 1fr 1fr"
-            >
-              <MetricCard
-                label={ui.metricApprovalRateSubmitted}
-                value={formatRatePercent(m.approvalRateOfSubmitted)}
-                hint="approved ÷ submissions"
-              />
-              <MetricCard
-                label={ui.metricApprovalRateReviewed}
-                value={formatRatePercent(m.approvalRateOfReviewed)}
-                hint="approved ÷ (approved + rejected)"
-              />
-              <MetricCard
-                label={ui.metricMedianApprovalTime}
-                value={formatDurationSeconds(m.medianApprovalTimeSeconds)}
-                hint={`Avg ${formatDurationSeconds(m.avgApprovalTimeSeconds)}`}
-              />
-            </s-grid>
-
-            <s-section heading={ui.sessionFunnelHeading}>
-              <s-stack gap="base">
-                <s-banner tone="info">{ui.sessionFunnelNote}</s-banner>
-                <s-paragraph color="subdued">{ui.trackingCoverage}</s-paragraph>
-                {m.sessionFunnel && !m.sessionFunnel.collectionEnabled ? (
-                  <s-banner tone="warning">{ui.collectionDisabled}</s-banner>
-                ) : null}
-                <s-paragraph color="subdued">
-                  {m.sessionFunnel?.collectionStartedAtIso
-                    ? `${ui.collectionStart} ${m.sessionFunnel.collectionStartedAtIso.slice(0, 10)} (UTC)`
-                    : ui.collectionNone}
-                </s-paragraph>
-                <s-grid
-                  gap="base"
-                  gridTemplateColumns="@container (inline-size <= 640px) 1fr, 1fr 1fr 1fr"
-                >
-                  <MetricCard
-                    label={ui.metricFormViews}
-                    value={m.formViews == null ? ui.unavailable : String(m.formViews)}
-                    hint={METRIC_DEFINITIONS.formViews.summary}
-                  />
-                  <MetricCard
-                    label={ui.metricFormStarts}
-                    value={m.formStarts == null ? ui.unavailable : String(m.formStarts)}
-                    hint={METRIC_DEFINITIONS.formStarts.summary}
-                  />
-                  <MetricCard
-                    label={ui.metricTrackedSubmissions}
-                    value={m.trackedSubmissions == null ? ui.unavailable : String(m.trackedSubmissions)}
-                    hint={METRIC_DEFINITIONS.trackedSubmissions.summary}
-                  />
-                </s-grid>
-                <s-grid
-                  gap="base"
-                  gridTemplateColumns="@container (inline-size <= 640px) 1fr, 1fr 1fr 1fr"
-                >
-                  <MetricCard
-                    label={ui.metricViewToStart}
-                    value={formatRatePercent(m.viewToStart)}
-                    hint={METRIC_DEFINITIONS.viewToStart.summary}
-                  />
-                  <MetricCard
-                    label={ui.metricViewToSubmit}
-                    value={formatRatePercent(m.submissionConversion)}
-                    hint={METRIC_DEFINITIONS.viewToSubmit.summary}
-                  />
-                  <MetricCard
-                    label={ui.metricStartToSubmit}
-                    value={formatRatePercent(m.startToSubmit)}
-                    hint={METRIC_DEFINITIONS.startToSubmit.summary}
-                  />
-                </s-grid>
-                <s-section padding="none">
-                  <s-table>
-                    <s-table-header-row>
-                      <s-table-header listSlot="primary">{ui.colMetric}</s-table-header>
-                      <s-table-header format="numeric">{ui.colValue}</s-table-header>
-                    </s-table-header-row>
-                    <s-table-body>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricFormViews}</s-table-cell>
-                        <s-table-cell>{m.formViews ?? "—"}</s-table-cell>
-                      </s-table-row>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricFormStarts}</s-table-cell>
-                        <s-table-cell>{m.formStarts ?? "—"}</s-table-cell>
-                      </s-table-row>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricTrackedSubmissions}</s-table-cell>
-                        <s-table-cell>{m.trackedSubmissions ?? "—"}</s-table-cell>
-                      </s-table-row>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricViewToStart}</s-table-cell>
-                        <s-table-cell>{formatRatePercent(m.viewToStart)}</s-table-cell>
-                      </s-table-row>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricViewToSubmit}</s-table-cell>
-                        <s-table-cell>{formatRatePercent(m.submissionConversion)}</s-table-cell>
-                      </s-table-row>
-                      <s-table-row>
-                        <s-table-cell>{ui.metricStartToSubmit}</s-table-cell>
-                        <s-table-cell>{formatRatePercent(m.startToSubmit)}</s-table-cell>
-                      </s-table-row>
-                    </s-table-body>
-                  </s-table>
-                </s-section>
-              </s-stack>
-            </s-section>
-
-            <s-section heading={ui.funnelHeading}>
-              <s-stack gap="small">
-                <s-banner tone="info">{ui.funnelNote}</s-banner>
-                <s-paragraph>
-                  Submitted {m.cohort.submitted} → Pending {m.cohort.pending} → Approved{" "}
-                  {m.cohort.approved} → Rejected {m.cohort.denied}
-                </s-paragraph>
-                <s-paragraph color="subdued">
-                  {ui.reviewsInRange}: {m.approvalsCompletedInRange} approved /{" "}
-                  {m.rejectionsCompletedInRange} rejected · {ui.autoApprovals}:{" "}
-                  {m.autoApprovalsCompletedInRange} · {ui.manualApprovals}:{" "}
-                  {m.manualApprovalsCompletedInRange}
-                </s-paragraph>
-              </s-stack>
-            </s-section>
-
-            {cohortEmpty ? (
-              <s-banner tone="info" heading={ui.emptyTitle}>
-                {ui.emptyBody}
-              </s-banner>
-            ) : null}
-
-            <s-section heading={ui.trendHeading}>
-              {report && report.daily.length > 0 ? (
-                <s-section padding="none">
-                  <s-table>
-                    <s-table-header-row>
-                      <s-table-header listSlot="primary">{ui.colDay}</s-table-header>
-                      <s-table-header listSlot="secondary" format="numeric">
-                        {ui.colSubmissions}
-                      </s-table-header>
-                    </s-table-header-row>
-                    <s-table-body>
-                      {report.daily.map((row) => (
-                        <s-table-row key={row.dateUtc}>
-                          <s-table-cell>{row.dateUtc}</s-table-cell>
-                          <s-table-cell>{row.submissions}</s-table-cell>
-                        </s-table-row>
-                      ))}
-                    </s-table-body>
-                  </s-table>
-                </s-section>
-              ) : (
-                <s-paragraph color="subdued">{ui.emptyBody}</s-paragraph>
-              )}
-            </s-section>
-
-            <s-section heading={ui.formsHeading}>
-              {report && report.forms.length > 0 ? (
-                <s-section padding="none">
+              {report.forms.length > 0 ? (
+                <s-section heading={ui.formsHeading}>
                   <s-table>
                     <s-table-header-row>
                       <s-table-header listSlot="primary">{ui.colForm}</s-table-header>
@@ -341,25 +338,21 @@ export default function AnalyticsPage() {
                     </s-table-header-row>
                     <s-table-body>
                       {report.forms.map((row) => (
-                        <s-table-row key={row.formId || "unknown"}>
+                        <s-table-row key={row.formId ?? ""}>
                           <s-table-cell>{row.formName}</s-table-cell>
-                          <s-table-cell>{row.submitted}</s-table-cell>
-                          <s-table-cell>{row.pending}</s-table-cell>
-                          <s-table-cell>{row.approved}</s-table-cell>
-                          <s-table-cell>{row.denied}</s-table-cell>
+                          <s-table-cell>{number(row.submitted)}</s-table-cell>
+                          <s-table-cell>{number(row.pending)}</s-table-cell>
+                          <s-table-cell>{number(row.approved)}</s-table-cell>
+                          <s-table-cell>{number(row.denied)}</s-table-cell>
                         </s-table-row>
                       ))}
                     </s-table-body>
                   </s-table>
                 </s-section>
-              ) : (
-                <s-paragraph color="subdued">{ui.emptyBody}</s-paragraph>
-              )}
-            </s-section>
+              ) : null}
 
-            <s-section heading={ui.countriesHeading}>
-              {report && report.countries.length > 0 ? (
-                <s-section padding="none">
+              {report.countries.length > 0 ? (
+                <s-section heading={ui.countriesHeading}>
                   <s-table>
                     <s-table-header-row>
                       <s-table-header listSlot="primary">{ui.colCountry}</s-table-header>
@@ -369,36 +362,38 @@ export default function AnalyticsPage() {
                       {report.countries.map((row) => (
                         <s-table-row key={row.countryCode}>
                           <s-table-cell>{row.label}</s-table-cell>
-                          <s-table-cell>{row.submitted}</s-table-cell>
+                          <s-table-cell>{number(row.submitted)}</s-table-cell>
                         </s-table-row>
                       ))}
                     </s-table-body>
                   </s-table>
                 </s-section>
-              ) : (
-                <s-paragraph color="subdued">{ui.emptyBody}</s-paragraph>
-              )}
-            </s-section>
+              ) : null}
 
-            <s-section heading={ui.allTimeHeading}>
-              <s-paragraph>
-                Total {report?.allTime.submitted ?? 0} · Pending {report?.allTime.pending ?? 0} ·
-                Approved {report?.allTime.approved ?? 0} · Rejected {report?.allTime.denied ?? 0}
-              </s-paragraph>
-            </s-section>
-
-            <s-section heading={ui.definitionsHeading}>
-              <s-stack gap="small">
-                {Object.values(METRIC_DEFINITIONS).map((def) => (
-                  <s-paragraph key={def.id}>
-                    <s-text type="strong">{def.id}</s-text> — {def.summary}
-                  </s-paragraph>
-                ))}
-              </s-stack>
-            </s-section>
-          </>
-        ) : null}
-      </s-stack>
+              <SessionConversion metrics={report.metrics} ui={ui} number={number} />
+              <s-section>
+                <details>
+                  <summary>{ui.moreDetails}</summary>
+                  <s-box paddingBlockStart="small">
+                    <s-stack gap="small">
+                      <s-paragraph color="subdued">{ui.timezoneNote}</s-paragraph>
+                      <s-heading>{ui.reviewsInRange}</s-heading>
+                      <MetricTable ui={ui} rows={[
+                        [ui.metricApproved, number(report.metrics.approvalsCompletedInRange)],
+                        [ui.metricRejected, number(report.metrics.rejectionsCompletedInRange)],
+                        [ui.autoApprovals, number(report.metrics.autoApprovalsCompletedInRange)],
+                        [ui.manualApprovals, number(report.metrics.manualApprovalsCompletedInRange)],
+                        [ui.metricApprovalRateSubmitted, formatRatePercent(report.metrics.approvalRateOfSubmitted)],
+                        [ui.metricAvgApprovalTime, formatDurationSeconds(report.metrics.avgApprovalTimeSeconds)],
+                      ]} />
+                    </s-stack>
+                  </s-box>
+                </details>
+              </s-section>
+            </>
+          ) : null}
+        </s-stack>
+      </s-query-container>
     </s-page>
   );
 }
