@@ -7,10 +7,19 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const ALWAYS_KEEP_SERVER_MODULES = [
+  "runtime.server",
+  "request-context.server",
+  "background-task.server",
+];
 
 export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {}) {
   const entry = path.join(repoRoot, relativeEntry);
-  const keep = new Set([path.basename(entry, ".ts"), ...keepServerModules]);
+  const keep = new Set([
+    path.basename(entry, ".ts"),
+    ...ALWAYS_KEEP_SERVER_MODULES,
+    ...keepServerModules,
+  ]);
   const result = await esbuild.build({
     entryPoints: [entry],
     bundle: true,

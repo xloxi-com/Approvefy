@@ -11,6 +11,7 @@
 
 import type { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import { getAppearanceTemplateId } from "./appearance-templates";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
 import { resolveStorefrontAppearanceCss } from "./storefront-appearance-css";
@@ -721,9 +722,12 @@ export function scheduleStorefrontFormSnapshotEnsure(
   shop: string,
 ): void {
   if (!admin || !shop) return;
-  void ensureStorefrontFormSnapshotPublished(admin, shop).catch((err) => {
-    console.warn("[StorefrontFormSnapshot] background ensure failed:", err);
-  });
+  scheduleBackgroundTask(
+    ensureStorefrontFormSnapshotPublished(admin, shop),
+    (err) => {
+      console.warn("[StorefrontFormSnapshot] background ensure failed:", err);
+    },
+  );
 }
 
 export type { PublicStorefrontFormSnapshot };

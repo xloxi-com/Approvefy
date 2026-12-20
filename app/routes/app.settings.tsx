@@ -4,6 +4,7 @@ import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation, useFetcher, useOutlet } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import prisma from "../db.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
 import { resolveMerchantPlanForAdmin } from "../lib/merchant-plan.server";
@@ -19,6 +20,7 @@ import {
 } from "../lib/plan-limits";
 import { applyPlanLanguageLimitsForShop } from "../lib/plan-language-limits.server";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
+import { assertSafePublicSmtpHost } from "../lib/security.server";
 import {
     getEmailTemplatesBySlugs,
     upsertRejectionTemplate,
@@ -663,7 +665,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             approvalTemplate = emailTemplatesBySlug.get("approval") ?? null;
             smtpSettings = smtp;
             if (!shouldSkipEnsureRegistrationStorefront(shop)) {
-                void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+                scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                     console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
                 });
             }
@@ -990,18 +992,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     if (shop) {
         // Best-effort storefront Liquid metafield repair on Settings load.
         // Does not mutate protection mode / blockOnFailure. Failures are logged only.
-        void syncCheckoutGuardMetafield(admin, customerApprovalSettings, {
-            shop,
-            source: "settings_loader",
-        }).then((guardSync) => {
-            if (!guardSync.ok) {
-                console.warn("[Settings] checkout guard loader sync incomplete:", {
-                    correlationId: guardSync.correlationId,
-                    status: guardSync.status,
-                    detail: guardSync.detail,
-                });
-            }
-        });
+        scheduleBackgroundTask(
+            syncCheckoutGuardMetafield(admin, customerApprovalSettings, {
+                shop,
+                source: "settings_loader",
+            }).then((guardSync) => {
+                if (!guardSync.ok) {
+                    console.warn("[Settings] checkout guard loader sync incomplete:", {
+                        correlationId: guardSync.correlationId,
+                        status: guardSync.status,
+                        detail: guardSync.detail,
+                    });
+                }
+            }),
+        );
     }
 
     let checkoutProtection: CheckoutProtectionUiData;
@@ -2396,6 +2400,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (smtpFromEmail && /@gmail\.com$/i.test(smtpFromEmail) && !smtpHost) {
         smtpHost = "smtp.gmail.com";
         if (!smtpUser) smtpUser = smtpFromEmail;
+    }
+
+    if (smtpHost) {
+        const smtpCheck = await assertSafePublicSmtpHost(smtpHost, smtpPort);
+        if (!smtpCheck.ok) return { error: smtpCheck.error };
     }
 
     try {

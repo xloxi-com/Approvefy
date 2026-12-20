@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
 function isSafeBrandingObjectPath(objectPath: string): boolean {
   if (!objectPath || objectPath.includes("\\") || objectPath.startsWith("/") || objectPath.includes("..")) {
     return false;
@@ -68,6 +69,8 @@ export function assertEmailBrandingUploadRate(shop: string): { ok: true } | { ok
 }
 
 function getLocalRoot(): string | null {
+  // Workers have no durable local disk for branding files.
+  if (isCloudflareWorkersRuntime()) return null;
   const dir = (process.env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   if (!dir) return null;
   return path.resolve(dir);

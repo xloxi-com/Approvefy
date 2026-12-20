@@ -4,6 +4,7 @@
  */
 import { createHmac, randomBytes } from "node:crypto";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   ANALYTICS_CLIENT_TS_SKEW_MS,
   ANALYTICS_COLLECTION_ENV,
@@ -327,7 +328,7 @@ export async function ingestAnalyticsEvent(
           "updatedAt" = EXCLUDED."updatedAt"
       `;
       const deduped = before.length > 0 && before[0]!.viewedAt != null;
-      void maybeCleanupAnalyticsOpportunistic(shop, db);
+      scheduleBackgroundTask(maybeCleanupAnalyticsOpportunistic(shop, db));
       return { ok: true, deduped };
     }
 
@@ -347,7 +348,7 @@ export async function ingestAnalyticsEvent(
         "updatedAt" = EXCLUDED."updatedAt"
     `;
     const deduped = before.length > 0 && before[0]!.startedAt != null;
-    void maybeCleanupAnalyticsOpportunistic(shop, db);
+    scheduleBackgroundTask(maybeCleanupAnalyticsOpportunistic(shop, db));
     return { ok: true, deduped };
   } catch (err) {
     console.warn("[analytics-session] ingest failed:", err instanceof Error ? err.message : "error");

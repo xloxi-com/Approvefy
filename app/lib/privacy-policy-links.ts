@@ -5,6 +5,16 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { WORKERS_LEGAL_PUBLICATION_FILES } from "./workers-bundled-assets.generated";
+
+function isWorkersLegalRuntime(): boolean {
+  if ((process.env.APPROVEFY_RUNTIME || "").trim().toLowerCase() === "cloudflare") {
+    return true;
+  }
+  const userAgent =
+    typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
+  return userAgent === "Cloudflare-Workers";
+}
 
 export type PolicyPublicationStatus = "ready" | "unpublished" | "incomplete";
 
@@ -76,11 +86,16 @@ export function buildPrivacyPolicyLinks(repoRoot: string = process.cwd()): Priva
   return CONFIGURED_PRIVACY_POLICY_DEFS.map((def) => {
     let incomplete = false;
     try {
-      const abs = path.join(repoRoot, def.sourceRel);
-      if (fs.existsSync(abs)) {
-        incomplete = isIncompleteDraft(fs.readFileSync(abs, "utf8"));
+      if (isWorkersLegalRuntime()) {
+        const bundled = WORKERS_LEGAL_PUBLICATION_FILES[def.sourceRel];
+        incomplete = bundled ? isIncompleteDraft(bundled) : true;
       } else {
-        incomplete = true;
+        const abs = path.join(repoRoot, def.sourceRel);
+        if (fs.existsSync(abs)) {
+          incomplete = isIncompleteDraft(fs.readFileSync(abs, "utf8"));
+        } else {
+          incomplete = true;
+        }
       }
     } catch {
       incomplete = true;

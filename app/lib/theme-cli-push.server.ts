@@ -2,12 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { isServerlessRuntime as detectServerlessRuntime } from "./runtime.server";
 
 const REGISTRATION_TEMPLATE_ONLY = "templates/page.customer-registration.json";
 const REGISTRATION_THEME_PATH = path.join(process.cwd(), "theme", "approvefy-registration");
 
 export function isServerlessRuntime(): boolean {
-  return !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  return detectServerlessRuntime();
 }
 
 /** Shopify CLI theme push — works in local dev when `shopify` CLI is installed and authenticated. */

@@ -11,6 +11,7 @@
  *   node scripts/staging/setup-local-staging.cjs --start-and-seed
  *   node scripts/staging/setup-local-staging.cjs --stop
  *   node scripts/staging/setup-local-staging.cjs --status
+ *   node scripts/staging/setup-local-staging.cjs --seed-only   (existing migrated server, e.g. CI Docker)
  */
 
 const fs = require("node:fs");
@@ -18,6 +19,11 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { resolvePgToolBinary } = require("../db-backup/backup-guard.cjs");
 const { evaluateDevSafety } = require("../dev-safety-guard.cjs");
+const {
+  STAGING_MARKER_GUC,
+  STAGING_MARKER_VALUE,
+  assertLiveStagingIdentity,
+} = require("./staging-db-identity.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const STAGING_ROOT = path.resolve(REPO_ROOT, "..", "_approvefy-v2-staging");
@@ -59,6 +65,41 @@ function runPsql(dbName, sql) {
   return (r.stdout || "").trim();
 }
 
+/**
+ * Writes the staging instance marker directly into the owned local `PG_DATA_DIR/postgresql.conf`
+ * on disk (never over TCP/SQL against an unverified database). If the owned cluster is already
+ * running (`pg_ctl -D PG_DATA_DIR status`), reloads its configuration in-place.
+ */
+function ensureProvisionedMarkerInOwnedPgData() {
+  const resolvedData = path.resolve(PG_DATA_DIR);
+  const resolvedRoot = path.resolve(STAGING_ROOT);
+  if (!resolvedData.startsWith(resolvedRoot + path.sep)) {
+    throw new Error("Refusing marker provisioning outside owned STAGING_ROOT.");
+  }
+  const pgVersionFile = path.join(resolvedData, "PG_VERSION");
+  const pgConfFile = path.join(resolvedData, "postgresql.conf");
+  if (!fs.existsSync(pgVersionFile) || !fs.existsSync(pgConfFile)) {
+    return false;
+  }
+  const confLine = `${STAGING_MARKER_GUC} = '${STAGING_MARKER_VALUE}'`;
+  const raw = fs.readFileSync(pgConfFile, "utf8");
+  const activeLines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  const alreadyPresent = activeLines.some((l) => l === confLine);
+  if (!alreadyPresent) {
+    fs.appendFileSync(pgConfFile, `\n# Provisioned by setup-local-staging.cjs\n${confLine}\n`, "utf8");
+  }
+  if (!alreadyPresent && pgCtl && isServerRunning()) {
+    const reloadRes = spawnSync(pgCtl, ["-D", PG_DATA_DIR, "reload"], { encoding: "utf8" });
+    if (reloadRes.status !== 0) {
+      throw new Error("pg_ctl reload failed: " + (reloadRes.stderr || reloadRes.stdout));
+    }
+  }
+  return !alreadyPresent;
+}
+
 function ensureStagingServer() {
   ensureTools();
   fs.mkdirSync(STAGING_ROOT, { recursive: true, mode: 0o700 });
@@ -75,12 +116,25 @@ function ensureStagingServer() {
   if (!fs.existsSync(path.join(PG_DATA_DIR, "PG_VERSION"))) {
     const initRes = spawnSync(
       initdb,
-      ["-D", PG_DATA_DIR, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"],
+      [
+        "-D",
+        PG_DATA_DIR,
+        "-U",
+        "postgres",
+        "-A",
+        "trust",
+        "--encoding=UTF8",
+        "--no-locale",
+        "-c",
+        `${STAGING_MARKER_GUC}=${STAGING_MARKER_VALUE}`,
+      ],
       { encoding: "utf8" }
     );
     if (initRes.status !== 0) {
       throw new Error("initdb failed: " + (initRes.stderr || initRes.stdout));
     }
+  } else {
+    ensureProvisionedMarkerInOwnedPgData();
   }
 
   if (!isServerRunning()) {
@@ -102,9 +156,8 @@ function ensureDatabaseExists(dbName) {
   }
 }
 
-function applyExistingMigrationsToStaging() {
-  // Validate destination through fail-closed dev-safety-guard BEFORE touching DB
-  const safetyEnv = {
+function buildStagingSafetyEnv() {
+  return {
     ...process.env,
     APPROVEFY_DEV_ENV: "local",
     APPROVEFY_ALLOW_DB_MIGRATE: "1",
@@ -115,6 +168,11 @@ function applyExistingMigrationsToStaging() {
     APPROVEFY_LOCAL_STORAGE_DIR: STORAGE_DIR,
     APPROVEFY_DISABLE_OUTBOUND_EMAIL: "1",
   };
+}
+
+function applyExistingMigrationsToStaging() {
+  // Validate destination through fail-closed dev-safety-guard BEFORE touching DB
+  const safetyEnv = buildStagingSafetyEnv();
   const guard = evaluateDevSafety({ env: safetyEnv, mode: "db-migrate", repoRoot: REPO_ROOT });
   if (!guard.ok) {
     throw new Error("Safety guard blocked staging migration: " + guard.errors.join("; "));
@@ -132,9 +190,8 @@ function applyExistingMigrationsToStaging() {
   }
 }
 
-function seedSyntheticTenants() {
-  // Strictly synthetic data for two independent tenants — ZERO production PII/sessions/tokens/SMTP creds
-  const seedSql = `
+// Strictly synthetic data for two independent tenants — ZERO production PII/sessions/tokens/SMTP creds
+const SYNTHETIC_TENANT_SEED_SQL = `
     INSERT INTO public."AppSettings" ("id","shop","defaultLanguage","languageOptions","merchantPlan","createdAt","updatedAt")
     VALUES
       ('staging-settings-alpha','merchant-alpha.myshopify.com','en','["en"]'::jsonb,'premium',NOW(),NOW()),
@@ -153,7 +210,9 @@ function seedSyntheticTenants() {
       ('staging-reg-beta-1','merchant-beta.myshopify.com','gid://shopify/Customer/900002','buyer1@beta-synthetic.invalid','Bob','Synthetic','Beta LLC Synthetic','pending','{"_approvefyFormType":"wholesale","tax_doc":"{\\"name\\":\\"beta-license.pdf\\",\\"type\\":\\"application/pdf\\",\\"url\\":\\"storage://b2b-uploads-staging/tenants/beta/registrations/beta-doc.pdf\\"}"}'::jsonb,NOW(),NOW())
     ON CONFLICT ("id") DO NOTHING;
   `;
-  runPsql(STAGING_DB, seedSql);
+
+function seedSyntheticTenants() {
+  runPsql(STAGING_DB, SYNTHETIC_TENANT_SEED_SQL);
 
   // Create synthetic local private storage files matching the seeded paths
   const alphaFile = path.join(STORAGE_DIR, "b2b-uploads-staging", "tenants", "alpha", "registrations", "alpha-doc.pdf");
@@ -162,6 +221,42 @@ function seedSyntheticTenants() {
   fs.mkdirSync(path.dirname(betaFile), { recursive: true, mode: 0o700 });
   if (!fs.existsSync(alphaFile)) fs.writeFileSync(alphaFile, Buffer.from("%PDF-1.4\n% synthetic alpha staging pdf\n"));
   if (!fs.existsSync(betaFile)) fs.writeFileSync(betaFile, Buffer.from("%PDF-1.4\n% synthetic beta staging pdf\n"));
+}
+
+/**
+ * Seeds synthetic tenants into an already-running, already-migrated staging server
+ * (e.g. the Docker PostgreSQL service in CI). Requires only `psql`; never runs
+ * initdb/pg_ctl or migrations, and refuses any target that fails the safety guard or
+ * the live staging identity check.
+ */
+function seedExistingStagingServer() {
+  if (!psql) throw new Error("Local psql binary not found.");
+  const safetyEnv = buildStagingSafetyEnv();
+  const guard = evaluateDevSafety({ env: safetyEnv, mode: "db-migrate", repoRoot: REPO_ROOT });
+  if (!guard.ok) {
+    throw new Error("Safety guard blocked staging seed: " + guard.errors.join("; "));
+  }
+  const identity = assertLiveStagingIdentity({
+    psqlPath: psql,
+    database: STAGING_DB,
+    stagingPort: STAGING_PORT,
+    env: safetyEnv,
+  });
+  const migCount = runPsql(
+    STAGING_DB,
+    'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL;'
+  );
+  if (!/^\d+$/.test(migCount) || Number(migCount) === 0) {
+    throw new Error("Staging database has no applied migrations; run `prisma migrate deploy` first.");
+  }
+  seedSyntheticTenants();
+  const tenants = runPsql(
+    STAGING_DB,
+    "SELECT count(DISTINCT shop) FROM public.\"Registration\" WHERE shop IN ('merchant-alpha.myshopify.com','merchant-beta.myshopify.com');"
+  );
+  console.log("STAGING_SERVER_PORT=" + identity.serverPort + " CONTAINER_MAPPED=" + identity.containerMapped);
+  console.log("STAGING_APPLIED_MIGRATIONS=" + migCount);
+  console.log("STAGING_SYNTHETIC_TENANTS=" + tenants);
 }
 
 function stopStagingServer() {
@@ -178,6 +273,16 @@ function main() {
   const args = process.argv.slice(2);
   if (args.includes("--stop")) {
     stopStagingServer();
+    return;
+  }
+  if (args.includes("--ensure-local-marker")) {
+    ensureTools();
+    const updated = ensureProvisionedMarkerInOwnedPgData();
+    console.log("STAGING_LOCAL_MARKER_UPDATED=" + updated);
+    return;
+  }
+  if (args.includes("--seed-only")) {
+    seedExistingStagingServer();
     return;
   }
   if (args.includes("--status")) {
@@ -215,6 +320,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  SYNTHETIC_TENANT_SEED_SQL,
+  ensureProvisionedMarkerInOwnedPgData,
+  seedExistingStagingServer,
   STAGING_ROOT,
   STORAGE_DIR,
   STAGING_DB_URL,

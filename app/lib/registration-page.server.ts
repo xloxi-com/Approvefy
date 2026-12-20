@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { STOREFRONT_REDIRECT_DEFAULTS } from "./storefront-redirect-settings";
 import { getOfflineAccessTokenForShop } from "../models/approval.server";
@@ -834,9 +835,12 @@ async function ensureRegistrationPageAndTemplateForSetup(
     }
   }
   if (page && !page.isPublished) {
-    void syncRegistrationPageStorefrontVisibility(admin, shop, true).catch((err) => {
-      console.warn("[RegistrationPage] syncRegistrationPageStorefrontVisibility failed:", err);
-    });
+    scheduleBackgroundTask(
+      syncRegistrationPageStorefrontVisibility(admin, shop, true),
+      (err) => {
+        console.warn("[RegistrationPage] syncRegistrationPageStorefrontVisibility failed:", err);
+      },
+    );
     page = { ...page, isPublished: true };
   }
 
@@ -1090,7 +1094,7 @@ export async function runCreateRegistrationTemplateSetup(
     const setup = await ensureRegistrationPageAndTemplateForSetup(admin, shop, {
       accessToken,
     });
-    void embedPromise;
+    scheduleBackgroundTask(embedPromise);
 
     if (!setup.pageExists) {
       console.warn("[RegistrationPage] create-template: Customer Registration page was not created");

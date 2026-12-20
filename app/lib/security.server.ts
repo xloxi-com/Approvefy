@@ -7,6 +7,7 @@
  * - CSV formula injection neutralization
  * - Tenant ownership verification for registration file downloads
  * - Bounded in-memory sliding-window rate limiter
+ * - Sensitive error and log sanitization
  * - Outbound email suppression check for staging/local environments
  */
 
@@ -111,20 +112,67 @@ export function validateUploadedFileBuffer(
 }
 
 /**
+ * Computes the canonical 16-hex SHA-256 tenant hash for a normalized shop domain.
+ */
+export function computeTenantShopHash(shop: string): string {
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) {
+    throw new Error("Shop domain is required for tenant-scoped Storage paths.");
+  }
+  return createHash("sha256").update(normalizedShop, "utf8").digest("hex").slice(0, 16);
+}
+
+/**
+ * Validates a Supabase/local Storage bucket identifier (blocks path traversal, slashes, and control chars).
+ */
+export function isSafeStorageBucketName(bucket: string): boolean {
+  if (!bucket || typeof bucket !== "string") return false;
+  if (bucket !== bucket.trim()) return false;
+  if (bucket.includes("..") || bucket.includes("/") || bucket.includes("\\")) return false;
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/.test(bucket);
+}
+
+/**
  * Builds a collision-proof, traversal-proof, tenant-scoped Storage object key.
- * Example: `tenants/<16-hex-shop-hash>/registrations/<uuid>.pdf`
+ * Example: `tenants/<16-hex-shop-hash>/registrations/<ts>-<uuid>.pdf`
  */
 export function buildTenantScopedStoragePath(
   shop: string,
   mime: AllowedUploadMime
 ): string {
-  const normalizedShop = shop.trim().toLowerCase();
-  if (!normalizedShop) {
-    throw new Error("Shop domain is required for tenant-scoped Storage paths.");
-  }
-  const shopHash = createHash("sha256").update(normalizedShop, "utf8").digest("hex").slice(0, 16);
+  const shopHash = computeTenantShopHash(shop);
   const ext = extensionForMime(mime);
   return `tenants/${shopHash}/registrations/${Date.now()}-${randomUUID()}.${ext}`;
+}
+
+/**
+ * Defense-in-depth check: when an object path lives under `tenants/<16-hex-shop-hash>/...`,
+ * it MUST match the authenticated shop's hash. Legacy pre-tenant paths (`registrations/...`)
+ * still require database ownership verification by the caller.
+ */
+export function isTenantStoragePathAllowedForShop(objectPath: string, shop: string): boolean {
+  if (!isSafeRelativeStoragePath(objectPath)) return false;
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) return false;
+  const tenantMatch = objectPath.match(/^tenants\/([0-9a-f]{16})\//);
+  if (!tenantMatch) return true;
+  return tenantMatch[1] === computeTenantShopHash(normalizedShop);
+}
+
+/**
+ * True only when `objectPath` matches Approvefy's server-minted tenant registration path layout
+ * (`tenants/<16-hex-shop-hash>/registrations/<file>.(jpg|jpeg|png|pdf)`) for `shop`.
+ * Excludes direct-upload temp keys (`tenants/<hash>/uploads/tmp/...`) and pre-tenant legacy paths.
+ */
+export function isServerMintedTenantRegistrationPathForShop(objectPath: string, shop: string): boolean {
+  if (!isSafeRelativeStoragePath(objectPath)) return false;
+  const normalizedShop = (shop || "").trim().toLowerCase();
+  if (!normalizedShop) return false;
+  const match = objectPath.match(
+    /^tenants\/([0-9a-f]{16})\/registrations\/[a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|pdf)$/i,
+  );
+  if (!match) return false;
+  return match[1] === computeTenantShopHash(normalizedShop);
 }
 
 /**
@@ -204,6 +252,77 @@ export function extractFileUrlsFromCustomData(customData: unknown): string[] {
   return urls;
 }
 
+const CLIENT_STORAGE_URI_PATTERN = /storage:\/\//i;
+const CLIENT_STORAGE_LOCATOR_KEYS = new Set(["storagePath", "objectPath"]);
+
+function stringTargetsApprovefyStorage(raw: string): boolean {
+  if (CLIENT_STORAGE_URI_PATTERN.test(raw)) return true;
+  if (!/\/storage\/v1\/object\//i.test(raw)) return false;
+
+  const configuredBucket = (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
+  const allowedBuckets = new Set(["b2b-uploads", configuredBucket]);
+
+  let configuredOrigin = "";
+  const configuredSupaUrl = (process.env.SUPABASE_URL || "").trim();
+  if (configuredSupaUrl) {
+    try {
+      configuredOrigin = new URL(configuredSupaUrl).origin.toLowerCase();
+    } catch {
+      configuredOrigin = "";
+    }
+  }
+
+  const urlMatches = raw.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  for (const candidate of urlMatches) {
+    try {
+      const u = new URL(candidate);
+      if (configuredOrigin && u.origin.toLowerCase() === configuredOrigin && /\/storage\/v1\/object\//i.test(u.pathname)) {
+        return true;
+      }
+      const pathMatch = u.pathname.match(/^\/storage\/v1\/object\/(?:public|authenticated|sign)\/([^/]+)\//i);
+      if (pathMatch) {
+        const bucket = decodeURIComponent(pathMatch[1]);
+        if (allowedBuckets.has(bucket)) return true;
+      }
+    } catch {
+      /* ignore malformed URL fragment */
+    }
+  }
+  return false;
+}
+
+/**
+ * True when an untrusted (storefront-submitted) value carries an Approvefy Storage reference or
+ * file-object locator (`storage://`, Approvefy Storage object URL, or `storagePath`/`objectPath`).
+ * Normal non-file custom field values (text, URLs, external links, multi-select arrays, ordinary JSON)
+ * return false.
+ */
+export function containsClientStorageReference(value: unknown, depth = 0): boolean {
+  if (depth > 16) return false;
+  if (typeof value === "string") {
+    if (stringTargetsApprovefyStorage(value)) return true;
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return containsClientStorageReference(JSON.parse(trimmed), depth + 1);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsClientStorageReference(item, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (CLIENT_STORAGE_LOCATOR_KEYS.has(key) && typeof item === "string" && item.trim()) return true;
+      if (containsClientStorageReference(item, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks if a candidate file URL or storage path is owned by any of the tenant's registrations.
  */
@@ -277,6 +396,44 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
+async function assertSafePublicHostname(
+  rawHost: string,
+  opts?: { skipDns?: boolean },
+): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return { ok: false, error: "Local/internal hostnames are blocked." };
+  }
+  if (isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      return { ok: false, error: "Private or reserved IP addresses are blocked." };
+    }
+    return { ok: true, host };
+  }
+  if (!opts?.skipDns) {
+    try {
+      const addresses = await lookup(host, { all: true });
+      if (!addresses || addresses.length === 0) {
+        return { ok: false, error: "Hostname did not resolve." };
+      }
+      for (const entry of addresses) {
+        if (isPrivateOrReservedIp(entry.address)) {
+          return { ok: false, error: "Hostname resolves to a private or reserved IP address." };
+        }
+      }
+    } catch {
+      return { ok: false, error: "Hostname DNS resolution failed." };
+    }
+  }
+  return { ok: true, host };
+}
+
 /**
  * Validates that a URL is safe for server-side outbound HTTP(S) fetching (blocks SSRF).
  */
@@ -296,38 +453,35 @@ export async function assertSafePublicHttpUrl(
   if (parsed.username || parsed.password) {
     return { ok: false, error: "Credentials in URL are not allowed." };
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal")
-  ) {
-    return { ok: false, error: "Local/internal hostnames are blocked." };
-  }
-  if (isIP(host)) {
-    if (isPrivateOrReservedIp(host)) {
-      return { ok: false, error: "Private or reserved IP addresses are blocked." };
-    }
-    return { ok: true, url: parsed };
-  }
-  if (!opts?.skipDns) {
-    try {
-      const addresses = await lookup(host, { all: true });
-      if (!addresses || addresses.length === 0) {
-        return { ok: false, error: "Hostname did not resolve." };
-      }
-      for (const entry of addresses) {
-        if (isPrivateOrReservedIp(entry.address)) {
-          return { ok: false, error: "Hostname resolves to a private or reserved IP address." };
-        }
-      }
-    } catch {
-      return { ok: false, error: "Hostname DNS resolution failed." };
-    }
-  }
+  const hostCheck = await assertSafePublicHostname(parsed.hostname, opts);
+  if (!hostCheck.ok) return hostCheck;
   return { ok: true, url: parsed };
+}
+
+/** SMTP submission ports Workers and the app will open. Port 25 is blocked. */
+export const ALLOWED_SMTP_PORTS = [465, 587, 2465, 2525, 2587] as const;
+
+/**
+ * Validates a merchant-controlled SMTP host/port before save or send (blocks SSRF).
+ */
+export async function assertSafePublicSmtpHost(
+  rawHost: string,
+  port: number,
+  opts?: { skipDns?: boolean },
+): Promise<{ ok: true; host: string; port: number } | { ok: false; error: string }> {
+  const host = String(rawHost || "").trim();
+  if (!host || /[\s/\\]/.test(host) || host.includes("://") || host.includes("@")) {
+    return { ok: false, error: "Invalid SMTP host." };
+  }
+  if (!Number.isInteger(port) || !(ALLOWED_SMTP_PORTS as readonly number[]).includes(port)) {
+    return {
+      ok: false,
+      error: "SMTP port must be 465, 587, 2465, 2525, or 2587.",
+    };
+  }
+  const hostCheck = await assertSafePublicHostname(host, opts);
+  if (!hostCheck.ok) return hostCheck;
+  return { ok: true, host: hostCheck.host, port };
 }
 
 /**
@@ -351,6 +505,24 @@ export function sanitizeEmailAttributeUrl(
   } catch {
     return null;
   }
+}
+
+/**
+ * Redacts potential secrets, tokens, connection strings, signed Storage URLs, and encrypted values from server error logs.
+ */
+export function sanitizeErrorForLog(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "unknown error");
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, "postgresql://[REDACTED]")
+    .replace(/https?:\/\/[^\s'"]*\/storage\/v1\/object\/(?:sign|upload\/sign)\/[^\s'"]+/gi, "[SIGNED_STORAGE_URL_REDACTED]")
+    .replace(/([?&](?:token|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)=)[^&\s'"]+/gi, "$1[REDACTED]")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/shp(?:at|ca|ss|ua)_[A-Za-z0-9_-]+/g, "shp_[REDACTED]")
+    .replace(/sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g, "sb_[REDACTED]")
+    .replace(/sbp_[A-Za-z0-9_-]+/g, "sbp_[REDACTED]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT_REDACTED]")
+    .replace(/enc:(?:v[12]:)?[A-Za-z0-9+/=_:-]+/gi, "enc:[REDACTED]")
+    .slice(0, 300);
 }
 
 /**

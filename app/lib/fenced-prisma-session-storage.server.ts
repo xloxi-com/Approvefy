@@ -15,6 +15,7 @@ import type { SessionStorage } from "@shopify/shopify-app-session-storage";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import type { PrismaClient } from "@prisma/client";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   OFFLINE_TOKEN_REFRESH_WAIT_BUDGET_MS,
   OFFLINE_TOKEN_REFRESH_WAIT_POLL_MS,
@@ -129,7 +130,7 @@ export class FencedPrismaSessionStorage implements SessionStorage {
   }
 
   private async coordinateOfflineRefreshOnLoad(session: Session): Promise<Session> {
-    void opportunisticCleanupIdleOfflineRefreshLeases(this.db);
+    scheduleBackgroundTask(opportunisticCleanupIdleOfflineRefreshLeases(this.db));
 
     const shop = session.shop;
     const sessionId = session.id;

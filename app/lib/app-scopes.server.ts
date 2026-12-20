@@ -78,3 +78,27 @@ export function sessionHasWriteThemesScope(scope: string | null | undefined): bo
   const granted = scope.split(",").map((s) => s.trim().toLowerCase());
   return granted.includes(WRITE_THEMES_SCOPE);
 }
+
+/**
+ * Shopify write scopes include the matching read scope.
+ * Session strings may omit implied read_* handles even when access is granted.
+ * https://shopify.dev/docs/apps/build/authentication-authorization/manage-access-scopes
+ */
+export function sessionHasAccessScope(
+  scope: string | null | undefined,
+  required: string,
+): boolean {
+  if (!scope?.trim() || !required.trim()) return false;
+  const granted = new Set(
+    scope
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const needed = required.trim().toLowerCase();
+  if (granted.has(needed)) return true;
+  if (needed.startsWith("read_")) {
+    return granted.has(`write_${needed.slice("read_".length)}`);
+  }
+  return false;
+}

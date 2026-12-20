@@ -13,6 +13,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const noCacheHeaders = {
     "Content-Type": "application/json",
     "Cache-Control": "private, no-cache, no-store, must-revalidate",
+    "CDN-Cache-Control": "no-store",
+    "Vercel-CDN-Cache-Control": "no-store",
   };
   try {
     const { admin, session } = await authenticate.public.appProxy(request);

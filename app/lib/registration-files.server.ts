@@ -15,13 +15,18 @@ import { createHash } from "node:crypto";
 import prisma from "../db.server";
 import { normalizeTenantShop } from "./b2b-persistence.server";
 import {
+  extractFileUrlsFromCustomData,
+  isServerMintedTenantRegistrationPathForShop,
+  isTenantStoragePathAllowedForShop,
   sanitizeDownloadFilename,
   validateUploadedFileBuffer,
 } from "./security.server";
 import {
+  TRUSTED_REGISTRATION_FILE_STATUSES,
   createSignedStorageUrl,
   deleteSupabaseFilesFromCustomData,
   downloadFileFromStorage,
+  getAllowedStorageBuckets,
   parseStorageReference,
   uploadFileToSupabase,
 } from "./supabase.server";
@@ -98,7 +103,7 @@ export async function uploadAndRecordRegistrationFile(
 
   const ref = parseStorageReference(uploaded.url);
   if (!ref) {
-    await cleanupFn({ _failed: uploaded.url }).catch(() => {});
+    await cleanupFn({ _failed: uploaded.url }, { shop }).catch(() => {});
     return { file: null, error: "Storage backend returned an invalid reference." };
   }
 
@@ -142,7 +147,7 @@ export async function uploadAndRecordRegistrationFile(
     };
   } catch (dbErr) {
     // Roll back Storage upload so no orphaned object remains
-    await cleanupFn({ _rollback: `storage://${ref.bucket}/${ref.objectPath}` }).catch(() => {});
+    await cleanupFn({ _rollback: `storage://${ref.bucket}/${ref.objectPath}` }, { shop }).catch(() => {});
     return {
       file: null,
       error: dbErr instanceof Error ? dbErr.message : "Failed to record file metadata.",
@@ -172,13 +177,18 @@ export async function findOwnedRegistrationFileById(
   db: typeof prisma = prisma
 ) {
   const normalizedShop = normalizeTenantShop(shop);
-  return db.registrationFile.findFirst({
+  const row = await db.registrationFile.findFirst({
     where: {
       id: fileId,
       shop: normalizedShop,
       deletedAt: null,
     },
   });
+  if (!row) return null;
+  if (!TRUSTED_REGISTRATION_FILE_STATUSES.has(String(row.migrationStatus || "active").trim())) {
+    return null;
+  }
+  return row;
 }
 
 export async function findOwnedRegistrationFileByRef(
@@ -189,7 +199,7 @@ export async function findOwnedRegistrationFileByRef(
   const normalizedShop = normalizeTenantShop(shop);
   const parsed = parseStorageReference(rawUrlOrRef);
   if (!parsed) return null;
-  return db.registrationFile.findFirst({
+  const row = await db.registrationFile.findFirst({
     where: {
       shop: normalizedShop,
       bucket: parsed.bucket,
@@ -197,6 +207,11 @@ export async function findOwnedRegistrationFileByRef(
       deletedAt: null,
     },
   });
+  if (!row) return null;
+  if (!TRUSTED_REGISTRATION_FILE_STATUSES.has(String(row.migrationStatus || "active").trim())) {
+    return null;
+  }
+  return row;
 }
 
 export async function downloadOwnedRegistrationFileById(
@@ -209,7 +224,7 @@ export async function downloadOwnedRegistrationFileById(
     return { ok: false as const, status: 404, error: "File not found." };
   }
   const storageRef = `storage://${record.bucket}/${record.objectPath}`;
-  const dl = await downloadFileFromStorage(storageRef);
+  const dl = await downloadFileFromStorage(storageRef, { expectedShop: record.shop || shop });
   if (!dl.ok) return dl;
   return {
     ok: true as const,
@@ -255,14 +270,17 @@ export async function deleteRegistrationFilesForRegistrations(
       shop: normalizedShop,
       registrationId: { in: registrationIds },
     },
-    select: { id: true, bucket: true, objectPath: true },
+    select: { id: true, registrationId: true, bucket: true, objectPath: true },
   });
 
   if (files.length === 0) return { deletedCount: 0 };
 
   await Promise.all(
     files.map((f) =>
-      cleanupFn({ _file: `storage://${f.bucket}/${f.objectPath}` }).catch(() => {})
+      cleanupFn(
+        { _file: `storage://${f.bucket}/${f.objectPath}` },
+        { shop: normalizedShop, registrationId: f.registrationId, db },
+      ).catch(() => {})
     )
   );
 
@@ -273,4 +291,153 @@ export async function deleteRegistrationFilesForRegistrations(
     },
   });
   return { deletedCount: res.count };
+}
+
+export interface LegacyFileAuditEntry {
+  registrationId: string;
+  bucket: string;
+  objectPath: string;
+  classification:
+    | "verified_legacy"
+    | "unresolved_legacy"
+    | "forged_or_unauthorized";
+}
+
+export interface LegacyFileAuditReport {
+  shop: string;
+  scannedRegistrations: number;
+  nextCursorId: string | null;
+  verifiedLegacy: LegacyFileAuditEntry[];
+  unresolvedLegacy: LegacyFileAuditEntry[];
+  forgedOrUnauthorized: LegacyFileAuditEntry[];
+}
+
+/**
+ * Read-only, bounded inspection of a single shop's registrations against indexed
+ * `RegistrationFile` metadata. Reports unresolved legacy Storage references without
+ * deleting or modifying any database rows or Storage objects.
+ */
+export async function reportUnresolvedLegacyFilesForShop(
+  shop: string,
+  opts?: {
+    db?: Pick<typeof prisma, "registration" | "registrationFile">;
+    limit?: number;
+    cursorId?: string | null;
+  },
+): Promise<LegacyFileAuditReport> {
+  const db = opts?.db ?? prisma;
+  const normalizedShop = normalizeTenantShop(shop);
+  const take = Math.max(1, Math.min(250, Math.floor(opts?.limit ?? 100)));
+  const cursorId = (opts?.cursorId || "").trim();
+
+  const regs = await db.registration.findMany({
+    where: {
+      shop: normalizedShop,
+      ...(cursorId ? { id: { gt: cursorId } } : {}),
+    },
+    orderBy: { id: "asc" },
+    take,
+    select: { id: true, customData: true },
+  });
+
+  const report: LegacyFileAuditReport = {
+    shop: normalizedShop,
+    scannedRegistrations: regs.length,
+    nextCursorId: regs.length === take ? regs[regs.length - 1].id : null,
+    verifiedLegacy: [],
+    unresolvedLegacy: [],
+    forgedOrUnauthorized: [],
+  };
+  if (regs.length === 0) return report;
+
+  const regIds = regs.map((r) => r.id);
+  const fileRows = await db.registrationFile.findMany({
+    where: {
+      shop: normalizedShop,
+      registrationId: { in: regIds },
+      deletedAt: null,
+    },
+    select: {
+      registrationId: true,
+      bucket: true,
+      objectPath: true,
+      migrationStatus: true,
+    },
+  });
+
+  const ownedByKey = new Map<string, { registrationId: string; trusted: boolean }>();
+  for (const f of fileRows) {
+    const trusted = TRUSTED_REGISTRATION_FILE_STATUSES.has(
+      String(f.migrationStatus || "active").trim(),
+    );
+    ownedByKey.set(`${f.bucket}/${f.objectPath}`, {
+      registrationId: f.registrationId,
+      trusted,
+    });
+  }
+
+  const allowedBuckets = getAllowedStorageBuckets();
+
+  for (const reg of regs) {
+    const seen = new Set<string>();
+    for (const raw of extractFileUrlsFromCustomData(reg.customData)) {
+      const parsed = parseStorageReference(raw);
+      if (!parsed) continue;
+      const key = `${parsed.bucket}/${parsed.objectPath}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      if (
+        !allowedBuckets.has(parsed.bucket) ||
+        !isTenantStoragePathAllowedForShop(parsed.objectPath, normalizedShop)
+      ) {
+        report.forgedOrUnauthorized.push({
+          registrationId: reg.id,
+          bucket: parsed.bucket,
+          objectPath: parsed.objectPath,
+          classification: "forged_or_unauthorized",
+        });
+        continue;
+      }
+
+      if (isServerMintedTenantRegistrationPathForShop(parsed.objectPath, normalizedShop)) {
+        const owned = ownedByKey.get(key);
+        if (owned && owned.registrationId !== reg.id) {
+          report.forgedOrUnauthorized.push({
+            registrationId: reg.id,
+            bucket: parsed.bucket,
+            objectPath: parsed.objectPath,
+            classification: "forged_or_unauthorized",
+          });
+        }
+        continue;
+      }
+
+      const owned = ownedByKey.get(key);
+      if (owned && owned.trusted && owned.registrationId === reg.id) {
+        report.verifiedLegacy.push({
+          registrationId: reg.id,
+          bucket: parsed.bucket,
+          objectPath: parsed.objectPath,
+          classification: "verified_legacy",
+        });
+      } else if (owned && owned.registrationId !== reg.id) {
+        report.forgedOrUnauthorized.push({
+          registrationId: reg.id,
+          bucket: parsed.bucket,
+          objectPath: parsed.objectPath,
+          classification: "forged_or_unauthorized",
+        });
+      } else {
+        report.unresolvedLegacy.push({
+          registrationId: reg.id,
+          bucket: parsed.bucket,
+          objectPath: parsed.objectPath,
+          classification: "unresolved_legacy",
+        });
+      }
+    }
+  }
+
+  return report;
 }

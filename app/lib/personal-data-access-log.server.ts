@@ -11,6 +11,7 @@ import type { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import { normalizeTenantShop } from "./b2b-persistence.server";
 import { parsePrivacySettings } from "./privacy-settings";
+import { scheduleBackgroundTask } from "./background-task.server";
 
 export type PersonalDataAccessAction =
   | "view_detail"
@@ -147,4 +148,11 @@ export async function appendPersonalDataAccessLog(
     );
     return { created: false };
   }
+}
+
+/** Fire-and-forget access log that stays alive on Cloudflare Workers. */
+export function schedulePersonalDataAccessLog(
+  input: Parameters<typeof appendPersonalDataAccessLog>[0],
+): void {
+  scheduleBackgroundTask(appendPersonalDataAccessLog(input));
 }

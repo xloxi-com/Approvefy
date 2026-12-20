@@ -488,7 +488,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       resolveMerchantPlanForAdmin(admin, shop),
     ]);
     if (!details) {
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -501,7 +501,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       return { errorKey: "customerNotFound" as const };
     }
 
-    void appendPersonalDataAccessLog({
+    await appendPersonalDataAccessLog({
       shop,
       actorType: "merchant_admin",
       actorId: session?.id ?? null,
@@ -610,7 +610,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       const rawMode = (formData.get("deleteMode") as string | null)?.trim() || "both";
       const deleteMode = rawMode === "shopify" || rawMode === "app" || rawMode === "both" ? rawMode : "both";
       await deleteCustomer(admin, id, deleteMode, shop);
-      void appendPersonalDataAccessLog({
+      await appendPersonalDataAccessLog({
         shop,
         actorType: "merchant_admin",
         actorId: session?.id ?? null,
@@ -1127,9 +1127,25 @@ export default function CustomerDetailPage() {
     return () => window.clearTimeout(timer);
   }, [saveBanner]);
 
+  const activeRegistrationParamId = !("error" in data) && typeof data.id === "string" ? data.id : "";
+
+  const buildAuthenticatedFileProxyUrl = useCallback(
+    (rawUrl: string, fileName: string, inline = false) => {
+      const params = new URLSearchParams({ url: rawUrl, name: fileName });
+      if (activeRegistrationParamId) params.set("registrationId", activeRegistrationParamId);
+      if (inline) params.set("inline", "1");
+      return `/app/download-file?${params.toString()}`;
+    },
+    [activeRegistrationParamId],
+  );
+
   const handleDownload = useCallback(async (url: string, fileName: string) => {
     try {
-      const response = await fetch(url);
+      const proxyUrl = buildAuthenticatedFileProxyUrl(url, fileName, false);
+      const response = await fetch(proxyUrl, { credentials: "include" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1143,7 +1159,7 @@ export default function CustomerDetailPage() {
       console.error("Download failed:", err);
       alert(cdUi.downloadFailed);
     }
-  }, [cdUi.downloadFailed]);
+  }, [buildAuthenticatedFileProxyUrl, cdUi.downloadFailed]);
 
   const initialFormState = registrationFormStateFromLoader(data);
   const [firstName, setFirstName] = useState(initialFormState.firstName);
@@ -1622,7 +1638,7 @@ export default function CustomerDetailPage() {
                   <s-stack direction="inline" gap="base" justifyContent="space-between" alignItems="center">
                     <s-stack direction="inline" gap="small" alignItems="center">
                       {isImage && file.url ? (
-                        <s-thumbnail src={file.url} alt={fname} size="small" />
+                        <s-thumbnail src={buildAuthenticatedFileProxyUrl(file.url, fname, true)} alt={fname} size="small" />
                       ) : (
                         <s-box padding="small-200" background="base" border="base" borderRadius="base">
                           <s-icon type="file" />
@@ -1639,7 +1655,11 @@ export default function CustomerDetailPage() {
                     <s-button-group>
                       {file.url ? (
                         <>
-                          <s-button slot="secondary-actions" href={file.url} target="_blank">
+                          <s-button
+                            slot="secondary-actions"
+                            href={buildAuthenticatedFileProxyUrl(file.url, fname, true)}
+                            target="_blank"
+                          >
                             View
                           </s-button>
                           <s-button

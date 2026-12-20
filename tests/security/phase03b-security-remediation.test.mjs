@@ -206,7 +206,10 @@ describe("Phase 03B — 2. Private Storage Application Adapter, Upload Validatio
       });
 
       // Deletion removes object cleanly (works for both nested object and JSON string customData)
-      await storageMod.deleteSupabaseFilesFromCustomData({ tax_doc: { url: uploaded.url } });
+      await storageMod.deleteSupabaseFilesFromCustomData(
+        { tax_doc: { url: uploaded.url } },
+        { shop: "merchant-alpha.myshopify.com" },
+      );
       const dlAfter = await storageMod.downloadFileFromStorage(uploaded.url);
       assert.equal(dlAfter.ok, false);
       assert.equal(dlAfter.status, 404);
@@ -224,14 +227,14 @@ describe("Phase 03B — 2. Private Storage Application Adapter, Upload Validatio
     assert.match(custFileSrc, /authenticate\.admin\(request\)/);
     assert.match(custFileSrc, /\{\s*id:\s*registrationId as string,\s*shop\s*\}/);
     assert.match(custFileSrc, /\{\s*customerId:\s*id,\s*shop\s*\}/);
-    assert.match(custFileSrc, /"Cache-Control":\s*"private, no-store"/);
+    assert.match(custFileSrc, /"Cache-Control":\s*"private, no-store(?:, max-age=0)?"/);
     assert.match(custFileSrc, /"X-Content-Type-Options":\s*"nosniff"/);
 
     const downloadFileSrc = readAppFile("app/routes/app.download-file.ts");
     assert.match(downloadFileSrc, /authenticate\.admin\(request\)/);
     assert.match(downloadFileSrc, /registrationRowsOwnFileRef/);
     assert.match(downloadFileSrc, /downloadFileFromStorage/);
-    assert.match(downloadFileSrc, /"Cache-Control":\s*"private, no-store"/);
+    assert.match(downloadFileSrc, /"Cache-Control":\s*"private, no-store(?:, max-age=0)?"/);
     assert.match(downloadFileSrc, /"X-Content-Type-Options":\s*"nosniff"/);
     assert.equal(/\bfetch\(\s*fileUrl\b/.test(downloadFileSrc), false);
   });
@@ -316,7 +319,7 @@ describe("Phase 03B — 3. Cross-Tenant Authorization, Safe Company Lifecycle, S
     assert.equal(configSrc.includes('url.searchParams.get("customerShopifyId")'), false);
     assert.equal(configSrc.includes('url.searchParams.get("customerEmail")'), false);
     assert.match(configSrc, /"Cache-Control":\s*"private, no-cache, no-store, must-revalidate"/);
-    assert.match(configSrc, /Vary:\s*"Origin, Cookie"/);
+    assert.match(configSrc, /Vary:\s*"Origin, Cookie(?:, Authorization)?"/);
     assert.equal(configSrc.includes('"Access-Control-Allow-Origin": "*"'), false);
     assert.match(configSrc, /buildConfigEtag\(\s*shop,\s*effectiveLocale/);
 
@@ -422,8 +425,8 @@ describe("Phase 03B — 4. GDPR Compliance Webhooks (HMAC, Tenant Scoping, Post-
 
       const deps = {
         db: mockDb,
-        deleteFiles: async (customData) => {
-          await storageMod.deleteSupabaseFilesFromCustomData(customData);
+        deleteFiles: async (customData, opts) => {
+          await storageMod.deleteSupabaseFilesFromCustomData(customData, opts);
         },
       };
 

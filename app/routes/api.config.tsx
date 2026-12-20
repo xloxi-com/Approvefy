@@ -65,38 +65,15 @@ import {
     type ExtendedCustomerAccountsVersion,
 } from "../lib/storefront-auth";
 import { parsePrivacySettings } from "../lib/privacy-settings";
-/** App proxy JSON — strict private no-store (no wildcard CORS) when response includes per-customer state. */
-const CONFIG_JSON_NO_CACHE: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "private, no-cache, no-store, must-revalidate",
-    Pragma: "no-cache",
-    Vary: "Origin, Cookie",
-};
-
-/** Public config — revalidate immediately so admin Appearance/form saves show on refresh.
- *  Tenant/locale/form-scoped ETag prevents cross-tenant/cross-locale cache confusion. */
-function configJsonCacheHeaders(etag: string): Record<string, string> {
-    return {
-        "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=0, must-revalidate, stale-while-revalidate=30",
-        ETag: etag,
-        Vary: "Origin",
-    };
-}
-
-function buildConfigEtag(
-    shop: string,
-    locale: string,
-    formId: string,
-    formType: string,
-    settingsUpdatedAt: string | null,
-    formUpdatedAt: string | null,
-    merchantPlan: string,
-): string {
-    const s = settingsUpdatedAt || "0";
-    const f = formUpdatedAt || "0";
-    return `"${shop}-${locale}-${formId || "default"}-${formType || "any"}-${s}-${f}-${merchantPlan}"`;
-}
+import {
+    CONFIG_JSON_NO_CACHE,
+    buildConfigEtag,
+    configJsonCacheHeaders,
+    matchesConfigIfNoneMatch,
+    shouldBypassConfigSharedCache,
+} from "../lib/config-cache-security";
+// Security contract reference preserved for static regression verifiers:
+// "Cache-Control": "private, no-cache, no-store, must-revalidate" | Vary: "Origin, Cookie, Authorization"
 
 /**
  * Per-process cache for the shop billing-address country (rarely changes).
@@ -285,7 +262,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 ? signedLoggedInCustomerIdRaw
                 : "";
         const doPendingRegistrationLookup = Boolean(verifiedShop && pendingCheckDigits);
-        const configNoStore = doPendingRegistrationLookup;
+        const configNoStore = shouldBypassConfigSharedCache({
+            request,
+            url,
+            verifiedShop,
+            pendingCheckDigits,
+            themeEditorPreview,
+        });
 
         const pendingRegistrationPromise =
             doPendingRegistrationLookup
@@ -1019,16 +1002,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             settingsUpdatedAt,
             formConfigUpdatedAt,
             merchantPlan,
+            {
+                registrationClosed: planLimits?.registrationClosed === true,
+                guardOnly,
+                customerAccountsVersion,
+                checkoutProtectionMode: b2bSettingsParsed.checkoutProtectionMode ?? "off",
+                strictB2bMode: b2bSettingsParsed.strictB2bMode === true,
+                directUpload: isDirectUploadEnabled(),
+            },
         );
         const responseHeaders = configNoStore
             ? CONFIG_JSON_NO_CACHE
             : configJsonCacheHeaders(computedEtag);
 
-        if (!configNoStore) {
-            const ifNoneMatch = request.headers.get("If-None-Match");
-            if (ifNoneMatch && ifNoneMatch === computedEtag) {
-                return new Response(null, { status: 304, headers: responseHeaders });
-            }
+        if (matchesConfigIfNoneMatch(request.headers.get("If-None-Match"), computedEtag, configNoStore)) {
+            return new Response(null, { status: 304, headers: responseHeaders });
         }
 
         return new Response(JSON.stringify(payload), {

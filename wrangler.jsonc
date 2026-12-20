@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Isolated preview Worker. Do not point this at the existing `approvefy`
+  // placeholder or at Vercel production. Owner approval is required before deploy.
+  "name": "approvefy-preview",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-12-20",
+  // Date >= 2026-08-04 enables Node compatibility; keep the flag explicit because
+  // the Vite plugin warned about node: imports during the Workers SSR build.
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "upload_source_maps": true,
+  "vars": {
+    "APPROVEFY_RUNTIME": "cloudflare",
+    "NODE_ENV": "production",
+    "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
+    // Isolated preview hostname only. Production Shopify URLs stay on Vercel.
+    "SHOPIFY_APP_URL": "https://approvefy-preview.nirojannirojan68.workers.dev",
+    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+    "APPROVEFY_DISABLE_OUTBOUND_EMAIL": "1",
+    "APPROVEFY_PREVIEW_ALLOWED_SHOP": "test-kqnmlfaz.myshopify.com",
+    "APPROVEFY_DURABLE_RATE_LIMIT": "1"
+  },
+  // Required Worker secrets are listed in docs/cloudflare-isolated-preview-plan.md
+  // and `.dev.vars.example`. Do not commit secret values.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // Fail closed until the owner creates an isolated Hyperdrive config.
+      // Never reuse another application's Hyperdrive ID.
+      "id": "1c8fe8a2a9034ada83d59e8bad200b45",
+      // Local wrangler only. Isolated staging Postgres, never production.
+      "localConnectionString": "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging"
+    }
+  ]
+}

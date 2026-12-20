@@ -11,6 +11,7 @@ node_modules
 /app/public/build
 /prisma/dev.sqlite
 /prisma/dev.sqlite-journal
+/prisma/.tmp-workers-schema.prisma
 database.sqlite
 
 .env
@@ -38,6 +39,25 @@ database.sqlite
 .gemini/
 debug-*.log
 app/debug-*.log
+*.log
+!npm-debug.log.example
 tmp_out.txt
 loader_response.html
 .vercel
+
+# Temporary workspaces, cookie jars, and diagnostic dumps (Phase 2 hygiene)
+/tmp/
+tmp/
+*.cookies
+*.cookiejar
+/docs/_generated-*
+/supabase/.temp/
+
+# Cloudflare Workers local secrets & build artifacts (future phase preparation)
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+/build/server/.dev.vars
+worker-configuration.d.ts
+

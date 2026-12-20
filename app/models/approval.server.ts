@@ -3036,7 +3036,10 @@ export async function deleteCustomer(
       await Promise.all(
         regs.map(async (reg) => {
           if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
-            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>);
+            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>, {
+              shop: normalizedShop,
+              registrationId: reg.id,
+            });
           }
         }),
       );
@@ -3044,11 +3047,14 @@ export async function deleteCustomer(
         const regIds = regs.map((r) => r.id);
         const fileRows = await prisma.registrationFile.findMany({
           where: { shop: normalizedShop, registrationId: { in: regIds } },
-          select: { id: true, bucket: true, objectPath: true },
+          select: { id: true, registrationId: true, bucket: true, objectPath: true },
         });
         await Promise.all(
           fileRows.map((f) =>
-            deleteSupabaseFilesFromCustomData({ _file: `storage://${f.bucket}/${f.objectPath}` }).catch(() => {}),
+            deleteSupabaseFilesFromCustomData(
+              { _file: `storage://${f.bucket}/${f.objectPath}` },
+              { shop: normalizedShop, registrationId: f.registrationId },
+            ).catch(() => {}),
           ),
         );
         if (fileRows.length > 0) {

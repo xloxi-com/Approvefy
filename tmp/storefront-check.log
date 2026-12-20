@@ -1,4 +1,0 @@
-
-> check:storefront
-> node scripts/build-storefront-assets.mjs --check
-

@@ -13,6 +13,7 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import fs from "node:fs";
 import path from "node:path";
 import prisma from "../db.server";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
 import {
   ALLOWED_UPLOAD_MIMES,
   MAX_UPLOAD_BYTES,
@@ -20,6 +21,8 @@ import {
   detectFileMagicMime,
   extensionForMime,
   isSafeRelativeStoragePath,
+  isSafeStorageBucketName,
+  isTenantStoragePathAllowedForShop,
   validateUploadedFileBuffer,
 } from "./security.server";
 import {
@@ -75,15 +78,19 @@ export function isDirectUploadEnabled(env: NodeJS.ProcessEnv = process.env): boo
 }
 
 export function getUploadBucket(): string {
-  return (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
+  const raw = (process.env.SUPABASE_UPLOAD_BUCKET || "b2b-uploads").trim() || "b2b-uploads";
+  return isSafeStorageBucketName(raw) ? raw : "b2b-uploads";
 }
 
 export function getLocalStorageRoot(): string | null {
+  // Workers have no durable local disk. Keep private Supabase Storage.
+  if (isCloudflareWorkersRuntime()) return null;
   const dir = (process.env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   return dir ? path.resolve(dir) : null;
 }
 
 export function resolveUploadTransportMode(env: NodeJS.ProcessEnv = process.env): UploadTransportMode {
+  if (isCloudflareWorkersRuntime(env)) return REMOTE_SIGNED_UPLOAD_MODE;
   const dir = (env.APPROVEFY_LOCAL_STORAGE_DIR || "").trim();
   if (dir) return LOCAL_SIGNED_UPLOAD_MODE;
   return REMOTE_SIGNED_UPLOAD_MODE;
@@ -466,10 +473,14 @@ export async function authorizeDirectUpload(
   const cleanupEligibleAt = new Date(tokenValidUntil.getTime() + UPLOAD_CLEANUP_GRACE_MS);
   const intentId = `ui_${randomBytes(16).toString("hex")}`;
   const objectPath = buildTempUploadObjectPath({ shop, intentId, mime });
-  if (!isSafeRelativeStoragePath(objectPath)) {
+  const bucket = getUploadBucket();
+  if (
+    !isSafeStorageBucketName(bucket) ||
+    !isSafeRelativeStoragePath(objectPath) ||
+    !isTenantStoragePathAllowedForShop(objectPath, shop)
+  ) {
     return { ok: false, error: "Generated storage path failed safety validation.", status: 500 };
   }
-  const bucket = getUploadBucket();
   const originalFilename = sanitizeOriginalFilename(input.originalFilename);
 
   try {

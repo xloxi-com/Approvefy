@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { scheduleBackgroundTask } from "./background-task.server";
 import {
   appendApprovalAuditLog,
   type AuditActorType,
@@ -154,6 +155,83 @@ async function loadFormContext(
   };
 }
 
+export async function resolveFlowFormContext(
+  shop: string,
+  customData: unknown,
+  db: DbClient | TxClient = prisma,
+  explicit?: { formId?: string | null; formName?: string | null; formType?: string | null },
+): Promise<{ formId: string | null; formName: string | null; formType: string | null }> {
+  if (explicit && (explicit.formId || explicit.formName || explicit.formType)) {
+    return {
+      formId: explicit.formId ?? null,
+      formName: explicit.formName ?? null,
+      formType: explicit.formType ?? null,
+    };
+  }
+  return loadFormContext(shop, customData, db);
+}
+
+export async function insertSubmittedFlowOutboxInTx(
+  tx: TxClient,
+  args: {
+    shop: string;
+    registrationId: string;
+    form: { formId: string | null; formName: string | null; formType: string | null };
+  },
+): Promise<{ eventId: string; lifecycleSeq: number }> {
+  const shop = normalizeTenantShop(args.shop);
+  await tx.$executeRaw`
+    UPDATE "Registration"
+    SET "flowLifecycleSeq" = 1
+    WHERE id = ${args.registrationId} AND shop = ${shop}
+  `;
+
+  const lifecycleSeq = 1;
+  const eventId = buildFlowEventId("submitted", args.registrationId, lifecycleSeq);
+  const built = buildFlowTriggerPayload("submitted", {
+    registrationId: args.registrationId,
+    formId: args.form.formId,
+    formName: args.form.formName,
+    formType: args.form.formType,
+    registrationStatus: "pending",
+    approvalMethod: "storefront_registration",
+    eventId,
+  });
+  if (!built.ok) {
+    throw new Error(built.error);
+  }
+
+  const outboxId = randomUUID();
+  await tx.$executeRaw`
+    INSERT INTO "FlowOutbox" (
+      id, shop, "registrationId", "eventId", kind, "transitionKey", "lifecycleSeq",
+      handle, payload, status, attempts, "maxAttempts", "nextAttemptAt",
+      "claimGeneration", "dispatchStarted", "payloadScrubbed", "createdAt", "updatedAt"
+    ) VALUES (
+      ${outboxId}, ${shop}, ${args.registrationId}, ${eventId}, ${"submitted"}, ${"none_pending"}, ${lifecycleSeq},
+      ${built.handle}, ${JSON.stringify(built.payload)}::jsonb, ${"queued"}, 0, ${FLOW_OUTBOX_MAX_ATTEMPTS}, NOW(),
+      0, false, false, NOW(), NOW()
+    )
+  `;
+
+  await appendApprovalAuditLog(
+    {
+      shop,
+      registrationId: args.registrationId,
+      operationId: eventId,
+      eventType: flowQueuedEventType("submitted"),
+      previousState: null,
+      newState: "pending",
+      outcome: "started",
+      actorType: "system",
+      metadata: { handle: built.handle, outboxId, lifecycleSeq, durable: true },
+    },
+    tx as unknown as typeof prisma,
+  ).catch(() => {});
+
+  return { eventId, lifecycleSeq };
+}
+
 /**
  * Create registration + submitted outbox row atomically.
  */
@@ -177,14 +255,11 @@ export async function createRegistrationWithSubmittedFlowEvent(args: {
 }): Promise<{ registration: { id: string }; eventId: string; lifecycleSeq: number } | null> {
   const db = args.db ?? prisma;
   const shop = normalizeTenantShop(args.shop);
-  const form =
-    args.formId || args.formName || args.formType
-      ? {
-          formId: args.formId ?? null,
-          formName: args.formName ?? null,
-          formType: args.formType ?? null,
-        }
-      : await loadFormContext(shop, args.data.customData, db);
+  const form = await resolveFlowFormContext(shop, args.data.customData, db, {
+    formId: args.formId,
+    formName: args.formName,
+    formType: args.formType,
+  });
 
   try {
     return await db.$transaction(async (tx) => {
@@ -209,55 +284,11 @@ export async function createRegistrationWithSubmittedFlowEvent(args: {
         select: { id: true },
       });
 
-      // Set lifecycle seq to 1 and insert outbox (create may not know flowLifecycleSeq column yet).
-      await tx.$executeRaw`
-        UPDATE "Registration"
-        SET "flowLifecycleSeq" = 1
-        WHERE id = ${created.id} AND shop = ${shop}
-      `;
-
-      const lifecycleSeq = 1;
-      const eventId = buildFlowEventId("submitted", created.id, lifecycleSeq);
-      const built = buildFlowTriggerPayload("submitted", {
+      const { eventId, lifecycleSeq } = await insertSubmittedFlowOutboxInTx(tx, {
+        shop,
         registrationId: created.id,
-        formId: form.formId,
-        formName: form.formName,
-        formType: form.formType,
-        registrationStatus: "pending",
-        approvalMethod: "storefront_registration",
-        eventId,
+        form,
       });
-      if (!built.ok) {
-        throw new Error(built.error);
-      }
-
-      const outboxId = randomUUID();
-      await tx.$executeRaw`
-        INSERT INTO "FlowOutbox" (
-          id, shop, "registrationId", "eventId", kind, "transitionKey", "lifecycleSeq",
-          handle, payload, status, attempts, "maxAttempts", "nextAttemptAt",
-          "claimGeneration", "dispatchStarted", "payloadScrubbed", "createdAt", "updatedAt"
-        ) VALUES (
-          ${outboxId}, ${shop}, ${created.id}, ${eventId}, ${"submitted"}, ${"none_pending"}, ${lifecycleSeq},
-          ${built.handle}, ${JSON.stringify(built.payload)}::jsonb, ${"queued"}, 0, ${FLOW_OUTBOX_MAX_ATTEMPTS}, NOW(),
-          0, false, false, NOW(), NOW()
-        )
-      `;
-
-      await appendApprovalAuditLog(
-        {
-          shop,
-          registrationId: created.id,
-          operationId: eventId,
-          eventType: flowQueuedEventType("submitted"),
-          previousState: null,
-          newState: "pending",
-          outcome: "started",
-          actorType: "system",
-          metadata: { handle: built.handle, outboxId, lifecycleSeq, durable: true },
-        },
-        tx as unknown as typeof prisma,
-      ).catch(() => {});
 
       return { registration: { id: created.id }, eventId, lifecycleSeq };
     });
@@ -973,16 +1004,19 @@ export function scheduleFlowOutboxDrainBestEffort(args?: {
   shop?: string | null;
   limit?: number;
 }): void {
-  void runFlowOutboxDrainBatch({
-    shop: args?.shop,
-    limit: args?.limit ?? 5,
-    concurrency: 1,
-  }).catch((err) => {
-    console.warn(
-      "[FlowOutbox] opportunistic drain failed:",
-      sanitizeError(err instanceof Error ? err.message : String(err)),
-    );
-  });
+  scheduleBackgroundTask(
+    runFlowOutboxDrainBatch({
+      shop: args?.shop,
+      limit: args?.limit ?? 5,
+      concurrency: 1,
+    }),
+    (err) => {
+      console.warn(
+        "[FlowOutbox] opportunistic drain failed:",
+        sanitizeError(err instanceof Error ? err.message : String(err)),
+      );
+    },
+  );
 }
 
 export async function deleteFlowOutboxForShop(

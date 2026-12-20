@@ -4,12 +4,17 @@
  */
 
 import type { Transporter } from "nodemailer";
+import type { Socket } from "node:net";
 // `nodemailer` is loaded lazily in `buildTransporter` — settings/save endpoints touch
 // this module without ever sending mail, so paying its load cost on every cold start
 // (the import resolves crypto + DNS + zlib helpers) is wasted ms.
 import prisma from "../db.server";
 import { decryptSecretCompat, encryptSecretV2 } from "./crypto.server";
-import { isOutboundEmailDisabled } from "./security.server";
+import { isCloudflareWorkersRuntime } from "./runtime.server";
+import {
+  assertSafePublicSmtpHost,
+  isOutboundEmailDisabled,
+} from "./security.server";
 
 export function encryptSmtpPassword(plain: string): string {
   return encryptSecretV2(plain, "smtp");
@@ -49,6 +54,11 @@ export async function upsertSmtpSettings(
     fromName?: string | null;
   }
 ) {
+  const smtpCheck = await assertSafePublicSmtpHost(data.host, data.port);
+  if (!smtpCheck.ok) {
+    throw new Error(smtpCheck.error);
+  }
+
   const passwordEncrypted =
     data.password != null && data.password !== ""
       ? encryptSmtpPassword(data.password)
@@ -58,8 +68,8 @@ export async function upsertSmtpSettings(
     where: { shop },
     create: {
       shop,
-      host: data.host.trim(),
-      port: data.port,
+      host: smtpCheck.host,
+      port: smtpCheck.port,
       secure: data.secure,
       user: data.user?.trim() || null,
       passwordEncrypted: passwordEncrypted ?? null,
@@ -67,8 +77,8 @@ export async function upsertSmtpSettings(
       fromName: data.fromName?.trim() || null,
     },
     update: {
-      host: data.host.trim(),
-      port: data.port,
+      host: smtpCheck.host,
+      port: smtpCheck.port,
       secure: data.secure,
       user: data.user?.trim() || null,
       fromEmail: data.fromEmail.trim(),
@@ -89,20 +99,71 @@ type SmtpRowForSend = {
   fromName: string | null;
 };
 
+function smtpUsesImplicitTls(port: number): boolean {
+  return port === 465 || port === 2465;
+}
+
 async function buildTransporter(row: SmtpRowForSend): Promise<Transporter> {
   const password = decryptSmtpPassword(row.passwordEncrypted);
   const auth =
     row.user && password
       ? { user: row.user, pass: password }
       : undefined;
-  // Port 587 uses STARTTLS (secure: false); 465 uses implicit TLS (secure: true)
-  const useSecure = row.port === 587 ? false : row.secure;
+  // Port 465/2465 uses implicit TLS. Other allowed submission ports use STARTTLS.
+  const useSecure = smtpUsesImplicitTls(row.port);
   const { default: nodemailer } = await import("nodemailer");
   return nodemailer.createTransport({
     host: row.host,
     port: row.port,
     secure: useSecure,
+    requireTLS: !useSecure,
     auth,
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2",
+      servername: row.host,
+    },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
+    ...(isCloudflareWorkersRuntime()
+      ? {
+          // Workers expose Node net/tls through nodejs_compat. Connect by
+          // hostname so implicit TLS is not attempted against a bare IP.
+          pool: false,
+          getSocket(
+            _options: { host?: string; port?: number },
+            callback: (
+              err: Error | null,
+              socketOptions?: { connection?: Socket; secured?: boolean } | false,
+            ) => void,
+          ) {
+            const host = row.host;
+            const port = row.port;
+            if (useSecure) {
+              void import("node:tls").then(({ connect }) => {
+                const socket = connect({
+                  host,
+                  port,
+                  servername: host,
+                  rejectUnauthorized: true,
+                  minVersion: "TLSv1.2",
+                });
+                socket.once("secureConnect", () =>
+                  callback(null, { connection: socket, secured: true }),
+                );
+                socket.once("error", (error) => callback(error));
+              }, (error: Error) => callback(error));
+              return;
+            }
+            void import("node:net").then(({ connect }) => {
+              const socket = connect({ host, port });
+              socket.once("connect", () => callback(null, { connection: socket }));
+              socket.once("error", (error) => callback(error));
+            }, (error: Error) => callback(error));
+          },
+        }
+      : {}),
   });
 }
 
@@ -152,6 +213,10 @@ export async function sendMailViaSmtp(
     }));
   if (!row) {
     return { success: false, error: "SMTP not configured for this shop. Configure in Settings." };
+  }
+  const smtpCheck = await assertSafePublicSmtpHost(row.host, row.port);
+  if (!smtpCheck.ok) {
+    return { success: false, error: smtpCheck.error };
   }
   const transporter = await buildTransporter(row);
   const to = Array.isArray(options.to) ? options.to : [options.to];

@@ -103,6 +103,7 @@ import {
     parseFormCustomerTagsInput,
 } from "../lib/form-customer-tags";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { markOnboardingFormReviewed } from "../lib/onboarding-status.server";
 import { publishStorefrontFormSnapshotSafe } from "../lib/storefront-form-snapshot.server";
 import {
@@ -2664,7 +2665,7 @@ mutation saveAppConfig($metafields: [MetafieldsSetInput!]!) {
             if (!snapshotPublish.ok) {
                 console.warn("[FormBuilder] storefront form snapshot publish failed:", snapshotPublish.error);
             }
-            void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+            scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                 console.warn("[FormBuilder] ensureRegistrationStorefrontPage after create failed:", err);
             });
             await markOnboardingFormReviewed(shop).catch((err) => {

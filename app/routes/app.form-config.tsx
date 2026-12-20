@@ -14,6 +14,7 @@ import { resolveMerchantPlanForAdmin, type MerchantPlanId } from "../lib/merchan
 import { planAllowsMultipleForms } from "../lib/plan-limits";
 import { enforceFormPlanLimitsForShop } from "../lib/enforce-plan-limits.server";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { DEFAULT_COMPANY_B2B_FORM_NAME, readShowProgressBarForForm } from "../lib/default-form-config";
 import { normalizeFormCustomerTagsFromDb } from "../lib/form-customer-tags.server";
 import { createFormFromTemplate } from "../lib/create-form-from-template.server";
@@ -349,7 +350,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (!newForm.ok) {
                 return { success: false, error: newForm.error };
             }
-            void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+            scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                 console.warn("[FormConfig] ensureRegistrationStorefrontPage after clone failed:", err);
             });
             return { success: true, clonedFormId: newForm.formId };
@@ -377,7 +378,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 return { success: false, error: result.error, code: result.code };
             }
             // Ensure registration page exists; do not enable or publish the new form.
-            void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+            scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                 console.warn(
                     "[FormConfig] ensureRegistrationStorefrontPage after template create failed:",
                     err,
@@ -466,7 +467,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     importPreview: result.preview ?? null,
                 };
             }
-            void ensureRegistrationStorefrontPage(admin, shop).catch((err) => {
+            scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                 console.warn(
                     "[FormConfig] ensureRegistrationStorefrontPage after import failed:",
                     err,

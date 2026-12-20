@@ -8,10 +8,15 @@ import { runAppInstallSetup } from "./lib/app-install.server";
 import { resolveAppOAuthScopes } from "./lib/app-scopes.server";
 import { invalidateAppSubscriptionCache } from "./lib/app-subscription.server";
 import { invalidateMerchantPlanCache } from "./lib/merchant-plan.server";
+import { scheduleBackgroundTask } from "./lib/background-task.server";
 import { FencedPrismaSessionStorage } from "./lib/fenced-prisma-session-storage.server";
 import { prewarmOfflineSessionBeforeAdminAuth } from "./lib/offline-session-prewarm.server";
 import { SHOPIFY_ADMIN_API_VERSION } from "./lib/shopify-api-version";
 import { POLARIS_URL } from "./polaris";
+import {
+  assertPreviewRequestAllowed,
+  assertShopAllowedForPreview,
+} from "./lib/preview-shop-allowlist.server";
 
 /** Canonical app URL; must match Partners `application_url` / redirect URLs for OAuth. */
 function resolveAppUrl(): string {
@@ -60,17 +65,21 @@ const shopify = shopifyApp({
   },
   hooks: {
     afterAuth: async ({ session, admin }) => {
+      assertShopAllowedForPreview(session.shop);
       invalidateAppSubscriptionCache(session.shop);
       invalidateMerchantPlanCache(session.shop);
       // Never block OAuth on Vercel — install setup can take 30s+ (theme API / CLI). Runs again from app layout loader.
-      void runAppInstallSetup(
-        admin,
-        session.shop,
-        session.accessToken,
-        session.scope,
-      ).catch((error) => {
-        console.error("[afterAuth] install setup failed:", error);
-      });
+      scheduleBackgroundTask(
+        runAppInstallSetup(
+          admin,
+          session.shop,
+          session.accessToken,
+          session.scope,
+        ),
+        (error) => {
+          console.error("[afterAuth] install setup failed:", error);
+        },
+      );
     },
   },
   ...(process.env.SHOP_CUSTOM_DOMAIN
@@ -89,40 +98,12 @@ export default shopify;
 export const apiVersion = SHOPIFY_ADMIN_API_VERSION;
 export const addDocumentResponseHeaders = shopify.addDocumentResponseHeaders;
 
-/**
- * Defense-in-depth store allowlist for isolated local development previews.
- * Inactive unless APPROVEFY_DEV_ENV === "local" AND APPROVEFY_DEV_ALLOWED_SHOP is set.
- */
-function getAllowedDevShop(): string | null {
-  if (process.env.APPROVEFY_DEV_ENV?.trim().toLowerCase() !== "local") {
-    return null;
-  }
-  const allowed = process.env.APPROVEFY_DEV_ALLOWED_SHOP?.trim().toLowerCase();
-  return allowed || null;
-}
-
 function assertShopAllowedInDevPreview(shop: string | null | undefined): void {
-  const allowed = getAllowedDevShop();
-  if (!allowed || !shop) return;
-  const normalized = shop.trim().toLowerCase();
-  if (normalized && normalized !== allowed) {
-    throw new Response(
-      `Forbidden: isolated development preview only allows "${allowed}".`,
-      { status: 403 },
-    );
-  }
+  assertShopAllowedForPreview(shop);
 }
 
 function assertRequestAllowedInDevPreview(request: Request): void {
-  const allowed = getAllowedDevShop();
-  if (!allowed) return;
-  try {
-    const url = new URL(request.url);
-    assertShopAllowedInDevPreview(url.searchParams.get("shop"));
-  } catch (err) {
-    if (err instanceof Response) throw err;
-  }
-  assertShopAllowedInDevPreview(request.headers.get("x-shopify-shop-domain"));
+  assertPreviewRequestAllowed(request);
 }
 
 /** One `authenticate.admin` per HTTP request — layout + leaf loaders share the same session lookup. */
@@ -173,8 +154,16 @@ export const unauthenticated = {
     return shopify.unauthenticated.admin(shop);
   },
 };
-export const login = (request: Request) => {
+export const login = async (request: Request) => {
   assertRequestAllowedInDevPreview(request);
+  if (request.method === "POST") {
+    try {
+      const form = await request.clone().formData();
+      assertShopAllowedInDevPreview(String(form.get("shop") || ""));
+    } catch (err) {
+      if (err instanceof Response) throw err;
+    }
+  }
   return shopify.login(request);
 };
 export const registerWebhooks = shopify.registerWebhooks;
