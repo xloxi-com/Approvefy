@@ -33,6 +33,7 @@ const {
   assertPathInsideRecoveryRoot,
   installLoopbackOnlyNetwork,
   isReparsePoint,
+  confineClusterUnixSockets,
   REPO_ROOT,
 } = require("./recovery-workspace.cjs");
 const {
@@ -362,6 +363,7 @@ function provisionMarkerLocally(dataDir, marker) {
 }
 
 function startOwnedCluster({ pgCtl, dataDir, logFile, port }) {
+  confineClusterUnixSockets(dataDir);
   // On Windows, pg_ctl start can hang under spawnSync if the server inherits pipes.
   const result = spawnSync(
     pgCtl,
@@ -369,7 +371,13 @@ function startOwnedCluster({ pgCtl, dataDir, logFile, port }) {
     { encoding: "utf8", stdio: "ignore", timeout: 20000 }
   );
   if (result.error || result.status !== 0) {
-    throw new Error("Recovery PostgreSQL failed to start.");
+    let log = "";
+    try {
+      if (fs.existsSync(logFile)) log = fs.readFileSync(logFile, "utf8").trim();
+    } catch {
+      log = "";
+    }
+    throw new Error(log ? `Recovery PostgreSQL failed to start.\n${log}` : "Recovery PostgreSQL failed to start.");
   }
 }
 
