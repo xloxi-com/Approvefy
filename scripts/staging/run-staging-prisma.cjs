@@ -22,6 +22,7 @@ const { spawnSync } = require("node:child_process");
 const { evaluateDevSafety } = require("../dev-safety-guard.cjs");
 const { resolvePgToolBinary } = require("../db-backup/backup-guard.cjs");
 const staging = require("./setup-local-staging.cjs");
+const { verifyStagingClientEndpoint, assertLiveStagingIdentity } = require("./staging-db-identity.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -81,45 +82,17 @@ function assertStagingTargetSafe(env) {
     throw new Error(`Refusing Prisma execution: safety guard failed:\n- ${verdict.errors.join("\n- ")}`);
   }
 
-  const parsedTarget = new URL(env.DATABASE_URL);
-  const parsedShadow = new URL(env.SHADOW_DATABASE_URL);
-  if (parsedTarget.hostname !== "127.0.0.1" || parsedTarget.port !== String(staging.STAGING_PORT)) {
-    throw new Error(`Refusing non-staging DATABASE_URL target: ${parsedTarget.hostname}:${parsedTarget.port}`);
-  }
-  if (parsedShadow.hostname !== "127.0.0.1" || parsedShadow.port !== String(staging.STAGING_PORT)) {
-    throw new Error(`Refusing non-staging SHADOW_DATABASE_URL target: ${parsedShadow.hostname}:${parsedShadow.port}`);
-  }
+  const target = verifyStagingClientEndpoint(env.DATABASE_URL, staging.STAGING_PORT);
+  if (!target.ok) throw new Error(`DATABASE_URL: ${target.error}`);
+  const shadow = verifyStagingClientEndpoint(env.SHADOW_DATABASE_URL, staging.STAGING_PORT);
+  if (!shadow.ok) throw new Error(`SHADOW_DATABASE_URL: ${shadow.error}`);
 
-  const psql = resolvePgToolBinary("psql").binaryPath;
-  if (!psql) throw new Error("Local psql binary not found.");
-  const targetDb = parsedTarget.pathname.replace(/^\//, "");
-  const check = spawnSync(
-    psql,
-    [
-      "-h",
-      "127.0.0.1",
-      "-p",
-      String(staging.STAGING_PORT),
-      "-U",
-      "postgres",
-      "-d",
-      targetDb,
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-t",
-      "-A",
-      "-c",
-      "SELECT current_database() || '@' || inet_server_port()::text;",
-    ],
-    { encoding: "utf8", env }
-  );
-  if (check.status !== 0) {
-    throw new Error(`Staging DB identity check failed: ${check.stderr || check.stdout}`);
-  }
-  const actual = check.stdout.trim();
-  if (actual !== `${targetDb}@${staging.STAGING_PORT}`) {
-    throw new Error(`Unexpected staging DB identity: ${actual}`);
-  }
+  assertLiveStagingIdentity({
+    psqlPath: resolvePgToolBinary("psql").binaryPath,
+    database: target.database,
+    stagingPort: staging.STAGING_PORT,
+    env,
+  });
 }
 
 function runStagingPrisma(prismaArgs, opts = {}) {

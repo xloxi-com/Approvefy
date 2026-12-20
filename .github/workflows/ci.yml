@@ -32,6 +32,7 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_DB: approvefy_v2_staging
           POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: "-c approvefy.staging_instance_marker=approvefy_isolated_staging_v1"
         ports:
           - 127.0.0.1:55433:5432
         options: >-
@@ -47,6 +48,8 @@ jobs:
       APPROVEFY_DISABLE_OUTBOUND_EMAIL: "1"
       DATABASE_URL: postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging
       DIRECT_URL: postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging
+      # Docker publishes 127.0.0.1:55433 -> container 5432; inet_server_port() reports 5432.
+      APPROVEFY_STAGING_PG_CONTAINER_PORT: "5432"
       SHOPIFY_API_KEY: ci_ephemeral_dummy_shopify_api_key
       SHOPIFY_API_SECRET: ci_ephemeral_dummy_shopify_secret_32_chars_minimum_0000
       SHOPIFY_APP_URL: https://ci-ephemeral.example.invalid
@@ -79,6 +82,9 @@ jobs:
       - name: Apply Prisma migrations to isolated ephemeral PostgreSQL
         run: npx prisma migrate deploy
 
+      - name: Seed synthetic staging tenants (idempotent, guard-verified)
+        run: node scripts/staging/setup-local-staging.cjs --seed-only
+
       - name: Verify internationalization coverage
         run: npm run check:i18n
 
@@ -93,7 +99,8 @@ jobs:
 
       - name: Run Phase 2 security, caching, Storage, and PostgreSQL concurrency suites
         run: >-
-          node --test
+          node --test --test-concurrency=1
+          tests/security/phase2-2-1-ci-staging-harness.test.mjs
           tests/security/phase2-private-storage-security.test.mjs
           tests/security/phase2-config-cache-isolation.test.mjs
           tests/security/phase2-quota-concurrency.test.mjs
@@ -109,7 +116,9 @@ jobs:
           tests/security/dev-safety-guards.test.mjs
 
       - name: Run full repository unit, security, and integration test suite
-        run: npm test
+        # Shared ephemeral staging DB: keep file-level execution serial so phase03b
+        # session assertions cannot race with phase13j7e* Session inserts.
+        run: node --test --test-concurrency=1 "tests/**/*.test.mjs"
 
       - name: Build production SSR and client bundles
         env:
