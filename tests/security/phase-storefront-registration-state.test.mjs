@@ -40,10 +40,13 @@ test("logged-in Liquid first paint holds the registration form", () => {
   assert.match(liquidSrc, /data-approvefy-awaiting-eligibility/);
   assert.match(liquidSrc, /data-approvefy-eligibility-form hidden/);
   assert.match(liquidSrc, /data-approvefy-eligibility-loading/);
+  assert.match(liquidSrc, /approvefy-customer-state-pending/);
+  assert.match(liquidSrc, /data-approvefy-customer-state/);
   assert.match(liquidSrc, /ap-sr-only/);
   assert.match(liquidSrc, /if customer/);
   assert.match(blockSrc, /approvefy-storefront-form/);
   assert.doesNotMatch(liquidSrc, /customer\.tags/);
+  assert.doesNotMatch(liquidSrc, /approvefy-form-loading/);
 });
 
 test("guest Liquid evidence path still renders the form markup", () => {
@@ -161,11 +164,11 @@ test("logged-in init awaits network customerAuth and ignores stale generations",
 });
 
 test("approved\/pending\/rejected hard refresh cannot paint cached status HTML", () => {
-  assert.match(embedSrc, /if \(cfg\.customerLoggedIn === true\) return;/);
-  assert.match(embedSrc, /customer_approval_rendered_form_v21_/);
+  assert.doesNotMatch(embedSrc, /customer_approval_rendered_form_v21_/);
+  assert.doesNotMatch(embedSrc, /paintCachedFormHtmlEarly/);
   assert.match(embedSrc, /customer_approval_config_v21_/);
   assert.doesNotMatch(embedSrc, /localStorage\.getItem\(htmlKey\)/);
-  assert.match(jsSrc, /if \(cfg\.customerLoggedIn\) return '';/);
+  assert.doesNotMatch(jsSrc, /customer_approval_rendered_form_/);
   assert.match(jsSrc, /approvefy-status-panel/);
   assert.doesNotMatch(jsSrc, /localStorage\.setItem\(FORM_HTML_CACHE_KEY/);
   assert.match(embedSrc, /if \(cfg\.customerLoggedIn === true\) throw err;/);
@@ -236,19 +239,36 @@ test("tab focus and bfcache revalidate without discarding a stable resolved UI",
 test("obsolete v15 cache scan and duplicate form cache writes are gone", () => {
   assert.doesNotMatch(jsSrc, /customer_approval_config_v15_/);
   assert.doesNotMatch(jsSrc, /approvefy_config_/);
+  assert.doesNotMatch(jsSrc, /readCachedRenderedFormHtml/);
+  assert.doesNotMatch(jsSrc, /writeCachedRenderedFormHtml/);
 });
 
 test("resolved registration states stay mutually exclusive in the stamp helper", () => {
   const stampSrc = extractFunction(jsSrc, "stampResolvedRegistrationUi");
   const cssSrc = read("extensions-src/registration-form/styles/registration-form.css");
-  assert.match(stampSrc, /data-approvefy-eligibility-loading/);
-  assert.match(stampSrc, /data-approvefy-eligibility-form/);
+  assert.match(jsSrc, /function hideCustomerStateChrome/);
+  assert.match(jsSrc, /data-approvefy-eligibility-loading/);
+  assert.match(jsSrc, /data-approvefy-eligibility-form/);
   assert.match(stampSrc, /state !== 'eligible'/);
   assert.match(cssSrc, /\[data-approvefy-eligibility-loading\]\[hidden\]/);
   assert.match(cssSrc, /\[data-approvefy-eligibility-fallback\]\[hidden\]/);
+  assert.match(cssSrc, /min-height: 3rem/);
+  assert.doesNotMatch(cssSrc, /approvefy-form-loading/);
+  assert.doesNotMatch(cssSrc, /min-height: 12rem/);
+  assert.match(jsSrc, /function paintStatusIntoMount/);
+  assert.match(jsSrc, /paintStatusIntoMount\(pm, htmlStr\)/);
+  assert.match(jsSrc, /paintStatusIntoMount\(approvedMount, approvedHTML\)/);
+  assert.doesNotMatch(jsSrc, /approvedMount\.innerHTML = approvedHTML/);
+  assert.doesNotMatch(jsSrc, /pm\.innerHTML = htmlStr/);
   assert.match(jsSrc, /stampResolvedRegistrationUi\('approved'\)/);
   assert.match(jsSrc, /stampResolvedRegistrationUi\('eligible'\)/);
   assert.match(jsSrc, /stampResolvedRegistrationUi\('loading_error'\)/);
   assert.match(jsSrc, /'rejected'/);
   assert.match(jsSrc, /'pending'/);
+});
+
+test("embed starts the authenticated config request with high fetch priority", () => {
+  assert.match(embedSrc, /priority = 'high'/);
+  assert.match(embedSrc, /window\.__approvefyConfigPromise = startNetworkConfig/);
+  assert.match(jsSrc, /canReusePrefetch/);
 });

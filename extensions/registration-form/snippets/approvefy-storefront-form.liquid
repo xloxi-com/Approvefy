@@ -161,16 +161,16 @@
   >
     {%- if hold_logged_in_form -%}
       <div
-        class="approvefy-form-loading"
+        class="approvefy-customer-state-pending"
         data-approvefy-eligibility-loading
         role="status"
         aria-live="polite"
         aria-busy="true"
       >
-        <p class="form-description ap-sr-only">{{ loading_text | escape }}</p>
+        <p class="ap-sr-only">{{ loading_text | escape }}</p>
       </div>
       <div
-        class="approvefy-form-loading"
+        class="approvefy-customer-state-retry"
         data-approvefy-eligibility-fallback
         hidden
         role="alert"
@@ -272,6 +272,7 @@
     </form>
     {%- if hold_logged_in_form -%}
       </div>
+      <div data-approvefy-customer-state hidden></div>
     {%- endif -%}
   </div>
   <script type="application/json" id="{{ snap_script_id | escape }}" data-approvefy-storefront-snapshot>

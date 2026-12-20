@@ -402,24 +402,23 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   }
 }
 
-/* 4. Loading & Spinner States */
-[data-approvefy-registration-root] .approvefy-form-loading,
-[data-approvefy-registration-block] .approvefy-form-loading,
-[data-approvefy-registration-root].is-loading {
-  min-height: 12rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* 4. Compact unresolved customer-state region — card chrome stays visible */
+[data-approvefy-eligibility-loading]:not([hidden]),
+.approvefy-customer-state-pending:not([hidden]) {
+  min-height: 3rem;
+  display: block;
 }
 [data-approvefy-eligibility-form][hidden],
 [data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-form],
 [data-approvefy-eligibility-loading][hidden],
-[data-approvefy-eligibility-fallback][hidden] {
+[data-approvefy-eligibility-fallback][hidden],
+[data-approvefy-customer-state][hidden] {
   display: none !important;
 }
 [data-approvefy-eligibility-error],
-[data-approvefy-eligibility-fallback]:not([hidden]) {
-  min-height: 12rem;
+[data-approvefy-eligibility-fallback]:not([hidden]),
+.approvefy-customer-state-retry:not([hidden]) {
+  min-height: 3rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -428,9 +427,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   text-align: center;
 }
 
-[data-approvefy-registration-root].is-loading .form-description { margin-bottom: 0; display: flex; align-items: center; justify-content: center; }
 .custom-loading-row, #btn-loading.custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.custom-loading-spinner { width: 32px; height: 32px; border-radius: 999px; border: 2.5px solid #e2e8f0; border-top-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); animation: custom-spin 0.65s linear infinite; }
 .custom-btn-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff; animation: custom-spin 0.65s linear infinite; flex-shrink: 0; }
 @keyframes custom-spin { to { transform: rotate(360deg); } }
 
