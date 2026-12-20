@@ -2,6 +2,18 @@ import type { MerchantPlanId } from "./merchant-plan.server";
 import type { PricingTierId } from "./pricing-tiers";
 import { SUBSCRIPTION_AMOUNT_USD } from "./billing-plans";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
+import {
+  canUseVerifiedBillingFallback,
+  isFailClosedBillingLookupFailure,
+  isTrialEligibleFromHistory,
+  pickActiveSubscription,
+  pickPendingSubscription,
+  planFromSubscription,
+  resolveTrialDisplay,
+  type BillingSnapshot,
+  type ShopifySubscriptionRecord,
+} from "./billing-lifecycle";
+import prisma from "../db.server";
 
 /** Map active subscription USD price to our plan id (matches Pricing page amounts). */
 export function planFromRecurringUsd(amount: number, currencyCode: string): PricingTierId | null {
@@ -19,9 +31,14 @@ export type AdminGraphql = (
 ) => Promise<Response>;
 
 const SUBSCRIPTION_CACHE_TTL_MS = CACHE_TTL.billingStatus;
+const INACTIVE_BILLING_CACHE_TTL_MS = 15_000;
 
 function billingCacheKey(shop: string): string {
   return shopKey(shop, "billingStatus");
+}
+
+function billingSnapshotCacheKey(shop: string): string {
+  return shopKey(shop, "billingSnapshot");
 }
 
 /** Local QA: skip install-time billing gate (does not affect Shopify billing itself). */
@@ -40,14 +57,20 @@ export function isBillingExemptAppPath(pathname: string): boolean {
 
 export function invalidateAppSubscriptionCache(shop: string): void {
   const key = (shop || "").trim().toLowerCase();
-  if (key) invalidateCache(billingCacheKey(key));
+  if (!key) return;
+  invalidateCache(billingCacheKey(key));
+  invalidateCache(billingSnapshotCacheKey(key));
 }
 
 /** Populate billing + merchant-plan caches after a fresh Shopify read (avoids invalidate-then-refetch). */
 export function warmBillingCaches(shop: string, plan: MerchantPlanId | null): void {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return;
-  setCache(billingCacheKey(key), plan != null, SUBSCRIPTION_CACHE_TTL_MS);
+  setCache(
+    billingCacheKey(key),
+    plan != null,
+    plan != null ? SUBSCRIPTION_CACHE_TTL_MS : INACTIVE_BILLING_CACHE_TTL_MS,
+  );
   if (plan) {
     setCache(shopKey(key, "merchantPlan"), plan, CACHE_TTL.merchantPlan);
   } else {
@@ -55,113 +78,260 @@ export function warmBillingCaches(shop: string, plan: MerchantPlanId | null): vo
   }
 }
 
-const subscriptionInflight = new Map<string, Promise<MerchantPlanId | null>>();
-
-function parseActiveSubscriptionPlan(
-  subs: Array<{
-    name?: string | null;
-    status?: string;
-    lineItems?: Array<{
-      plan?: {
-        pricingDetails?: {
-          __typename?: string;
-          price?: { amount?: unknown; currencyCode?: string };
-        };
-      };
-    }>;
-  }>,
-): PricingTierId | null {
-  const active = subs.find((s) => (s.status ?? "").toUpperCase() === "ACTIVE");
-  if (!active) return null;
-
-  let detected: PricingTierId | null = null;
-  const subName = (active.name ?? "").toLowerCase();
-  if (subName.includes("premium")) detected = "premium";
-  else if (subName.includes("standard")) detected = "standard";
-  else if (subName.includes("basic")) detected = "basic";
-
-  if (!detected && active.lineItems?.length) {
-    outer: for (const li of active.lineItems) {
-      const d = li.plan?.pricingDetails;
-      if (!d || d.__typename !== "AppRecurringPricing") continue;
-      const amountRaw = d.price?.amount;
-      const code = (d.price?.currencyCode ?? "").toUpperCase();
-      const amount =
-        typeof amountRaw === "number"
-          ? amountRaw
-          : typeof amountRaw === "string"
-            ? Number.parseFloat(amountRaw)
-            : NaN;
-      if (!Number.isFinite(amount)) continue;
-      const p = planFromRecurringUsd(amount, code);
-      if (p) {
-        detected = p;
-        break outer;
+const SUBSCRIPTION_FIELDS = `
+  id
+  name
+  status
+  test
+  trialDays
+  createdAt
+  currentPeriodEnd
+  lineItems {
+    plan {
+      pricingDetails {
+        __typename
+        ... on AppRecurringPricing {
+          price {
+            amount
+            currencyCode
+          }
+        }
       }
     }
   }
+`;
 
-  return detected;
+const subscriptionInflight = new Map<string, Promise<BillingSnapshot>>();
+
+function emptySnapshot(ok: boolean, state: BillingSnapshot["state"]): BillingSnapshot {
+  return {
+    ok,
+    state,
+    plan: null,
+    subscriptionId: null,
+    status: null,
+    trialDays: null,
+    createdAt: null,
+    currentPeriodEnd: null,
+    test: null,
+    pendingPlan: null,
+    trialEligible: ok ? true : null,
+    trialActive: false,
+    trialEndsAt: null,
+    historyComplete: ok,
+  };
 }
 
-/** Reads Shopify active app subscription for the current installation (no DB write). */
-export async function queryActiveAppSubscriptionPlan(
+const HISTORY_PAGE_SIZE = 50;
+const HISTORY_MAX_PAGES = 20;
+
+type HistoryPage = {
+  nodes: ShopifySubscriptionRecord[];
+  hasNextPage: boolean;
+  endCursor: string | null;
+};
+
+async function fetchSubscriptionHistory(
+  admin: { graphql: AdminGraphql },
+): Promise<{ nodes: ShopifySubscriptionRecord[]; complete: boolean }> {
+  const nodes: ShopifySubscriptionRecord[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
+    const response = await admin.graphql(
+      `#graphql
+      query AppBillingHistoryPage($after: String) {
+        currentAppInstallation {
+          allSubscriptions(first: ${HISTORY_PAGE_SIZE}, after: $after) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+            nodes { ${SUBSCRIPTION_FIELDS} }
+          }
+        }
+      }`,
+      { variables: { after } },
+    );
+    const json = (await response.json()) as {
+      errors?: Array<{ message?: string }>;
+      data?: {
+        currentAppInstallation?: {
+          allSubscriptions?: {
+            pageInfo?: { hasNextPage?: boolean | null; endCursor?: string | null };
+            nodes?: ShopifySubscriptionRecord[];
+          };
+        };
+      };
+    };
+    if (json.errors?.length || !json.data?.currentAppInstallation?.allSubscriptions) {
+      return { nodes, complete: false };
+    }
+    const connection = json.data.currentAppInstallation.allSubscriptions;
+    nodes.push(...(connection.nodes ?? []));
+    const pageInfo: HistoryPage = {
+      nodes: connection.nodes ?? [],
+      hasNextPage: Boolean(connection.pageInfo?.hasNextPage),
+      endCursor: connection.pageInfo?.endCursor ?? null,
+    };
+    if (!pageInfo.hasNextPage) return { nodes, complete: true };
+    if (!pageInfo.endCursor) return { nodes, complete: false };
+    after = pageInfo.endCursor;
+  }
+  return { nodes, complete: false };
+}
+
+function snapshotFromRecords(
+  activeSubs: ShopifySubscriptionRecord[],
+  history: ShopifySubscriptionRecord[],
+  historyComplete: boolean,
+): BillingSnapshot {
+  const pending = pickPendingSubscription([...activeSubs, ...history]);
+  const active = pickActiveSubscription(activeSubs);
+  const trialEligible = historyComplete ? isTrialEligibleFromHistory(history) : null;
+  if (!active) {
+    return {
+      ...emptySnapshot(true, pending ? "pending" : "none"),
+      pendingPlan: planFromSubscription(pending),
+      trialEligible,
+      historyComplete,
+    };
+  }
+  const plan = planFromSubscription(active);
+  const trial = resolveTrialDisplay({
+    status: active.status ?? null,
+    trialDays: typeof active.trialDays === "number" ? active.trialDays : null,
+    createdAt: active.createdAt ?? null,
+    currentPeriodEnd: active.currentPeriodEnd ?? null,
+  });
+  return {
+    ok: true,
+    state: plan ? "active" : "none",
+    plan,
+    subscriptionId: active.id ?? null,
+    status: active.status ?? null,
+    trialDays: typeof active.trialDays === "number" ? active.trialDays : null,
+    createdAt: active.createdAt ?? null,
+    currentPeriodEnd: active.currentPeriodEnd ?? null,
+    test: typeof active.test === "boolean" ? active.test : null,
+    pendingPlan: planFromSubscription(pending),
+    trialEligible,
+    trialActive: trial.trialActive,
+    trialEndsAt: trial.trialEndsAt,
+    historyComplete,
+  };
+}
+
+async function readVerifiedFallback(shop: string): Promise<PricingTierId | null> {
+  try {
+    const row = await prisma.appSettings.findUnique({
+      where: { shop },
+      select: { billingVerifiedPlan: true, billingVerifiedAt: true },
+    });
+    return canUseVerifiedBillingFallback({
+      verifiedPlan: row?.billingVerifiedPlan,
+      verifiedAt: row?.billingVerifiedAt,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function persistVerifiedBillingState(
+  shop: string,
+  plan: PricingTierId | null,
+): Promise<void> {
+  const key = (shop || "").trim().toLowerCase();
+  if (!key) return;
+  try {
+    await prisma.appSettings.upsert({
+      where: { shop: key },
+      create: {
+        shop: key,
+        billingVerifiedPlan: plan,
+        billingVerifiedAt: new Date(),
+        ...(plan ? { merchantPlan: plan } : {}),
+      },
+      update: {
+        billingVerifiedPlan: plan,
+        billingVerifiedAt: new Date(),
+      },
+    });
+  } catch {
+    /* Persistence is best-effort; Shopify remains the source of truth. */
+  }
+}
+
+/** Reads Shopify subscription state for the current installation. */
+export async function queryBillingSnapshot(
   admin: { graphql: AdminGraphql },
   shop?: string,
-): Promise<MerchantPlanId | null> {
+): Promise<BillingSnapshot> {
   const inflightKey = (shop || "").trim().toLowerCase() || "__session__";
   const existing = subscriptionInflight.get(inflightKey);
   if (existing) return existing;
 
-  const promise = (async (): Promise<MerchantPlanId | null> => {
+  const promise = (async (): Promise<BillingSnapshot> => {
     try {
       const response = await admin.graphql(
         `#graphql
-        query ActiveAppSubscriptionPrice {
+        query AppBillingSnapshot {
           currentAppInstallation {
-            activeSubscriptions {
-              name
-              status
-              lineItems {
-                plan {
-                  pricingDetails {
-                    __typename
-                    ... on AppRecurringPricing {
-                      price {
-                        amount
-                        currencyCode
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            activeSubscriptions { ${SUBSCRIPTION_FIELDS} }
           }
         }`,
       );
       const json = (await response.json()) as {
+        errors?: Array<{ message?: string }>;
         data?: {
           currentAppInstallation?: {
-            activeSubscriptions?: Array<{
-              name?: string | null;
-              status?: string;
-              lineItems?: Array<{
-                plan?: {
-                  pricingDetails?: {
-                    __typename?: string;
-                    price?: { amount?: unknown; currencyCode?: string };
-                  };
-                };
-              }>;
-            }>;
+            activeSubscriptions?: ShopifySubscriptionRecord[];
           };
         };
       };
-
-      const subs = json?.data?.currentAppInstallation?.activeSubscriptions ?? [];
-      return parseActiveSubscriptionPlan(subs);
-    } catch {
-      return null;
+      if (json.errors?.length || !json.data?.currentAppInstallation) {
+        const shopKeyNorm = shop ? shop.trim().toLowerCase() : "";
+        if (
+          isFailClosedBillingLookupFailure({
+            errors: json.errors,
+            installationMissing: !json.errors?.length && !json.data?.currentAppInstallation,
+          })
+        ) {
+          if (shopKeyNorm) await persistVerifiedBillingState(shopKeyNorm, null);
+          return emptySnapshot(false, "unknown");
+        }
+        const fallback = shopKeyNorm ? await readVerifiedFallback(shopKeyNorm) : null;
+        if (fallback) {
+          return {
+            ...emptySnapshot(false, "unknown"),
+            plan: fallback,
+            trialEligible: null,
+            historyComplete: false,
+          };
+        }
+        return emptySnapshot(false, "unknown");
+      }
+      const history = await fetchSubscriptionHistory(admin);
+      return snapshotFromRecords(
+        json.data.currentAppInstallation.activeSubscriptions ?? [],
+        history.nodes,
+        history.complete,
+      );
+    } catch (error) {
+      const shopKeyNorm = shop ? shop.trim().toLowerCase() : "";
+      if (isFailClosedBillingLookupFailure({ thrown: error })) {
+        if (shopKeyNorm) await persistVerifiedBillingState(shopKeyNorm, null);
+        return emptySnapshot(false, "unknown");
+      }
+      const fallback = shopKeyNorm ? await readVerifiedFallback(shopKeyNorm) : null;
+      if (fallback) {
+        return {
+          ...emptySnapshot(false, "unknown"),
+          plan: fallback,
+          trialEligible: null,
+          historyComplete: false,
+        };
+      }
+      return emptySnapshot(false, "unknown");
     }
   })();
 
@@ -171,6 +341,21 @@ export async function queryActiveAppSubscriptionPlan(
   } finally {
     subscriptionInflight.delete(inflightKey);
   }
+}
+
+function parseActiveSubscriptionPlan(subs: ShopifySubscriptionRecord[]): PricingTierId | null {
+  return planFromSubscription(pickActiveSubscription(subs));
+}
+
+/** Reads Shopify active app subscription for the current installation (no DB write). */
+export async function queryActiveAppSubscriptionPlan(
+  admin: { graphql: AdminGraphql },
+  shop?: string,
+): Promise<MerchantPlanId | null> {
+  const snapshot = await queryBillingSnapshot(admin, shop);
+  if (snapshot.plan) return snapshot.plan;
+  if (!snapshot.ok) return snapshot.plan;
+  return parseActiveSubscriptionPlan([]);
 }
 
 export async function shopHasActiveAppSubscription(
@@ -186,9 +371,32 @@ export async function shopHasActiveAppSubscription(
   const cached = getCache<boolean>(cacheKey);
   if (cached !== undefined) return cached;
 
-  const plan = await queryActiveAppSubscriptionPlan(admin, key);
-  const active = plan != null;
-  warmBillingCaches(key, plan);
-  return active;
+  const snapshot = await queryBillingSnapshot(admin, key);
+  setCache(billingSnapshotCacheKey(key), snapshot, SUBSCRIPTION_CACHE_TTL_MS);
+  if (snapshot.plan) {
+    warmBillingCaches(key, snapshot.plan);
+    if (snapshot.ok) await persistVerifiedBillingState(key, snapshot.plan);
+    return true;
+  }
+  if (!snapshot.ok) {
+    return false;
+  }
+  warmBillingCaches(key, null);
+  await persistVerifiedBillingState(key, null);
+  return false;
 }
 
+export async function getCachedOrFreshBillingSnapshot(
+  admin: { graphql: AdminGraphql },
+  shop: string,
+  force = false,
+): Promise<BillingSnapshot> {
+  const key = (shop || "").trim().toLowerCase();
+  if (!force && key) {
+    const cached = getCache<BillingSnapshot>(billingSnapshotCacheKey(key));
+    if (cached) return cached;
+  }
+  const snapshot = await queryBillingSnapshot(admin, key);
+  if (key) setCache(billingSnapshotCacheKey(key), snapshot, SUBSCRIPTION_CACHE_TTL_MS);
+  return snapshot;
+}

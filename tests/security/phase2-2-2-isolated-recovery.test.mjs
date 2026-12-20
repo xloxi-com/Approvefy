@@ -547,7 +547,7 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       assert.notEqual(dup.status, 0, "idempotent unique event id must still reject duplicates");
 
       const tracked = fs.readdirSync(path.join(repoRoot, "prisma", "migrations")).filter((n) => fs.statSync(path.join(repoRoot, "prisma", "migrations", n)).isDirectory());
-      assert.equal(tracked.length, 35);
+      assert.equal(tracked.length, 36);
       assert.equal(tracked.includes("20261206163000_phase04c_flow_outbox"), true);
 
       const after = stagingSnapshot();

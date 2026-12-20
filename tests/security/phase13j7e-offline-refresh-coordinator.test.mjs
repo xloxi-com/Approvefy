@@ -343,7 +343,7 @@ test("credential redaction preserved on diagnostic route", () => {
   assert.match(diag, /Arbitrary GraphQL documents are rejected/);
 });
 
-test("staging migration count is 35", () => {
+test("staging migration count is 36", () => {
   const psql = resolvePgToolBinary("psql").binaryPath;
   const r = spawnSync(
     psql,
@@ -364,5 +364,5 @@ test("staging migration count is 35", () => {
     { encoding: "utf8" },
   );
   assert.equal(r.status, 0);
-  assert.equal(r.stdout.trim(), "35");
+  assert.equal(r.stdout.trim(), "36");
 });

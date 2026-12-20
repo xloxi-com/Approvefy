@@ -32,6 +32,8 @@ import {
 } from "../lib/shopify-embed-navigation";
 import { billingSubscribeAction } from "../lib/billing-subscribe.server";
 import { openBillingConfirmationUrl } from "../lib/open-billing-confirmation.client";
+import { getCachedOrFreshBillingSnapshot } from "../lib/app-subscription.server";
+import { defaultSelectedPlan } from "../lib/billing-lifecycle";
 
 type BillingSubscribeResponse =
   | { ok: true; confirmationUrl: string }
@@ -49,6 +51,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const subscribedPlan = billingReturned
     ? await syncMerchantPlanAfterBillingApproval(admin, shop)
     : await syncMerchantPlanFromActiveSubscription(admin, shop);
+  const billingSnapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true);
 
   /** Billing return (including legacy /app/pricing URLs) — go straight to Home when active. */
   if (billingReturned && subscribedPlan != null) {
@@ -61,7 +64,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shop,
   });
 
-  return { billingReturned, embeddedHost, shop, subscribedPlan };
+  return {
+    billingReturned,
+    embeddedHost,
+    shop,
+    subscribedPlan,
+    selectedPlan: defaultSelectedPlan(subscribedPlan),
+    trialEligible: billingSnapshot.trialEligible === true,
+    trialActive: billingSnapshot.trialActive,
+    trialEndsAt: billingSnapshot.trialEndsAt,
+    currentPeriodEnd: billingSnapshot.currentPeriodEnd,
+    pendingApproval: billingSnapshot.state === "pending" || Boolean(billingSnapshot.pendingPlan),
+  };
 };
 
 export const action = (args: ActionFunctionArgs) => billingSubscribeAction(args);
@@ -80,7 +94,14 @@ export default function PricingPage() {
     embeddedHost: hostFromLoader,
     shop,
     subscribedPlan,
+    selectedPlan: selectedPlanFromLoader,
+    trialEligible,
+    trialActive,
+    trialEndsAt,
+    currentPeriodEnd,
+    pendingApproval,
   } = useLoaderData<typeof loader>();
+  const [selectedPlan, setSelectedPlan] = useState<PricingTierId>(selectedPlanFromLoader);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const revalidator = useRevalidator();
@@ -161,6 +182,10 @@ export default function PricingPage() {
     navigate(mergeEmbedParamsForAppPath("/app", searchParams), { replace: true });
   }, [billingReturned, subscribedPlan, navigate, searchParams, revalidator]);
 
+  useEffect(() => {
+    setSelectedPlan(selectedPlanFromLoader);
+  }, [selectedPlanFromLoader]);
+
   const billingError =
     fetcher.state === "idle" && fetcher.data && !fetcher.data.ok
       ? fetcher.data.error
@@ -198,6 +223,29 @@ export default function PricingPage() {
           </s-banner>
         ) : null}
 
+        {pendingApproval && subscribedPlan == null ? (
+          <s-banner tone="warning" heading={pricingUi.pendingBanner}>
+            <s-paragraph>{pricingUi.pendingBannerBody}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        {subscribedPlan != null && trialActive && trialEndsAt ? (
+          <s-banner tone="info" heading={pricingUi.trialEndsOn.replace("{date}", trialEndsAt.slice(0, 10))}>
+            <s-paragraph>
+              {pricingUi.trialEndsOn.replace("{date}", trialEndsAt.slice(0, 10))}
+            </s-paragraph>
+          </s-banner>
+        ) : subscribedPlan != null && currentPeriodEnd ? (
+          <s-banner
+            tone="info"
+            heading={pricingUi.currentPeriodEndsOn.replace("{date}", currentPeriodEnd.slice(0, 10))}
+          >
+            <s-paragraph>
+              {pricingUi.currentPeriodEndsOn.replace("{date}", currentPeriodEnd.slice(0, 10))}
+            </s-paragraph>
+          </s-banner>
+        ) : null}
+
         {billingError ? (
           <s-banner tone="critical" heading={pricingUi.billingFailedBanner}>
             <s-paragraph>{billingError}</s-paragraph>
@@ -218,10 +266,24 @@ export default function PricingPage() {
           >
             {pricingTiers.map((tier) => {
               const isCurrentPlan = subscribedPlan != null && tier.id === subscribedPlan;
+              const isSelected = selectedPlan === tier.id;
               const isLoading =
                 !isCurrentPlan && fetcher.state !== "idle" && billingSubmittingTier === tier.id;
+              const ctaLabel = isCurrentPlan
+                ? adminUi.currentPlan
+                : trialEligible
+                  ? pricingUi.startTrialCta
+                  : pricingUi.subscribeCta;
               return (
-                <s-section key={tier.id}>
+                <s-clickable
+                  key={tier.id}
+                  accessibilityLabel={tier.name}
+                  padding="none"
+                  border={isSelected ? "base" : "none"}
+                  borderRadius="base"
+                  onClick={() => setSelectedPlan(tier.id)}
+                >
+                <s-section>
                   <s-stack gap="base" blockSize="100%" justifyContent="space-between">
                     <s-stack gap="base">
                       <s-stack gap="small-200">
@@ -234,6 +296,8 @@ export default function PricingPage() {
                           <s-heading>{tier.name}</s-heading>
                           {isCurrentPlan ? (
                             <s-badge tone="success">{pricingUi.currentBadge}</s-badge>
+                          ) : isSelected ? (
+                            <s-badge tone="info">{pricingUi.selectedBadge}</s-badge>
                           ) : tier.badge ? (
                             <s-badge tone="info">{localizedTierBadge(tier.badge, pricingUi)}</s-badge>
                           ) : null}
@@ -245,6 +309,11 @@ export default function PricingPage() {
                           </s-text>
                           <s-text color="subdued">{localizedTierPeriodNote(tier, pricingUi)}</s-text>
                         </s-stack>
+                        {trialEligible && subscribedPlan == null ? (
+                          <s-text color="subdued">
+                            {pricingUi.monthlyAfterTrial.replace("{price}", tier.priceDisplay)}
+                          </s-text>
+                        ) : null}
                       </s-stack>
 
                       <s-divider />
@@ -267,13 +336,19 @@ export default function PricingPage() {
                     <s-stack gap="small-200" alignItems="center">
                       <s-button
                         variant={
-                          isCurrentPlan ? "secondary" : tier.highlight ? "primary" : "secondary"
+                          isCurrentPlan ? "secondary" : isSelected || tier.highlight ? "primary" : "secondary"
                         }
                         inlineSize="fill"
                         loading={isLoading}
-                        disabled={isCurrentPlan || fetcher.state !== "idle" || !resolvedEmbedHost}
+                        disabled={
+                          isCurrentPlan ||
+                          pendingApproval ||
+                          fetcher.state !== "idle" ||
+                          !resolvedEmbedHost
+                        }
                         onClick={() => {
-                          if (isCurrentPlan || !resolvedEmbedHost) return;
+                          if (isCurrentPlan || pendingApproval || !resolvedEmbedHost) return;
+                          setSelectedPlan(tier.id);
                           markBillingReturnPending();
                           setBillingSubmittingTier(tier.id);
                           fetcher.submit(
@@ -282,12 +357,15 @@ export default function PricingPage() {
                           );
                         }}
                       >
-                        {isCurrentPlan ? adminUi.currentPlan : tier.ctaLabel}
+                        {ctaLabel}
                       </s-button>
-                      <s-text color="subdued">{pricingUi.trialNote}</s-text>
+                      <s-text color="subdued">
+                        {trialEligible ? pricingUi.trialNote : pricingUi.trialUnavailableNote}
+                      </s-text>
                     </s-stack>
                   </s-stack>
                 </s-section>
+                </s-clickable>
               );
             })}
           </s-grid>

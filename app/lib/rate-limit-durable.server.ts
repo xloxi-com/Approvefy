@@ -38,6 +38,8 @@ export const RATE_LIMIT_SCOPES = [
   "upload_auth_shop",
   "upload_verify_shop",
   "upload_put_shop",
+  /** Serializes Shopify appSubscriptionCreate per shop across Worker isolates. */
+  "billing_create_shop",
 ] as const;
 
 export type RateLimitScope = (typeof RATE_LIMIT_SCOPES)[number];

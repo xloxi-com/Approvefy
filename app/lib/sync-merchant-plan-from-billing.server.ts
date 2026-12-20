@@ -1,7 +1,8 @@
 import prisma from "../db.server";
 import {
+  getCachedOrFreshBillingSnapshot,
   invalidateAppSubscriptionCache,
-  queryActiveAppSubscriptionPlan,
+  persistVerifiedBillingState,
   warmBillingCaches,
   type AdminGraphql,
 } from "./app-subscription.server";
@@ -48,8 +49,12 @@ export async function syncMerchantPlanFromActiveSubscription(
     }
   }
 
-  const detected = await queryActiveAppSubscriptionPlan(admin, shop);
+  const snapshot = await getCachedOrFreshBillingSnapshot(admin, shopKeyNorm, Boolean(options?.force));
+  const detected = snapshot.plan;
   warmBillingCaches(shop, detected);
+  if (snapshot.ok) {
+    await persistVerifiedBillingState(shopKeyNorm, detected);
+  }
   if (!detected) return null;
 
   let previousPlan: MerchantPlanId | null = null;
