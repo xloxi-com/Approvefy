@@ -118,8 +118,16 @@ function validateStagingTomlSettings(configPath) {
   if (!/^\s*api_version\s*=\s*"2026-10"/m.test(raw)) {
     issues.push('Missing [webhooks] api_version = "2026-10"');
   }
-  if (!/^\s*automatically_update_urls_on_dev\s*=\s*true/m.test(raw)) {
-    issues.push("Missing [build] automatically_update_urls_on_dev = true");
+  if (!/^\s*automatically_update_urls_on_dev\s*=\s*false/m.test(raw)) {
+    issues.push(
+      "Missing [build] automatically_update_urls_on_dev = false (production app URL/proxy retargeting is blocked)",
+    );
+  }
+  if (/^\s*client_id\s*=\s*"d915bdc3b1b08393f68636970989c5e8"/m.test(raw) &&
+      /^\s*automatically_update_urls_on_dev\s*=\s*true/m.test(raw)) {
+    issues.push(
+      "Production Shopify client cannot use automatically_update_urls_on_dev = true during isolated preview development",
+    );
   }
   if (!/^\s*subpath\s*=\s*"customer-approval"/m.test(raw) || !/^\s*prefix\s*=\s*"apps"/m.test(raw)) {
     issues.push('Missing [app_proxy] prefix = "apps" / subpath = "customer-approval"');

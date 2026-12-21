@@ -1,3 +1,8 @@
+{% capture approvefy_proxy_base %}{% render 'approvefy-proxy-base', proxy_base: block.settings.proxy_base %}{% endcapture %}
+{% assign approvefy_proxy_base = approvefy_proxy_base | strip %}
+{% if approvefy_proxy_base == blank %}
+  {% assign approvefy_proxy_base = '/apps/customer-approval' %}
+{% endif %}
 {%- liquid
   # The app embed already loads the form assets in <head> on these pages
   # (keep in sync with snippets/registration-form-embed.liquid).
@@ -16,6 +21,7 @@
 -%}
 {%- unless approvefy_form_assets_in_head -%}
   {{ 'registration-form.css' | asset_url | stylesheet_tag }}
+  <script>window.__APPROVEFY_APP_PROXY_BASE__ = {{ approvefy_proxy_base | json }};</script>
   <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};</script>
   <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high" onerror="window.__approvefyRegistrationScriptFailed=1;if(window.__approvefyShowEligibilityFallback)window.__approvefyShowEligibilityFallback();"></script>
 {%- endunless %}
@@ -229,6 +235,13 @@
       "label": "Form ID",
       "placeholder": "Leave blank for default form",
       "info": "Optional. Paste a Form ID from Form Builder to show a specific form. Empty uses your default form."
+    },
+    {
+      "type": "text",
+      "id": "proxy_base",
+      "label": "App proxy path",
+      "placeholder": "/apps/customer-approval",
+      "info": "Leave blank for the app default. If you customized the App Proxy URL in Shopify Admin, paste that path here."
     }
   ]
 }

@@ -1,4 +1,32 @@
 (function () {
+  function approvefyResolveAppProxyBase() {
+    var fallback = '/apps/customer-approval';
+    var raw = '';
+    try {
+      raw = String(window.__APPROVEFY_APP_PROXY_BASE__ || '').trim();
+    } catch (eProxy) {
+      void eProxy;
+      raw = '';
+    }
+    if (!raw) return fallback;
+    if (raw.charAt(0) !== '/') raw = '/' + raw;
+    if (raw.length > 42 || raw.length < 4) return fallback;
+    if (
+      raw.indexOf('//') !== -1 ||
+      raw.indexOf('..') !== -1 ||
+      raw.indexOf('?') !== -1 ||
+      raw.indexOf('#') !== -1
+    ) {
+      return fallback;
+    }
+    if (!/^\/(?:apps|a|community|tools)\/[A-Za-z0-9_-]{1,30}$/.test(raw)) return fallback;
+    return raw;
+  }
+  function approvefyAppProxyUrl(leaf, query) {
+    var path = approvefyResolveAppProxyBase() + '/' + String(leaf || '').replace(/^\/+/, '');
+    return query ? path + query : path;
+  }
+
   /** Phase 06: Safe relative return_to validator (blocks external/encoded/loop redirects). */
   function sanitizeApprovefyReturnTo(raw, fallback) {
     var fb = typeof fallback === 'string' && fallback.startsWith('/') ? fallback : '/';
@@ -432,7 +460,7 @@
         sessionKey: String(payload.sessionKey),
         clientTs: Date.now(),
       });
-      var url = '/apps/customer-approval/analytics-session?shop=' + encodeURIComponent(shop);
+      var url = approvefyAppProxyUrl('analytics-session', '?shop=' + encodeURIComponent(shop));
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
         try {
           var blob = new Blob([body], { type: 'application/json' });
@@ -1383,7 +1411,7 @@
       : '';
   function buildApprovefyConfigUrl(localeCode, cacheBust) {
     return (
-      '/apps/customer-approval/config?shop=' +
+      approvefyAppProxyUrl('config', '?shop=') +
       encodeURIComponent(shop) +
       '&locale=' +
       encodeURIComponent(localeCode || locale) +
@@ -7307,7 +7335,7 @@
         }
         var shop = window.Shopify && window.Shopify.shop ? window.Shopify.shop : (typeof shopDomain !== 'undefined' ? shopDomain : '');
         if (!shop) { errorEl.style.display = 'none'; return; }
-        fetch('/apps/customer-approval/check-phone?shop=' + encodeURIComponent(shop) + '&phone=' + encodeURIComponent(full), { method: 'GET' })
+        fetch(approvefyAppProxyUrl('check-phone', '?shop=' + encodeURIComponent(shop) + '&phone=' + encodeURIComponent(full)), { method: 'GET' })
           .then(function(r) { return r.json(); })
           .then(function(data) {
             if (data.taken) {
@@ -8208,7 +8236,7 @@
 
         const shop = window.Shopify?.shop || (cfg.shop || '');
         
-        const response = await fetch(`/apps/customer-approval/register?shop=${shop}`, {
+        const response = await fetch(approvefyAppProxyUrl('register', '?shop=' + encodeURIComponent(shop)), {
           method: 'POST',
           body: formData
         });

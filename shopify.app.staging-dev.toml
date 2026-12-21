@@ -9,7 +9,9 @@ application_url = "https://dev-placeholder.example.invalid/app"
 embedded = true
 
 [build]
-automatically_update_urls_on_dev = true
+# Keep false during Cloudflare Preview development so a local session cannot
+# retarget the production Approvefy app URL or App Proxy on the test store.
+automatically_update_urls_on_dev = false
 
 [webhooks]
 api_version = "2026-10"

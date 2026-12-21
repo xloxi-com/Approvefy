@@ -39,7 +39,7 @@ redirect_urls = [
 
 [app_proxy]
 url = "https://approvefy-preview.nirojannirojan68.workers.dev/api"
-subpath = "customer-approval"
+subpath = "customer-approval-preview"
 prefix = "apps"
 
 [network_access]

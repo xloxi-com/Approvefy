@@ -12,6 +12,34 @@
   }
   window.__approvefyGuestCheckoutGuardLoaded = true;
 
+  function approvefyResolveAppProxyBase() {
+    var fallback = '/apps/customer-approval';
+    var raw = '';
+    try {
+      raw = String(window.__APPROVEFY_APP_PROXY_BASE__ || '').trim();
+    } catch (eProxy) {
+      void eProxy;
+      raw = '';
+    }
+    if (!raw) return fallback;
+    if (raw.charAt(0) !== '/') raw = '/' + raw;
+    if (raw.length > 42 || raw.length < 4) return fallback;
+    if (
+      raw.indexOf('//') !== -1 ||
+      raw.indexOf('..') !== -1 ||
+      raw.indexOf('?') !== -1 ||
+      raw.indexOf('#') !== -1
+    ) {
+      return fallback;
+    }
+    if (!/^\/(?:apps|a|community|tools)\/[A-Za-z0-9_-]{1,30}$/.test(raw)) return fallback;
+    return raw;
+  }
+  function approvefyAppProxyUrl(leaf, query) {
+    var path = approvefyResolveAppProxyBase() + '/' + String(leaf || '').replace(/^\/+/, '');
+    return query ? path + query : path;
+  }
+
   function isShopifyDesignMode() {
     try {
       return !!(typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode);
@@ -404,7 +432,7 @@
 
   function buildGuardConfigUrl() {
     return (
-      '/apps/customer-approval/config?shop=' +
+      approvefyAppProxyUrl('config', '?shop=') +
       encodeURIComponent(shop) +
       '&locale=' +
       encodeURIComponent(guardLocaleParam()) +

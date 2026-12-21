@@ -36,6 +36,51 @@
       return (window.Shopify && window.Shopify.shop) || (cfg && cfg.shop) || '';
     }
 
+    function approvefyResolveAppProxyBase() {
+      var fallback = '/apps/customer-approval';
+      var raw = '';
+      try {
+        raw = String(window.__APPROVEFY_APP_PROXY_BASE__ || '').trim();
+      } catch (eProxy) {
+        void eProxy;
+        raw = '';
+      }
+      if (!raw) return fallback;
+      if (raw.charAt(0) !== '/') raw = '/' + raw;
+      if (raw.length > 42 || raw.length < 4) return fallback;
+      if (
+        raw.indexOf('//') !== -1 ||
+        raw.indexOf('..') !== -1 ||
+        raw.indexOf('?') !== -1 ||
+        raw.indexOf('#') !== -1
+      ) {
+        return fallback;
+      }
+      if (!/^\/(?:apps|a|community|tools)\/[A-Za-z0-9_-]{1,30}$/.test(raw)) return fallback;
+      return raw;
+    }
+
+    function approvefyAppProxyUrl(leaf, query) {
+      var path = approvefyResolveAppProxyBase() + '/' + String(leaf || '').replace(/^\/+/, '');
+      return query ? path + query : path;
+    }
+
+    function approvefyResolveUploadPutUrl(uploadPath, shop, intentId) {
+      var expected = approvefyAppProxyUrl('upload-put');
+      var path = expected;
+      if (typeof uploadPath === 'string') {
+        var trimmed = uploadPath.trim().split('?')[0];
+        if (trimmed === expected) path = trimmed;
+      }
+      return (
+        path +
+        '?shop=' +
+        encodeURIComponent(shop) +
+        '&intentId=' +
+        encodeURIComponent(intentId)
+      );
+    }
+
     function approvefyAcquireUploadSlot() {
       return new Promise(function (resolve) {
         if (approvefyUploadSlotsInUse < APPROVEFY_UPLOAD_MAX_CONCURRENT) {
@@ -64,7 +109,7 @@
       var shop = approvefyUploadShopParam();
       if (!formId || !shop) return Promise.reject(new Error('missing_form'));
       approvefyUploadAttemptTokenPromise = fetch(
-        '/apps/customer-approval/upload-attempt?shop=' + encodeURIComponent(shop),
+        approvefyAppProxyUrl('upload-attempt', '?shop=' + encodeURIComponent(shop)),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -141,7 +186,7 @@
       if (!intentId || !isDirectUploadLiveEnabled() || !approvefyUploadAttemptToken) {
         return Promise.resolve();
       }
-      return approvefyUploadJsonPost('/apps/customer-approval/upload-cancel', { intentId: intentId }).catch(
+      return approvefyUploadJsonPost(approvefyAppProxyUrl('upload-cancel'), { intentId: intentId }).catch(
         function () {},
       );
     }
@@ -175,7 +220,7 @@
           return approvefyAcquireUploadSlot();
         })
         .then(function () {
-          return approvefyUploadJsonPost('/apps/customer-approval/upload-authorize', {
+          return approvefyUploadJsonPost(approvefyAppProxyUrl('upload-authorize'), {
             formId: approvefyResolveUploadFormId(),
             fieldKey: fieldName,
             declaredMimeType: file.type || 'application/octet-stream',
@@ -193,12 +238,11 @@
           onEntryUpdate();
           var transport = data.transport;
           if (transport === 'local_app_proxy' && data.uploadPath) {
-            var putUrl =
-              data.uploadPath +
-              '?shop=' +
-              encodeURIComponent(approvefyUploadShopParam()) +
-              '&intentId=' +
-              encodeURIComponent(pendingIntentId);
+            var putUrl = approvefyResolveUploadPutUrl(
+              data.uploadPath,
+              approvefyUploadShopParam(),
+              pendingIntentId,
+            );
             var putHeaders = {
               'Content-Type': file.type || 'application/octet-stream',
               'X-Approvefy-Attempt-Token': approvefyUploadAttemptToken,
@@ -246,7 +290,7 @@
           entryRef._uploadPct = 100;
           approvefySetZoneUploadProgress(zone, 'verifying', 100);
           onEntryUpdate();
-          return approvefyUploadJsonPost('/apps/customer-approval/upload-verify', {
+          return approvefyUploadJsonPost(approvefyAppProxyUrl('upload-verify'), {
             intentId: pendingIntentId,
           });
         })

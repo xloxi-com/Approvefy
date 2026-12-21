@@ -1,6 +1,11 @@
 {% # theme-check-disable OrphanedSnippet, UndefinedObject, MissingAsset, ParserBlockingScript, AssetPreload %}
 {% unless from_app_embed %}
 {% else %}
+{% capture approvefy_proxy_base %}{% render 'approvefy-proxy-base', proxy_base: block.settings.proxy_base %}{% endcapture %}
+{% assign approvefy_proxy_base = approvefy_proxy_base | strip %}
+{% if approvefy_proxy_base == blank %}
+  {% assign approvefy_proxy_base = '/apps/customer-approval' %}
+{% endif %}
 {% liquid
   assign approvefy_load_form = load_registration_form
   if approvefy_load_form == nil
@@ -22,7 +27,7 @@
   {%- liquid
     assign approvefy_preload_locale = request.locale.iso_code | default: 'en' | downcase | split: '-' | first
     assign approvefy_preload_form_id = block.settings.form_id | default: '' | strip
-    assign approvefy_preload_url = '/apps/customer-approval/config?shop=' | append: shop.permanent_domain | append: '&locale=' | append: approvefy_preload_locale
+    assign approvefy_preload_url = approvefy_proxy_base | append: '/config?shop=' | append: shop.permanent_domain | append: '&locale=' | append: approvefy_preload_locale
     if approvefy_preload_form_id != ''
       assign approvefy_preload_form_id = approvefy_preload_form_id | url_encode
       assign approvefy_preload_url = approvefy_preload_url | append: '&formId=' | append: approvefy_preload_form_id
@@ -45,6 +50,7 @@
   {{ 'registration-form.css' | asset_url | stylesheet_tag }}
 {% endif %}
 <script>
+window.__APPROVEFY_APP_PROXY_BASE__ = {{ approvefy_proxy_base | json }};
 window.__approvefyRegistrationAssetsEnabled = {% if approvefy_load_form %}true{% else %}false{% endif %};
 (function () {
   var prev = window.__REGISTRATION_FORM_CONFIG__ || {};
@@ -223,7 +229,7 @@ window.__approvefySignInRedirectEnabled = true;
         ? '&customerEmail=' + encodeURIComponent(String(cfg.customerEmail).trim())
         : '';
     return (
-      '/apps/customer-approval/config?shop=' +
+      (window.__APPROVEFY_APP_PROXY_BASE__ || '/apps/customer-approval') + '/config?shop=' +
       encodeURIComponent(shop) +
       '&locale=' +
       encodeURIComponent(loc) +
@@ -336,7 +342,7 @@ window.__approvefySignInRedirectEnabled = true;
       .then(function (r) {
         if (!r.ok)
           throw new Error(
-            'Approvefy config failed (HTTP ' + r.status + '). Verify app proxy prefix /apps/customer-approval in Partner Dashboard.'
+            'Approvefy config failed (HTTP ' + r.status + '). Verify the app proxy path in Shopify Admin.'
           );
         return r.json();
       })
