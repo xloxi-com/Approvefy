@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useFetcher } from "react-router";
 import {
   describeCustomerAccountsCompatibility,
@@ -76,6 +76,23 @@ export function resolveRegistrationPageHref(
   return `https://${host}${path}`;
 }
 
+function StoreDisclosure({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <details>
+      <summary>
+        <s-text type="strong">{heading}</s-text>
+      </summary>
+      <s-box paddingBlockStart="small">{children}</s-box>
+    </details>
+  );
+}
+
 export function StoreSettingsPanel({
   storeUi,
   settings,
@@ -128,7 +145,7 @@ export function StoreSettingsPanel({
   const themeCompat = classifyPriceVisibilityTheme(publishedThemeName);
   const themeStatus = themeSetupCheckAvailable ? themeCompat.status : "partial";
   const themeBadgeTone =
-    themeStatus === "verified" ? "success" : themeStatus === "unsupported" ? "critical" : "warning";
+    themeStatus === "verified" ? "info" : themeStatus === "unsupported" ? "critical" : "warning";
   const themeBadgeLabel =
     themeStatus === "verified"
       ? storeUi.priceThemeStatusVerified
@@ -164,6 +181,7 @@ export function StoreSettingsPanel({
   const registerPresent = selectedMenu?.hasRegisterLink === true;
   const showMenuDestinationWarning =
     Boolean(destination && destination.targetsRegistrationPage && !destination.ok);
+  const priceFieldsDisabled = settings.priceRestrictionEnabled !== true;
 
   function refreshMenuStatus() {
     const fd = new FormData();
@@ -197,7 +215,6 @@ export function StoreSettingsPanel({
     <s-stack gap="base">
       <SettingsSectionCard
         heading={storeUi.customerLoginHeading}
-        subheading={storeUi.customerLoginSectionHelp}
         badge={<s-badge tone={authCompat.tone}>{authCompat.label}</s-badge>}
       >
         <s-stack gap="small">
@@ -228,17 +245,10 @@ export function StoreSettingsPanel({
         </s-stack>
       </SettingsSectionCard>
 
-      <SettingsSectionCard
-        heading={storeUi.priceVisibilityHeading}
-        subheading={storeUi.priceVisibilityHelp}
-      >
+      <SettingsSectionCard heading={storeUi.priceVisibilityHeading}>
         <s-stack gap="small">
-          <s-banner tone="info" heading={storeUi.priceVisibilitySecurityHeading}>
-            <s-paragraph>{storeUi.priceVisibilitySecurityNotice}</s-paragraph>
-          </s-banner>
           <s-checkbox
             label={storeUi.priceRestrictionEnableLabel}
-            details={storeUi.priceRestrictionEnableHelp}
             checked={settings.priceRestrictionEnabled === true}
             onChange={(e) => {
               const priceRestrictionEnabled = readPolarisCheckboxChecked(e);
@@ -252,7 +262,7 @@ export function StoreSettingsPanel({
             label={storeUi.priceVisibilityWhoCanSeeLabel}
             name="priceVisibilityMode"
             values={[settings.priceVisibilityMode || "logged_in"]}
-            disabled={settings.priceRestrictionEnabled !== true}
+            disabled={priceFieldsDisabled}
             onChange={(e) => {
               const selected = Array.from((e.currentTarget.values ?? []) as string[])[0];
               const priceVisibilityMode =
@@ -273,7 +283,7 @@ export function StoreSettingsPanel({
             label={storeUi.priceHidePurchaseLabel}
             details={storeUi.priceHidePurchaseHelp}
             checked={settings.hidePurchaseButtons === true}
-            disabled={settings.priceRestrictionEnabled !== true}
+            disabled={priceFieldsDisabled}
             onChange={(e) => {
               const hidePurchaseButtons = readPolarisCheckboxChecked(e);
               setSettings((prev) => ({
@@ -282,103 +292,111 @@ export function StoreSettingsPanel({
               }));
             }}
           />
-          <s-text-field
-            label={storeUi.priceLoginButtonTextLabel}
-            value={settings.priceLoginButtonText || ""}
-            disabled={settings.priceRestrictionEnabled !== true}
-            onInput={(e) => {
-              const priceLoginButtonText = e.currentTarget.value;
-              setSettings((prev) => ({
-                ...prev,
-                priceLoginButtonText,
-              }));
-            }}
-          />
-          <s-text-field
-            label={storeUi.priceRegisterButtonTextLabel}
-            value={settings.priceRegisterButtonText || ""}
-            disabled={settings.priceRestrictionEnabled !== true}
-            onInput={(e) => {
-              const priceRegisterButtonText = e.currentTarget.value;
-              setSettings((prev) => ({
-                ...prev,
-                priceRegisterButtonText,
-              }));
-            }}
-          />
-          <s-text-field
-            label={storeUi.pricePendingMessageLabel}
-            value={settings.pricePendingApprovalMessage || ""}
-            disabled={settings.priceRestrictionEnabled !== true}
-            onInput={(e) => {
-              const pricePendingApprovalMessage = e.currentTarget.value;
-              setSettings((prev) => ({
-                ...prev,
-                pricePendingApprovalMessage,
-              }));
-            }}
-          />
-          <s-paragraph color="subdued">{storeUi.priceVisibilityThemeNotice}</s-paragraph>
+          <s-paragraph color="subdued">{storeUi.priceVisibilitySecurityNotice}</s-paragraph>
           <s-paragraph color="subdued">{storeUi.priceVisibilityCheckoutNotice}</s-paragraph>
-          <s-stack gap="small">
-            <s-heading>{storeUi.priceThemeCompatHeading}</s-heading>
-            <s-paragraph color="subdued">{storeUi.priceThemeCompatHelp}</s-paragraph>
-            <s-badge tone={themeBadgeTone}>{themeBadgeLabel}</s-badge>
-            <s-paragraph>
+          <s-stack
+            direction="inline"
+            gap="small"
+            alignItems="center"
+            accessibilityLabel={storeUi.priceThemeCompatHeading}
+          >
+            <s-text>
               {publishedThemeName
                 ? `${storeUi.priceThemeNameLabel}: ${publishedThemeName}`
                 : storeUi.priceThemeNameUnknown}
-            </s-paragraph>
-            <s-text-field
-              label={storeUi.priceCustomPriceSelectorsLabel}
-              details={storeUi.priceCustomSelectorsHelp}
-              value={settings.priceCustomPriceSelectors || ""}
-              disabled={settings.priceRestrictionEnabled !== true}
-              onInput={(e) => {
-                const priceCustomPriceSelectors = e.currentTarget.value;
-                setSettings((prev) => ({
-                  ...prev,
-                  priceCustomPriceSelectors,
-                }));
-              }}
-            />
-            <s-text-field
-              label={storeUi.priceCustomCardSelectorsLabel}
-              details={storeUi.priceCustomSelectorsHelp}
-              value={settings.priceCustomCardSelectors || ""}
-              disabled={settings.priceRestrictionEnabled !== true}
-              onInput={(e) => {
-                const priceCustomCardSelectors = e.currentTarget.value;
-                setSettings((prev) => ({
-                  ...prev,
-                  priceCustomCardSelectors,
-                }));
-              }}
-            />
-            <s-text-field
-              label={storeUi.priceCustomPurchaseSelectorsLabel}
-              details={storeUi.priceCustomSelectorsHelp}
-              value={settings.priceCustomPurchaseSelectors || ""}
-              disabled={settings.priceRestrictionEnabled !== true}
-              onInput={(e) => {
-                const priceCustomPurchaseSelectors = e.currentTarget.value;
-                setSettings((prev) => ({
-                  ...prev,
-                  priceCustomPurchaseSelectors,
-                }));
-              }}
-            />
+            </s-text>
+            <s-badge tone={themeBadgeTone}>{themeBadgeLabel}</s-badge>
           </s-stack>
+          <s-paragraph color="subdued">{storeUi.priceThemeCompatHelp}</s-paragraph>
+          <StoreDisclosure heading={storeUi.priceCustomizeMessagesHeading}>
+            <s-stack gap="small">
+              <s-text-field
+                label={storeUi.priceLoginButtonTextLabel}
+                value={settings.priceLoginButtonText || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceLoginButtonText = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceLoginButtonText,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceRegisterButtonTextLabel}
+                value={settings.priceRegisterButtonText || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceRegisterButtonText = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceRegisterButtonText,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.pricePendingMessageLabel}
+                value={settings.pricePendingApprovalMessage || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const pricePendingApprovalMessage = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    pricePendingApprovalMessage,
+                  }));
+                }}
+              />
+            </s-stack>
+          </StoreDisclosure>
+          <StoreDisclosure heading={storeUi.priceAdvancedThemeHeading}>
+            <s-stack gap="small">
+              <s-text-field
+                label={storeUi.priceCustomPriceSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomPriceSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomPriceSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomPriceSelectors,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceCustomCardSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomCardSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomCardSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomCardSelectors,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceCustomPurchaseSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomPurchaseSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomPurchaseSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomPurchaseSelectors,
+                  }));
+                }}
+              />
+            </s-stack>
+          </StoreDisclosure>
         </s-stack>
       </SettingsSectionCard>
 
-      <SettingsSectionCard
-        heading={storeUi.customerAccountHeading}
-        subheading={storeUi.customerAccountSectionHelp}
-      >
+      <SettingsSectionCard heading={storeUi.customerAccountHeading}>
         <s-stack gap="small">
-          <s-paragraph color="subdued">{storeUi.nativeAccountMenuSignedInNote}</s-paragraph>
-
+          <s-paragraph color="subdued">{storeUi.customerAccountSectionHelp}</s-paragraph>
           {liveIntegration?.missingScopes?.length ? (
             <s-banner tone="warning" heading={storeUi.nativeAccountMenuScopesHeading}>
               <s-paragraph>
@@ -483,13 +501,13 @@ export function StoreSettingsPanel({
           </s-stack>
 
           {(liveIntegration?.manualSetupSteps?.length || 0) > 0 ? (
-            <s-banner tone="info" heading={storeUi.nativeAccountMenuManualHeading}>
+            <StoreDisclosure heading={storeUi.nativeAccountMenuManualHeading}>
               <s-stack gap="small">
                 {liveIntegration!.manualSetupSteps.map((step) => (
                   <s-paragraph key={step}>{step}</s-paragraph>
                 ))}
               </s-stack>
-            </s-banner>
+            </StoreDisclosure>
           ) : null}
 
           <s-checkbox
@@ -559,7 +577,6 @@ export function StoreSettingsPanel({
 
       <SettingsSectionCard
         heading={storeUi.registrationPageHeading}
-        subheading={storeUi.registrationPageSectionHelp}
         badge={<s-badge tone={publishedBadgeTone}>{publishedBadgeLabel}</s-badge>}
       >
         <s-stack gap="small">

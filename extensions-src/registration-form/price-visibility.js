@@ -151,7 +151,6 @@
     var ret = encodeURIComponent(safePath(cfg.returnPath));
     // Native new customer accounts: storefront_login_url already returns to the originating page.
     if (storefrontLogin && storefrontLogin !== accountLogin) {
-      if (storefrontLogin.indexOf('return_to=') !== -1) return storefrontLogin;
       return storefrontLogin;
     }
     var base = storefrontLogin || accountLogin;
@@ -320,6 +319,47 @@
     decorate(document);
   }
 
+  function nodeTouchesPrices(node) {
+    if (!node) return false;
+    if (node.nodeType === 3) node = node.parentNode;
+    if (!node || node.nodeType !== 1) return false;
+    if (isCta(node)) return false;
+    try {
+      if (matchesSel(node, PRICE_SEL) || matchesSel(node, CARD_SEL)) return true;
+      if (node.querySelector && (node.querySelector(PRICE_SEL) || node.querySelector(CARD_SEL))) return true;
+      if (node.closest && (node.closest(PRICE_SEL) || node.closest(CARD_SEL))) return true;
+    } catch (eScan) {
+      /* Invalid theme selectors fall back to a decorate pass. */
+      return true;
+    }
+    return false;
+  }
+
+  function mutationsNeedDecorate(records) {
+    if (!records || !records.length) return true;
+    for (var i = 0; i < records.length; i++) {
+      var rec = records[i];
+      if (!rec || rec.type !== 'childList') continue;
+      var added = rec.addedNodes || [];
+      for (var a = 0; a < added.length; a++) {
+        if (nodeTouchesPrices(added[a])) return true;
+      }
+      var removed = rec.removedNodes || [];
+      for (var r = 0; r < removed.length; r++) {
+        var gone = removed[r];
+        if (!gone || gone.nodeType !== 1 || isCta(gone)) continue;
+        try {
+          if (matchesSel(gone, PRICE_SEL) || matchesSel(gone, CARD_SEL)) return true;
+          if (gone.querySelector && (gone.querySelector(PRICE_SEL) || gone.querySelector(CARD_SEL))) return true;
+        } catch (eRemoved) {
+          /* Invalid theme selectors fall back to a decorate pass. */
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', run);
   } else {
@@ -334,15 +374,25 @@
   document.addEventListener('cart:update', run);
 
   var observer = null;
-  if (window.MutationObserver) {
-    var scheduled = false;
-    observer = new MutationObserver(function () {
+  var scheduled = false;
+  var pendingRecords = [];
+
+  function flushMutations() {
+    scheduled = false;
+    var records = pendingRecords;
+    pendingRecords = [];
+    if (mutationsNeedDecorate(records)) run();
+  }
+
+  function startObserver() {
+    if (!window.MutationObserver || observer) return;
+    observer = new MutationObserver(function (records) {
+      if (records && records.length) {
+        for (var i = 0; i < records.length; i++) pendingRecords.push(records[i]);
+      }
       if (scheduled) return;
       scheduled = true;
-      setTimeout(function () {
-        scheduled = false;
-        run();
-      }, 50);
+      setTimeout(flushMutations, 50);
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }
@@ -350,6 +400,15 @@
   function teardown() {
     if (observer) observer.disconnect();
     observer = null;
+    scheduled = false;
+    pendingRecords = [];
   }
+
+  startObserver();
   window.addEventListener('pagehide', teardown);
+  window.addEventListener('pageshow', function (event) {
+    var restore = !observer || (event && event.persisted);
+    startObserver();
+    if (restore) run();
+  });
 })();

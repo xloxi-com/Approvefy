@@ -109,17 +109,6 @@ function compactLiquidTag(tag) {
   return `${open}\n${lines.join("\n")}\n${close}`;
 }
 
-function compactLiquidMarkupTags(source) {
-  return scanLiquid(source)
-    .map((part) => {
-      if (part.type === "tag" && part.name !== "comment" && part.name !== "doc" && part.name !== "schema") {
-        return compactLiquidTag(part.value);
-      }
-      return part.value;
-    })
-    .join("");
-}
-
 function minifyCss(css) {
   const tokens = [];
   const protectedCss = css.replace(/\{%-?[\s\S]*?-?%\}|\{\{-?[\s\S]*?-?\}\}/g, (match) => {
@@ -127,8 +116,41 @@ function minifyCss(css) {
     tokens.push(match);
     return `__AFYLIQ${id}__`;
   });
-  const compact = protectedCss.replace(/\s+/g, " ").trim();
-  return compact.replace(/__AFYLIQ(\d+)__/g, (_, id) => tokens[Number(id)]);
+  let compact = "";
+  let i = 0;
+  let pendingSpace = false;
+  while (i < protectedCss.length) {
+    const ch = protectedCss[i];
+    if (ch === '"' || ch === "'") {
+      if (pendingSpace && compact) compact += " ";
+      pendingSpace = false;
+      let j = i + 1;
+      while (j < protectedCss.length) {
+        if (protectedCss[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (protectedCss[j] === ch) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      compact += protectedCss.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      pendingSpace = true;
+      i += 1;
+      continue;
+    }
+    if (pendingSpace && compact) compact += " ";
+    pendingSpace = false;
+    compact += ch;
+    i += 1;
+  }
+  return compact.trim().replace(/__AFYLIQ(\d+)__/g, (_, id) => tokens[Number(id)]);
 }
 
 function minifySchema(schemaBody) {
@@ -144,24 +166,58 @@ function isIdentChar(ch) {
   return /[A-Za-z0-9_$]/.test(ch);
 }
 
+function isLineTerminator(ch) {
+  return ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+}
+
 function canStartRegex(prevSignificant) {
   if (!prevSignificant) return true;
   return /[=(:,[!&|?{};+\-*%^~<>]$/.test(prevSignificant) || /\b(return|case|throw|else|in|of|typeof|void|delete|new)$/.test(prevSignificant);
+}
+
+function newlineNeedsSemicolon(out, nextText, source, nextIndex) {
+  if (!out || !nextText) return false;
+  const next = nextText[0];
+  if (/(?:^|[^A-Za-z0-9_$])(?:return|throw|break|continue|debugger|yield)$/.test(out) && next !== ";" && next !== "}") {
+    return true;
+  }
+  const prev = out[out.length - 1];
+  const prevCanEndStatement =
+    isIdentChar(prev) ||
+    prev === ")" ||
+    prev === "]" ||
+    prev === '"' ||
+    prev === "'" ||
+    prev === "`" ||
+    /[0-9]/.test(prev);
+  if (!prevCanEndStatement) return false;
+  if (next === "." || next === "(" || next === "[" || next === "`") return false;
+  if ((next === "+" || next === "-") && source[nextIndex + 1] === next) return true;
+  return isIdentChar(next) || next === '"' || next === "'" || next === "{" || /[0-9]/.test(next);
 }
 
 export function minifyInlineJs(js) {
   let out = "";
   let i = 0;
   let pendingSpace = false;
+  let pendingNewline = false;
   let prevSignificant = "";
 
-  const emit = (text) => {
+  const emit = (text, nextIndex = i) => {
     if (!text) return;
-    if (pendingSpace && out && (isIdentChar(out[out.length - 1]) && isIdentChar(text[0]) || /[+\-/=<>&|]$/.test(out) && /^[+\-/=<>&|]/.test(text))) {
+    if (pendingNewline && newlineNeedsSemicolon(out, text, js, nextIndex)) {
+      out += ";";
+    } else if (
+      pendingSpace &&
+      out &&
+      ((isIdentChar(out[out.length - 1]) && isIdentChar(text[0])) ||
+        (/[+\-/=<>&|]$/.test(out) && /^[+\-/=<>&|]/.test(text)))
+    ) {
       out += " ";
     }
     out += text;
     pendingSpace = false;
+    pendingNewline = false;
     prevSignificant = text;
   };
 
@@ -192,7 +248,9 @@ export function minifyInlineJs(js) {
     }
     if (ch === "/" && js[i + 1] === "*") {
       const end = js.indexOf("*/", i + 2);
-      i = end < 0 ? js.length : end + 2;
+      const close = end < 0 ? js.length : end + 2;
+      if ([...js.slice(i, close)].some(isLineTerminator)) pendingNewline = true;
+      i = close;
       pendingSpace = true;
       continue;
     }
@@ -236,13 +294,22 @@ export function minifyInlineJs(js) {
     }
     if (/\s/.test(ch)) {
       pendingSpace = true;
+      if (isLineTerminator(ch)) pendingNewline = true;
       i += 1;
       continue;
     }
-    emit(ch);
+    emit(ch, i);
     i += 1;
   }
   return out.trim();
+}
+
+function htmlTagName(source, start) {
+  let i = start + 1;
+  if (source[i] === "/") i += 1;
+  const begin = i;
+  while (i < source.length && /[A-Za-z0-9:-]/.test(source[i])) i += 1;
+  return source.slice(begin, i).toLowerCase();
 }
 
 function minifyHtmlChunk(html) {
@@ -256,8 +323,20 @@ function minifyHtmlChunk(html) {
   let out = "";
   let i = 0;
   let quote = null;
+  let preserveWs = 0;
   while (i < protectedHtml.length) {
     const ch = protectedHtml[i];
+    if (preserveWs) {
+      out += ch;
+      if (ch === "<") {
+        const name = htmlTagName(protectedHtml, i);
+        if (name === "pre" || name === "textarea") {
+          preserveWs += protectedHtml[i + 1] === "/" ? -1 : 1;
+        }
+      }
+      i += 1;
+      continue;
+    }
     if (quote) {
       out += ch;
       if (ch === quote) quote = null;
@@ -270,12 +349,18 @@ function minifyHtmlChunk(html) {
       i += 1;
       continue;
     }
+    if (ch === "<") {
+      const name = htmlTagName(protectedHtml, i);
+      if ((name === "pre" || name === "textarea") && protectedHtml[i + 1] !== "/") {
+        preserveWs = 1;
+      }
+    }
     if (/\s/.test(ch)) {
       let j = i + 1;
       while (j < protectedHtml.length && /\s/.test(protectedHtml[j])) j += 1;
       const prev = out[out.length - 1] || "";
       const next = protectedHtml[j] || "";
-      if (!prev || !next || prev === ">" || next === "<") {
+      if (!prev || !next || (prev === ">" && next === "<")) {
         i = j;
         continue;
       }
@@ -330,7 +415,7 @@ function minifyLiquidMarkup(source) {
     out += part.type === "tag" ? compactLiquidTag(part.value) : part.value;
     i += 1;
   }
-  return minifyHtmlChunk(compactLiquidMarkupTags(out) === out ? out : out);
+  return minifyHtmlChunk(out);
 }
 
 export function optimizeLiquidSource(source) {

@@ -110,6 +110,8 @@ export type SettingsStoreUiStrings = {
     priceCustomCardSelectorsLabel: string;
     priceCustomPurchaseSelectorsLabel: string;
     priceCustomSelectorsHelp: string;
+    priceCustomizeMessagesHeading: string;
+    priceAdvancedThemeHeading: string;
 };
 
 /** English built-in default (DB / legacy); used to swap in a localized default in the loader. */
@@ -145,12 +147,13 @@ const EN: SettingsStoreUiStrings = {
     nativeAccountMenuRemoveConfirmBody: "Approvefy will remove only menu items that point to your registration page. Orders, Profile, and all other links stay.",
     nativeAccountMenuRemoveConfirmAction: "Confirm and remove Register",
     customerLoginHeading: "Customer login",
-    customerLoginSectionHelp: "Account type and where shoppers go after they sign in.",
+    customerLoginSectionHelp: "Where shoppers go after they sign in.",
     postLoginRedirectLabel: "After login, send customers to",
     postLoginRedirectHelp:
-      "Store path only, e.g. / or /pages/customer-registration. Independent of account-icon redirects.",
+      "Store path only, e.g. / or /pages/customer-registration.",
     customerAccountHeading: "Customer account",
-    customerAccountSectionHelp: "Add a Register link to Shopify’s customer account menu. Keep Shopify’s native account popup and OTP. Optional Header Register app block remains available.",
+    customerAccountSectionHelp:
+        "Add a Register link to Shopify’s customer account menu. The Header Register app block remains available.",
     showAuthTabsLabel: "Show Log in / Sign up tabs on the registration form",
     showAuthTabsHelp: "Turn off to show only the registration form.",
     redirectUrlLabel: "Registration form page URL",
@@ -176,7 +179,7 @@ const EN: SettingsStoreUiStrings = {
     previewPopupDisclaimer:
         "Admin preview only. Register opens your registration page; Sign in uses Shopify authentication.",
     registrationPageHeading: "Registration page",
-    registrationPageSectionHelp: "Destination page for registration and checkout redirects.",
+    registrationPageSectionHelp: "Page used for registration and checkout redirects.",
     registrationPageWarningHeading: "Registration page unavailable",
     registrationPageStatusPublished: "Published",
     registrationPageStatusUnpublished: "Unpublished",
@@ -204,30 +207,30 @@ const EN: SettingsStoreUiStrings = {
     defaultLoggedInBlockedMessage: BUILTIN_EN_LOGGED_IN_BLOCKED_MESSAGE,
     priceVisibilityHeading: "Price visibility",
     priceVisibilityHelp:
-        "Hide storefront prices until a shopper meets the selected access rule. Disabled by default.",
+        "Hide storefront prices until a shopper meets the selected access rule.",
     priceVisibilitySecurityHeading: "Storefront hiding is not confidential pricing",
     priceVisibilitySecurityNotice:
-        "This setting hides prices in supported Online Store themes. Public Shopify product JSON and Storefront APIs can still expose catalog prices. True confidential B2B pricing requires Shopify catalogs or price lists. Price visibility never grants checkout authorization.",
+        "This hides prices on the storefront only. Public Shopify product data can still expose catalog prices. Confidential B2B pricing requires Shopify catalogs or price lists.",
     priceRestrictionEnableLabel: "Enable price restriction",
-    priceRestrictionEnableHelp: "When off, themes show prices normally. Existing checkout protection stays unchanged.",
+    priceRestrictionEnableHelp: "When off, themes show prices normally.",
     priceVisibilityWhoCanSeeLabel: "Who can see prices?",
     priceVisibilityLoggedIn: "All logged-in customers",
     priceVisibilityShopifyB2b: "Shopify B2B customers",
     priceVisibilityApprovefyApproved: "Approvefy-approved customers only",
     priceHidePurchaseLabel: "Hide purchase buttons for restricted customers",
     priceHidePurchaseHelp:
-        "Hides Add to cart, Buy it now, quick add, and cart checkout buttons in supported themes. Direct purchase attempts still depend on Checkout Protection.",
+        "Direct purchase attempts still depend on Checkout Protection.",
     priceLoginButtonTextLabel: "Custom login button text",
     priceRegisterButtonTextLabel: "Custom registration button text",
     pricePendingMessageLabel: "Custom pending approval message",
     priceVisibilityThemeNotice:
-        "Supported themes: Dawn, Horizon, and Trade. Other themes may need manual review. Approvefy does not edit merchant theme files. Enable the Approvefy app embed for Liquid-first hiding without price flash.",
+        "Dawn, Horizon, and Trade have built-in adapters. Other themes may need custom selectors.",
     priceVisibilityCheckoutNotice:
-        "Keep Checkout Protection enabled if restricted customers must also be blocked from completing checkout.",
+        "Keep Checkout Protection on if restricted customers must also be blocked from checkout.",
     priceThemeCompatHeading: "Theme compatibility",
     priceThemeCompatHelp:
-        "Verified means Dawn, Horizon, or Trade by published theme name. Other themes use conservative generic selectors and stay Partial until you confirm coverage. Custom selectors are optional and never edit theme files.",
-    priceThemeStatusVerified: "Verified",
+        "Status is based on the published theme name. Confirm coverage on the live theme before relying on price hiding.",
+    priceThemeStatusVerified: "Supported",
     priceThemeStatusPartial: "Partial",
     priceThemeStatusUnsupported: "Unsupported",
     priceThemeNameLabel: "Published theme",
@@ -235,7 +238,9 @@ const EN: SettingsStoreUiStrings = {
     priceCustomPriceSelectorsLabel: "Custom price selectors",
     priceCustomCardSelectorsLabel: "Custom product card selectors",
     priceCustomPurchaseSelectorsLabel: "Custom purchase button selectors",
-    priceCustomSelectorsHelp: "Optional comma-separated CSS selectors. Leave blank to use the built-in theme adapter.",
+    priceCustomSelectorsHelp: "Optional comma-separated CSS selectors. Leave blank to use the built-in adapter.",
+    priceCustomizeMessagesHeading: "Customize messages",
+    priceAdvancedThemeHeading: "Advanced theme settings",
 };
 
 const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
@@ -342,7 +347,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Masquez les prix de la vitrine tant qu’un acheteur ne répond pas à la règle d’accès sélectionnée. Désactivé par défaut.",
         priceVisibilitySecurityHeading: "Le masquage vitrine n’est pas un tarif confidentiel",
         priceVisibilitySecurityNotice:
-            "Ce réglage masque les prix dans les thèmes Boutique en ligne pris en charge. Les JSON produit Shopify publics et les API Storefront peuvent encore exposer les prix catalogue. Un tarif B2B réellement confidentiel nécessite les catalogues ou listes de prix Shopify. La visibilité des prix n’autorise jamais le paiement.",
+            "Cela masque les prix uniquement sur la vitrine. Les données produit Shopify publiques peuvent encore exposer les prix catalogue. Un tarif B2B confidentiel nécessite les catalogues ou listes de prix Shopify.",
         priceRestrictionEnableLabel: "Activer la restriction des prix",
         priceRestrictionEnableHelp:
             "Si désactivé, les thèmes affichent les prix normalement. La protection du paiement existante reste inchangée.",
@@ -352,18 +357,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Clients approuvés Approvefy uniquement",
         priceHidePurchaseLabel: "Masquer les boutons d’achat pour les clients restreints",
         priceHidePurchaseHelp:
-            "Masque Ajouter au panier, Acheter maintenant, l’ajout rapide et le paiement du panier dans les thèmes pris en charge. Les achats directs dépendent encore de la Protection du paiement.",
+            "Les achats directs dépendent encore de la Protection du paiement.",
         priceLoginButtonTextLabel: "Texte personnalisé du bouton de connexion",
         priceRegisterButtonTextLabel: "Texte personnalisé du bouton d’inscription",
         pricePendingMessageLabel: "Message personnalisé d’approbation en attente",
         priceVisibilityThemeNotice:
             "Thèmes pris en charge : Dawn, Horizon et Trade. Les autres thèmes peuvent nécessiter une revue manuelle. Approvefy ne modifie pas les fichiers de thème du marchand. Activez l’intégration Approvefy pour un masquage Liquid sans flash de prix.",
         priceVisibilityCheckoutNotice:
-            "Gardez la Protection du paiement activée si les clients restreints doivent aussi être empêchés de finaliser le paiement.",
+            "Gardez la Protection du paiement activée si les clients restreints doivent aussi être bloqués au paiement.",
         priceThemeCompatHeading: "Compatibilité du thème",
         priceThemeCompatHelp:
-            "Vérifié signifie Dawn, Horizon ou Trade selon le nom du thème publié. Les autres thèmes utilisent des sélecteurs génériques prudents et restent Partiel jusqu’à confirmation. Les sélecteurs personnalisés sont facultatifs et ne modifient jamais les fichiers du thème.",
-        priceThemeStatusVerified: "Vérifié",
+            "Le statut repose sur le nom du thème publié. Confirmez la couverture sur le thème en ligne avant de compter sur le masquage des prix.",
+        priceThemeStatusVerified: "Pris en charge",
         priceThemeStatusPartial: "Partiel",
         priceThemeStatusUnsupported: "Non pris en charge",
         priceThemeNameLabel: "Thème publié",
@@ -372,7 +377,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Sélecteurs de cartes produit personnalisés",
         priceCustomPurchaseSelectorsLabel: "Sélecteurs de boutons d’achat personnalisés",
         priceCustomSelectorsHelp:
-            "Sélecteurs CSS facultatifs, séparés par des virgules. Laissez vide pour utiliser l’adaptateur de thème intégré.",
+            "Sélecteurs CSS facultatifs, séparés par des virgules. Laissez vide pour utiliser l’adaptateur intégré.",
+        priceCustomizeMessagesHeading: "Personnaliser les messages",
+        priceAdvancedThemeHeading: "Paramètres de thème avancés",
     },
     de: {
         storeSettingCardTitle: "Shop-Einstellungen",
@@ -477,7 +484,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Shop-Preise ausblenden, bis ein Käufer die gewählte Zugangsregel erfüllt. Standardmäßig deaktiviert.",
         priceVisibilitySecurityHeading: "Ausblenden im Shop ist keine vertrauliche Preisgestaltung",
         priceVisibilitySecurityNotice:
-            "Diese Einstellung blendet Preise in unterstützten Online-Store-Themes aus. Öffentliche Shopify-Produkt-JSON und Storefront-APIs können Katalogpreise weiterhin offenlegen. Wirklich vertrauliche B2B-Preise erfordern Shopify-Kataloge oder Preislisten. Die Preissichtbarkeit gewährt niemals Checkout-Berechtigung.",
+            "Dies blendet Preise nur im Shop aus. Öffentliche Shopify-Produktdaten können Katalogpreise weiterhin offenlegen. Vertrauliche B2B-Preise erfordern Shopify-Kataloge oder Preislisten.",
         priceRestrictionEnableLabel: "Preisbeschränkung aktivieren",
         priceRestrictionEnableHelp:
             "Wenn deaktiviert, zeigen Themes Preise normal an. Bestehender Checkout-Schutz bleibt unverändert.",
@@ -487,18 +494,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Nur von Approvefy genehmigte Kunden",
         priceHidePurchaseLabel: "Kaufschaltflächen für eingeschränkte Kunden ausblenden",
         priceHidePurchaseHelp:
-            "Blendet In den Warenkorb, Jetzt kaufen, Schnellkauf und Warenkorb-Checkout in unterstützten Themes aus. Direkte Käufe hängen weiterhin vom Checkout-Schutz ab.",
+            "Direkte Käufe hängen weiterhin vom Checkout-Schutz ab.",
         priceLoginButtonTextLabel: "Benutzerdefinierter Anmeldebutton-Text",
         priceRegisterButtonTextLabel: "Benutzerdefinierter Registrierungsbutton-Text",
         pricePendingMessageLabel: "Benutzerdefinierte Nachricht bei ausstehender Genehmigung",
         priceVisibilityThemeNotice:
             "Unterstützte Themes: Dawn, Horizon und Trade. Andere Themes können eine manuelle Prüfung erfordern. Approvefy bearbeitet keine Theme-Dateien des Händlers. Aktivieren Sie die Approvefy-App-Einbettung für Liquid-basiertes Ausblenden ohne Preisflash.",
         priceVisibilityCheckoutNotice:
-            "Lassen Sie den Checkout-Schutz aktiv, wenn eingeschränkte Kunden auch am Abschluss der Kasse gehindert werden sollen.",
+            "Lassen Sie den Checkout-Schutz aktiv, wenn eingeschränkte Kunden auch an der Kasse blockiert werden sollen.",
         priceThemeCompatHeading: "Theme-Kompatibilität",
         priceThemeCompatHelp:
-            "Verifiziert bedeutet Dawn, Horizon oder Trade anhand des veröffentlichten Theme-Namens. Andere Themes nutzen konservative generische Selektoren und bleiben Teilweise, bis die Abdeckung bestätigt ist. Benutzerdefinierte Selektoren sind optional und ändern keine Theme-Dateien.",
-        priceThemeStatusVerified: "Verifiziert",
+            "Der Status basiert auf dem Namen des veröffentlichten Themes. Prüfen Sie die Abdeckung im Live-Theme, bevor Sie sich auf das Ausblenden verlassen.",
+        priceThemeStatusVerified: "Unterstützt",
         priceThemeStatusPartial: "Teilweise",
         priceThemeStatusUnsupported: "Nicht unterstützt",
         priceThemeNameLabel: "Veröffentlichtes Theme",
@@ -507,7 +514,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Benutzerdefinierte Produktkarten-Selektoren",
         priceCustomPurchaseSelectorsLabel: "Benutzerdefinierte Kaufbutton-Selektoren",
         priceCustomSelectorsHelp:
-            "Optionale kommagetrennte CSS-Selektoren. Leer lassen, um den integrierten Theme-Adapter zu verwenden.",
+            "Optionale kommagetrennte CSS-Selektoren. Leer lassen, um den integrierten Adapter zu verwenden.",
+        priceCustomizeMessagesHeading: "Nachrichten anpassen",
+        priceAdvancedThemeHeading: "Erweiterte Theme-Einstellungen",
     },
     es: {
         storeSettingCardTitle: "Configuración de la tienda",
@@ -612,7 +621,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Oculte los precios de la tienda hasta que el comprador cumpla la regla de acceso seleccionada. Desactivado de forma predeterminada.",
         priceVisibilitySecurityHeading: "Ocultar en la tienda no es un precio confidencial",
         priceVisibilitySecurityNotice:
-            "Este ajuste oculta precios en temas de la tienda online compatibles. El JSON público de productos de Shopify y las API de Storefront pueden seguir exponiendo precios de catálogo. Los precios B2B realmente confidenciales requieren catálogos o listas de precios de Shopify. La visibilidad de precios nunca autoriza el pago.",
+            "Esto oculta precios solo en la tienda. Los datos públicos de productos de Shopify pueden seguir exponiendo precios de catálogo. Los precios B2B confidenciales requieren catálogos o listas de precios de Shopify.",
         priceRestrictionEnableLabel: "Activar restricción de precios",
         priceRestrictionEnableHelp:
             "Si está desactivado, los temas muestran los precios con normalidad. La protección de pago existente no cambia.",
@@ -622,18 +631,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Solo clientes aprobados por Approvefy",
         priceHidePurchaseLabel: "Ocultar botones de compra para clientes restringidos",
         priceHidePurchaseHelp:
-            "Oculta Añadir al carrito, Comprar ahora, compra rápida y el pago del carrito en temas compatibles. Las compras directas siguen dependiendo de Protección del pago.",
+            "Las compras directas siguen dependiendo de Protección del pago.",
         priceLoginButtonTextLabel: "Texto personalizado del botón de inicio de sesión",
         priceRegisterButtonTextLabel: "Texto personalizado del botón de registro",
         pricePendingMessageLabel: "Mensaje personalizado de aprobación pendiente",
         priceVisibilityThemeNotice:
             "Temas compatibles: Dawn, Horizon y Trade. Otros temas pueden requerir revisión manual. Approvefy no edita los archivos del tema del comercio. Active la incrustación de Approvefy para ocultar con Liquid sin destello de precios.",
         priceVisibilityCheckoutNotice:
-            "Mantenga activada la Protección del pago si los clientes restringidos también deben quedar bloqueados para completar el pago.",
+            "Mantenga activada la Protección del pago si los clientes restringidos también deben quedar bloqueados en el pago.",
         priceThemeCompatHeading: "Compatibilidad del tema",
         priceThemeCompatHelp:
-            "Verificado significa Dawn, Horizon o Trade según el nombre del tema publicado. Otros temas usan selectores genéricos conservadores y permanecen Parcial hasta confirmar la cobertura. Los selectores personalizados son opcionales y nunca editan archivos del tema.",
-        priceThemeStatusVerified: "Verificado",
+            "El estado se basa en el nombre del tema publicado. Confirme la cobertura en el tema en vivo antes de depender del ocultamiento de precios.",
+        priceThemeStatusVerified: "Compatible",
         priceThemeStatusPartial: "Parcial",
         priceThemeStatusUnsupported: "No compatible",
         priceThemeNameLabel: "Tema publicado",
@@ -642,7 +651,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Selectores de tarjeta de producto personalizados",
         priceCustomPurchaseSelectorsLabel: "Selectores de botón de compra personalizados",
         priceCustomSelectorsHelp:
-            "Selectores CSS opcionales separados por comas. Déjelo en blanco para usar el adaptador de tema integrado.",
+            "Selectores CSS opcionales separados por comas. Déjelo en blanco para usar el adaptador integrado.",
+        priceCustomizeMessagesHeading: "Personalizar mensajes",
+        priceAdvancedThemeHeading: "Ajustes avanzados del tema",
     },
     it: {
         storeSettingCardTitle: "Impostazioni negozio",
@@ -747,7 +758,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Nascondi i prezzi del negozio finché l’acquirente non soddisfa la regola di accesso selezionata. Disattivato per impostazione predefinita.",
         priceVisibilitySecurityHeading: "Nascondere i prezzi nel negozio non è un prezzo riservato",
         priceVisibilitySecurityNotice:
-            "Questa impostazione nasconde i prezzi nei temi Online Store supportati. I JSON prodotto pubblici di Shopify e le API Storefront possono comunque esporre i prezzi di catalogo. I prezzi B2B realmente riservati richiedono cataloghi o listini Shopify. La visibilità dei prezzi non concede mai l’autorizzazione al checkout.",
+            "Questo nasconde i prezzi solo nel negozio. I dati prodotto pubblici di Shopify possono comunque esporre i prezzi di catalogo. I prezzi B2B riservati richiedono cataloghi o listini Shopify.",
         priceRestrictionEnableLabel: "Attiva restrizione prezzi",
         priceRestrictionEnableHelp:
             "Se disattivata, i temi mostrano i prezzi normalmente. La protezione checkout esistente resta invariata.",
@@ -757,18 +768,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Solo clienti approvati da Approvefy",
         priceHidePurchaseLabel: "Nascondi i pulsanti di acquisto per i clienti con restrizioni",
         priceHidePurchaseHelp:
-            "Nasconde Aggiungi al carrello, Acquista ora, aggiunta rapida e checkout del carrello nei temi supportati. Gli acquisti diretti dipendono ancora da Protezione checkout.",
+            "Gli acquisti diretti dipendono ancora da Protezione checkout.",
         priceLoginButtonTextLabel: "Testo personalizzato del pulsante di accesso",
         priceRegisterButtonTextLabel: "Testo personalizzato del pulsante di registrazione",
         pricePendingMessageLabel: "Messaggio personalizzato di approvazione in sospeso",
         priceVisibilityThemeNotice:
             "Temi supportati: Dawn, Horizon e Trade. Altri temi possono richiedere una revisione manuale. Approvefy non modifica i file tema del merchant. Abilita l’incorporamento app Approvefy per nascondere i prezzi con Liquid senza flash.",
         priceVisibilityCheckoutNotice:
-            "Mantieni attiva Protezione checkout se i clienti con restrizioni devono anche essere bloccati dal completare il pagamento.",
+            "Mantieni attiva Protezione checkout se i clienti con restrizioni devono anche essere bloccati al pagamento.",
         priceThemeCompatHeading: "Compatibilità del tema",
         priceThemeCompatHelp:
-            "Verificato significa Dawn, Horizon o Trade in base al nome del tema pubblicato. Gli altri temi usano selettori generici prudenti e restano Parziale finché la copertura non è confermata. I selettori personalizzati sono facoltativi e non modificano i file del tema.",
-        priceThemeStatusVerified: "Verificato",
+            "Lo stato si basa sul nome del tema pubblicato. Conferma la copertura sul tema live prima di affidarti al mascheramento dei prezzi.",
+        priceThemeStatusVerified: "Supportato",
         priceThemeStatusPartial: "Parziale",
         priceThemeStatusUnsupported: "Non supportato",
         priceThemeNameLabel: "Tema pubblicato",
@@ -777,7 +788,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Selettori scheda prodotto personalizzati",
         priceCustomPurchaseSelectorsLabel: "Selettori pulsante di acquisto personalizzati",
         priceCustomSelectorsHelp:
-            "Selettori CSS facoltativi separati da virgole. Lascia vuoto per usare l’adattatore tema integrato.",
+            "Selettori CSS facoltativi separati da virgole. Lascia vuoto per usare l’adattatore integrato.",
+        priceCustomizeMessagesHeading: "Personalizza messaggi",
+        priceAdvancedThemeHeading: "Impostazioni tema avanzate",
     },
     nl: {
         storeSettingCardTitle: "Winkelinstellingen",
@@ -882,7 +895,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Verberg winkelprijzen totdat een shopper aan de geselecteerde toegangsregel voldoet. Standaard uitgeschakeld.",
         priceVisibilitySecurityHeading: "Verbergen in de winkel is geen vertrouwelijke prijsstelling",
         priceVisibilitySecurityNotice:
-            "Deze instelling verbergt prijzen in ondersteunde Online Store-thema’s. Openbare Shopify-product-JSON en Storefront-API’s kunnen catalogusprijzen nog steeds tonen. Echt vertrouwelijke B2B-prijzen vereisen Shopify-catalogi of prijslijsten. Prijzichtbaarheid geeft nooit checkout-toestemming.",
+            "Dit verbergt prijzen alleen in de winkel. Openbare Shopify-productgegevens kunnen catalogusprijzen nog steeds tonen. Vertrouwelijke B2B-prijzen vereisen Shopify-catalogi of prijslijsten.",
         priceRestrictionEnableLabel: "Prijsbeperking inschakelen",
         priceRestrictionEnableHelp:
             "Als dit uit staat, tonen thema’s prijzen normaal. Bestaande checkoutbescherming blijft ongewijzigd.",
@@ -892,18 +905,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Alleen door Approvefy goedgekeurde klanten",
         priceHidePurchaseLabel: "Aankoopknoppen verbergen voor beperkte klanten",
         priceHidePurchaseHelp:
-            "Verbergt In winkelwagen, Nu kopen, snel toevoegen en winkelwagenafrekenen in ondersteunde thema’s. Directe aankopen blijven afhankelijk van Checkout Protection.",
+            "Directe aankopen blijven afhankelijk van Checkout Protection.",
         priceLoginButtonTextLabel: "Aangepaste tekst voor inlogknop",
         priceRegisterButtonTextLabel: "Aangepaste tekst voor registratieknop",
         pricePendingMessageLabel: "Aangepast bericht bij goedkeuring in behandeling",
         priceVisibilityThemeNotice:
             "Ondersteunde thema’s: Dawn, Horizon en Trade. Andere thema’s kunnen handmatige controle vereisen. Approvefy bewerkt geen themabestanden van de merchant. Schakel de Approvefy-app-embed in voor Liquid-verbergen zonder prijsflash.",
         priceVisibilityCheckoutNotice:
-            "Houd Checkout Protection ingeschakeld als beperkte klanten ook geen checkout mogen afronden.",
+            "Houd Checkout Protection ingeschakeld als beperkte klanten ook bij de checkout moeten worden geblokkeerd.",
         priceThemeCompatHeading: "Themacompatibiliteit",
         priceThemeCompatHelp:
-            "Geverifieerd betekent Dawn, Horizon of Trade op basis van de gepubliceerde themanaam. Andere thema’s gebruiken voorzichtige generieke selectors en blijven Gedeeltelijk tot de dekking is bevestigd. Aangepaste selectors zijn optioneel en bewerken nooit themabestanden.",
-        priceThemeStatusVerified: "Geverifieerd",
+            "De status is gebaseerd op de naam van het gepubliceerde thema. Bevestig de dekking op het live thema voordat u op prijsverberging vertrouwt.",
+        priceThemeStatusVerified: "Ondersteund",
         priceThemeStatusPartial: "Gedeeltelijk",
         priceThemeStatusUnsupported: "Niet ondersteund",
         priceThemeNameLabel: "Gepubliceerd thema",
@@ -912,7 +925,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Aangepaste productkaartselectors",
         priceCustomPurchaseSelectorsLabel: "Aangepaste aankoopknopselectors",
         priceCustomSelectorsHelp:
-            "Optionele kommagescheiden CSS-selectors. Laat leeg om de ingebouwde thema-adapter te gebruiken.",
+            "Optionele kommagescheiden CSS-selectors. Laat leeg om de ingebouwde adapter te gebruiken.",
+        priceCustomizeMessagesHeading: "Berichten aanpassen",
+        priceAdvancedThemeHeading: "Geavanceerde thema-instellingen",
     },
     pl: {
         storeSettingCardTitle: "Ustawienia sklepu",
@@ -1017,7 +1032,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Ukryj ceny w sklepie, dopóki kupujący nie spełni wybranej reguły dostępu. Domyślnie wyłączone.",
         priceVisibilitySecurityHeading: "Ukrywanie w sklepie nie jest poufną wyceną",
         priceVisibilitySecurityNotice:
-            "To ustawienie ukrywa ceny w obsługiwanych motywach sklepu online. Publiczny JSON produktów Shopify i API Storefront mogą nadal ujawniać ceny katalogowe. Prawdziwie poufne ceny B2B wymagają katalogów lub cenników Shopify. Widoczność cen nigdy nie przyznaje uprawnień do kasy.",
+            "To ukrywa ceny tylko w sklepie. Publiczne dane produktów Shopify mogą nadal ujawniać ceny katalogowe. Poufne ceny B2B wymagają katalogów lub cenników Shopify.",
         priceRestrictionEnableLabel: "Włącz ograniczenie cen",
         priceRestrictionEnableHelp:
             "Gdy wyłączone, motywy pokazują ceny normalnie. Istniejąca ochrona kasy pozostaje bez zmian.",
@@ -1027,18 +1042,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Tylko klienci zatwierdzeni przez Approvefy",
         priceHidePurchaseLabel: "Ukryj przyciski zakupu dla klientów z ograniczeniami",
         priceHidePurchaseHelp:
-            "Ukrywa Dodaj do koszyka, Kup teraz, szybkie dodawanie i kasę koszyka w obsługiwanych motywach. Bezpośrednie zakupy nadal zależą od Ochrony kasy.",
+            "Bezpośrednie zakupy nadal zależą od Ochrony kasy.",
         priceLoginButtonTextLabel: "Niestandardowy tekst przycisku logowania",
         priceRegisterButtonTextLabel: "Niestandardowy tekst przycisku rejestracji",
         pricePendingMessageLabel: "Niestandardowy komunikat oczekiwania na zatwierdzenie",
         priceVisibilityThemeNotice:
             "Obsługiwane motywy: Dawn, Horizon i Trade. Inne motywy mogą wymagać ręcznej weryfikacji. Approvefy nie edytuje plików motywu sprzedawcy. Włącz osadzenie aplikacji Approvefy, aby ukrywać ceny przez Liquid bez mignięcia ceny.",
         priceVisibilityCheckoutNotice:
-            "Pozostaw włączoną Ochronę kasy, jeśli klienci z ograniczeniami mają być też blokowani przed dokończeniem płatności.",
+            "Pozostaw włączoną Ochronę kasy, jeśli klienci z ograniczeniami mają być też blokowani przy kasie.",
         priceThemeCompatHeading: "Zgodność motywu",
         priceThemeCompatHelp:
-            "Zweryfikowany oznacza Dawn, Horizon lub Trade według nazwy opublikowanego motywu. Inne motywy używają ostrożnych ogólnych selektorów i pozostają Częściowe do potwierdzenia pokrycia. Niestandardowe selektory są opcjonalne i nigdy nie edytują plików motywu.",
-        priceThemeStatusVerified: "Zweryfikowany",
+            "Status opiera się na nazwie opublikowanego motywu. Potwierdź pokrycie w działającym motywie, zanim polegasz na ukrywaniu cen.",
+        priceThemeStatusVerified: "Obsługiwany",
         priceThemeStatusPartial: "Częściowy",
         priceThemeStatusUnsupported: "Nieobsługiwany",
         priceThemeNameLabel: "Opublikowany motyw",
@@ -1047,7 +1062,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Niestandardowe selektory kart produktu",
         priceCustomPurchaseSelectorsLabel: "Niestandardowe selektory przycisków zakupu",
         priceCustomSelectorsHelp:
-            "Opcjonalne selektory CSS rozdzielone przecinkami. Pozostaw puste, aby użyć wbudowanego adaptera motywu.",
+            "Opcjonalne selektory CSS rozdzielone przecinkami. Pozostaw puste, aby użyć wbudowanego adaptera.",
+        priceCustomizeMessagesHeading: "Dostosuj komunikaty",
+        priceAdvancedThemeHeading: "Zaawansowane ustawienia motywu",
     },
     pt: {
         storeSettingCardTitle: "Definições da loja",
@@ -1152,7 +1169,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
             "Oculte os preços da loja até o comprador cumprir a regra de acesso selecionada. Desativado por predefinição.",
         priceVisibilitySecurityHeading: "Ocultar na loja não é preço confidencial",
         priceVisibilitySecurityNotice:
-            "Esta definição oculta preços em temas da loja online suportados. O JSON público de produtos Shopify e as APIs Storefront podem continuar a expor preços de catálogo. Preços B2B verdadeiramente confidenciais exigem catálogos ou listas de preços Shopify. A visibilidade de preços nunca concede autorização de checkout.",
+            "Isto oculta preços apenas na loja. Os dados públicos de produtos Shopify podem continuar a expor preços de catálogo. Preços B2B confidenciais exigem catálogos ou listas de preços Shopify.",
         priceRestrictionEnableLabel: "Ativar restrição de preços",
         priceRestrictionEnableHelp:
             "Quando desativado, os temas mostram os preços normalmente. A proteção de checkout existente permanece inalterada.",
@@ -1162,18 +1179,18 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceVisibilityApprovefyApproved: "Apenas clientes aprovados pela Approvefy",
         priceHidePurchaseLabel: "Ocultar botões de compra para clientes restritos",
         priceHidePurchaseHelp:
-            "Oculta Adicionar ao carrinho, Comprar agora, adição rápida e checkout do carrinho em temas suportados. Compras diretas continuam a depender da Proteção de checkout.",
+            "Compras diretas continuam a depender da Proteção de checkout.",
         priceLoginButtonTextLabel: "Texto personalizado do botão de início de sessão",
         priceRegisterButtonTextLabel: "Texto personalizado do botão de registo",
         pricePendingMessageLabel: "Mensagem personalizada de aprovação pendente",
         priceVisibilityThemeNotice:
             "Temas suportados: Dawn, Horizon e Trade. Outros temas podem exigir revisão manual. A Approvefy não edita ficheiros de tema do comerciante. Ative a incorporação da aplicação Approvefy para ocultação Liquid sem flash de preços.",
         priceVisibilityCheckoutNotice:
-            "Mantenha a Proteção de checkout ativa se os clientes restritos também deverem ser impedidos de concluir o checkout.",
+            "Mantenha a Proteção de checkout ativa se os clientes restritos também deverem ser bloqueados no checkout.",
         priceThemeCompatHeading: "Compatibilidade do tema",
         priceThemeCompatHelp:
-            "Verificado significa Dawn, Horizon ou Trade pelo nome do tema publicado. Outros temas usam seletores genéricos conservadores e permanecem Parcial até a cobertura ser confirmada. Os seletores personalizados são opcionais e nunca editam ficheiros do tema.",
-        priceThemeStatusVerified: "Verificado",
+            "O estado baseia-se no nome do tema publicado. Confirme a cobertura no tema em direto antes de depender da ocultação de preços.",
+        priceThemeStatusVerified: "Suportado",
         priceThemeStatusPartial: "Parcial",
         priceThemeStatusUnsupported: "Não suportado",
         priceThemeNameLabel: "Tema publicado",
@@ -1182,7 +1199,9 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceCustomCardSelectorsLabel: "Seletores de cartão de produto personalizados",
         priceCustomPurchaseSelectorsLabel: "Seletores de botão de compra personalizados",
         priceCustomSelectorsHelp:
-            "Seletores CSS opcionais separados por vírgulas. Deixe em branco para usar o adaptador de tema integrado.",
+            "Seletores CSS opcionais separados por vírgulas. Deixe em branco para usar o adaptador integrado.",
+        priceCustomizeMessagesHeading: "Personalizar mensagens",
+        priceAdvancedThemeHeading: "Definições avançadas do tema",
     },
     ta: {
         storeSettingCardTitle: "கடை அமைப்பு",

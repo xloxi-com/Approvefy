@@ -30,21 +30,25 @@ test("1. Store Settings has login, merged customer account, price visibility, an
   assert.match(cardSrc, /<s-heading>\{heading\}<\/s-heading>/);
 });
 
-test("2. Checkout Protection hosts five section headings including experience", () => {
+test("2. Checkout Protection hosts compact status, rules, experience, and collapsed extras", () => {
   const src = read("app/components/CheckoutProtectionSection.tsx");
   const i18n = read("app/lib/settings-checkout-ui-i18n.ts");
   assert.match(src, /heading=\{ui\.statusHeading\}/);
   assert.match(src, /heading=\{ui\.rulesHeading\}/);
   assert.match(src, /CheckoutExperienceFields/);
-  assert.match(src, /heading=\{ui\.nativeMessagesHeading\}/);
-  assert.match(src, /heading=\{ui\.advancedHeading\}/);
+  assert.match(src, /ui\.customizeMessagesHeading/);
+  assert.match(src, /ui\.nativeMessagesHeading/);
+  assert.match(src, /ui\.advancedHeading/);
   assert.match(src, /ui\.emergencyDisableLabel/);
   assert.match(src, /confirm-emergency-disable-modal/);
+  assert.match(src, /<details>/);
   assert.doesNotMatch(src, /<s-section\s+heading=/);
   assert.match(src, /SettingsSectionCard/);
+  assert.equal((src.match(/<SettingsSectionCard\b/g) || []).length, 3);
   assert.match(i18n, /statusHeading:\s*"Protection status"/);
   assert.match(i18n, /rulesHeading:\s*"Protection rules"/);
   assert.match(i18n, /nativeMessagesHeading:\s*"Native checkout messages"/);
+  assert.match(i18n, /customizeMessagesHeading:\s*"Customize messages"/);
 });
 
 test("3. Checkout experience fields live in shared component with popup gating", () => {
@@ -144,4 +148,64 @@ test("7. Store UI i18n includes login + native menu strings", () => {
   assert.match(src, /checkoutExperienceHeading:/);
   assert.match(src, /experiencePopupLabel:/);
   assert.doesNotMatch(src, /customerAccountExperienceLabel:/);
+});
+
+test("8. Store page keeps four cards and collapses optional price and menu details", () => {
+  const src = read("app/components/StoreSettingsPanel.tsx");
+  const i18n = read("app/lib/settings-ui-i18n.ts");
+  assert.equal((src.match(/<SettingsSectionCard\b/g) || []).length, 4);
+  assert.match(src, /<details>/);
+  assert.match(src, /priceCustomizeMessagesHeading/);
+  assert.match(src, /priceAdvancedThemeHeading/);
+  assert.match(src, /nativeAccountMenuManualHeading/);
+  assert.match(src, /priceLoginButtonText/);
+  assert.match(src, /priceRegisterButtonText/);
+  assert.match(src, /pricePendingApprovalMessage/);
+  assert.match(src, /priceCustomPriceSelectors/);
+  assert.match(src, /priceCustomCardSelectors/);
+  assert.match(src, /priceCustomPurchaseSelectors/);
+  assert.match(src, /priceVisibilitySecurityNotice/);
+  assert.match(src, /priceVisibilityCheckoutNotice/);
+  assert.match(src, /priceThemeNameLabel/);
+  assert.match(src, /priceThemeStatusVerified/);
+  assert.doesNotMatch(src, /priceThemeStatusVerified[\s\S]{0,80}Verified/);
+  assert.match(i18n, /priceThemeStatusVerified: "Supported"/);
+  assert.match(i18n, /priceCustomizeMessagesHeading: "Customize messages"/);
+  assert.match(i18n, /priceAdvancedThemeHeading: "Advanced theme settings"/);
+  assert.match(i18n, /Status is based on the published theme name/);
+});
+
+test("9. Settings save serializes the full customerApprovalSettings state", () => {
+  const settingsSrc = read("app/routes/app.settings.tsx");
+  assert.match(settingsSrc, /JSON\.stringify\(\{\s*\.\.\.customerApprovalSettings,/);
+  assert.match(settingsSrc, /priceLoginButtonText/);
+  assert.match(settingsSrc, /priceCustomPriceSelectors/);
+});
+
+test("10. Checkout Protection maps verified Shopify status and keeps recovery actions", () => {
+  const src = read("app/components/CheckoutProtectionSection.tsx");
+  const exp = read("app/components/CheckoutExperienceFields.tsx");
+  assert.match(src, /resolveMerchantProtectionStatus/);
+  assert.match(src, /activationStatus === "active_verified" && remoteEnabled === true/);
+  assert.match(src, /ui\.statusActive/);
+  assert.match(src, /ui\.statusPending/);
+  assert.match(src, /ui\.statusInactive/);
+  assert.match(src, /ui\.statusError/);
+  assert.match(src, /shopify\.toast\.show\(ui\.refreshedBanner\)/);
+  assert.doesNotMatch(src, /tone: "success"/);
+  assert.doesNotMatch(src, /strictUnavailableHeading/);
+  assert.match(src, /strictB2bOptionLabel/);
+  assert.match(src, /strictUnavailableFallback/);
+  assert.equal((src.match(/handleRefresh/g) || []).length, 2);
+  assert.match(src, /retrySyncLabel/);
+  assert.match(src, /handleResyncGuardMetafields/);
+  assert.match(src, /resyncGuardLabel/);
+  assert.match(src, /failClosedLabel/);
+  assert.match(src, /missingScopes/);
+  assert.match(src, /checkoutBlockedGuestMessage/);
+  assert.match(src, /checkoutApprovalPopupTitle/);
+  assert.match(exp, /CheckoutPopupCustomizationFields/);
+  assert.match(exp, /previewPopupButtonLabel/);
+  assert.doesNotMatch(exp, /experiencePopupHelp/);
+  assert.doesNotMatch(exp, /experienceLegacyBannerHeading/);
 });

@@ -4,26 +4,32 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
 } from "react";
 import { useFetcher } from "react-router";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import {
   DEFAULT_CHECKOUT_MESSAGES,
   describeCheckoutProtectionStatusForAdmin,
   type CheckoutProtectionMode,
+  type CheckoutValidationActivationStatus,
   type CheckoutValidationRemoteSnapshot,
 } from "../lib/checkout-validation-config";
 import type { ExtendedCustomerAccountsVersion } from "../lib/storefront-auth";
 import { getSettingsStoreUiStrings } from "../lib/settings-ui-i18n";
 import { getSettingsCheckoutUiStrings } from "../lib/settings-checkout-ui-i18n";
 import type { CustomerApprovalSettings } from "../routes/app.settings";
-import { SettingsCollapsibleSection } from "./SettingsCollapsibleSection";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 import {
   applyExperienceToSettingsSlice,
   CheckoutExperienceFields,
+  CheckoutPopupCustomizationFields,
 } from "./CheckoutExperienceFields";
-import { isCheckoutExperienceMode } from "../lib/checkout-experience-policy";
+import {
+  isCheckoutExperienceMode,
+  isLegacyStorefrontOnlyProtection,
+} from "../lib/checkout-experience-policy";
 
 export interface CheckoutProtectionUiData {
   desiredMode: CheckoutProtectionMode;
@@ -86,6 +92,40 @@ interface ActionResponse {
   checkoutGuardSync?: CheckoutGuardSyncUi;
 }
 
+type MerchantProtectionStatus = "active" | "pending" | "inactive" | "error";
+
+function CheckoutDisclosure({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <details>
+      <summary>
+        <s-text type="strong">{heading}</s-text>
+      </summary>
+      <s-box paddingBlockStart="small">{children}</s-box>
+    </details>
+  );
+}
+
+/** Active only after Shopify reports `active_verified` with remote validation enabled. */
+export function resolveMerchantProtectionStatus(
+  activationStatus: CheckoutValidationActivationStatus,
+  remoteEnabled: boolean,
+): MerchantProtectionStatus {
+  if (activationStatus === "active_verified" && remoteEnabled === true) {
+    return "active";
+  }
+  if (activationStatus === "pending_activation") return "pending";
+  if (activationStatus === "not_configured" && remoteEnabled !== true) {
+    return "inactive";
+  }
+  return "error";
+}
+
 export function CheckoutProtectionSection({
   initialData,
   settings,
@@ -98,6 +138,7 @@ export function CheckoutProtectionSection({
   /** Merchant default language for Admin chrome (independent of storefront customer locale). */
   adminUiLanguage?: string;
 }) {
+  const shopify = useAppBridge();
   const storeUi = useMemo(
     () => getSettingsStoreUiStrings(adminUiLanguage || "en"),
     [adminUiLanguage],
@@ -129,12 +170,10 @@ export function CheckoutProtectionSection({
     initialData.blockedStrictB2bMessage || DEFAULT_CHECKOUT_MESSAGES.blockedStrictB2bMessage,
   );
 
-  const [messagesOpen, setMessagesOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [strictModalOpen, setStrictModalOpen] = useState(false);
   const [disableModalOpen, setDisableModalOpen] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
-    tone: "success" | "critical" | "warning" | "info";
+    tone: "critical" | "warning";
     text: string;
   } | null>(null);
 
@@ -175,22 +214,25 @@ export function CheckoutProtectionSection({
     if (res.error) {
       setFeedbackBanner({ tone: "critical", text: res.error });
     } else if (res.ok) {
-      if (res.intent === "disableCheckoutValidation") {
-        setFeedbackBanner({ tone: "info", text: ui.turnedOffBanner });
-      } else if (res.intent === "refreshCheckoutValidation") {
-        setFeedbackBanner({ tone: "info", text: ui.refreshedBanner });
-      } else if (res.intent === "resyncCheckoutGuardMetafields") {
-        setFeedbackBanner({ tone: "success", text: ui.guardResyncOkBanner });
-      } else if (res.checkoutGuardSync && !res.checkoutGuardSync.ok) {
+      if (res.checkoutGuardSync && !res.checkoutGuardSync.ok) {
         setFeedbackBanner({
           tone: "warning",
           text: ui.guardSyncPartialBanner,
         });
       } else {
-        setFeedbackBanner({ tone: "success", text: ui.savedBanner });
+        setFeedbackBanner(null);
+        if (res.intent === "disableCheckoutValidation") {
+          shopify.toast.show(ui.turnedOffBanner);
+        } else if (res.intent === "refreshCheckoutValidation") {
+          shopify.toast.show(ui.refreshedBanner);
+        } else if (res.intent === "resyncCheckoutGuardMetafields") {
+          shopify.toast.show(ui.guardResyncOkBanner);
+        } else {
+          shopify.toast.show(ui.savedBanner);
+        }
       }
     }
-  }, [fetcher.data, setSettings, ui]);
+  }, [fetcher.data, setSettings, shopify, ui]);
 
   useEffect(() => {
     const el = strictModalRef.current;
@@ -213,12 +255,51 @@ export function CheckoutProtectionSection({
     remoteEnabled: data.remote.remoteEnabled,
     lastError: data.remote.lastError,
   });
+  const merchantStatus = resolveMerchantProtectionStatus(
+    data.remote.activationStatus,
+    data.remote.remoteEnabled === true,
+  );
+  const statusBadgeTone =
+    merchantStatus === "active"
+      ? "success"
+      : merchantStatus === "pending"
+        ? "info"
+        : merchantStatus === "inactive"
+          ? "neutral"
+          : "critical";
+  const statusBadgeLabel =
+    merchantStatus === "active"
+      ? ui.statusActive
+      : merchantStatus === "pending"
+        ? ui.statusPending
+        : merchantStatus === "inactive"
+          ? ui.statusInactive
+          : ui.statusError;
+  const statusSummary =
+    merchantStatus === "active"
+      ? ui.statusSummaryActive
+      : merchantStatus === "pending"
+        ? ui.statusSummaryPending
+        : merchantStatus === "inactive"
+          ? ui.statusSummaryInactive
+          : ui.statusSummaryError;
 
   const protectionForExperience = {
     desiredMode: mode,
     requireAuthentication,
     remoteEnabled: data.remote.remoteEnabled === true,
   };
+  const experienceMode = isCheckoutExperienceMode(settings.checkoutExperienceMode)
+    ? settings.checkoutExperienceMode
+    : "popup";
+  const legacyStorefrontOnly = isLegacyStorefrontOnlyProtection(
+    experienceMode,
+    data.desiredMode,
+  );
+  const nativeConfiguredButNotActive =
+    data.desiredMode !== "off" &&
+    data.remote.remoteEnabled !== true &&
+    data.remote.activationStatus !== "active_verified";
 
   const submitSync = (targetMode: CheckoutProtectionMode, confirmStrict: boolean) => {
     setFeedbackBanner(null);
@@ -314,17 +395,21 @@ export function CheckoutProtectionSection({
     ? new Date(data.remote.lastVerifiedAt).toLocaleString()
     : ui.neverVerified;
 
-  const remoteStatusLabel = data.remote.remoteEnabled
-    ? configSyncMatch
-      ? ui.remoteActive
-      : ui.needsSyncLabel
-    : data.desiredMode === "off"
-      ? ui.remoteInactive
-      : data.remote.activationStatus === "pending_activation"
-        ? ui.remotePending
-        : data.remote.activationStatus === "activation_failed"
-          ? ui.remoteFailed
-          : ui.remoteNotVerified;
+  const planLabel = `${data.capabilities.planDisplayName || ui.unknownPlan}${
+    data.capabilities.isShopifyPlus ? " · Plus" : ""
+  }`;
+  const strictB2bOptionLabel = data.eligibility.strictB2bSupported
+    ? ui.modeStrictB2b
+    : `${ui.modeStrictB2b} — ${
+        data.eligibility.strictB2bBlockers.join(" ") || ui.strictUnavailableFallback
+      }`;
+  const showStatusFailure =
+    merchantStatus === "error" ||
+    merchantStatus === "pending" ||
+    !data.scopes.hasRequiredScopes ||
+    Boolean(data.remote.lastError) ||
+    nativeConfiguredButNotActive ||
+    legacyStorefrontOnly;
 
   return (
     <s-stack gap="base">
@@ -338,65 +423,62 @@ export function CheckoutProtectionSection({
         </s-banner>
       ) : null}
 
-      {/* 1. Protection status */}
       <SettingsSectionCard
         heading={ui.statusHeading}
-        subheading={ui.statusSubheading}
-        badge={<s-badge tone={statusDesc.badgeTone}>{statusDesc.badgeLabel}</s-badge>}
+        badge={<s-badge tone={statusBadgeTone}>{statusBadgeLabel}</s-badge>}
       >
         <s-stack gap="small">
-          <s-banner
-            tone={
-              statusDesc.badgeTone === "success"
-                ? "success"
-                : statusDesc.badgeTone === "critical"
-                  ? "critical"
-                  : statusDesc.badgeTone === "warning"
-                    ? "warning"
-                    : "info"
-            }
-          >
-            <s-paragraph>{statusDesc.summary}</s-paragraph>
-          </s-banner>
+          {showStatusFailure ? null : (
+            <s-paragraph color="subdued">{statusSummary}</s-paragraph>
+          )}
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-text color="subdued">
+              {ui.shopifyPlanLabel}: {planLabel}
+            </s-text>
+            <s-text color="subdued">
+              {ui.lastVerifiedLabel}: {lastVerifiedLabel}
+            </s-text>
+          </s-stack>
 
-          {!data.scopes.hasRequiredScopes ? (
-            <s-banner tone="warning" heading={ui.permissionNeededHeading}>
-              <s-paragraph>
-                {ui.permissionNeededBody}{" "}
-                <s-text type="strong">{data.scopes.missingScopes.join(", ")}</s-text>.
-              </s-paragraph>
+          {showStatusFailure ? (
+            <s-banner
+              tone={merchantStatus === "pending" ? "info" : merchantStatus === "inactive" ? "warning" : "critical"}
+              heading={statusBadgeLabel}
+            >
+              <s-stack gap="small-200">
+                <s-paragraph>{statusSummary}</s-paragraph>
+                {!data.scopes.hasRequiredScopes ? (
+                  <s-paragraph>
+                    {ui.permissionNeededBody}{" "}
+                    <s-text type="strong">{data.scopes.missingScopes.join(", ")}</s-text>
+                  </s-paragraph>
+                ) : null}
+                {data.remote.lastError ? (
+                  <s-paragraph>{data.remote.lastError}</s-paragraph>
+                ) : null}
+                {nativeConfiguredButNotActive ? (
+                  <s-paragraph>{storeUi.experienceNativeInactiveBannerBody}</s-paragraph>
+                ) : null}
+                {legacyStorefrontOnly ? (
+                  <s-paragraph>{storeUi.experienceLegacyBannerBody}</s-paragraph>
+                ) : null}
+              </s-stack>
             </s-banner>
           ) : null}
-
-          <s-grid gridTemplateColumns="1fr 1fr" gap="small">
-            <s-stack gap="small-200">
-              <s-text type="strong">{ui.shopifyPlanLabel}</s-text>
-              <s-text color="subdued">
-                {data.capabilities.planDisplayName || ui.unknownPlan}
-                {data.capabilities.isShopifyPlus ? " · Plus" : ""}
-              </s-text>
-            </s-stack>
-            <s-stack gap="small-200">
-              <s-text type="strong">{ui.nativeValidationLabel}</s-text>
-              <s-text color="subdued">{remoteStatusLabel}</s-text>
-            </s-stack>
-            <s-stack gap="small-200">
-              <s-text type="strong">{ui.lastVerifiedLabel}</s-text>
-              <s-text color="subdued">{lastVerifiedLabel}</s-text>
-            </s-stack>
-            <s-stack gap="small-200">
-              <s-text type="strong">{ui.failClosedLabel}</s-text>
-              <s-text color="subdued">
-                {data.remote.remoteBlockOnFailure ? ui.onLabel : ui.offUnknownLabel}
-              </s-text>
-            </s-stack>
-          </s-grid>
 
           <s-stack direction="inline" gap="small">
             <s-button disabled={isSubmitting} onClick={handleRefresh}>
               {ui.refreshStatusLabel}
             </s-button>
-            {data.remote.remoteEnabled ? (
+            {statusDesc.canRetrySync ? (
+              <s-button
+                disabled={isSubmitting}
+                onClick={() => submitSync(mode, mode === "strict_b2b")}
+              >
+                {ui.retrySyncLabel}
+              </s-button>
+            ) : null}
+            {statusDesc.canDisable || data.remote.remoteEnabled ? (
               <s-button
                 tone="critical"
                 disabled={isSubmitting}
@@ -409,11 +491,7 @@ export function CheckoutProtectionSection({
         </s-stack>
       </SettingsSectionCard>
 
-      {/* 2. Protection rules */}
-      <SettingsSectionCard
-        heading={ui.rulesHeading}
-        subheading={ui.rulesSubheading}
-      >
+      <SettingsSectionCard heading={ui.rulesHeading}>
         <s-stack gap="small">
           <s-select
             label={ui.protectionModeLabel}
@@ -423,18 +501,9 @@ export function CheckoutProtectionSection({
             <s-option value="off">{ui.modeOff}</s-option>
             <s-option value="legacy_tag">{ui.modeTag}</s-option>
             <s-option value="strict_b2b" disabled={!data.eligibility.strictB2bSupported}>
-              {ui.modeStrictB2b}
+              {strictB2bOptionLabel}
             </s-option>
           </s-select>
-
-          {!data.eligibility.strictB2bSupported ? (
-            <s-banner tone="info" heading={ui.strictUnavailableHeading}>
-              <s-paragraph>
-                {data.eligibility.strictB2bBlockers.join(" ") ||
-                  ui.strictUnavailableFallback}
-              </s-paragraph>
-            </s-banner>
-          ) : null}
 
           {mode === "legacy_tag" ? (
             <s-stack gap="small">
@@ -471,28 +540,17 @@ export function CheckoutProtectionSection({
           ) : null}
 
           {mode === "strict_b2b" ? (
-            <s-stack gap="small">
-              <s-banner tone="warning" heading={ui.strictBannerHeading}>
-                <s-paragraph>
-                  {ui.strictBannerBody}
-                </s-paragraph>
-              </s-banner>
-              <s-checkbox
-                label={ui.matchContactLabel}
-                checked={requireCompanyContact}
-                details={ui.matchContactHelp}
-                onChange={(e) => setRequireCompanyContact(Boolean(e.currentTarget.checked))}
-              />
-            </s-stack>
+            <s-checkbox
+              label={ui.matchContactLabel}
+              checked={requireCompanyContact}
+              details={ui.matchContactHelp}
+              onChange={(e) => setRequireCompanyContact(Boolean(e.currentTarget.checked))}
+            />
           ) : null}
         </s-stack>
       </SettingsSectionCard>
 
-      {/* 3. Checkout experience */}
-      <SettingsSectionCard
-        heading={storeUi.checkoutExperienceHeading}
-        subheading={storeUi.checkoutExperienceHelp}
-      >
+      <SettingsSectionCard heading={storeUi.checkoutExperienceHeading}>
         <CheckoutExperienceFields
           storeUi={storeUi}
           settings={settings}
@@ -501,87 +559,83 @@ export function CheckoutProtectionSection({
         />
       </SettingsSectionCard>
 
-      {/* 4. Native checkout messages (collapsible) */}
-      <SettingsCollapsibleSection
-        id="checkout-native-messages"
-        heading={ui.nativeMessagesHeading}
-        subheading={ui.nativeMessagesSubheading}
-        open={messagesOpen}
-        onToggle={() => setMessagesOpen((v) => !v)}
-      >
-        {mode === "off" ? (
-          <s-paragraph color="subdued">
-            {ui.nativeMessagesOffHint}
-          </s-paragraph>
-        ) : (
-          <>
-            <s-text-area
-              label={ui.guestMessageLabel}
-              value={blockedGuestMessage}
-              rows={2}
-              onInput={(e) => setBlockedGuestMessage(e.currentTarget.value)}
-            />
-            {mode === "legacy_tag" ? (
+      <CheckoutDisclosure heading={ui.customizeMessagesHeading}>
+        <s-stack gap="small">
+          <CheckoutPopupCustomizationFields
+            storeUi={storeUi}
+            settings={settings}
+            onChange={(next) => setSettings((prev) => ({ ...prev, ...next }))}
+          />
+          <s-text type="strong">{ui.nativeMessagesHeading}</s-text>
+          {mode === "off" ? (
+            <s-paragraph color="subdued">{ui.nativeMessagesOffHint}</s-paragraph>
+          ) : (
+            <>
               <s-text-area
-                label={ui.unapprovedMessageLabel}
-                value={blockedUnapprovedMessage}
+                label={ui.guestMessageLabel}
+                value={blockedGuestMessage}
                 rows={2}
-                onInput={(e) => setBlockedUnapprovedMessage(e.currentTarget.value)}
+                onInput={(e) => setBlockedGuestMessage(e.currentTarget.value)}
               />
-            ) : (
-              <s-text-area
-                label={ui.strictMessageLabel}
-                value={blockedStrictB2bMessage}
-                rows={2}
-                onInput={(e) => setBlockedStrictB2bMessage(e.currentTarget.value)}
-              />
-            )}
-          </>
-        )}
-      </SettingsCollapsibleSection>
+              {mode === "legacy_tag" ? (
+                <s-text-area
+                  label={ui.unapprovedMessageLabel}
+                  value={blockedUnapprovedMessage}
+                  rows={2}
+                  onInput={(e) => setBlockedUnapprovedMessage(e.currentTarget.value)}
+                />
+              ) : (
+                <s-text-area
+                  label={ui.strictMessageLabel}
+                  value={blockedStrictB2bMessage}
+                  rows={2}
+                  onInput={(e) => setBlockedStrictB2bMessage(e.currentTarget.value)}
+                />
+              )}
+            </>
+          )}
+        </s-stack>
+      </CheckoutDisclosure>
 
-      {/* 5. Advanced settings (collapsible) */}
-      <SettingsCollapsibleSection
-        id="checkout-advanced-settings"
-        heading={ui.advancedHeading}
-        subheading={ui.advancedSubheading}
-        open={advancedOpen}
-        onToggle={() => setAdvancedOpen((v) => !v)}
-      >
-        <s-text color="subdued">
-          {ui.b2bCompaniesLabel}:{" "}
-          {data.capabilities.hasCompaniesAccess ? ui.availableLabel : ui.notAvailableLabel}
-        </s-text>
-        <s-text color="subdued">
-          {ui.validationFunctionLabel}:{" "}
-          {data.functionInfo.installed
-            ? `${data.functionInfo.title || ui.installedLabel}${
-                data.functionInfo.apiVersion ? ` · ${data.functionInfo.apiVersion}` : ""
-              }`
-            : ui.notInstalledLabel}
-        </s-text>
-        <s-text color="subdued">
-          {ui.syncLabel}: {configSyncMatch ? ui.matchedLabel : ui.needsSyncLabel} · {ui.remoteLabel}:{" "}
-          {data.remote.remoteEnabled ? ui.onLabel : ui.modeOff} · {ui.statusLabel}:{" "}
-          {data.remote.activationStatus}
-        </s-text>
-        {data.remote.lastError ? (
-          <s-banner tone="critical" heading={ui.lastErrorHeading}>
-            <s-paragraph>{data.remote.lastError}</s-paragraph>
-          </s-banner>
-        ) : null}
-        <s-paragraph color="subdued">{data.eligibility.functionAvailabilityNote}</s-paragraph>
-        {data.remote.activationStatus === "activation_failed" ||
-        data.remote.activationStatus === "configuration_mismatch" ||
-        data.remote.activationStatus === "pending_activation" ? (
-          <s-button
-            disabled={isSubmitting}
-            onClick={() => submitSync(mode, mode === "strict_b2b")}
-          >
-            {ui.retrySyncLabel}
-          </s-button>
-        ) : null}
-      </SettingsCollapsibleSection>
+      <CheckoutDisclosure heading={ui.advancedHeading}>
+        <s-stack gap="small">
+          {!data.scopes.hasRequiredScopes ? (
+            <s-paragraph color="subdued">
+              {ui.permissionNeededHeading}: {data.scopes.missingScopes.join(", ")}
+            </s-paragraph>
+          ) : (
+            <s-paragraph color="subdued">{ui.permissionNeededHeading}: {ui.availableLabel}</s-paragraph>
+          )}
+          <s-paragraph color="subdued">
+            {ui.failClosedLabel}:{" "}
+            {data.remote.remoteBlockOnFailure ? ui.onLabel : ui.offUnknownLabel}
+          </s-paragraph>
+          <s-paragraph color="subdued">
+            {ui.b2bCompaniesLabel}:{" "}
+            {data.capabilities.hasCompaniesAccess ? ui.availableLabel : ui.notAvailableLabel}
+          </s-paragraph>
+          <s-paragraph color="subdued">
+            {ui.validationFunctionLabel}:{" "}
+            {data.functionInfo.installed
+              ? `${data.functionInfo.title || ui.installedLabel}${
+                  data.functionInfo.apiVersion ? ` · ${data.functionInfo.apiVersion}` : ""
+                }`
+              : ui.notInstalledLabel}
+          </s-paragraph>
+          <s-paragraph color="subdued">
+            {ui.syncLabel}: {configSyncMatch ? ui.matchedLabel : ui.needsSyncLabel} · {ui.remoteLabel}:{" "}
+            {data.remote.remoteEnabled ? ui.onLabel : ui.modeOff} · {ui.statusLabel}:{" "}
+            {data.remote.activationStatus}
+          </s-paragraph>
+          {data.remote.lastError ? (
+            <s-banner tone="critical" heading={ui.lastErrorHeading}>
+              <s-paragraph>{data.remote.lastError}</s-paragraph>
+            </s-banner>
+          ) : null}
+          <s-paragraph color="subdued">{data.eligibility.functionAvailabilityNote}</s-paragraph>
+          <s-paragraph color="subdued">{ui.resyncGuardHelp}</s-paragraph>
+        </s-stack>
+      </CheckoutDisclosure>
 
       <s-stack direction="inline" gap="small">
         <s-button
@@ -592,14 +646,10 @@ export function CheckoutProtectionSection({
         >
           {mode === "off" ? ui.saveTurnOffLabel : ui.saveLabel}
         </s-button>
-        <s-button disabled={isSubmitting} onClick={handleRefresh}>
-          {ui.refreshLabel}
-        </s-button>
         <s-button disabled={isSubmitting} onClick={handleResyncGuardMetafields}>
           {ui.resyncGuardLabel}
         </s-button>
       </s-stack>
-      <s-paragraph color="subdued">{ui.resyncGuardHelp}</s-paragraph>
 
       <s-modal
         id="confirm-strict-b2b-modal"

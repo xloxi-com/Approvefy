@@ -3,7 +3,6 @@ import { CHECKOUT_APPROVAL_POPUP_DEFAULTS } from "../lib/checkout-approval-popup
 import {
   deriveStorefrontInterceptFromPolicy,
   isCheckoutExperienceMode,
-  isLegacyStorefrontOnlyProtection,
   type CheckoutExperienceMode,
 } from "../lib/checkout-experience-policy";
 import type { CheckoutProtectionMode } from "../lib/checkout-validation-config";
@@ -52,7 +51,13 @@ export function applyExperienceToSettingsSlice<T extends CheckoutExperienceSetti
   };
 }
 
-/** Checkout experience choice list + optional popup customization + preview modal. */
+function resolveExperienceMode(settings: CheckoutExperienceSettingsSlice): CheckoutExperienceMode {
+  return isCheckoutExperienceMode(settings.checkoutExperienceMode)
+    ? settings.checkoutExperienceMode
+    : "popup";
+}
+
+/** Checkout experience choice list + popup preview. Custom copy lives in Customize messages. */
 export function CheckoutExperienceFields({
   storeUi,
   settings,
@@ -65,11 +70,7 @@ export function CheckoutExperienceFields({
   protection: ProtectionPolicyForExperience;
 }) {
   const previewModalRef = useRef<OverlayModalElement | null>(null);
-  const experienceMode: CheckoutExperienceMode = isCheckoutExperienceMode(
-    settings.checkoutExperienceMode,
-  )
-    ? settings.checkoutExperienceMode
-    : "popup";
+  const experienceMode = resolveExperienceMode(settings);
   const popupMode = experienceMode === "popup";
   const popupTitle =
     settings.checkoutApprovalPopupTitle.trim() ||
@@ -84,29 +85,8 @@ export function CheckoutExperienceFields({
     settings.checkoutApprovalPopupSignInLabel.trim() ||
     CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupSignInLabel;
 
-  const legacyStorefrontOnly = isLegacyStorefrontOnlyProtection(
-    experienceMode,
-    protection.desiredMode,
-  );
-  const nativeConfiguredButNotActive =
-    protection.desiredMode !== "off" &&
-    !protection.remoteEnabled &&
-    experienceMode !== "native_only";
-
   return (
     <s-stack gap="small">
-      {legacyStorefrontOnly ? (
-        <s-banner tone="warning" heading={storeUi.experienceLegacyBannerHeading}>
-          <s-paragraph>{storeUi.experienceLegacyBannerBody}</s-paragraph>
-        </s-banner>
-      ) : null}
-
-      {nativeConfiguredButNotActive ? (
-        <s-banner tone="info" heading={storeUi.experienceNativeInactiveBannerHeading}>
-          <s-paragraph>{storeUi.experienceNativeInactiveBannerBody}</s-paragraph>
-        </s-banner>
-      ) : null}
-
       <s-choice-list
         label={storeUi.checkoutExperienceLabel}
         name="checkoutExperienceMode"
@@ -119,102 +99,22 @@ export function CheckoutExperienceFields({
         }}
       >
         <s-choice value="popup">
-          {storeUi.experiencePopupLabel}
-          <s-text slot="details" color="subdued">
-            {storeUi.experiencePopupHelp} · {storeUi.experienceRecommendedBadge}
-          </s-text>
+          {storeUi.experiencePopupLabel} · {storeUi.experienceRecommendedBadge}
         </s-choice>
-        <s-choice value="redirect">
-          {storeUi.experienceRedirectLabel}
-          <s-text slot="details" color="subdued">
-            {storeUi.experienceRedirectHelp}
-          </s-text>
-        </s-choice>
-        <s-choice value="native_only">
-          {storeUi.experienceNativeLabel}
-          <s-text slot="details" color="subdued">
-            {storeUi.experienceNativeHelp}
-          </s-text>
-        </s-choice>
+        <s-choice value="redirect">{storeUi.experienceRedirectLabel}</s-choice>
+        <s-choice value="native_only">{storeUi.experienceNativeLabel}</s-choice>
       </s-choice-list>
 
       {popupMode ? (
-        <>
-          <s-text-field
-            label={storeUi.approvalPopupTitleLabel}
-            value={settings.checkoutApprovalPopupTitle}
-            placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupTitle}
-            onInput={(e) =>
-              onChange({
-                ...settings,
-                checkoutApprovalPopupTitle: e.currentTarget.value,
-              })
-            }
-          />
-          <s-text-area
-            label={storeUi.popupMessageLabel}
-            value={
-              settings.checkoutApprovalPopupMessage || settings.loggedInCheckoutBlockedMessage
-            }
-            placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupMessage}
-            rows={2}
-            details={storeUi.popupMessageHelp}
-            onInput={(e) => {
-              const checkoutApprovalPopupMessage = e.currentTarget.value;
-              onChange({
-                ...settings,
-                checkoutApprovalPopupMessage,
-                loggedInCheckoutBlockedMessage: checkoutApprovalPopupMessage,
-              });
-            }}
-          />
-          <s-text-area
-            label={storeUi.approvalPopupPendingLabel}
-            value={settings.checkoutApprovalPopupPendingMessage}
-            placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupPendingMessage}
-            rows={2}
-            details={storeUi.approvalPopupPendingHelp}
-            onInput={(e) =>
-              onChange({
-                ...settings,
-                checkoutApprovalPopupPendingMessage: e.currentTarget.value,
-              })
-            }
-          />
-          <s-grid gridTemplateColumns="1fr 1fr" gap="base">
-            <s-text-field
-              label={storeUi.approvalPopupRegisterLabel}
-              value={settings.checkoutApprovalPopupRegisterLabel}
-              placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupRegisterLabel}
-              onInput={(e) =>
-                onChange({
-                  ...settings,
-                  checkoutApprovalPopupRegisterLabel: e.currentTarget.value,
-                })
-              }
-            />
-            <s-text-field
-              label={storeUi.approvalPopupSignInLabel}
-              value={settings.checkoutApprovalPopupSignInLabel}
-              placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupSignInLabel}
-              onInput={(e) =>
-                onChange({
-                  ...settings,
-                  checkoutApprovalPopupSignInLabel: e.currentTarget.value,
-                })
-              }
-            />
-          </s-grid>
-          <s-button
-            variant="secondary"
-            icon="view"
-            commandFor={PREVIEW_MODAL_ID}
-            command="--show"
-            onClick={() => previewModalRef.current?.showOverlay?.()}
-          >
-            {storeUi.previewPopupButtonLabel}
-          </s-button>
-        </>
+        <s-button
+          variant="secondary"
+          icon="view"
+          commandFor={PREVIEW_MODAL_ID}
+          command="--show"
+          onClick={() => previewModalRef.current?.showOverlay?.()}
+        >
+          {storeUi.previewPopupButtonLabel}
+        </s-button>
       ) : null}
 
       <s-modal
@@ -243,6 +143,86 @@ export function CheckoutExperienceFields({
           {storeUi.previewPopupCloseLabel}
         </s-button>
       </s-modal>
+    </s-stack>
+  );
+}
+
+export function CheckoutPopupCustomizationFields({
+  storeUi,
+  settings,
+  onChange,
+}: {
+  storeUi: SettingsStoreUiStrings;
+  settings: CheckoutExperienceSettingsSlice;
+  onChange: (next: CheckoutExperienceSettingsSlice) => void;
+}) {
+  if (resolveExperienceMode(settings) !== "popup") return null;
+
+  return (
+    <s-stack gap="small">
+      <s-text-field
+        label={storeUi.approvalPopupTitleLabel}
+        value={settings.checkoutApprovalPopupTitle}
+        placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupTitle}
+        onInput={(e) =>
+          onChange({
+            ...settings,
+            checkoutApprovalPopupTitle: e.currentTarget.value,
+          })
+        }
+      />
+      <s-text-area
+        label={storeUi.popupMessageLabel}
+        value={
+          settings.checkoutApprovalPopupMessage || settings.loggedInCheckoutBlockedMessage
+        }
+        placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupMessage}
+        rows={2}
+        onInput={(e) => {
+          const checkoutApprovalPopupMessage = e.currentTarget.value;
+          onChange({
+            ...settings,
+            checkoutApprovalPopupMessage,
+            loggedInCheckoutBlockedMessage: checkoutApprovalPopupMessage,
+          });
+        }}
+      />
+      <s-text-area
+        label={storeUi.approvalPopupPendingLabel}
+        value={settings.checkoutApprovalPopupPendingMessage}
+        placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupPendingMessage}
+        rows={2}
+        onInput={(e) =>
+          onChange({
+            ...settings,
+            checkoutApprovalPopupPendingMessage: e.currentTarget.value,
+          })
+        }
+      />
+      <s-grid gridTemplateColumns="1fr 1fr" gap="base">
+        <s-text-field
+          label={storeUi.approvalPopupRegisterLabel}
+          value={settings.checkoutApprovalPopupRegisterLabel}
+          placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupRegisterLabel}
+          onInput={(e) =>
+            onChange({
+              ...settings,
+              checkoutApprovalPopupRegisterLabel: e.currentTarget.value,
+            })
+          }
+        />
+        <s-text-field
+          label={storeUi.approvalPopupSignInLabel}
+          value={settings.checkoutApprovalPopupSignInLabel}
+          placeholder={CHECKOUT_APPROVAL_POPUP_DEFAULTS.checkoutApprovalPopupSignInLabel}
+          onInput={(e) =>
+            onChange({
+              ...settings,
+              checkoutApprovalPopupSignInLabel: e.currentTarget.value,
+            })
+          }
+        />
+      </s-grid>
     </s-stack>
   );
 }

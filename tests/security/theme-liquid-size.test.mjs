@@ -19,28 +19,56 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-function utf8Total(dir) {
+const REQUIRED_LIQUID_FILES = [
+  "blocks/app-embed.liquid",
+  "blocks/header-register.liquid",
+  "blocks/registration-form.liquid",
+  "snippets/approvefy-phone-country-options.liquid",
+  "snippets/approvefy-phone-dial.liquid",
+  "snippets/approvefy-proxy-base.liquid",
+  "snippets/approvefy-storefront-form-fields.liquid",
+  "snippets/approvefy-storefront-form.liquid",
+  "snippets/checkout-guard-early.liquid",
+  "snippets/price-visibility-css-selector.liquid",
+  "snippets/price-visibility-early.liquid",
+  "snippets/registration-form-embed.liquid",
+];
+
+function listLiquidFiles(dir, prefix = "") {
   const files = [];
-  const walk = (d) => {
-    for (const name of fs.readdirSync(d)) {
-      const p = path.join(d, name);
-      if (fs.statSync(p).isDirectory()) walk(p);
-      else if (name.endsWith(".liquid")) files.push(p);
-    }
-  };
-  walk(dir);
-  return files.reduce((sum, file) => sum + fs.readFileSync(file).byteLength, 0);
+  for (const name of fs.readdirSync(dir)) {
+    const rel = prefix ? `${prefix}/${name}` : name;
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) files.push(...listLiquidFiles(full, rel.replace(/\\/g, "/")));
+    else if (name.endsWith(".liquid")) files.push(rel.replace(/\\/g, "/"));
+  }
+  return files.sort();
+}
+
+function utf8Total(dir) {
+  return listLiquidFiles(dir).reduce((sum, rel) => sum + fs.readFileSync(path.join(dir, rel)).byteLength, 0);
+}
+
+function assertRequiredLiquidFiles(dir, label) {
+  const present = new Set(listLiquidFiles(dir));
+  for (const rel of REQUIRED_LIQUID_FILES) {
+    assert.ok(present.has(rel), `${label} missing required Liquid file ${rel}`);
+    const bytes = fs.readFileSync(path.join(dir, rel)).byteLength;
+    assert.ok(bytes > 0, `${label} required Liquid file ${rel} is empty`);
+  }
+  assert.deepEqual([...present].sort(), [...REQUIRED_LIQUID_FILES].sort(), `${label} Liquid file set drifted`);
 }
 
 test("production Liquid stays within Shopify 100 KiB and reports 90 KiB headroom", async () => {
-  const measurement = await measureLiquidTree(path.join(root, PRODUCTION_LIQUID_ROOT));
-  const total = utf8Total(path.join(root, PRODUCTION_LIQUID_ROOT));
+  const productionDir = path.join(root, PRODUCTION_LIQUID_ROOT);
+  const measurement = await measureLiquidTree(productionDir);
+  const total = utf8Total(productionDir);
   assert.equal(total, measurement.total);
+  assertRequiredLiquidFiles(productionDir, "production");
   if (total > LIQUID_WARN_BYTES) {
     console.warn(`warning: production Liquid ${total} exceeds 90 KiB`);
   }
   assert.ok(total <= LIQUID_FAIL_BYTES, `production Liquid ${total} exceeds ${LIQUID_FAIL_BYTES}`);
-  assert.ok(total > 80 * 1024, `production Liquid ${total} unexpectedly small`);
   console.log(`production Liquid UTF-8 ${total} bytes; 100 KiB headroom ${LIQUID_FAIL_BYTES - total}`);
 });
 
@@ -52,6 +80,7 @@ test("assembled Preview Liquid stays within Shopify 100 KiB", async () => {
   assert.equal(packaged.status, 0, packaged.stderr || packaged.stdout);
   const previewRoot = path.join(root, PREVIEW_PACKAGE_ROOT);
   const total = utf8Total(previewRoot);
+  assertRequiredLiquidFiles(previewRoot, "Preview");
   if (total > LIQUID_WARN_BYTES) {
     console.warn(`warning: Preview Liquid ${total} exceeds 90 KiB`);
   }
