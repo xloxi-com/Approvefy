@@ -44,6 +44,129 @@ const EMPTY_THEME_SETUP = {
   themeCheckAvailable: false,
 };
 
+export type HomeSetupDiagnostics = {
+  registrationPageThemeEditorUrl: string;
+  registrationPageStorefrontUrl: string;
+  registrationPageExists: boolean;
+  registrationPagePublished: boolean;
+  registrationPageUsesDedicatedTemplate: boolean;
+  registrationPageTemplateExists: boolean;
+  registrationThemeTemplateFileExists: boolean;
+  registrationStorefrontReady: boolean;
+  registrationFormOnDefaultPage: boolean;
+  appEmbedEnabled: boolean;
+  registrationFormBlockOnPage: boolean;
+  themeSetupCheckAvailable: boolean;
+  themeSupportsJsonTemplates: boolean;
+  registrationNeedsManualTemplate: boolean;
+};
+
+const EMPTY_HOME_DIAGNOSTICS: HomeSetupDiagnostics = {
+  registrationPageThemeEditorUrl: "",
+  registrationPageStorefrontUrl: "",
+  registrationPageExists: false,
+  registrationPagePublished: false,
+  registrationPageUsesDedicatedTemplate: false,
+  registrationPageTemplateExists: false,
+  registrationThemeTemplateFileExists: false,
+  registrationStorefrontReady: false,
+  registrationFormOnDefaultPage: false,
+  appEmbedEnabled: false,
+  registrationFormBlockOnPage: false,
+  themeSetupCheckAvailable: false,
+  themeSupportsJsonTemplates: true,
+  registrationNeedsManualTemplate: false,
+};
+
+async function loadHomeSetupDiagnostics(
+  admin: { graphql: (query: string, options?: { variables?: Record<string, unknown> }) => Promise<Response> },
+  shop: string,
+): Promise<HomeSetupDiagnostics> {
+  let themeSetup = EMPTY_THEME_SETUP;
+  let existingPage: Awaited<ReturnType<typeof findRegistrationPage>> = null;
+  const [themeBundle, pageBundle] = await Promise.allSettled([
+    getThemeSetupStatus(admin, shop),
+    findRegistrationPage(admin, shop),
+  ]);
+  if (themeBundle.status === "fulfilled") {
+    themeSetup = themeBundle.value;
+  } else {
+    console.warn("[Home] Theme setup check failed:", themeBundle.reason);
+  }
+  if (pageBundle.status === "fulfilled") {
+    existingPage = pageBundle.value;
+  } else {
+    console.warn("[Home] Registration page lookup failed:", pageBundle.reason);
+  }
+
+  const pageExists = !!existingPage;
+  const pagePublished = existingPage?.isPublished === true;
+  const templateFileExists = themeSetup.registrationPageTemplateExists;
+  const blockOnTemplate = themeSetup.registrationFormBlockOnPage;
+  const registrationStorefrontReady = isRegistrationPageStorefrontReady({
+    pageExists,
+    pagePublished,
+    templateFileExists,
+    appEmbedEnabled: themeSetup.appEmbedEnabled,
+  });
+
+  if (themeSetup.themeCheckAvailable) {
+    const needsSuffixSync =
+      templateFileExists &&
+      existingPage?.templateSuffix?.toLowerCase() !== REGISTRATION_PAGE_HANDLE;
+    const setupAlreadyComplete =
+      pageExists &&
+      pagePublished &&
+      templateFileExists &&
+      blockOnTemplate &&
+      !needsSuffixSync;
+    const needsRegistrationPageEnsure =
+      !setupAlreadyComplete &&
+      (!pageExists || !registrationStorefrontReady || needsSuffixSync);
+
+    if (needsRegistrationPageEnsure && !shouldSkipEnsureRegistrationStorefront(shop)) {
+      scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (error) => {
+        console.warn("[Home] ensureRegistrationStorefrontPage background failed:", error);
+      });
+    }
+
+    if (themeSetup.registrationFormOnDefaultPage) {
+      scheduleBackgroundTask(cleanRegistrationFormOffDefaultPageTemplate(admin), (err) => {
+        console.warn("[Home] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
+      });
+    }
+  }
+
+  if (!themeSetup.appEmbedEnabled && themeSetup.themeCheckAvailable) {
+    scheduleBackgroundTask(ensureAppEmbedEnabled(admin), (err) => {
+      console.warn("[Home] ensureAppEmbedEnabled background failed:", err);
+    });
+  }
+
+  return {
+    registrationPageThemeEditorUrl: buildRegistrationPageThemeEditorUrl(shop, {
+      pageExists,
+      templateExists: templateFileExists,
+      blockOnTemplate,
+      themeGid: themeSetup.mainThemeId,
+    }),
+    registrationPageStorefrontUrl: registrationStorefrontUrl(shop),
+    registrationPageExists: pageExists,
+    registrationPagePublished: pagePublished,
+    registrationPageUsesDedicatedTemplate:
+      existingPage?.templateSuffix?.toLowerCase() === REGISTRATION_PAGE_HANDLE,
+    registrationPageTemplateExists: templateFileExists,
+    registrationThemeTemplateFileExists: templateFileExists,
+    registrationStorefrontReady,
+    registrationFormOnDefaultPage: themeSetup.registrationFormOnDefaultPage,
+    appEmbedEnabled: themeSetup.appEmbedEnabled,
+    registrationFormBlockOnPage: blockOnTemplate,
+    themeSetupCheckAvailable: themeSetup.themeCheckAvailable,
+    themeSupportsJsonTemplates: themeSetup.themeSupportsJsonTemplates,
+    registrationNeedsManualTemplate: !registrationStorefrontReady && !templateFileExists,
+  };
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
@@ -58,33 +181,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let formReviewed = false;
   let settingsSaved = false;
   let dbUnavailable = false;
-  let registrationPageThemeEditorUrl = "";
-  let registrationPageStorefrontUrl = "";
-  let registrationPageExists = false;
-  let registrationPagePublished = false;
-  let registrationPageUsesDedicatedTemplate = false;
-  let registrationPageTemplateExists = false;
-  let registrationThemeTemplateFileExists = false;
-  let registrationStorefrontReady = false;
-  let registrationFormOnDefaultPage = false;
-  let appEmbedEnabled = false;
-  let registrationFormBlockOnPage = false;
-  let themeSetupCheckAvailable = false;
-  let themeSupportsJsonTemplates = true;
-  let registrationNeedsManualTemplate = false;
-
   let appSettingsRow: { customerApprovalSettings: unknown } | null = null;
-  let themeSetup = EMPTY_THEME_SETUP;
-  let existingPage: Awaited<ReturnType<typeof findRegistrationPage>> = null;
 
-  const [dbBundle, themeBundle, pageBundle, editedFormsBundle] = await Promise.allSettled([
+  const [dbBundle, editedFormsBundle, dpaBundle] = await Promise.allSettled([
     Promise.all([
       prisma.formConfig.count({ where: { shop } }),
       getCachedAppSettings(shop),
     ]),
-    getThemeSetupStatus(admin, shop),
-    findRegistrationPage(admin, shop),
     shopHasMerchantEditedForm(shop),
+    import("./merchant-agreement.server").then(async (mod) => ({
+      version: mod.CURRENT_DPA_VERSION,
+      accepted: (await mod.getMerchantDpaAcceptanceStatus(shop)).accepted,
+    })),
   ]);
 
   if (dbBundle.status === "fulfilled") {
@@ -96,24 +204,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     console.error("[Home] Database query failed:", dbBundle.reason);
   }
 
-  if (themeBundle.status === "fulfilled") {
-    themeSetup = themeBundle.value;
-  } else {
-    console.warn("[Home] Theme setup check failed:", themeBundle.reason);
-  }
-
-  if (pageBundle.status === "fulfilled") {
-    existingPage = pageBundle.value;
-  } else {
-    console.warn("[Home] Registration page lookup failed:", pageBundle.reason);
-  }
-
   if (!dbUnavailable) {
     const approvalSettings = parseCustomerApprovalSettings(appSettingsRow?.customerApprovalSettings);
     formReviewed = isOnboardingFormReviewed(approvalSettings);
     settingsSaved = isOnboardingSettingsSaved(approvalSettings);
 
-    // Recover Step 3 when Settings save previously wiped onboardingFormSaved.
     if (!formReviewed && formsCount > 0) {
       const merchantEdited =
         editedFormsBundle.status === "fulfilled" ? editedFormsBundle.value : false;
@@ -124,79 +219,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         });
       }
     }
-
-    const pageExists = !!existingPage;
-    const pagePublished = existingPage?.isPublished === true;
-    const templateFileExists = themeSetup.registrationPageTemplateExists;
-    const blockOnTemplate = themeSetup.registrationFormBlockOnPage;
-
-    registrationStorefrontReady = isRegistrationPageStorefrontReady({
-      pageExists,
-      pagePublished,
-      templateFileExists,
-      appEmbedEnabled: themeSetup.appEmbedEnabled,
-    });
-
-    if (themeSetup.themeCheckAvailable) {
-      const needsSuffixSync =
-        templateFileExists &&
-        existingPage?.templateSuffix?.toLowerCase() !== REGISTRATION_PAGE_HANDLE;
-      const setupAlreadyComplete =
-        pageExists &&
-        pagePublished &&
-        templateFileExists &&
-        blockOnTemplate &&
-        !needsSuffixSync;
-      const needsRegistrationPageEnsure =
-        !setupAlreadyComplete &&
-        (!pageExists || !registrationStorefrontReady || needsSuffixSync);
-
-      if (needsRegistrationPageEnsure && !shouldSkipEnsureRegistrationStorefront(shop)) {
-        scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (error) => {
-          console.warn("[Home] ensureRegistrationStorefrontPage background failed:", error);
-        });
-      }
-
-      if (themeSetup.registrationFormOnDefaultPage) {
-        scheduleBackgroundTask(cleanRegistrationFormOffDefaultPageTemplate(admin), (err) => {
-          console.warn("[Home] cleanRegistrationFormOffDefaultPageTemplate failed:", err);
-        });
-      }
-    }
-
-    registrationPageThemeEditorUrl = buildRegistrationPageThemeEditorUrl(shop, {
-      pageExists,
-      templateExists: templateFileExists,
-      blockOnTemplate,
-      themeGid: themeSetup.mainThemeId,
-    });
-    registrationPageStorefrontUrl = registrationStorefrontUrl(shop);
-    registrationPageExists = pageExists;
-    registrationPagePublished = pagePublished;
-    registrationPageUsesDedicatedTemplate =
-      existingPage?.templateSuffix?.toLowerCase() === REGISTRATION_PAGE_HANDLE;
-    registrationThemeTemplateFileExists = templateFileExists;
-    registrationPageTemplateExists = registrationThemeTemplateFileExists;
-    registrationFormOnDefaultPage = themeSetup.registrationFormOnDefaultPage;
-    appEmbedEnabled = themeSetup.appEmbedEnabled;
-    registrationFormBlockOnPage = blockOnTemplate;
-    themeSetupCheckAvailable = themeSetup.themeCheckAvailable;
-    themeSupportsJsonTemplates = themeSetup.themeSupportsJsonTemplates;
-    registrationNeedsManualTemplate =
-      !registrationStorefrontReady && !registrationThemeTemplateFileExists;
-
-    if (!themeSetup.appEmbedEnabled && themeSetup.themeCheckAvailable) {
-      scheduleBackgroundTask(ensureAppEmbedEnabled(admin), (err) => {
-        console.warn("[Home] ensureAppEmbedEnabled background failed:", err);
-      });
-    }
   }
   const dbMs = Math.round(performance.now() - t0);
 
   const storeHandle = shop.replace(/\.myshopify\.com$/i, "");
   const themeEditorUrl = buildAppEmbedThemeEditorUrl(shop);
   const storefrontUrl = `https://${storeHandle}.myshopify.com`;
-
   const setupTasksTotal = 4;
 
   const analyticsPromise: Promise<Analytics | null> = getAnalytics(shop).catch(
@@ -206,18 +234,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     },
   );
 
-  let dpaAccepted = false;
-  let dpaVersion = "";
-  try {
-    const { getMerchantDpaAcceptanceStatus, CURRENT_DPA_VERSION } = await import(
-      "./merchant-agreement.server"
-    );
-    dpaVersion = CURRENT_DPA_VERSION;
-    const dpa = await getMerchantDpaAcceptanceStatus(shop);
-    dpaAccepted = dpa.accepted;
-  } catch {
-    dpaAccepted = false;
-  }
+  const setupDiagnostics: Promise<HomeSetupDiagnostics> = dbUnavailable
+    ? Promise.resolve(EMPTY_HOME_DIAGNOSTICS)
+    : loadHomeSetupDiagnostics(admin, shop).catch((err: unknown) => {
+        console.warn("[Home] setup diagnostics failed:", err);
+        return EMPTY_HOME_DIAGNOSTICS;
+      });
+
+  const dpaAccepted = dpaBundle.status === "fulfilled" ? dpaBundle.value.accepted : false;
+  const dpaVersion = dpaBundle.status === "fulfilled" ? dpaBundle.value.version : "";
 
   return data(
     {
@@ -229,25 +254,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       dbUnavailable,
       setupTasksTotal,
       analytics: analyticsPromise,
+      setupDiagnostics,
       billingPending,
       dpaAccepted,
       dpaVersion,
       registrationPagePath: REGISTRATION_PAGE_PATH,
-      registrationPageThemeEditorUrl,
-      registrationPageStorefrontUrl,
       registrationPageCreated,
-      registrationPageExists,
-      registrationPagePublished,
-      registrationPageUsesDedicatedTemplate,
-      registrationPageTemplateExists,
-      registrationThemeTemplateFileExists,
-      registrationStorefrontReady,
-      registrationFormOnDefaultPage,
-      appEmbedEnabled,
-      registrationFormBlockOnPage,
-      themeSetupCheckAvailable,
-      themeSupportsJsonTemplates,
-      registrationNeedsManualTemplate,
     },
     { headers: { "Server-Timing": `db;dur=${dbMs}` } },
   );

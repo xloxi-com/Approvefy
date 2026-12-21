@@ -34,5 +34,19 @@ export function shouldRevalidateSettingsNavigation({
   if (isEmailCustomizer(cur) && isEmailCustomizer(next)) return false;
   if (isEmailCustomizer(cur) && isSettingsIndex(next)) return true;
   if (cur === next && currentSearch === nextSearch) return false;
+  if (isSettingsIndex(cur) && isSettingsIndex(next) && sectionOnlySearchChange(currentSearch, nextSearch)) {
+    return false;
+  }
   return defaultShouldRevalidate;
+}
+
+function sectionOnlySearchChange(currentSearch: string, nextSearch: string): boolean {
+  const strip = (search: string) => {
+    const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+    params.delete("section");
+    params.delete("sub");
+    params.delete("tf");
+    return params.toString();
+  };
+  return strip(currentSearch) === strip(nextSearch);
 }

@@ -340,7 +340,9 @@ describe("Customer delete consistency", () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-retention-delete-"));
       const prevLocal = process.env.APPROVEFY_LOCAL_STORAGE_DIR;
       const prevRuntime = process.env.APPROVEFY_RUNTIME;
+      const prevDatabaseUrl = process.env.DATABASE_URL;
       process.env.APPROVEFY_LOCAL_STORAGE_DIR = tmpDir;
+      process.env.DATABASE_URL = STAGING_URL;
       delete process.env.APPROVEFY_RUNTIME;
       try {
         await db.appSettings.upsert({
@@ -402,6 +404,8 @@ describe("Customer delete consistency", () => {
         else process.env.APPROVEFY_LOCAL_STORAGE_DIR = prevLocal;
         if (prevRuntime === undefined) delete process.env.APPROVEFY_RUNTIME;
         else process.env.APPROVEFY_RUNTIME = prevRuntime;
+        if (prevDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = prevDatabaseUrl;
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });

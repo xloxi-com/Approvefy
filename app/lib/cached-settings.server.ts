@@ -3,18 +3,11 @@
  */
 import prisma from "../db.server";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
-/** Coalesce concurrent identical reads within one warm lambda (avoids duplicate pool waits). */
-const inflightReads = new Map<string, Promise<unknown>>();
-
+/** Coalesce concurrent identical reads. Workers keep this request-scoped. */
 function dedupeInflight<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const pending = inflightReads.get(key);
-  if (pending) return pending as Promise<T>;
-  const promise = load().finally(() => {
-    inflightReads.delete(key);
-  });
-  inflightReads.set(key, promise);
-  return promise;
+  return dedupeRequestInflight("cached-settings", key, load);
 }
 
 export type CachedAppSettingsRow = {

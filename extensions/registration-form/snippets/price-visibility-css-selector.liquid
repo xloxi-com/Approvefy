@@ -1,0 +1,17 @@
+{% doc %}
+  @param {string} selector - Merchant CSS selector to sanitize
+{% enddoc %}
+{% liquid
+  assign pv_safe_selector = selector | default: '' | strip
+  assign pv_safe_ok = true
+  if pv_safe_selector == blank or pv_safe_selector == '*' or pv_safe_selector == 'html' or pv_safe_selector == 'body'
+    assign pv_safe_ok = false
+  endif
+  if pv_safe_selector contains '{' or pv_safe_selector contains '}' or pv_safe_selector contains '<' or pv_safe_selector contains '(' or pv_safe_selector contains '@'
+    assign pv_safe_ok = false
+  endif
+  if pv_safe_ok == false
+    assign pv_safe_selector = ''
+  endif
+%}
+{{- pv_safe_selector -}}

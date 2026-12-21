@@ -55,10 +55,33 @@ test("custom filters update before submitting, and empty sections are suppressed
   assert.match(route, /ui\.trackingCoverage/);
 });
 
+test("analytics page uses the standard centered Polaris width", () => {
+  assert.match(route, /<s-page heading=\{ui\.pageHeading\} inlineSize="base">/);
+  assert.doesNotMatch(route, /inlineSize="large"/);
+});
+
+test("analytics content blocks use Polaris section cards with headings", () => {
+  assert.match(route, /function AnalyticsBlock\(/);
+  assert.match(route, /<s-heading>\{heading\}<\/s-heading>/);
+  assert.match(route, /<AnalyticsBlock\s+heading=\{ui\.trendHeading\}/);
+  assert.match(route, /<AnalyticsBlock heading=\{ui\.statusHeading\}>/);
+  assert.match(route, /<AnalyticsBlock heading=\{ui\.formsHeading\}>/);
+  assert.match(route, /<AnalyticsBlock heading=\{ui\.countriesHeading\}>/);
+  assert.doesNotMatch(route, /<s-section[^>]*heading=\{ui\.(trendHeading|statusHeading|formsHeading|countriesHeading)\}/);
+  assert.doesNotMatch(route, /padding="none"/);
+});
+
+test("analytics filters stay compact with hidden labels and short selects", () => {
+  assert.match(route, /const FILTER_GRID = "@container \(inline-size > 640px\) 260px 260px auto, 1fr"/);
+  assert.match(route, /labelAccessibilityVisibility="exclusive"/);
+  assert.doesNotMatch(route, /<s-section padding="base" accessibilityLabel=\{ui\.rangeLabel\}>/);
+  assert.doesNotMatch(route, /FILTER_GRID = "@container \(inline-size > 640px\) 1fr 1fr auto, 1fr"/);
+});
+
 test("KPI grid and form filter use valid Polaris values", () => {
   assert.match(
     route,
-    /@container \(inline-size > 380px\) 1fr 1fr, \(inline-size > 720px\) 1fr 1fr 1fr 1fr, 1fr/,
+    /@container \(inline-size <= 400px\) 1fr, 1fr auto 1fr auto 1fr auto 1fr/,
   );
   assert.doesNotMatch(route, /'repeat\(/);
   assert.doesNotMatch(route, /@container \(inline-size > \d+px\).*, @container/);
@@ -77,8 +100,13 @@ test("empty dashboards keep zero KPIs and one compact empty state", () => {
   assert.match(route, /<s-empty-state heading=\{shopEmpty \? ui\.emptyTitle : ui\.emptyFilterTitle\}>/);
   assert.match(route, /formatRatePercent\(report\.metrics\.approvalRateOfReviewed\)/);
   assert.match(route, /ui\.aboutMetrics/);
-  assert.match(route, /<details>/);
-  assert.match(route, /<summary>\{ui\.aboutMetrics\}<\/summary>[\s\S]*ui\.overviewNote/);
+  assert.match(route, /ui\.trendDetails/);
+  assert.match(route, /ui\.trendHide/);
+  assert.match(route, /ui\.overviewNote/);
+  assert.match(route, /<s-section heading=\{ui\.aboutMetrics\}/);
+  assert.doesNotMatch(route, /<details>/);
+  assert.doesNotMatch(route, /<summary>/);
+  assert.doesNotMatch(route, /from ["']@shopify\/polaris["']/);
 });
 
 test("analytics retains authentication and private CSV responses", () => {
@@ -93,7 +121,7 @@ test("all eight admin languages contain the new dashboard labels", async () => {
   const { getConversionAnalyticsUiStrings } = await loadTsModule("app/lib/conversion-analytics-ui-i18n.ts");
   for (const language of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
     const ui = getConversionAnalyticsUiStrings(language);
-    for (const key of ["trendHeading", "trendDetails", "trendGrouped", "overviewNote", "formDisabled", "moreDetails", "collectionDisabled", "collectionNone", "emptyTitle", "emptyBody", "emptyFilterTitle", "emptyFilterBody", "aboutMetrics", "statusHeading", "metricSubmissions", "colShare"]) {
+    for (const key of ["trendHeading", "trendDetails", "trendHide", "trendGrouped", "overviewNote", "formDisabled", "moreDetails", "hideDetails", "collectionDisabled", "collectionNone", "emptyTitle", "emptyBody", "emptyFilterTitle", "emptyFilterBody", "aboutMetrics", "statusHeading", "metricSubmissions", "colShare"]) {
       assert.ok(typeof ui[key] === "string" && ui[key].length > 0, language + ":" + key);
     }
     assert.doesNotMatch(ui.collectionDisabled, /APPROVEFY_ANALYTICS_COLLECTION/);

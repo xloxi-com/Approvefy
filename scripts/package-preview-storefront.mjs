@@ -31,6 +31,27 @@ const JS_ASSETS = [
     out: "assets/registration-form-upload.js",
     target: "es2020",
   },
+  {
+    src: "extensions-src/registration-form/registration-form-i18n.js",
+    out: "assets/registration-form-i18n.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/price-visibility.js",
+    out: "assets/price-visibility.js",
+    target: "es5",
+  },
+];
+
+const SHARED_LIQUID_FILES = [
+  "blocks/header-register.liquid",
+  "snippets/approvefy-phone-country-options.liquid",
+  "snippets/approvefy-phone-dial.liquid",
+  "snippets/approvefy-storefront-form-fields.liquid",
+  "snippets/approvefy-storefront-form.liquid",
+  "snippets/checkout-guard-early.liquid",
+  "snippets/price-visibility-css-selector.liquid",
+  "snippets/price-visibility-early.liquid",
 ];
 
 const LIQUID_FILES = [
@@ -38,6 +59,12 @@ const LIQUID_FILES = [
   "snippets/registration-form-embed.liquid",
   "blocks/registration-form.liquid",
   "blocks/app-embed.liquid",
+];
+
+const SHARED_ASSETS = [
+  "assets/registration-form.css",
+  "assets/guest-checkout-guard.css",
+  "assets/header-register.css",
 ];
 
 function applyPreviewResolver(source) {
@@ -60,7 +87,10 @@ function applyPreviewResolver(source) {
 }
 
 async function minifyPreviewAsset({ src, target }) {
-  const source = applyPreviewResolver(await readFile(path.join(root, src), "utf8"));
+  const raw = await readFile(path.join(root, src), "utf8");
+  const source = raw.includes("function approvefyResolveAppProxyBase()")
+    ? applyPreviewResolver(raw)
+    : raw;
   const result = await transform(source, {
     loader: "js",
     minify: true,
@@ -81,10 +111,20 @@ async function main() {
     console.log(`preview ${asset.out}: ${Buffer.byteLength(output)} bytes`);
   }
 
-  await copyFile(
-    path.join(root, "extensions/registration-form/assets/registration-form.css"),
-    path.join(previewExt, "assets/registration-form.css"),
-  );
+  for (const rel of SHARED_ASSETS) {
+    await copyFile(
+      path.join(root, "extensions/registration-form", rel),
+      path.join(previewExt, rel),
+    );
+  }
+
+  for (const rel of SHARED_LIQUID_FILES) {
+    await copyFile(
+      path.join(root, "extensions/registration-form", rel),
+      path.join(previewExt, rel),
+    );
+    console.log(`preview liquid shared → ${rel}`);
+  }
 
   for (const rel of LIQUID_FILES) {
     const fixture = path.join(root, "tests/fixtures/shopify-preview", path.basename(rel));

@@ -1,11 +1,3 @@
-{% comment %}
-  Resolves the storefront App Proxy base path for this app.
-  Production default remains /apps/customer-approval.
-  Preview releases can override the default to /apps/customer-approval-preview.
-  Merchants can also pass a customized path that matches Shopify Admin.
-  Isolated render scope: this snippet outputs the resolved path.
-  @param {string} [proxy_base] - Optional override such as /apps/customer-approval-preview
-{% endcomment %}
 {% liquid
   assign approvefy_proxy_base = '/apps/customer-approval'
   assign approvefy_proxy_candidate = proxy_base | default: '' | strip

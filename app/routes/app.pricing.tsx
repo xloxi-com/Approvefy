@@ -70,7 +70,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     developerUserId: developerIdFromAuthenticatedAdmin(auth),
   });
   const subscribedPlan = shopifyPlan ?? previewTestMode.activePlan;
-  const billingSnapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true);
+  const billingSnapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true, {
+    includeHistory: true,
+  });
 
   /** Billing return (including legacy /app/pricing URLs) — go straight to Home when active. */
   if (billingReturned && subscribedPlan != null) {

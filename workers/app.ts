@@ -17,6 +17,10 @@ import {
   assertPreviewRequestAllowed,
 } from "../app/lib/preview-shop-allowlist.server";
 import { assertCloudflareRuntimeIsolation } from "../app/lib/cloudflare-production-guard.server";
+import {
+  applyServerTimingHeaders,
+  runWithRequestTiming,
+} from "../app/lib/request-timing.server";
 
 declare module "react-router" {
   export interface AppLoadContext {
@@ -92,6 +96,16 @@ async function handleWorkerFetch(
   env: CloudflareWorkerEnv,
   ctx: WorkerExecutionContext,
 ): Promise<Response> {
+  return runWithRequestTiming(request, () =>
+    handleWorkerFetchTimed(request, env, ctx),
+  );
+}
+
+async function handleWorkerFetchTimed(
+  request: Request,
+  env: CloudflareWorkerEnv,
+  ctx: WorkerExecutionContext,
+): Promise<Response> {
     applyCloudflareEnv(env);
 
     try {
@@ -100,6 +114,7 @@ async function handleWorkerFetch(
     } catch (error) {
       if (error instanceof Response) {
         applyPreviewSecurityHeaders(error.headers);
+        applyServerTimingHeaders(error.headers);
         return error;
       }
       throw error;
@@ -115,6 +130,7 @@ async function handleWorkerFetch(
         },
       });
       applyPreviewSecurityHeaders(unavailable.headers);
+      applyServerTimingHeaders(unavailable.headers);
       return unavailable;
     }
     if (
@@ -142,6 +158,7 @@ async function handleWorkerFetch(
           },
         );
         applyPreviewSecurityHeaders(unavailable.headers);
+        applyServerTimingHeaders(unavailable.headers);
         return unavailable;
       }
     }
@@ -161,11 +178,13 @@ async function handleWorkerFetch(
       );
       const finalized = finalizeWorkersResponse(response, cleanup, ctx);
       applyPreviewSecurityHeaders(finalized.headers);
+      applyServerTimingHeaders(finalized.headers);
       return finalized;
     } catch (error) {
       ctx.waitUntil(cleanup());
       if (error instanceof Response) {
         applyPreviewSecurityHeaders(error.headers);
+        applyServerTimingHeaders(error.headers);
         return error;
       }
       throw error;

@@ -442,42 +442,64 @@
     );
   }
 
+  var guardConfigNetworkPromise = null;
+  var guardConfigNetworkUrl = '';
   function fetchGuardConfigFromNetwork() {
+    var requestUrl = buildGuardConfigUrl();
+    if (guardConfigNetworkPromise && guardConfigNetworkUrl === requestUrl) {
+      return guardConfigNetworkPromise;
+    }
     var fetchOpts = {
       credentials: 'same-origin',
       cache: 'no-store',
     };
-    return fetch(buildGuardConfigUrl(), fetchOpts)
+    guardConfigNetworkUrl = requestUrl;
+    guardConfigNetworkPromise = fetch(requestUrl, fetchOpts)
       .then(function (r) {
         return r.json();
       })
       .then(function (data) {
+        // Ignore a completed response after a later customer-id or locale refresh.
+        if (requestUrl !== buildGuardConfigUrl()) {
+          return guardConfig;
+        }
         return applyGuardConfig(data);
       })
       .catch(function () {
-        if (!guardConfig && liquidGuard && typeof liquidGuard === 'object') {
-          guardConfig = {
-            redirectGuestsFromCheckout: liquidGuard.redirectGuestsFromCheckout === true,
-            blockLoggedInWithoutApprovedTag: liquidGuard.blockLoggedInWithoutApprovedTag === true,
-            guestCheckoutRedirectUrl: liquidGuard.guestCheckoutRedirectUrl || '',
-            loggedInCheckoutBlockedMessage: liquidGuard.loggedInCheckoutBlockedMessage || '',
-            approvedTag: liquidGuard.approvedTag || '',
-            redirectSignInLinksToFormPage: liquidGuard.redirectSignInLinksToFormPage === true,
-            customerAccountExperience: liquidGuard.customerAccountExperience || null,
-            registrationDestinationAvailable: liquidGuard.registrationDestinationAvailable !== false,
-          };
-        }
-        if (!guardRegisterStateResolved) {
-          if (resolveCustomerLoggedIn()) {
-            guardRegisterVerificationFailed = true;
-          } else {
-            guardRegisterExperienceState = 'guest';
-            guardRegisterStateResolved = true;
-            guardRegisterVerificationFailed = false;
+        // Keep the resolved value as the config object. An early `return guardConfig`
+        // after a URL mismatch was minified into a boolean and would skip checkout protection.
+        if (requestUrl === buildGuardConfigUrl()) {
+          if (!guardConfig && liquidGuard && typeof liquidGuard === 'object') {
+            guardConfig = {
+              redirectGuestsFromCheckout: liquidGuard.redirectGuestsFromCheckout === true,
+              blockLoggedInWithoutApprovedTag: liquidGuard.blockLoggedInWithoutApprovedTag === true,
+              guestCheckoutRedirectUrl: liquidGuard.guestCheckoutRedirectUrl || '',
+              loggedInCheckoutBlockedMessage: liquidGuard.loggedInCheckoutBlockedMessage || '',
+              approvedTag: liquidGuard.approvedTag || '',
+              redirectSignInLinksToFormPage: liquidGuard.redirectSignInLinksToFormPage === true,
+              customerAccountExperience: liquidGuard.customerAccountExperience || null,
+              registrationDestinationAvailable: liquidGuard.registrationDestinationAvailable !== false,
+            };
           }
+          if (!guardRegisterStateResolved) {
+            if (resolveCustomerLoggedIn()) {
+              guardRegisterVerificationFailed = true;
+            } else {
+              guardRegisterExperienceState = 'guest';
+              guardRegisterStateResolved = true;
+              guardRegisterVerificationFailed = false;
+            }
+          }
+          syncApprovefyRegisterLinks();
         }
-        syncApprovefyRegisterLinks();
         return guardConfig;
+      })
+      .then(function (result) {
+        if (guardConfigNetworkUrl === requestUrl) {
+          guardConfigNetworkPromise = null;
+          guardConfigNetworkUrl = '';
+        }
+        return result;
       });
   }
 

@@ -459,7 +459,7 @@ window.__approvefySignInRedirectEnabled = true;
 {{ 'guest-checkout-guard.js' | asset_url | preload_tag: as: 'script' }}
 {% endunless %}
 {% if approvefy_form_assets_in_head %}
-  <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};</script>
+  <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};window.__APPROVEFY_I18N_JS_URL = {{ 'registration-form-i18n.js' | asset_url | json }};</script>
   {{ 'registration-form.js' | asset_url | preload_tag: as: 'script' }}
   <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high" onerror="window.__approvefyRegistrationScriptFailed=1;if(window.__approvefyShowEligibilityFallback)window.__approvefyShowEligibilityFallback();"></script>
 {% endif %}

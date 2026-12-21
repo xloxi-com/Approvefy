@@ -242,7 +242,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         if (
             !themeEditorPreview &&
-            !guardOnly &&
             admin &&
             !(await shopHasActiveAppSubscription(admin, shop))
         ) {
@@ -317,7 +316,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         let formConfigUpdatedAt: string | null = null;
 
-        const formConfigPromise = shop
+        const formConfigPromise = shop && !guardOnly
             ? getCachedFormConfig(shop, { formId, formType }).then((dbConfig) => {
                   if (!dbConfig) {
                       return {
@@ -480,7 +479,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             } else if (hasPersistedCountry) {
                 // DB already synced — warm cache; do not call Admin API (~200–400ms saved per request).
                 if (cacheKey) setShopCountryCache(cacheKey, { code: shopCountryCode, at: Date.now() });
-            } else if (admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
+            } else if (!guardOnly && admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
                 const shopRes = await admin.graphql(
                     `#graphql
                     query getShopCountry { shop { billingAddress { countryCodeV2 } } }`
@@ -514,12 +513,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         const loggedInStatusResolvedFromRegistration = Boolean(
             doPendingRegistrationLookup && pendingForCustomerRow,
         );
-        if (admin && shop && !loggedInStatusResolvedFromRegistration) {
+        if (!guardOnly && admin && shop && !loggedInStatusResolvedFromRegistration) {
             marketCountryCodes = await fetchActiveMarketCountryCodes(admin, shop);
         }
 
         // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested or plan-locked.
         if (
+            !guardOnly &&
             admin &&
             !loggedInStatusResolvedFromRegistration &&
             config.fields.length === 0 &&
@@ -970,7 +970,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 ? settings.updatedAt.toISOString()
                 : null;
 
-        const payload = {
+        const payload = guardOnly
+            ? {
+                  translations,
+                  locale: effectiveLocale,
+                  customerApprovalSettings,
+                  settingsUpdatedAt,
+                  ...(doPendingRegistrationLookup ? { loggedInCustomerHasPendingRegistration } : {}),
+                  ...(storefrontCustomerTags !== null ? { storefrontCustomerTags } : {}),
+                  customerAuth: {
+                      accountVersion: customerAccountsVersion,
+                      collectRegistrationPassword,
+                      checkoutProtectionMode: b2bSettingsParsed.checkoutProtectionMode ?? "off",
+                      strictB2bMode: b2bSettingsParsed.strictB2bMode === true,
+                      experienceState: customerExperienceState,
+                      postLoginRedirectPath,
+                      ...(doPendingRegistrationLookup ? { hasApprovedTag } : {}),
+                  },
+              }
+            : {
             ...config,
             formType: resolvedFormType,
             storefrontHeading: resolvedStorefrontHeading,

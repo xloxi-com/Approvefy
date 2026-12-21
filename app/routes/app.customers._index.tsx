@@ -54,6 +54,7 @@ import {
   resolveCustomersListView,
 } from "../lib/customers-empty-state";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
+import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { parseCustomerApprovalSettings } from "../lib/customer-approval-settings.server";
 import {
   isOnboardingFormReviewed,
@@ -407,6 +408,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     !from &&
     !to;
 
+  const unfilteredList =
+    !query.trim() &&
+    (status === "all" || !status) &&
+    !from &&
+    !to &&
+    !preliminaryFormTypeFilter;
+
   const [availableFormTypes, initialCustomersData, initialAnalytics, approvalMode, appSettings] =
     await Promise.all([
       getAvailableFormTypesForShop(shop),
@@ -421,6 +429,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         cursor || null,
         direction,
         preliminaryFormTypeFilter,
+        unfilteredList ? { skipCount: true } : undefined,
       ),
       getAnalytics(shop),
       canReconcileListNow && !isPrefetch
@@ -447,6 +456,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   let dbMs = Math.round(performance.now() - t0);
   let customersData = initialCustomersData;
   let analytics = initialAnalytics;
+  if (unfilteredList && analytics.failed !== true && (status === "all" || !status)) {
+    customersData = { ...customersData, totalCount: analytics.total };
+  } else if (unfilteredList && analytics.failed === true && customersData.customers.length >= pageSize) {
+    const tCount = performance.now();
+    customersData = await getCustomers(...loadParams);
+    dbMs += Math.round(performance.now() - tCount);
+  }
+  const refetchLoadParams = [
+    ...loadParams,
+    unfilteredList && (status === "all" || !status) && analytics.failed !== true
+      ? { knownTotal: analytics.total }
+      : undefined,
+  ] as const;
 
   // Stale bookmark: form type removed from shop — normalization drops filter; refetch once.
   if (
@@ -475,16 +497,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       shopAccessToken &&
       shouldRunAutoApprovalListReconcile(shop, { force: forceShopifySync })
     ) {
-      const repaired = await reconcilePendingRegistrationsForAutoApprovalShop(
+      const reconcile = reconcilePendingRegistrationsForAutoApprovalShop(
         admin,
         shop,
         shopAccessToken,
         8
       );
-      if (repaired) {
-        const t1 = performance.now();
-        [customersData, analytics] = await Promise.all([getCustomers(...loadParams), getAnalytics(shop)]);
-        dbMs += Math.round(performance.now() - t1);
+      if (forceShopifySync) {
+        const repaired = await reconcile;
+        if (repaired) {
+          const t1 = performance.now();
+          [customersData, analytics] = await Promise.all([getCustomers(...refetchLoadParams), getAnalytics(shop)]);
+          if (unfilteredList && analytics.failed !== true) {
+            customersData = { ...customersData, totalCount: analytics.total };
+          }
+          dbMs += Math.round(performance.now() - t1);
+        }
+      } else {
+        scheduleBackgroundTask(reconcile, (err) => {
+          console.warn("[Customers] auto-approval reconcile failed:", err);
+        });
       }
     }
   }

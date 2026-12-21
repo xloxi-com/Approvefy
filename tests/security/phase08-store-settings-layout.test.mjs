@@ -11,12 +11,13 @@ function read(rel) {
   return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 }
 
-test("1. Store Settings has login, merged customer account, and registration cards — no checkout experience", () => {
+test("1. Store Settings has login, merged customer account, price visibility, and registration cards — no checkout experience", () => {
   const src = read("app/components/StoreSettingsPanel.tsx");
   const cardSrc = read("app/components/SettingsSectionCard.tsx");
   assert.match(src, /heading=\{storeUi\.customerLoginHeading\}/);
   assert.match(src, /heading=\{storeUi\.customerAccountHeading\}/);
   assert.match(src, /nativeAccountMenuSelectLabel/);
+  assert.match(src, /heading=\{storeUi\.priceVisibilityHeading\}/);
   assert.match(src, /heading=\{storeUi\.registrationPageHeading\}/);
   assert.match(src, /postLoginRedirectLabel/);
   assert.doesNotMatch(src, /checkoutExperienceHeading/);
@@ -24,7 +25,7 @@ test("1. Store Settings has login, merged customer account, and registration car
   assert.doesNotMatch(src, /redirectGuestsLabel/);
   assert.doesNotMatch(src, /customerAccountExperienceLabel/);
   assert.doesNotMatch(src, /<s-section\s+heading=/);
-  assert.equal((src.match(/<SettingsSectionCard\b/g) || []).length, 3);
+  assert.equal((src.match(/<SettingsSectionCard\b/g) || []).length, 4);
   assert.match(cardSrc, /<s-section\s+accessibilityLabel=\{heading\}>/);
   assert.match(cardSrc, /<s-heading>\{heading\}<\/s-heading>/);
 });

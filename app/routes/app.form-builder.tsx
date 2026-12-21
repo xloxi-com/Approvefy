@@ -5,6 +5,8 @@ import {
     useCallback,
     memo,
     useRef,
+    lazy,
+    Suspense,
     type FormEvent,
 } from "react";
 import { flushSync } from "react-dom";
@@ -55,7 +57,9 @@ import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
 import { TEXT_FORMAT_OPTIONS, normalizeTextFormat, getTextFormatHelp } from "../lib/text-format";
-import { FormAppearancePanel } from "../components/FormAppearancePanel";
+const FormAppearancePanel = lazy(() =>
+    import("../components/FormAppearancePanel").then((mod) => ({ default: mod.FormAppearancePanel })),
+);
 import { SettingsCollapsibleSection } from "../components/SettingsCollapsibleSection";
 import { SettingsSectionCard } from "../components/SettingsSectionCard";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
@@ -4000,6 +4004,16 @@ export default function FormBuilder() {
                                         ) : null}
 
                                         {builderLeftTab === 1 ? (
+                                            <Suspense
+                                                fallback={
+                                                    <s-section>
+                                                        <s-stack direction="inline" gap="small" alignItems="center">
+                                                            <s-spinner accessibilityLabel="Loading appearance" />
+                                                            <s-text color="subdued">Loading appearance...</s-text>
+                                                        </s-stack>
+                                                    </s-section>
+                                                }
+                                            >
                                             <FormAppearancePanel
                                                 themeSettings={themeSettings}
                                                 setThemeSettings={setThemeSettings}
@@ -4010,6 +4024,7 @@ export default function FormBuilder() {
                                                 disabled={isSaving}
                                                 saveActionLabel="Save"
                                             />
+                                            </Suspense>
                                         ) : null}
 
                                         {pendingRestore ? (

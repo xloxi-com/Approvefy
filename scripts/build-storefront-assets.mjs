@@ -33,8 +33,18 @@ export const JS_ASSETS = [
     target: "es5",
   },
   {
+    src: "extensions-src/registration-form/price-visibility.js",
+    out: "extensions/registration-form/assets/price-visibility.js",
+    target: "es5",
+  },
+  {
     src: "extensions-src/registration-form/registration-form-upload.js",
     out: "extensions/registration-form/assets/registration-form-upload.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/registration-form-i18n.js",
+    out: "extensions/registration-form/assets/registration-form-i18n.js",
     target: "es2020",
   },
 ];

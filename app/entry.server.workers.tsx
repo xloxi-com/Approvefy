@@ -3,6 +3,11 @@ import { ServerRouter } from "react-router";
 import { isbot } from "isbot";
 import { renderToReadableStream } from "react-dom/server";
 import { addDocumentResponseHeaders } from "./shopify.server";
+import {
+  applyServerTimingHeaders,
+  runWithRequestTiming,
+  timeAsync,
+} from "./lib/request-timing.server";
 
 export const streamTimeout = 5_000;
 
@@ -13,32 +18,37 @@ export default async function handleRequest(
   routerContext: EntryContext,
   _loadContext: AppLoadContext,
 ) {
-  addDocumentResponseHeaders(request, responseHeaders);
+  return runWithRequestTiming(request, async () => {
+    addDocumentResponseHeaders(request, responseHeaders);
 
-  let shellRendered = false;
-  const userAgent = request.headers.get("user-agent");
+    let shellRendered = false;
+    const userAgent = request.headers.get("user-agent");
 
-  const body = await renderToReadableStream(
-    <ServerRouter context={routerContext} url={request.url} />,
-    {
-      signal: AbortSignal.timeout(streamTimeout + 1_000),
-      onError(error: unknown) {
-        responseStatusCode = 500;
-        if (shellRendered) {
-          console.error(error);
-        }
-      },
-    },
-  );
-  shellRendered = true;
+    const body = await timeAsync("ssrMs", () =>
+      renderToReadableStream(
+        <ServerRouter context={routerContext} url={request.url} />,
+        {
+          signal: AbortSignal.timeout(streamTimeout + 1_000),
+          onError(error: unknown) {
+            responseStatusCode = 500;
+            if (shellRendered) {
+              console.error(error);
+            }
+          },
+        },
+      ),
+    );
+    shellRendered = true;
 
-  if ((userAgent && isbot(userAgent)) || routerContext.isSpaMode) {
-    await body.allReady;
-  }
+    if ((userAgent && isbot(userAgent)) || routerContext.isSpaMode) {
+      await body.allReady;
+    }
 
-  responseHeaders.set("Content-Type", "text/html");
-  return new Response(body, {
-    headers: responseHeaders,
-    status: responseStatusCode,
+    responseHeaders.set("Content-Type", "text/html");
+    applyServerTimingHeaders(responseHeaders);
+    return new Response(body, {
+      headers: responseHeaders,
+      status: responseStatusCode,
+    });
   });
 }

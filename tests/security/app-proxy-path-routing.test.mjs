@@ -127,19 +127,47 @@ describe("Storefront sources resolve a shared proxy base", () => {
     assert.match(intent, /appProxyLeafPath/);
     assert.doesNotMatch(intent, /uploadPath: `\/apps\/customer-approval\/upload-put`/);
   });
+
+  test("unit loader keeps the real App Proxy helper for upload-intent", async () => {
+    const loader = read("tests/lib/load-ts.mjs");
+    assert.match(loader, /app-proxy-path\.server/);
+    const upload = await loadTsModule("app/lib/upload-intent.server.ts", {
+      keepServerModules: ["security.server", "rate-limit-durable.server"],
+    });
+    assert.equal(typeof upload.authorizeDirectUpload, "function");
+    const helper = await loadTsModule("app/lib/app-proxy-path.server.ts");
+    assert.equal(typeof helper.normalizeAppProxyBase, "function");
+    assert.equal(
+      helper.normalizeAppProxyBase("/apps/customer-approval-preview"),
+      "/apps/customer-approval-preview",
+    );
+  });
 });
 
-describe("Isolated preview runner blocks production URL retargeting", () => {
-  test("staging-dev and runner fail closed on URL auto-update", () => {
+describe("Isolated preview runner uses store-specific CLI URL overrides", () => {
+  test("staging-dev enables chosen-store URL updates and keeps production configs unchanged", () => {
     const staging = read("shopify.app.staging-dev.toml");
     const runner = read("scripts/staging/run-shopify-dev-isolated.cjs");
     const restore = read("scripts/staging/restore-staging-toml.cjs");
+    const prod = read("shopify.app.toml");
+    const hostedPreview = read("tests/fixtures/shopify-preview/shopify.app.toml");
+
     assert.match(staging, /client_id = "d915bdc3b1b08393f68636970989c5e8"/);
-    assert.match(staging, /automatically_update_urls_on_dev = false/);
+    assert.match(staging, /automatically_update_urls_on_dev = true/);
+    assert.match(staging, /dev_store_url = "test-kqnmlfaz\.myshopify\.com"/);
+    assert.match(staging, /uri = "\/webhooks\/app\/uninstalled"/);
     assert.match(staging, /subpath = "customer-approval"/);
-    assert.match(runner, /automatically_update_urls_on_dev = false/);
-    assert.match(restore, /automatically_update_urls_on_dev = false/);
-    assert.doesNotMatch(runner, /Missing \[build\] automatically_update_urls_on_dev = true/);
+    assert.doesNotMatch(staging, /approvefy\.vercel\.app/);
+
+    assert.match(runner, /automatically_update_urls_on_dev = true/);
+    assert.match(runner, /verifyInstalledShopifyCliStoreIsolation/);
+    assert.match(runner, /--no-update/);
+    assert.match(restore, /automatically_update_urls_on_dev = true/);
+
+    assert.match(prod, /application_url = "https:\/\/approvefy\.vercel\.app\/app"/);
+    assert.match(hostedPreview, /client_id = "d45d785991a477fcd9ce2bdca1d1d691"/);
+    assert.match(hostedPreview, /automatically_update_urls_on_dev = false/);
+    assert.match(hostedPreview, /subpath = "customer-approval-preview"/);
   });
 });
 

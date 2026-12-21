@@ -123,6 +123,8 @@ const RESERVED_KEYS = new Set([
   "checkout_validation_config",
   "approval_status",
   "approval_grants",
+  "price_visibility",
+  "price_access",
 ]);
 
 const DEFINITION_ID_RE = /^gid:\/\/shopify\/MetafieldDefinition\/\d+$/;

@@ -1,8 +1,3 @@
-{% comment %}
-  Isolated Cloudflare preview App Proxy default.
-  Do not copy this default into production extension releases.
-  Old production Theme Editor values are rejected so Preview cannot route into production.
-{% endcomment %}
 {% liquid
   assign approvefy_proxy_base = '/apps/customer-approval-preview'
   assign approvefy_proxy_candidate = proxy_base | default: '' | strip

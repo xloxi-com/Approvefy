@@ -1,0 +1,59 @@
+# Price visibility — integration and rollback
+
+Price visibility is a storefront UX feature. It hides prices in supported Online Store themes. It is not confidential B2B pricing.
+
+Public Shopify product JSON (`/products/<handle>.js`), collection JSON, predictive search JSON, and the Storefront API can still expose catalog prices. True confidential pricing requires Shopify catalogs or price lists.
+
+Price visibility never grants checkout authorization. Existing Checkout Protection and the Cart and Checkout Validation Function remain the server-side authority.
+
+## Supported themes
+
+Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
+
+- Dawn
+- Horizon
+- Trade
+
+Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Approvefy does not edit merchant theme files.
+
+App embed JavaScript cannot provide universal flash-free restriction. The app embed injects CSS during Liquid render, before first paint.
+
+## Merchant setup
+
+1. Open **Approvefy → Settings → Store**.
+2. In **Price visibility**, enable **Enable price restriction** and save.
+3. Confirm the Approvefy app embed is on in the theme editor.
+4. Keep **Checkout Protection** enabled if restricted customers must also be blocked from checkout.
+
+The feature is off by default for existing merchants.
+
+## Rollback
+
+1. Turn **Enable price restriction** off and save.
+2. Themes show prices normally.
+3. Existing checkout protection, registration records, and approval workflows stay in place.
+4. If needed, disable the Approvefy app embed. That also disables other Approvefy storefront features.
+
+## Sync and revocation
+
+Approved access requires both Approvefy registration provenance and the verified approval state stored in the app-owned customer metafield `$app:approvefy.price_access`.
+
+If approval or revocation synchronization fails, storefront access fails closed for missing or unverified state. Revocation is not instant when Shopify metafield sync fails. A previously approved customer metafield can remain visible until the revoked state is written successfully.
+
+## Remaining limitations
+
+- Price hiding is Online Store UX. It is not confidential pricing.
+- Unsupported or heavily customized themes may miss some price or purchase selectors. Custom selectors are optional and stay Partial until coverage is confirmed.
+- Dawn and Trade cart line items also show a unit price in `.cart-item__details`. Variant option rows stay visible.
+- Direct purchase attempts are blocked only when existing Checkout Protection / Cart and Checkout Validation is active.
+- Approval shows prices only after `$app:approvefy.price_access` is written and verified. Missing or failed sync fails closed.
+- Revocation hides prices only after the revoked metafield is written. Sync failure does not claim instant revocation.
+- Theme editor preview leaves prices visible so merchants can still edit the theme.
+
+## Local preview
+
+1. Run the existing isolated Shopify dev command for this repo, for example `node scripts/staging/run-shopify-dev-isolated.cjs --store=<dev-store>.myshopify.com`.
+2. Open **Settings → Store**, enable price restriction, and save.
+3. Enable the Approvefy app embed on a Dawn, Horizon, or Trade theme.
+4. Check guest, logged-in, pending, approved, rejected, and revoked customers on product, collection, search, cart, and cart drawer views.
+5. Disable the setting and confirm prices return. Checkout Protection stays unchanged.

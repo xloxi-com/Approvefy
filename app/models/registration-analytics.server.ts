@@ -3,6 +3,7 @@
  */
 import prisma from "../db.server";
 import { shopKey, invalidateCache } from "../lib/cache.server";
+import { dedupeRequestInflight } from "../lib/request-inflight.server";
 
 export interface AnalyticsResponse {
     total: number;
@@ -17,6 +18,12 @@ export function invalidateAnalyticsCache(shop: string): void {
 }
 
 export async function getAnalytics(shop: string): Promise<AnalyticsResponse> {
+    const key = (shop || "").trim().toLowerCase();
+    if (!key) return { total: 0, pending: 0, approved: 0, denied: 0, failed: true };
+    return dedupeRequestInflight("analytics", key, () => getAnalyticsOnce(key));
+}
+
+async function getAnalyticsOnce(shop: string): Promise<AnalyticsResponse> {
     try {
         // Always read from the database. In-memory cache is isolate-local on
         // Cloudflare and Vercel, so a delete on one instance must not leave

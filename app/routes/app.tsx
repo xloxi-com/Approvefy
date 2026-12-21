@@ -24,6 +24,7 @@ import {
 import { loadPolarisStyles } from "../lib/polaris-styles";
 import { POLARIS_URL } from "../polaris";
 import { authenticate } from "../shopify.server";
+import { timeAsync } from "../lib/request-timing.server";
 
 import { AppErrorPage } from "../components/AppErrorPage";
 import { CrispChatWidget } from "../components/CrispChatWidget";
@@ -45,7 +46,10 @@ const DEFAULT_CRISP_WEBSITE_ID = "37838a46-8fb5-457f-8976-f8ebfca547b1";
 
 const CrispChatWidgetMemo = memo(CrispChatWidget);
 
-export const loader = async ({ request }: LoaderFunctionArgs) => {
+export const loader = async ({ request }: LoaderFunctionArgs) =>
+  timeAsync("loaderMs", () => loadAppLayout(request));
+
+async function loadAppLayout(request: Request) {
   const { admin, session } = await authenticate.admin(request);
 
   const hasActiveSubscription = await resolveHasActiveAppSubscription(
@@ -92,7 +96,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     adminUiLanguage: adminLocale.language,
     adminUiLanguageSource: adminLocale.source,
   };
-};
+}
 
 /** Revalidate layout only when billing state may have changed (subscription reads are LRU-cached). */
 export function shouldRevalidate({

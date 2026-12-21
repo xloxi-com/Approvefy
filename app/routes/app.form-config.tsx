@@ -6,7 +6,7 @@ import {
     getFormConfigUiStrings,
 } from "../lib/form-config-ui-i18n";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation } from "react-router";
+import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation, useFetcher } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -34,8 +34,6 @@ import { getFormConfigIoUiStrings } from "../lib/form-config-io-ui-i18n";
 import {
     evaluateTemplatePlanAccess,
     getTemplateCatalogSummaries,
-    getTemplatePreviewPayload,
-    listRegistrationFormTemplates,
 } from "../lib/registration-form-templates";
 import { getTemplateGalleryUiStrings } from "../lib/registration-form-template-ui-i18n";
 import { RegistrationFormTemplateGallery } from "../components/RegistrationFormTemplateGallery";
@@ -127,11 +125,6 @@ export type FormConfigLoaderData = {
     forms: Promise<FormConfigItem[]>;
     /** Built-in template catalog summaries (no merchant data). */
     templateCatalog: ReturnType<typeof getTemplateCatalogSummaries>;
-    /** Side-effect-free preview payloads keyed by template id. */
-    templatePreviews: Record<
-        string,
-        NonNullable<ReturnType<typeof getTemplatePreviewPayload>>
-    >;
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfigLoaderData> => {
@@ -149,11 +142,6 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
         : await enforceFormPlanLimitsForShop(shop, merchantPlan);
 
     const templateCatalog = getTemplateCatalogSummaries();
-    const templatePreviews: FormConfigLoaderData["templatePreviews"] = {};
-    for (const t of listRegistrationFormTemplates()) {
-        const preview = getTemplatePreviewPayload(t.id);
-        if (preview) templatePreviews[t.id] = preview;
-    }
 
     return {
         themeEditorUrl,
@@ -162,7 +150,6 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
         formCount,
         forms: fetchFormsForShop(shop, allowedFormId),
         templateCatalog,
-        templatePreviews,
     };
 };
 
@@ -892,8 +879,22 @@ export default function FormConfig() {
     const fcUi = getFormConfigUiStrings(adminUiLanguage);
     const templateUi = getTemplateGalleryUiStrings(adminUiLanguage);
     const ioUi = getFormConfigIoUiStrings(adminUiLanguage);
-    const { forms, themeEditorUrl, merchantPlan, formCount, templateCatalog, templatePreviews } =
+    const { forms, themeEditorUrl, merchantPlan, formCount, templateCatalog } =
         useLoaderData<FormConfigLoaderData>();
+    const previewFetcher = useFetcher<{ ok?: boolean; id?: string; fields?: Array<{
+        key: string;
+        type: string;
+        label: string;
+        required: boolean;
+        step: number;
+        hasValidation: boolean;
+        hasConditional: boolean;
+        options?: string[];
+        placeholder?: string;
+        helpText?: string;
+        width?: "30" | "50" | "100";
+    }> }>();
+    const [templatePreviews, setTemplatePreviews] = useState<Record<string, { fields: NonNullable<typeof previewFetcher.data>["fields"] }>>({});
     const actionData = useActionData<{
         success?: boolean;
         clonedFormId?: string;
@@ -924,6 +925,20 @@ export default function FormConfig() {
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>("blank");
     const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(null);
+    useEffect(() => {
+        if (!previewTemplateId || previewTemplateId === "blank") return;
+        if (templatePreviews[previewTemplateId]) return;
+        previewFetcher.load(`/app/api/form-template-preview?id=${encodeURIComponent(previewTemplateId)}`);
+        // Fetch the selected template preview only when the merchant opens it.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [previewTemplateId]);
+    useEffect(() => {
+        const payload = previewFetcher.data;
+        if (!payload?.ok || !payload.id || !payload.fields) return;
+        setTemplatePreviews((current) =>
+            current[payload.id!] ? current : { ...current, [payload.id!]: { fields: payload.fields } },
+        );
+    }, [previewFetcher.data]);
     const [formSelectionResetKey, setFormSelectionResetKey] = useState(0);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -1411,7 +1426,7 @@ export default function FormConfig() {
                     previews={Object.fromEntries(
                         Object.entries(templatePreviews).map(([id, payload]) => [
                             id,
-                            { fields: payload.fields },
+                            { fields: payload.fields || [] },
                         ]),
                     )}
                     merchantPlan={merchantPlan}

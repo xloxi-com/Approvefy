@@ -27,6 +27,8 @@ import {
 } from "../lib/customer-approval-settings.server";
 import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "../lib/cache.server";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
+import { syncCustomerPriceAccessBestEffort } from "../lib/price-visibility.server";
+import { dedupeRequestInflight } from "../lib/request-inflight.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
   extractFormCustomerTagsFromCustomData,
@@ -758,9 +760,16 @@ async function tagOnlyApproveLinkedRegistration(
   registrationId: string,
   tagsToApply: string[]
 ): Promise<void> {
-  await mutateCustomerTags(admin, customerGid, ["status:pending", "status:denied"], tagsToApply);
-  await prisma.registration.updateMany({
+  const current = await prisma.registration.findFirst({
     where: { id: registrationId, shop },
+    select: { status: true },
+  });
+  // Background list reconcile must never overwrite a newer merchant decision.
+  if (!current || current.status !== "pending") return;
+
+  await mutateCustomerTags(admin, customerGid, ["status:pending", "status:denied"], tagsToApply);
+  const written = await prisma.registration.updateMany({
+    where: { id: registrationId, shop, status: "pending" },
     data: {
       status: "approved",
       reviewedAt: new Date(),
@@ -768,6 +777,15 @@ async function tagOnlyApproveLinkedRegistration(
       customerId: customerGid,
     },
   });
+  if (written.count > 0) return;
+
+  const latest = await prisma.registration.findFirst({
+    where: { id: registrationId, shop },
+    select: { status: true },
+  });
+  if (latest?.status === "denied") {
+    await mutateCustomerTags(admin, customerGid, tagsToApply, ["status:denied"]).catch(() => {});
+  }
 }
 
 /** Turn Shopify REST/GraphQL customer errors into a short, user-friendly message */
@@ -988,6 +1006,11 @@ async function syncExistingCustomerAndApproveRegistration(
       status: "approved",
     },
   });
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: reg.shop,
+    registrationId,
+    customerGid,
+  });
 }
 
 /** Phase 07: GraphQL-only customer email lookup (deprecated REST /customers/search.json removed). */
@@ -1086,6 +1109,39 @@ export async function getCustomers(
   cursor?: string | null,
   direction: "forward" | "backward" = "forward",
   formType?: string | null,
+  options?: { skipCount?: boolean; knownTotal?: number },
+): Promise<CustomersResponse> {
+  const inflightKey = [
+    shop,
+    query,
+    status,
+    from || "",
+    to || "",
+    String(limit),
+    String(page),
+    cursor || "",
+    direction,
+    formType || "",
+    options?.skipCount ? "1" : "0",
+    options?.knownTotal ?? "",
+  ].join("|");
+  return dedupeRequestInflight("customers-list", inflightKey, () =>
+    getCustomersOnce(shop, query, status, from, to, limit, page, cursor, direction, formType, options),
+  );
+}
+
+async function getCustomersOnce(
+  shop: string,
+  query: string,
+  status: string,
+  from?: string | null,
+  to?: string | null,
+  limit = DEFAULT_PAGE_SIZE,
+  page = 1,
+  cursor?: string | null,
+  direction: "forward" | "backward" = "forward",
+  formType?: string | null,
+  options?: { skipCount?: boolean; knownTotal?: number },
 ): Promise<CustomersResponse> {
   try {
     const where: Record<string, unknown> = { shop };
@@ -1141,12 +1197,19 @@ export async function getCustomers(
 
     let dbCustomers: Awaited<typeof findManyPromise>;
     let totalCount: number;
-    if (!cursorId && effectivePage === 1) {
+    if (typeof options?.knownTotal === "number" && Number.isFinite(options.knownTotal)) {
       dbCustomers = await findManyPromise;
-      totalCount =
-        dbCustomers.length < take
-          ? dbCustomers.length
-          : await prisma.registration.count({ where });
+      totalCount = Math.max(0, Math.floor(options.knownTotal));
+    } else if (options?.skipCount) {
+      dbCustomers = await findManyPromise;
+      totalCount = dbCustomers.length;
+    } else if (!cursorId && effectivePage === 1) {
+      const [rows, count] = await Promise.all([
+        findManyPromise,
+        prisma.registration.count({ where }),
+      ]);
+      dbCustomers = rows;
+      totalCount = rows.length < take ? rows.length : count;
     } else {
       const [rows, count] = await Promise.all([
         findManyPromise,
@@ -1668,6 +1731,11 @@ export async function approveCustomer(
         customerGidOrId: companyResult.customerGid,
         customData: effectiveCustomData,
       });
+      syncCustomerPriceAccessBestEffort(admin, {
+        shop: normalizedShopDomain,
+        registrationId,
+        customerGid: companyResult.customerGid,
+      });
       return {
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
@@ -1910,6 +1978,11 @@ export async function approveCustomer(
       customerGidOrId: shopifyCustomerId,
       customData: effectiveCustomData,
     });
+    syncCustomerPriceAccessBestEffort(admin, {
+      shop: normalizedShopDomain,
+      registrationId,
+      customerGid: shopifyCustomerId,
+    });
     return { activationUrl, shopifyCustomerId };
   }
 
@@ -1979,6 +2052,11 @@ export async function approveCustomer(
         previousStatus: "pending",
         customerGidOrId: companyResult.customerGid ?? shopifyCustomerId,
         customData: effectiveCustomData,
+      });
+      syncCustomerPriceAccessBestEffort(admin, {
+        shop: normalizedShopDomain,
+        registrationId: linkedReg.id,
+        customerGid: companyResult.customerGid ?? shopifyCustomerId,
       });
       return {
         shopifyCompanyId: companyResult.companyGid,
@@ -2074,6 +2152,11 @@ export async function approveCustomer(
       customData: linkedReg.customData,
     });
   }
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: normalizedShopDomain,
+    registrationId: linkedReg?.id,
+    customerGid: shopifyCustomerId,
+  });
   return { activationUrl, shopifyCustomerId };
 }
 
@@ -2175,6 +2258,11 @@ export async function denyCustomer(
         console.warn("[FlowOutbox] rejected enqueue skipped:", flowErr);
       }
     }
+    syncCustomerPriceAccessBestEffort(admin, {
+      shop: normalizedShop,
+      registrationId: targetRegistrationId,
+      customerGid: previousCustomerId,
+    });
     return {
       independentPermissionsRemaining: result.independentPermissionsRemaining,
       independentRoleCount: result.independentRoleCount,
@@ -2192,6 +2280,10 @@ export async function denyCustomer(
     ["status:denied"],
   );
   console.log(`Customer ${customerId} denied (Shopify-only fallback)`);
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: normalizedShop,
+    customerGid: customerId,
+  });
   return { notificationHandled: false };
 }
 

@@ -18,9 +18,9 @@ const { safeParseDbUrlInfo, isLocalHost } = require("../dev-safety-guard.cjs");
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const STAGING_ROOT = path.resolve(REPO_ROOT, "..", "_approvefy-v2-staging");
 
-// Historical V2 isolated preview uses the production Approvefy client on the test store.
-// Do not combine this client with automatically_update_urls_on_dev = true; that retargets
-// the production app's test-store URL and App Proxy onto a local tunnel.
+// Isolated local preview uses the production Approvefy client on the authorized test store.
+// Shopify CLI 5.x store-specific Next-Gen preview may rewrite URLs for that store only.
+// Production TOML files, production stores, and hosted Approvefy Preview stay unchanged.
 const AUTHORIZED_PREVIEW_APP_ID = "d915bdc3b1b08393f68636970989c5e8";
 const AUTHORIZED_PREVIEW_STORE = "test-kqnmlfaz.myshopify.com";
 const LOCAL_STAGING_DB =

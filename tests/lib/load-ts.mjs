@@ -10,7 +10,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const ALWAYS_KEEP_SERVER_MODULES = [
   "runtime.server",
   "request-context.server",
+  "request-inflight.server",
   "background-task.server",
+  // Pure path helper with no I/O. Stubbing it makes normalizeAppProxyBase undefined.
+  "app-proxy-path.server",
 ];
 
 export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {}) {

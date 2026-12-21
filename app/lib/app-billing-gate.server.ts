@@ -19,6 +19,7 @@ import {
   mergeEmbedParamsForServerPath,
   mergeEmbedParamsPreservingBilling,
 } from "./shopify-embed-navigation";
+import { timeAsync } from "./request-timing.server";
 
 async function simulatedPlanActive(shop: string): Promise<boolean> {
   if (typeof previewTestBilling.resolvePreviewSimulatedPlanForShop !== "function") {
@@ -35,6 +36,16 @@ export async function resolveHasActiveAppSubscription(
 ): Promise<boolean> {
   if (isBillingGateSkipped()) return true;
 
+  return timeAsync("billingMs", () =>
+    resolveHasActiveAppSubscriptionTimed(request, admin, shop),
+  );
+}
+
+async function resolveHasActiveAppSubscriptionTimed(
+  request: Request,
+  admin: { graphql: AdminGraphql },
+  shop: string,
+): Promise<boolean> {
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
   const billingCallback = url.searchParams.get("billing") === "callback";

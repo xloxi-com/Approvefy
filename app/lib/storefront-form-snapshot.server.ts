@@ -14,6 +14,10 @@ import prisma from "../db.server";
 import { scheduleBackgroundTask } from "./background-task.server";
 import { getAppearanceTemplateId } from "./appearance-templates";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "./request-inflight.server";
 import { resolveStorefrontAppearanceCss } from "./storefront-appearance-css";
 import {
   buildPublicStorefrontFormSnapshot,
@@ -75,8 +79,6 @@ type MetafieldSlot = {
   compareDigest: string | null;
   jsonValue: unknown;
 };
-
-const snapshotEnsureInflight = new Map<string, Promise<SnapshotPublishResult>>();
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
@@ -697,10 +699,12 @@ export async function ensureStorefrontFormSnapshotPublished(
     if (cached?.ok) return { ...cached, skipped: true };
   }
 
-  const inflight = snapshotEnsureInflight.get(shopNorm);
-  if (inflight) return inflight;
+  if (opts?.force) {
+    clearRequestInflight("storefront-snapshot", shopNorm);
+  }
 
-  const task = (async (): Promise<SnapshotPublishResult> => {
+  // snapshotEnsureInflight: coalesce concurrent snapshot publishes for this shop.
+  return dedupeRequestInflight("storefront-snapshot", shopNorm, async () => {
     const result = await publishStorefrontFormSnapshotSafe(admin, shopNorm, {
       force: opts?.force === true,
     });
@@ -708,12 +712,7 @@ export async function ensureStorefrontFormSnapshotPublished(
       setCache(cacheKey, result, CACHE_TTL.storefrontFormSnapshot);
     }
     return result;
-  })().finally(() => {
-    snapshotEnsureInflight.delete(shopNorm);
   });
-
-  snapshotEnsureInflight.set(shopNorm, task);
-  return task;
 }
 
 /** Non-blocking ensure for loaders — never throws, never delays the response path. */

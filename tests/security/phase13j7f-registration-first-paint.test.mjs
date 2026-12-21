@@ -142,7 +142,7 @@ test("storefront asset budgets stay near baseline", () => {
   const css = fs.statSync(
     path.join(root, "extensions/registration-form/assets/registration-form.css"),
   ).size;
-  assert.equal(upload, 5377);
+  assert.equal(upload, 5843);
   // First-paint markers + professional default spacing tokens; keep growth bounded.
   // Status UI redesign adds refresh + unified panel; keep growth bounded.
   // Appearance parity: card-layout sync + theme CSS refresh helpers.

@@ -113,6 +113,9 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(db, /getRequestScopedPrisma/);
     assert.match(read("workers/app.ts"), /prisma\.\$disconnect/);
     assert.match(read("workers/app.ts"), /HYPERDRIVE/);
+    assert.match(read("app/lib/request-inflight.server.ts"), /isCloudflareWorkersRuntime/);
+    assert.match(read("app/lib/request-inflight.server.ts"), /getWorkersRequestStore/);
+    assert.match(read("app/db.server.ts"), /max: 1/);
     assert.match(read("app/shopify.server.ts"), /createShopifySessionStorage/);
     assert.match(
       read("app/lib/shopify-session-storage.server.ts"),

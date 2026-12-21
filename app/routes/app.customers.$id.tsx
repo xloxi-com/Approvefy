@@ -7,7 +7,6 @@ import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "rea
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
 import { CustomerApprovalActivity } from "../components/CustomerApprovalActivity";
-import { CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT } from "../lib/customer-approval-activity";
 import {
   customerActionErrorKeyFromEnglish,
   resolveCustomerActionMessage,
@@ -40,7 +39,6 @@ import {
   reconcileCompanyRegistration,
   syncPendingCheckoutGrantOutbox,
 } from "../lib/b2b-approval-engine.server";
-import { listApprovalAuditLogsForRegistration } from "../lib/approval-audit.server";
 import {
   buildCustomDataLabels,
   buildRegistrationAdminLayout,
@@ -67,7 +65,6 @@ import {
   type B2bTaxSetting,
 } from "../lib/b2b-company-admin-settings";
 import {
-  fetchPaymentTermsTemplates,
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
 } from "../lib/shopify-company.server";
@@ -543,7 +540,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     );
 
     const paymentTermsOptions = isCompanyRegistration
-      ? buildPaymentTermsSelectOptions(await fetchPaymentTermsTemplates(admin))
+      ? buildPaymentTermsSelectOptions([])
       : [];
 
     const b2bCompanySettings = isCompanyRegistration
@@ -551,22 +548,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       : null;
 
     const workflowMeta = readWorkflowMeta(details.customData);
-    const rawAuditLogs = await listApprovalAuditLogsForRegistration(
-      shop,
-      details.registrationId,
-      CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT,
-    ).catch(() => []);
-    const recentAuditLogs: AuditLogItem[] = rawAuditLogs.map((row) => ({
-      id: row.id,
-      eventType: row.eventType,
-      previousState: row.previousState ?? null,
-      newState: row.newState ?? null,
-      outcome: row.outcome,
-      errorCode: row.errorCode ?? null,
-      actorType: row.actorType,
-      createdAt: row.createdAt.toISOString(),
-      operationId: row.operationId ?? null,
-    }));
+    const recentAuditLogs: AuditLogItem[] = [];
 
     return {
       id: params.id ?? "",
@@ -1024,6 +1006,8 @@ export default function CustomerDetailPage() {
   const fetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const workflowFetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const deleteFetcher = useFetcher();
+  const activityFetcher = useFetcher<{ ok?: boolean; logs?: AuditLogItem[] }>();
+  const paymentTermsFetcher = useFetcher<{ ok?: boolean; options?: { label: string; value: string }[] }>();
   const isSaving = navigation.state === "submitting";
   const isWorkflowBusy = workflowFetcher.state !== "idle";
   const resendResult =
@@ -1201,6 +1185,38 @@ export default function CustomerDetailPage() {
     "error" in data ? null : registrationLoaderRevision(data),
   );
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if ("error" in data) return;
+    const registrationId = data.id;
+    if (!registrationId) return;
+    activityFetcher.load(`/app/api/customer-activity?id=${encodeURIComponent(registrationId)}`);
+    // Load audit history after the essential registration payload is on screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["error" in data ? "" : data.id]);
+
+  useEffect(() => {
+    if ("error" in data || !data.isCompanyRegistration) return;
+    paymentTermsFetcher.load("/app/api/payment-terms");
+    // Payment terms templates are only required for company registrations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["error" in data ? false : data.isCompanyRegistration]);
+
+  const activityLogs =
+    "error" in data
+      ? []
+      : activityFetcher.data?.ok
+        ? activityFetcher.data.logs || []
+        : data.recentAuditLogs || [];
+  const paymentTermsOptions = (() => {
+    if ("error" in data) return [];
+    const loaded = paymentTermsFetcher.data?.ok ? paymentTermsFetcher.data.options || [] : data.paymentTermsOptions;
+    const saved = data.b2bCompanySettings?.paymentTermsTemplateId || "";
+    if (saved && !loaded.some((opt) => opt.value === saved)) {
+      return [...loaded, { label: "Saved payment terms", value: saved }];
+    }
+    return loaded;
+  })();
 
   useEffect(() => {
     const el = deleteModalRef.current;
@@ -2562,7 +2578,7 @@ export default function CustomerDetailPage() {
                   </s-stack>
                 </s-section>
                 <CustomerApprovalActivity
-                  logs={data.recentAuditLogs || []}
+                  logs={activityLogs}
                   ui={cdUi}
                   language={adminUiLanguage}
                   persisted={{
@@ -2670,7 +2686,7 @@ export default function CustomerDetailPage() {
                           value={b2bPaymentTerms}
                           onChange={(e) => setB2bPaymentTerms(readFieldValue(e))}
                         >
-                          {data.paymentTermsOptions.map((opt) => (
+                          {paymentTermsOptions.map((opt) => (
                             <s-option key={opt.value} value={opt.value}>
                               {opt.label}
                             </s-option>

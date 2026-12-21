@@ -29,6 +29,8 @@ const PREVIEW_JS = [
   "tmp/shopify-preview-app/approvefy-preview/extensions/registration-form/assets/guest-checkout-guard.js",
   "tmp/shopify-preview-app/approvefy-preview/extensions/registration-form/assets/registration-form-upload.js",
 ];
+const PREVIEW_I18N =
+  "tmp/shopify-preview-app/approvefy-preview/extensions/registration-form/assets/registration-form-i18n.js";
 
 const ENDPOINTS = [
   "config",
@@ -210,6 +212,9 @@ describe("Preview package and production sources", () => {
       assert.doesNotMatch(body, /var [A-Za-z]+=\"\/apps\/customer-approval\"/);
       assert.doesNotMatch(body, /fallback=\"\/apps\/customer-approval\"/);
     }
+    const i18n = read(PREVIEW_I18N);
+    assert.match(i18n, /__approvefyStorefrontI18n|FIELD_LABEL_DE|translations/);
+    assert.doesNotMatch(i18n, /\/apps\/customer-approval[^-]/);
   });
 
   test("production Liquid and sources keep the production default", () => {

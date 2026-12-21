@@ -22,7 +22,7 @@
 {%- unless approvefy_form_assets_in_head -%}
   {{ 'registration-form.css' | asset_url | stylesheet_tag }}
   <script>window.__APPROVEFY_APP_PROXY_BASE__ = {{ approvefy_proxy_base | json }};window.__APPROVEFY_APP_PROXY_FALLBACK__ = '/apps/customer-approval';</script>
-  <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};</script>
+  <script>window.__APPROVEFY_UPLOAD_JS_URL = {{ 'registration-form-upload.js' | asset_url | json }};window.__APPROVEFY_I18N_JS_URL = {{ 'registration-form-i18n.js' | asset_url | json }};</script>
   <script src="{{ 'registration-form.js' | asset_url }}" defer fetchpriority="high" onerror="window.__approvefyRegistrationScriptFailed=1;if(window.__approvefyShowEligibilityFallback)window.__approvefyShowEligibilityFallback();"></script>
 {%- endunless %}
 

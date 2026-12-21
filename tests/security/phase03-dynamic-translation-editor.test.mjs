@@ -53,10 +53,12 @@ test("4. Settings load does not persist translation migrations", () => {
   const loaderStart = settings.indexOf("export const loader");
   const actionStart = settings.indexOf("export const action");
   const loader = settings.slice(loaderStart, actionStart);
-  assert.match(loader, /In-memory only/);
-  assert.match(loader, /migrateLegacyOptionKeysInPacks/);
-  // No upsert of formTranslations inside loader.
+  const languageSection = read("app/lib/settings-section-diagnostics.server.ts");
+  assert.match(languageSection, /In-memory only/);
+  assert.match(languageSection, /migrateLegacyOptionKeysInPacks/);
+  // No upsert of formTranslations inside loader or deferred language section.
   assert.doesNotMatch(loader, /formTranslations[\s\S]{0,80}prisma\.appSettings\.upsert/);
+  assert.doesNotMatch(languageSection, /prisma\.appSettings\.(upsert|update)/);
 });
 
 test("5. Auto-translate stays draft-only and respects outdated snapshots", () => {

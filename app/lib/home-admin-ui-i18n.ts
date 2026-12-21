@@ -27,6 +27,7 @@ export type HomeAdminUiStrings = {
   needHelp: string;
   watchSetupVideo: string;
   contactSupport: string;
+  dpaFooter: string;
   bannerDbHeading: string;
   bannerDbBody: string;
   bannerActivatingBody: string;
@@ -77,6 +78,7 @@ const EN: HomeAdminUiStrings = {
   "needHelp": "Need help?",
   "watchSetupVideo": "Watch the setup video",
   "contactSupport": "contact support",
+  "dpaFooter": "Data processing agreement pending.",
   "bannerDbHeading": "Database unavailable",
   "bannerDbBody": "Check DATABASE_URL and DIRECT_URL, then redeploy.",
   "bannerActivatingBody": "This page will refresh shortly.",
@@ -130,6 +132,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Besoin d’aide ?",
   "watchSetupVideo": "Voir la vidéo de configuration",
   "contactSupport": "contacter le support",
+  "dpaFooter": "Accord de traitement des données en attente.",
   "bannerDbHeading": "Base de données indisponible",
   "bannerDbBody": "Vérifiez DATABASE_URL et DIRECT_URL, puis redéployez.",
   "bannerActivatingBody": "Cette page s’actualisera sous peu.",
@@ -179,6 +182,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Hilfe benötigt?",
   "watchSetupVideo": "Setup-Video ansehen",
   "contactSupport": "Support kontaktieren",
+  "dpaFooter": "Vereinbarung zur Datenverarbeitung ausstehend.",
   "bannerDbHeading": "Datenbank nicht verfügbar",
   "bannerDbBody": "DATABASE_URL und DIRECT_URL prüfen, dann erneut bereitstellen.",
   "bannerActivatingBody": "Diese Seite wird in Kürze aktualisiert.",
@@ -228,6 +232,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "¿Necesita ayuda?",
   "watchSetupVideo": "Ver vídeo de configuración",
   "contactSupport": "contactar con soporte",
+  "dpaFooter": "Acuerdo de tratamiento de datos pendiente.",
   "bannerDbHeading": "Base de datos no disponible",
   "bannerDbBody": "Revise DATABASE_URL y DIRECT_URL y vuelva a desplegar.",
   "bannerActivatingBody": "Esta página se actualizará en breve.",
@@ -277,6 +282,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Serve aiuto?",
   "watchSetupVideo": "Guarda il video di configurazione",
   "contactSupport": "contatta il supporto",
+  "dpaFooter": "Accordo sul trattamento dei dati in sospeso.",
   "bannerDbHeading": "Database non disponibile",
   "bannerDbBody": "Controlla DATABASE_URL e DIRECT_URL, poi ridistribuisci.",
   "bannerActivatingBody": "Questa pagina si aggiornerà a breve.",
@@ -326,6 +332,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Hulp nodig?",
   "watchSetupVideo": "Bekijk de setupvideo",
   "contactSupport": "neem contact op met support",
+  "dpaFooter": "Overeenkomst voor gegevensverwerking in behandeling.",
   "bannerDbHeading": "Database niet beschikbaar",
   "bannerDbBody": "Controleer DATABASE_URL en DIRECT_URL en deploy opnieuw.",
   "bannerActivatingBody": "Deze pagina wordt zo vernieuwd.",
@@ -375,6 +382,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Potrzebujesz pomocy?",
   "watchSetupVideo": "Obejrzyj film konfiguracji",
   "contactSupport": "skontaktuj się z pomocą",
+  "dpaFooter": "Umowa powierzenia przetwarzania danych oczekuje.",
   "bannerDbHeading": "Baza danych niedostępna",
   "bannerDbBody": "Sprawdź DATABASE_URL i DIRECT_URL, następnie wdroż ponownie.",
   "bannerActivatingBody": "Ta strona wkrótce się odświeży.",
@@ -424,6 +432,7 @@ const BY_LANG: Record<Lang, HomeAdminUiStrings> = {
   "needHelp": "Precisa de ajuda?",
   "watchSetupVideo": "Ver vídeo de configuração",
   "contactSupport": "contactar o suporte",
+  "dpaFooter": "Acordo de tratamento de dados pendente.",
   "bannerDbHeading": "Base de dados indisponível",
   "bannerDbBody": "Verifique DATABASE_URL e DIRECT_URL e volte a implementar.",
   "bannerActivatingBody": "Esta página será atualizada em breve.",

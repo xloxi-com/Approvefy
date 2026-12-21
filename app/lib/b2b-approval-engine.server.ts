@@ -1266,6 +1266,8 @@ export interface VerifiedCompanyApprovalResult {
   safeError?: string;
   candidateCompanies?: CandidateCompanySummary[];
   notification?: DispatchNotificationResult;
+  /** Sanitized per-step durations in milliseconds. Names only; no PII. */
+  stepTimings?: Record<string, number>;
 }
 
 export async function executeVerifiedCompanyApproval(
@@ -1390,6 +1392,14 @@ export async function executeVerifiedCompanyApproval(
   }
 
   let lease: ApprovalOperationLease = claim.lease;
+  const stepTimings: Record<string, number> = {};
+  let lastStepAt = performance.now();
+  const recordApprovalStep = (name: string) => {
+    const now = performance.now();
+    stepTimings[name] = Math.round((now - lastStepAt) * 10) / 10;
+    lastStepAt = now;
+  };
+  recordApprovalStep("lease_claimed");
   const customData: Record<string, unknown> = { ...baseCustomData };
   customData[FORM_TYPE_CUSTOM_DATA_KEY] = "company";
 
@@ -1496,6 +1506,7 @@ export async function executeVerifiedCompanyApproval(
       });
     }
     lease = adv.lease;
+    recordApprovalStep(stepName);
     if (input.hooks?.afterStep) {
       await input.hooks.afterStep(stepName, lease);
     }
@@ -2249,6 +2260,7 @@ export async function executeVerifiedCompanyApproval(
     }
     assignedRoleId = verifiedOrderingRole.roleId || assignedRoleId;
     assignedRoleName = verifiedOrderingRole.roleName || assignedRoleName;
+    recordApprovalStep("verification_completed");
 
     // ─── Step 11: Apply required payment terms, tax settings, address & buyer experience ───
     // Invalid registration phones must not block approval after company/contact/role succeeded.
@@ -2365,46 +2377,45 @@ export async function executeVerifiedCompanyApproval(
       });
     }
 
-    // Optional additive CTI address/metafields sync (best-effort if form has CTI fields)
-    try {
-      if (
-        typeof getRegistrationFormFieldsForRegistration === "function" &&
-        typeof syncCompanyTaxInformationToShopify === "function"
-      ) {
-        const formFields = await getRegistrationFormFieldsForRegistration(
-          shop,
-          customData,
-          admin as never,
-        );
-        if (formFields.length > 0) {
+    // Optional additive CTI + customer metafield mapping. Both are best-effort,
+    // independent Shopify writes, and share one form-field read.
+    let approvalFormFieldsPromise: Promise<
+      Awaited<ReturnType<typeof getRegistrationFormFieldsForRegistration>>
+    > | null = null;
+    const loadApprovalFormFields = () => {
+      if (!approvalFormFieldsPromise) {
+        approvalFormFieldsPromise =
+          typeof getRegistrationFormFieldsForRegistration === "function"
+            ? getRegistrationFormFieldsForRegistration(shop, customData, admin as never)
+            : Promise.resolve([]);
+      }
+      return approvalFormFieldsPromise;
+    };
+
+    await Promise.all([
+      (async () => {
+        try {
+          if (typeof syncCompanyTaxInformationToShopify !== "function") return;
+          const formFields = await loadApprovalFormFields();
+          if (formFields.length === 0) return;
           await syncCompanyTaxInformationToShopify(admin as never, {
             companyId: companySnapshot.id,
             companyLocationId: locationGid,
             customData,
             formFields,
           });
+        } catch (ctiErr) {
+          console.warn("[Approvefy V2] Additive CTI sync warning:", ctiErr);
         }
-      }
-    } catch (ctiErr) {
-      console.warn("[Approvefy V2] Additive CTI sync warning:", ctiErr);
-    }
-
-    // Phase 06: Customer metafield mapping (best-effort; independent of approval/grant status).
-    // Runs after customer GID exists; Flow approved may still enqueue before this returns on other paths.
-    if (customerGid) {
-      try {
-        const metafieldSyncMod = await import("./customer-metafield-sync.server");
-        const syncCustomerMetafieldsAfterApprovalBestEffort =
-          metafieldSyncMod.syncCustomerMetafieldsAfterApprovalBestEffort;
-        if (
-          typeof syncCustomerMetafieldsAfterApprovalBestEffort === "function" &&
-          typeof getRegistrationFormFieldsForRegistration === "function"
-        ) {
-          const formFieldsForMap = await getRegistrationFormFieldsForRegistration(
-            shop,
-            customData,
-            admin as never,
-          );
+      })(),
+      (async () => {
+        if (!customerGid) return;
+        try {
+          const metafieldSyncMod = await import("./customer-metafield-sync.server");
+          const syncCustomerMetafieldsAfterApprovalBestEffort =
+            metafieldSyncMod.syncCustomerMetafieldsAfterApprovalBestEffort;
+          if (typeof syncCustomerMetafieldsAfterApprovalBestEffort !== "function") return;
+          const formFieldsForMap = await loadApprovalFormFields();
           await syncCustomerMetafieldsAfterApprovalBestEffort(admin as never, {
             shop,
             registrationId: reg.id,
@@ -2426,11 +2437,12 @@ export async function executeVerifiedCompanyApproval(
               Record<string, unknown>
             >,
           });
+        } catch (cmfErr) {
+          console.warn("[Approvefy V2] Customer metafield sync warning:", cmfErr);
         }
-      } catch (cmfErr) {
-        console.warn("[Approvefy V2] Customer metafield sync warning:", cmfErr);
-      }
-    }
+      })(),
+    ]);
+    recordApprovalStep("location_settings_and_best_effort_sync");
 
     // ─── Step 12 (Phase 07 COMMIT-BEFORE-GRANT): Durably commit approval prerequisites & grant outbox
     // in PostgreSQL FIRST — BEFORE publishing any active checkout grant to Shopify! ───
@@ -2583,6 +2595,7 @@ export async function executeVerifiedCompanyApproval(
       checkoutGrantRevision = grantRes.revision ?? nextGrantRevision;
       checkoutGrantVerifiedAt = nowFn().toISOString();
     }
+    recordApprovalStep("checkout_grant_verified");
 
     // ─── Step 13B: Apply authorized approval tags ONLY AFTER verified grant publication ───
     await updateShopifyCustomerTagsStrict(
@@ -2734,8 +2747,10 @@ export async function executeVerifiedCompanyApproval(
         errorCode: "STALE_WORKER_FENCED",
         safeError:
           "Approval commit was blocked because a newer operation claimed this registration.",
+        stepTimings,
       };
     }
+    recordApprovalStep("verified_commit");
 
     // ─── Step 14: Trigger approval notification ONLY AFTER successful commit ───
     let notification: DispatchNotificationResult | undefined;
@@ -2752,6 +2767,17 @@ export async function executeVerifiedCompanyApproval(
         notificationAdapter: input.notificationAdapter,
         db,
       });
+    }
+    recordApprovalStep("notification");
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] verified approval sync skipped:", priceAccessErr);
     }
 
     // ─── Step 15: Append sanitized approval audit event ───
@@ -2789,6 +2815,7 @@ export async function executeVerifiedCompanyApproval(
       assignedRoleId,
       assignedRoleName,
       notification,
+      stepTimings,
     };
   } catch (err) {
     const classified = classifyAndSanitizeShopifyError(err);
@@ -2818,6 +2845,7 @@ export async function executeVerifiedCompanyApproval(
         status: "pending",
         errorCode: "STALE_WORKER_FENCED",
         safeError: classified.safeMessage,
+        stepTimings,
       };
     }
 
@@ -2912,6 +2940,7 @@ export async function executeVerifiedCompanyApproval(
       errorCode: classified.code,
       safeError: classified.safeMessage,
       candidateCompanies: readWorkflowMeta(customData).candidateCompanies,
+      stepTimings,
     };
   }
 }
@@ -3609,6 +3638,17 @@ export async function executeRejectionOrRevocation(
       db,
     ).catch(() => {});
 
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid: reg.customerId,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] revocation sync skipped:", priceAccessErr);
+    }
+
     return {
       ok: true,
       operationId: opId,
@@ -3933,6 +3973,17 @@ export async function syncPendingCheckoutGrantOutbox(
       },
       db,
     ).catch(() => {});
+
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid: outbox.customerGid,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] recovered approval sync skipped:", priceAccessErr);
+    }
 
     return {
       ok: true,

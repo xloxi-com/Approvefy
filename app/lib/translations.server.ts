@@ -157,7 +157,11 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     application_rejected_heading: "Application not approved",
     status_refresh_checking: "Checking status…",
     status_refresh_error: "We could not refresh your status. Please try again.",
-    status_refresh_unchanged: "Your application is still under review."
+    status_refresh_unchanged: "Your application is still under review.",
+    price_login_to_see: "Log in to see price",
+    price_register_to_see: "Apply for wholesale access",
+    price_pending_approval: "Approval pending",
+    price_access_restricted: "Access restricted"
 };
 
 /** Default French strings (same keys as EN). Used when locale=fr and no custom translations saved. */
@@ -310,7 +314,11 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     application_rejected_heading: "Demande non approuvée",
     status_refresh_checking: "Vérification du statut…",
     status_refresh_error: "Impossible d'actualiser votre statut. Veuillez réessayer.",
-    status_refresh_unchanged: "Votre demande est toujours en cours d'examen."
+    status_refresh_unchanged: "Votre demande est toujours en cours d'examen.",
+    price_login_to_see: "Connectez-vous pour voir le prix",
+    price_register_to_see: "Demander un accès grossiste",
+    price_pending_approval: "Approbation en attente",
+    price_access_restricted: "Accès restreint"
 };
 
 /** Default German strings (same keys as EN). */
@@ -463,7 +471,11 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     application_rejected_heading: "Antrag nicht genehmigt",
     status_refresh_checking: "Status wird geprüft…",
     status_refresh_error: "Der Status konnte nicht aktualisiert werden. Bitte versuchen Sie es erneut.",
-    status_refresh_unchanged: "Ihr Antrag wird noch geprüft."
+    status_refresh_unchanged: "Ihr Antrag wird noch geprüft.",
+    price_login_to_see: "Anmelden, um den Preis zu sehen",
+    price_register_to_see: "Großhandelszugang beantragen",
+    price_pending_approval: "Genehmigung ausstehend",
+    price_access_restricted: "Zugriff eingeschränkt"
 };
 
 /** Default Spanish strings (same keys as EN). */
@@ -616,7 +628,11 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     application_rejected_heading: "Solicitud no aprobada",
     status_refresh_checking: "Comprobando estado…",
     status_refresh_error: "No pudimos actualizar su estado. Inténtelo de nuevo.",
-    status_refresh_unchanged: "Su solicitud sigue en revisión."
+    status_refresh_unchanged: "Su solicitud sigue en revisión.",
+    price_login_to_see: "Inicie sesión para ver el precio",
+    price_register_to_see: "Solicitar acceso mayorista",
+    price_pending_approval: "Aprobación pendiente",
+    price_access_restricted: "Acceso restringido"
 };
 
 /** Default Italian strings (same keys as EN). */
@@ -769,7 +785,11 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     application_rejected_heading: "Richiesta non approvata",
     status_refresh_checking: "Controllo dello stato…",
     status_refresh_error: "Non è stato possibile aggiornare lo stato. Riprova.",
-    status_refresh_unchanged: "La tua richiesta è ancora in revisione."
+    status_refresh_unchanged: "La tua richiesta è ancora in revisione.",
+    price_login_to_see: "Accedi per vedere il prezzo",
+    price_register_to_see: "Richiedi l'accesso all'ingrosso",
+    price_pending_approval: "Approvazione in sospeso",
+    price_access_restricted: "Accesso limitato"
 };
 
 /** Default Dutch strings (same keys as EN). */
@@ -922,7 +942,11 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     application_rejected_heading: "Aanvraag niet goedgekeurd",
     status_refresh_checking: "Status controleren…",
     status_refresh_error: "We konden uw status niet vernieuwen. Probeer het opnieuw.",
-    status_refresh_unchanged: "Uw aanvraag is nog in beoordeling."
+    status_refresh_unchanged: "Uw aanvraag is nog in beoordeling.",
+    price_login_to_see: "Log in om de prijs te zien",
+    price_register_to_see: "Groothandelstoegang aanvragen",
+    price_pending_approval: "Goedkeuring in behandeling",
+    price_access_restricted: "Toegang beperkt"
 };
 
 /** Default Polish strings (same keys as EN). */
@@ -1075,7 +1099,11 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     application_rejected_heading: "Zgłoszenie nie zostało zatwierdzone",
     status_refresh_checking: "Sprawdzanie statusu…",
     status_refresh_error: "Nie udało się odświeżyć statusu. Spróbuj ponownie.",
-    status_refresh_unchanged: "Twoje zgłoszenie nadal jest w trakcie weryfikacji."
+    status_refresh_unchanged: "Twoje zgłoszenie nadal jest w trakcie weryfikacji.",
+    price_login_to_see: "Zaloguj się, aby zobaczyć cenę",
+    price_register_to_see: "Poproś o dostęp hurtowy",
+    price_pending_approval: "Oczekiwanie na zatwierdzenie",
+    price_access_restricted: "Dostęp ograniczony"
 };
 
 /** Default Portuguese strings (same keys as EN). */
@@ -1228,7 +1256,11 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     application_rejected_heading: "Pedido não aprovado",
     status_refresh_checking: "A verificar o estado…",
     status_refresh_error: "Não foi possível atualizar o seu estado. Tente novamente.",
-    status_refresh_unchanged: "O seu pedido ainda está em análise."
+    status_refresh_unchanged: "O seu pedido ainda está em análise.",
+    price_login_to_see: "Inicie sessão para ver o preço",
+    price_register_to_see: "Pedir acesso grossista",
+    price_pending_approval: "Aprovação pendente",
+    price_access_restricted: "Acesso restrito"
 };
 
 /** Map of language code to default translations (all 8 core languages). */

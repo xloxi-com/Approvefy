@@ -6,6 +6,7 @@ import {
 } from "../lib/storefront-auth";
 import type { SettingsStoreUiStrings } from "../lib/settings-ui-i18n";
 import type { CustomerApprovalSettings } from "../routes/app.settings";
+import { classifyPriceVisibilityTheme } from "../lib/price-visibility";
 import {
   readPolarisCheckboxChecked,
   readPolarisFieldValue,
@@ -85,6 +86,8 @@ export function StoreSettingsPanel({
   postLoginDestinationWarning,
   customerAccountMenuIntegration = null,
   registerMenuLabel = "Register",
+  publishedThemeName = null,
+  themeSetupCheckAvailable = false,
 }: {
   storeUi: SettingsStoreUiStrings;
   settings: CustomerApprovalSettings;
@@ -95,10 +98,10 @@ export function StoreSettingsPanel({
   postLoginDestinationWarning?: string | null;
   /** @deprecated Kept for call-site compatibility; unused after legacy experience UI removal. */
   appEmbedEnabled?: boolean;
-  /** @deprecated Kept for call-site compatibility; unused after legacy experience UI removal. */
   themeSetupCheckAvailable?: boolean;
   customerAccountMenuIntegration?: CustomerAccountMenuIntegrationUi | null;
   registerMenuLabel?: string;
+  publishedThemeName?: string | null;
 }) {
   const menuFetcher = useFetcher<MenuActionData>();
   const [selectedHandle, setSelectedHandle] = useState(
@@ -122,6 +125,16 @@ export function StoreSettingsPanel({
     storeDomain,
     settings.guestCheckoutRedirectUrl,
   );
+  const themeCompat = classifyPriceVisibilityTheme(publishedThemeName);
+  const themeStatus = themeSetupCheckAvailable ? themeCompat.status : "partial";
+  const themeBadgeTone =
+    themeStatus === "verified" ? "success" : themeStatus === "unsupported" ? "critical" : "warning";
+  const themeBadgeLabel =
+    themeStatus === "verified"
+      ? storeUi.priceThemeStatusVerified
+      : themeStatus === "unsupported"
+        ? storeUi.priceThemeStatusUnsupported
+        : storeUi.priceThemeStatusPartial;
 
   const destination = registrationDestination;
   const showDestinationWarning = Boolean(destination && !destination.ok && destination.warning);
@@ -212,6 +225,150 @@ export function StoreSettingsPanel({
               <s-paragraph>{postLoginDestinationWarning}</s-paragraph>
             </s-banner>
           ) : null}
+        </s-stack>
+      </SettingsSectionCard>
+
+      <SettingsSectionCard
+        heading={storeUi.priceVisibilityHeading}
+        subheading={storeUi.priceVisibilityHelp}
+      >
+        <s-stack gap="small">
+          <s-banner tone="info" heading={storeUi.priceVisibilitySecurityHeading}>
+            <s-paragraph>{storeUi.priceVisibilitySecurityNotice}</s-paragraph>
+          </s-banner>
+          <s-checkbox
+            label={storeUi.priceRestrictionEnableLabel}
+            details={storeUi.priceRestrictionEnableHelp}
+            checked={settings.priceRestrictionEnabled === true}
+            onChange={(e) => {
+              const priceRestrictionEnabled = readPolarisCheckboxChecked(e);
+              setSettings((prev) => ({
+                ...prev,
+                priceRestrictionEnabled,
+              }));
+            }}
+          />
+          <s-choice-list
+            label={storeUi.priceVisibilityWhoCanSeeLabel}
+            name="priceVisibilityMode"
+            values={[settings.priceVisibilityMode || "logged_in"]}
+            disabled={settings.priceRestrictionEnabled !== true}
+            onChange={(e) => {
+              const selected = Array.from((e.currentTarget.values ?? []) as string[])[0];
+              const priceVisibilityMode =
+                selected === "shopify_b2b" || selected === "approvefy_approved"
+                  ? selected
+                  : "logged_in";
+              setSettings((prev) => ({
+                ...prev,
+                priceVisibilityMode,
+              }));
+            }}
+          >
+            <s-choice value="logged_in">{storeUi.priceVisibilityLoggedIn}</s-choice>
+            <s-choice value="shopify_b2b">{storeUi.priceVisibilityShopifyB2b}</s-choice>
+            <s-choice value="approvefy_approved">{storeUi.priceVisibilityApprovefyApproved}</s-choice>
+          </s-choice-list>
+          <s-checkbox
+            label={storeUi.priceHidePurchaseLabel}
+            details={storeUi.priceHidePurchaseHelp}
+            checked={settings.hidePurchaseButtons === true}
+            disabled={settings.priceRestrictionEnabled !== true}
+            onChange={(e) => {
+              const hidePurchaseButtons = readPolarisCheckboxChecked(e);
+              setSettings((prev) => ({
+                ...prev,
+                hidePurchaseButtons,
+              }));
+            }}
+          />
+          <s-text-field
+            label={storeUi.priceLoginButtonTextLabel}
+            value={settings.priceLoginButtonText || ""}
+            disabled={settings.priceRestrictionEnabled !== true}
+            onInput={(e) => {
+              const priceLoginButtonText = e.currentTarget.value;
+              setSettings((prev) => ({
+                ...prev,
+                priceLoginButtonText,
+              }));
+            }}
+          />
+          <s-text-field
+            label={storeUi.priceRegisterButtonTextLabel}
+            value={settings.priceRegisterButtonText || ""}
+            disabled={settings.priceRestrictionEnabled !== true}
+            onInput={(e) => {
+              const priceRegisterButtonText = e.currentTarget.value;
+              setSettings((prev) => ({
+                ...prev,
+                priceRegisterButtonText,
+              }));
+            }}
+          />
+          <s-text-field
+            label={storeUi.pricePendingMessageLabel}
+            value={settings.pricePendingApprovalMessage || ""}
+            disabled={settings.priceRestrictionEnabled !== true}
+            onInput={(e) => {
+              const pricePendingApprovalMessage = e.currentTarget.value;
+              setSettings((prev) => ({
+                ...prev,
+                pricePendingApprovalMessage,
+              }));
+            }}
+          />
+          <s-paragraph color="subdued">{storeUi.priceVisibilityThemeNotice}</s-paragraph>
+          <s-paragraph color="subdued">{storeUi.priceVisibilityCheckoutNotice}</s-paragraph>
+          <s-stack gap="small">
+            <s-heading>{storeUi.priceThemeCompatHeading}</s-heading>
+            <s-paragraph color="subdued">{storeUi.priceThemeCompatHelp}</s-paragraph>
+            <s-badge tone={themeBadgeTone}>{themeBadgeLabel}</s-badge>
+            <s-paragraph>
+              {publishedThemeName
+                ? `${storeUi.priceThemeNameLabel}: ${publishedThemeName}`
+                : storeUi.priceThemeNameUnknown}
+            </s-paragraph>
+            <s-text-field
+              label={storeUi.priceCustomPriceSelectorsLabel}
+              details={storeUi.priceCustomSelectorsHelp}
+              value={settings.priceCustomPriceSelectors || ""}
+              disabled={settings.priceRestrictionEnabled !== true}
+              onInput={(e) => {
+                const priceCustomPriceSelectors = e.currentTarget.value;
+                setSettings((prev) => ({
+                  ...prev,
+                  priceCustomPriceSelectors,
+                }));
+              }}
+            />
+            <s-text-field
+              label={storeUi.priceCustomCardSelectorsLabel}
+              details={storeUi.priceCustomSelectorsHelp}
+              value={settings.priceCustomCardSelectors || ""}
+              disabled={settings.priceRestrictionEnabled !== true}
+              onInput={(e) => {
+                const priceCustomCardSelectors = e.currentTarget.value;
+                setSettings((prev) => ({
+                  ...prev,
+                  priceCustomCardSelectors,
+                }));
+              }}
+            />
+            <s-text-field
+              label={storeUi.priceCustomPurchaseSelectorsLabel}
+              details={storeUi.priceCustomSelectorsHelp}
+              value={settings.priceCustomPurchaseSelectors || ""}
+              disabled={settings.priceRestrictionEnabled !== true}
+              onInput={(e) => {
+                const priceCustomPurchaseSelectors = e.currentTarget.value;
+                setSettings((prev) => ({
+                  ...prev,
+                  priceCustomPurchaseSelectors,
+                }));
+              }}
+            />
+          </s-stack>
         </s-stack>
       </SettingsSectionCard>
 

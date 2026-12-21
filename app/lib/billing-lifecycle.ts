@@ -12,6 +12,23 @@ function planFromRecurringUsd(amount: number, currencyCode: string): PricingTier
 
 export const SHOPIFY_TRIAL_DAYS = 7;
 export const BILLING_VERIFIED_FALLBACK_MS = 24 * 60 * 60 * 1000;
+/** Refresh durable verified snapshots often enough to keep the 24h outage fallback valid. */
+export const BILLING_VERIFIED_WRITE_REFRESH_MS = 15 * 60 * 1000;
+
+export function shouldSkipVerifiedBillingWrite(input: {
+  nextPlan: string | null;
+  recentPlan?: string | null;
+  recentAtMs?: number | null;
+  nowMs?: number;
+  force?: boolean;
+}): boolean {
+  if (input.force) return false;
+  if (input.nextPlan == null) return false;
+  if (input.recentAtMs == null || !Number.isFinite(input.recentAtMs)) return false;
+  if (input.recentPlan !== input.nextPlan) return false;
+  const nowMs = input.nowMs ?? Date.now();
+  return nowMs - input.recentAtMs < BILLING_VERIFIED_WRITE_REFRESH_MS;
+}
 
 const APPROVED_HISTORY_STATUSES = new Set(["ACTIVE", "ACCEPTED", "CANCELLED", "FROZEN"]);
 const ENTITLED_STATUSES = new Set(["ACTIVE", "ACCEPTED"]);

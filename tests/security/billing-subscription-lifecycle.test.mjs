@@ -291,6 +291,13 @@ describe("billing source contracts", () => {
     assert.match(subscription, /historyComplete/);
     assert.match(subscription, /readVerifiedFallback/);
     assert.match(subscription, /isFailClosedBillingLookupFailure/);
+    assert.match(subscription, /includeHistory/);
+    assert.match(subscription, /if \(!includeHistory\)/);
+    assert.match(read("app/routes/app.pricing.tsx"), /includeHistory: true/);
+    assert.match(read("app/lib/billing-subscribe.server.ts"), /includeHistory: true/);
+    assert.match(subscription, /BILLING_VERIFIED_WRITE_REFRESH_MS/);
+    assert.equal(lifecycle.BILLING_VERIFIED_WRITE_REFRESH_MS, 15 * 60 * 1000);
+    assert.ok(lifecycle.BILLING_VERIFIED_WRITE_REFRESH_MS < lifecycle.BILLING_VERIFIED_FALLBACK_MS);
     assert.match(migration, /billingVerifiedPlan/);
     assert.match(read("app/lib/rate-limit-durable.server.ts"), /billing_create_shop/);
   });

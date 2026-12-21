@@ -106,8 +106,9 @@ describe("Logged-in B2B registration submission", () => {
     }
 
     const form = read("extensions-src/registration-form/registration-form.js");
+    const i18n = read("extensions-src/registration-form/registration-form-i18n.js");
     assert.match(form, /registrationSaveFailed: 'registration_save_failed'/);
-    assert.match(form, /Impossible d\\u2019enregistrer votre demande/);
+    assert.match(i18n, /Impossible d\\u2019enregistrer votre demande/);
     assert.match(form, /uiKey = 'registrationSaveFailed'/);
   });
 

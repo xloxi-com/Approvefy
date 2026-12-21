@@ -216,9 +216,9 @@ test("safe logo URL validation, saved layout restoration, and renderer still sha
 test("storefront assets unchanged by branding UI work", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 194481);
+  assert.equal(js.length, 187024);
   assert.equal(css.length, 50394);
-  assert.equal(zlib.gzipSync(js).length, 54566);
+  assert.equal(zlib.gzipSync(js).length, 52440);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

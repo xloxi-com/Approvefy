@@ -218,9 +218,13 @@ test("customer details page uses presentation filtering and keeps tenant-scoped 
   const helper = read("app/lib/customer-approval-activity.ts");
   const component = read("app/components/CustomerApprovalActivity.tsx");
   assert.match(route, /CustomerApprovalActivity/);
-  assert.match(route, /CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT/);
-  assert.match(route, /listApprovalAuditLogsForRegistration\(\s*shop,/);
-  assert.match(route, /operationId: row.operationId/);
+  assert.match(route, /\/app\/api\/customer-activity/);
+  const activityApi = read("app/routes/app.api.customer-activity.tsx");
+  assert.match(activityApi, /authenticate\.admin/);
+  assert.match(activityApi, /getRegistrationDetails\(id, shop\)/);
+  assert.match(activityApi, /listApprovalAuditLogsForRegistration\(\s*shop,/);
+  assert.match(activityApi, /CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT/);
+  assert.match(activityApi, /operationId: row.operationId/);
   assert.doesNotMatch(route, /recentAuditLogs\.map\(\(log\) =>/);
   assert.match(helper, /buildMeaningfulActivityEvents/);
   assert.match(component, /View technical activity|activityViewTechnical/);

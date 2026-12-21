@@ -1769,6 +1769,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
+        if (ownerForWrite) {
+            scheduleBackgroundTask(
+                import("../lib/price-visibility.server").then(({ syncCustomerPriceAccessFromRegistration }) =>
+                    syncCustomerPriceAccessFromRegistration(admin, {
+                        shop,
+                        registrationId: registration.id,
+                        customerGid: ownerForWrite,
+                    }),
+                ),
+                (e) => {
+                    console.warn("[api.register] price access sync failed:", e);
+                },
+            );
+        }
+
         if (ownerForWrite && approvalMode !== "auto") {
             // Fire-and-forget: pending tag + per-form tags for manual approval shops.
             scheduleBackgroundTask(addPendingStatusTagToShopifyCustomer(admin, ownerForWrite), (e) => {

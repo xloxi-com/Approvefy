@@ -116,7 +116,9 @@ async function readPendingAfterAmbiguousCreate(
   for (const delay of retryDelaysMs) {
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     invalidateAppSubscriptionCache(shop);
-    const snapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true);
+    const snapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true, {
+      includeHistory: true,
+    });
     if (snapshot.state === "pending" || snapshot.pendingPlan || snapshot.plan) return true;
   }
   return false;
@@ -175,7 +177,9 @@ export async function billingSubscribeAction({ request }: ActionFunctionArgs) {
   try {
     invalidateAppSubscriptionCache(shop);
     invalidatePlanDerivedCaches(shop);
-    const snapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true);
+    const snapshot = await getCachedOrFreshBillingSnapshot(admin, shop, true, {
+      includeHistory: true,
+    });
     if (!snapshot.ok || !snapshot.historyComplete) {
       await releaseBillingCreateLock(shop);
       return Response.json(
