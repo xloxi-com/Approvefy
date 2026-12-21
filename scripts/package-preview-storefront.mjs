@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+/**
+ * Builds the isolated Preview storefront package from production sources.
+ * Preview JS never falls back to /apps/customer-approval.
+ */
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { transform } from "esbuild";
+import { PREVIEW_RESOLVER_JS } from "./storefront-app-proxy-base.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const previewExt = path.join(
+  root,
+  "tmp/shopify-preview-app/approvefy-preview/extensions/registration-form",
+);
+
+const JS_ASSETS = [
+  {
+    src: "extensions-src/registration-form/registration-form.js",
+    out: "assets/registration-form.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/guest-checkout-guard.js",
+    out: "assets/guest-checkout-guard.js",
+    target: "es5",
+  },
+  {
+    src: "extensions-src/registration-form/registration-form-upload.js",
+    out: "assets/registration-form-upload.js",
+    target: "es2020",
+  },
+];
+
+const LIQUID_FILES = [
+  "snippets/approvefy-proxy-base.liquid",
+  "snippets/registration-form-embed.liquid",
+  "blocks/registration-form.liquid",
+  "blocks/app-embed.liquid",
+];
+
+function applyPreviewResolver(source) {
+  const start = source.indexOf("function approvefyResolveAppProxyBase()");
+  const end = source.indexOf("function approvefyAppProxyUrl", start);
+  if (start < 0 || end < 0) {
+    throw new Error("Preview resolver replacement failed");
+  }
+  const lineStart = source.lastIndexOf("\n", start) + 1;
+  const indent = source.slice(lineStart, start);
+  const resolver = PREVIEW_RESOLVER_JS.trimEnd()
+    .split("\n")
+    .map((line) => (line.startsWith("  ") ? indent + line.slice(2) : `${indent}${line}`))
+    .join("\n");
+  const replaced = `${source.slice(0, start)}${resolver}\n\n${indent}${source.slice(end)}`;
+  if (replaced.includes("var fallback = '/apps/customer-approval';")) {
+    throw new Error("Preview source still falls back to the production proxy path");
+  }
+  return replaced;
+}
+
+async function minifyPreviewAsset({ src, target }) {
+  const source = applyPreviewResolver(await readFile(path.join(root, src), "utf8"));
+  const result = await transform(source, {
+    loader: "js",
+    minify: true,
+    target,
+    legalComments: "none",
+  });
+  return `/* Generated from ${src} by scripts/package-preview-storefront.mjs. Edit the source, not this file. */\n${result.code}`;
+}
+
+async function main() {
+  await mkdir(path.join(previewExt, "assets"), { recursive: true });
+  await mkdir(path.join(previewExt, "snippets"), { recursive: true });
+  await mkdir(path.join(previewExt, "blocks"), { recursive: true });
+
+  for (const asset of JS_ASSETS) {
+    const output = await minifyPreviewAsset(asset);
+    await writeFile(path.join(previewExt, asset.out), output);
+    console.log(`preview ${asset.out}: ${Buffer.byteLength(output)} bytes`);
+  }
+
+  await copyFile(
+    path.join(root, "extensions/registration-form/assets/registration-form.css"),
+    path.join(previewExt, "assets/registration-form.css"),
+  );
+
+  for (const rel of LIQUID_FILES) {
+    const fixture = path.join(root, "tests/fixtures/shopify-preview", path.basename(rel));
+    const previewFile = path.join(previewExt, rel);
+    try {
+      const fixtureBody = await readFile(fixture, "utf8");
+      await writeFile(previewFile, fixtureBody);
+      console.log(`preview liquid fixture → ${rel}`);
+    } catch {
+      // Keep the maintained preview-tree Liquid when no fixture override exists.
+      await readFile(previewFile, "utf8");
+    }
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

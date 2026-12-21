@@ -112,6 +112,7 @@ describe("Storefront sources resolve a shared proxy base", () => {
     const previewSnippet = read("tests/fixtures/shopify-preview/approvefy-proxy-base.liquid");
     assert.match(snippet, /assign approvefy_proxy_base = '\/apps\/customer-approval'/);
     assert.match(previewSnippet, /assign approvefy_proxy_base = '\/apps\/customer-approval-preview'/);
+    assert.match(previewSnippet, /unless approvefy_proxy_candidate == '\/apps\/customer-approval'/);
     assert.match(embed, /__APPROVEFY_APP_PROXY_BASE__/);
     assert.match(embed, /approvefy_proxy_base \| append: '\/config\?shop='/);
     assert.match(form, /__APPROVEFY_APP_PROXY_BASE__/);

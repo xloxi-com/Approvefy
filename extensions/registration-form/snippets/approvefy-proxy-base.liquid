@@ -15,11 +15,15 @@
       assign approvefy_proxy_candidate = '/' | append: approvefy_proxy_candidate
     endif
     assign approvefy_proxy_prefix_ok = false
-    if approvefy_proxy_candidate contains '/apps/' or approvefy_proxy_candidate contains '/a/' or approvefy_proxy_candidate contains '/community/' or approvefy_proxy_candidate contains '/tools/'
+    assign approvefy_proxy_p6 = approvefy_proxy_candidate | slice: 0, 6
+    assign approvefy_proxy_p3 = approvefy_proxy_candidate | slice: 0, 3
+    assign approvefy_proxy_p11 = approvefy_proxy_candidate | slice: 0, 11
+    assign approvefy_proxy_p7 = approvefy_proxy_candidate | slice: 0, 7
+    if approvefy_proxy_p6 == '/apps/' or approvefy_proxy_p3 == '/a/' or approvefy_proxy_p11 == '/community/' or approvefy_proxy_p7 == '/tools/'
       assign approvefy_proxy_prefix_ok = true
     endif
     if approvefy_proxy_prefix_ok and approvefy_proxy_candidate.size <= 42 and approvefy_proxy_candidate.size >= 4
-      unless approvefy_proxy_candidate contains '//' or approvefy_proxy_candidate contains '..' or approvefy_proxy_candidate contains '?' or approvefy_proxy_candidate contains '#'
+      unless approvefy_proxy_candidate contains '//' or approvefy_proxy_candidate contains '..' or approvefy_proxy_candidate contains '?' or approvefy_proxy_candidate contains '#' or approvefy_proxy_candidate contains ':'
         assign approvefy_proxy_base = approvefy_proxy_candidate
       endunless
     endif

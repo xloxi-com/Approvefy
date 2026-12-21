@@ -83,6 +83,21 @@ export type CustomerDetailUiStrings = {
   syncSynchronized: string;
   syncFailed: string;
   syncVerificationRequired: string;
+  activityViewTechnical: string;
+  activityViewMore: string;
+  activityShowLess: string;
+  activityNoMeaningfulEvents: string;
+  activityRegistrationSubmitted: string;
+  activityCustomerApproved: string;
+  activityCustomerRejected: string;
+  activityApprovalFailed: string;
+  activityManualReviewRequired: string;
+  activityApprovalRevoked: string;
+  activitySyncCompleted: string;
+  activitySyncFailed: string;
+  activityRevocationFailed: string;
+  activityFlowFailed: string;
+  activityNotificationFailed: string;
 };
 
 const EN: CustomerDetailUiStrings = {
@@ -167,7 +182,22 @@ const EN: CustomerDetailUiStrings = {
   "syncSynchronizing": "Synchronizing",
   "syncSynchronized": "Synchronized",
   "syncFailed": "Synchronization failed",
-  "syncVerificationRequired": "Verification required"
+  "syncVerificationRequired": "Verification required",
+  "activityViewTechnical": "View technical activity",
+  "activityViewMore": "View more",
+  "activityShowLess": "Show less",
+  "activityNoMeaningfulEvents": "No merchant-facing approval events yet.",
+  "activityRegistrationSubmitted": "Registration submitted",
+  "activityCustomerApproved": "Customer approved",
+  "activityCustomerRejected": "Customer rejected",
+  "activityApprovalFailed": "Approval failed",
+  "activityManualReviewRequired": "Manual review required",
+  "activityApprovalRevoked": "Approval revoked",
+  "activitySyncCompleted": "Shopify synchronization completed",
+  "activitySyncFailed": "Shopify synchronization failed",
+  "activityRevocationFailed": "Approval revocation failed",
+  "activityFlowFailed": "Shopify Flow delivery failed",
+  "activityNotificationFailed": "Notification delivery failed"
 };
 
 type Lang = "fr" | "de" | "es" | "it" | "nl" | "pl" | "pt";
@@ -255,7 +285,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Synchronisation en cours",
   "syncSynchronized": "Synchronisé",
   "syncFailed": "Échec de la synchronisation",
-  "syncVerificationRequired": "Vérification requise"
+  "syncVerificationRequired": "Vérification requise",
+  "activityViewTechnical": "Voir l’activité technique",
+  "activityViewMore": "Voir plus",
+  "activityShowLess": "Afficher moins",
+  "activityNoMeaningfulEvents": "Aucun événement d’approbation destiné au marchand pour le moment.",
+  "activityRegistrationSubmitted": "Inscription envoyée",
+  "activityCustomerApproved": "Client approuvé",
+  "activityCustomerRejected": "Client refusé",
+  "activityApprovalFailed": "Échec de l’approbation",
+  "activityManualReviewRequired": "Examen manuel requis",
+  "activityApprovalRevoked": "Approbation révoquée",
+  "activitySyncCompleted": "Synchronisation Shopify terminée",
+  "activitySyncFailed": "Échec de la synchronisation Shopify",
+  "activityRevocationFailed": "Échec de la révocation de l’approbation",
+  "activityFlowFailed": "Échec de l’envoi Shopify Flow",
+  "activityNotificationFailed": "Échec de l’envoi de la notification"
 },
   de: {
   "firstName": "Vorname",
@@ -339,7 +384,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Wird synchronisiert",
   "syncSynchronized": "Synchronisiert",
   "syncFailed": "Synchronisierung fehlgeschlagen",
-  "syncVerificationRequired": "Überprüfung erforderlich"
+  "syncVerificationRequired": "Überprüfung erforderlich",
+  "activityViewTechnical": "Technische Aktivität anzeigen",
+  "activityViewMore": "Mehr anzeigen",
+  "activityShowLess": "Weniger anzeigen",
+  "activityNoMeaningfulEvents": "Noch keine händlerrelevanten Freigabeereignisse.",
+  "activityRegistrationSubmitted": "Registrierung eingereicht",
+  "activityCustomerApproved": "Kunde freigegeben",
+  "activityCustomerRejected": "Kunde abgelehnt",
+  "activityApprovalFailed": "Freigabe fehlgeschlagen",
+  "activityManualReviewRequired": "Manuelle Prüfung erforderlich",
+  "activityApprovalRevoked": "Freigabe widerrufen",
+  "activitySyncCompleted": "Shopify-Synchronisierung abgeschlossen",
+  "activitySyncFailed": "Shopify-Synchronisierung fehlgeschlagen",
+  "activityRevocationFailed": "Widerruf der Freigabe fehlgeschlagen",
+  "activityFlowFailed": "Shopify-Flow-Zustellung fehlgeschlagen",
+  "activityNotificationFailed": "Benachrichtigungszustellung fehlgeschlagen"
 },
   es: {
   "firstName": "Nombre",
@@ -423,7 +483,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Sincronizando",
   "syncSynchronized": "Sincronizado",
   "syncFailed": "Error de sincronización",
-  "syncVerificationRequired": "Verificación requerida"
+  "syncVerificationRequired": "Verificación requerida",
+  "activityViewTechnical": "Ver actividad técnica",
+  "activityViewMore": "Ver más",
+  "activityShowLess": "Mostrar menos",
+  "activityNoMeaningfulEvents": "Aún no hay eventos de aprobación para el comerciante.",
+  "activityRegistrationSubmitted": "Registro enviado",
+  "activityCustomerApproved": "Cliente aprobado",
+  "activityCustomerRejected": "Cliente rechazado",
+  "activityApprovalFailed": "Error de aprobación",
+  "activityManualReviewRequired": "Revisión manual requerida",
+  "activityApprovalRevoked": "Aprobación revocada",
+  "activitySyncCompleted": "Sincronización con Shopify completada",
+  "activitySyncFailed": "Error de sincronización con Shopify",
+  "activityRevocationFailed": "Error al revocar la aprobación",
+  "activityFlowFailed": "Error de entrega de Shopify Flow",
+  "activityNotificationFailed": "Error de entrega de la notificación"
 },
   it: {
   "firstName": "Nome",
@@ -507,7 +582,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Sincronizzazione in corso",
   "syncSynchronized": "Sincronizzato",
   "syncFailed": "Sincronizzazione non riuscita",
-  "syncVerificationRequired": "Verifica richiesta"
+  "syncVerificationRequired": "Verifica richiesta",
+  "activityViewTechnical": "Visualizza attività tecnica",
+  "activityViewMore": "Mostra altro",
+  "activityShowLess": "Mostra meno",
+  "activityNoMeaningfulEvents": "Nessun evento di approvazione per il merchant al momento.",
+  "activityRegistrationSubmitted": "Registrazione inviata",
+  "activityCustomerApproved": "Cliente approvato",
+  "activityCustomerRejected": "Cliente rifiutato",
+  "activityApprovalFailed": "Approvazione non riuscita",
+  "activityManualReviewRequired": "Revisione manuale richiesta",
+  "activityApprovalRevoked": "Approvazione revocata",
+  "activitySyncCompleted": "Sincronizzazione Shopify completata",
+  "activitySyncFailed": "Sincronizzazione Shopify non riuscita",
+  "activityRevocationFailed": "Revoca dell'approvazione non riuscita",
+  "activityFlowFailed": "Invio Shopify Flow non riuscito",
+  "activityNotificationFailed": "Invio della notifica non riuscito"
 },
   nl: {
   "firstName": "Voornaam",
@@ -591,7 +681,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Bezig met synchroniseren",
   "syncSynchronized": "Gesynchroniseerd",
   "syncFailed": "Synchronisatie mislukt",
-  "syncVerificationRequired": "Verificatie vereist"
+  "syncVerificationRequired": "Verificatie vereist",
+  "activityViewTechnical": "Technische activiteit bekijken",
+  "activityViewMore": "Meer weergeven",
+  "activityShowLess": "Minder weergeven",
+  "activityNoMeaningfulEvents": "Nog geen goedkeuringsgebeurtenissen voor de merchant.",
+  "activityRegistrationSubmitted": "Registratie ingediend",
+  "activityCustomerApproved": "Klant goedgekeurd",
+  "activityCustomerRejected": "Klant afgewezen",
+  "activityApprovalFailed": "Goedkeuring mislukt",
+  "activityManualReviewRequired": "Handmatige controle vereist",
+  "activityApprovalRevoked": "Goedkeuring ingetrokken",
+  "activitySyncCompleted": "Shopify-synchronisatie voltooid",
+  "activitySyncFailed": "Shopify-synchronisatie mislukt",
+  "activityRevocationFailed": "Intrekken van goedkeuring mislukt",
+  "activityFlowFailed": "Shopify Flow-bezorging mislukt",
+  "activityNotificationFailed": "Bezorging van melding mislukt"
 },
   pl: {
   "firstName": "Imię",
@@ -675,7 +780,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Trwa synchronizacja",
   "syncSynchronized": "Zsynchronizowano",
   "syncFailed": "Synchronizacja nie powiodła się",
-  "syncVerificationRequired": "Wymagana weryfikacja"
+  "syncVerificationRequired": "Wymagana weryfikacja",
+  "activityViewTechnical": "Pokaż aktywność techniczną",
+  "activityViewMore": "Pokaż więcej",
+  "activityShowLess": "Pokaż mniej",
+  "activityNoMeaningfulEvents": "Brak jeszcze zdarzeń zatwierdzenia dla sprzedawcy.",
+  "activityRegistrationSubmitted": "Rejestracja przesłana",
+  "activityCustomerApproved": "Klient zatwierdzony",
+  "activityCustomerRejected": "Klient odrzucony",
+  "activityApprovalFailed": "Zatwierdzenie nie powiodło się",
+  "activityManualReviewRequired": "Wymagana ręczna weryfikacja",
+  "activityApprovalRevoked": "Zatwierdzenie cofnięte",
+  "activitySyncCompleted": "Synchronizacja Shopify zakończona",
+  "activitySyncFailed": "Synchronizacja Shopify nie powiodła się",
+  "activityRevocationFailed": "Cofnięcie zatwierdzenia nie powiodło się",
+  "activityFlowFailed": "Dostarczenie Shopify Flow nie powiodło się",
+  "activityNotificationFailed": "Dostarczenie powiadomienia nie powiodło się"
 },
   pt: {
   "firstName": "Nome",
@@ -759,7 +879,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "A sincronizar",
   "syncSynchronized": "Sincronizado",
   "syncFailed": "Falha na sincronização",
-  "syncVerificationRequired": "Verificação necessária"
+  "syncVerificationRequired": "Verificação necessária",
+  "activityViewTechnical": "Ver atividade técnica",
+  "activityViewMore": "Ver mais",
+  "activityShowLess": "Mostrar menos",
+  "activityNoMeaningfulEvents": "Ainda não há eventos de aprovação para o comerciante.",
+  "activityRegistrationSubmitted": "Registo submetido",
+  "activityCustomerApproved": "Cliente aprovado",
+  "activityCustomerRejected": "Cliente rejeitado",
+  "activityApprovalFailed": "Falha na aprovação",
+  "activityManualReviewRequired": "Revisão manual necessária",
+  "activityApprovalRevoked": "Aprovação revogada",
+  "activitySyncCompleted": "Sincronização Shopify concluída",
+  "activitySyncFailed": "Falha na sincronização Shopify",
+  "activityRevocationFailed": "Falha ao revogar a aprovação",
+  "activityFlowFailed": "Falha no envio do Shopify Flow",
+  "activityNotificationFailed": "Falha no envio da notificação"
 },
 };
 

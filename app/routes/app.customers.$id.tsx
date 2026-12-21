@@ -6,6 +6,8 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
+import { CustomerApprovalActivity } from "../components/CustomerApprovalActivity";
+import { CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT } from "../lib/customer-approval-activity";
 import {
   customerActionErrorKeyFromEnglish,
   resolveCustomerActionMessage,
@@ -124,6 +126,7 @@ type AuditLogItem = {
   errorCode: string | null;
   actorType: string;
   createdAt: string;
+  operationId: string | null;
 };
 
 type LoaderData =
@@ -551,7 +554,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     const rawAuditLogs = await listApprovalAuditLogsForRegistration(
       shop,
       details.registrationId,
-      15,
+      CUSTOMER_ACTIVITY_AUDIT_FETCH_LIMIT,
     ).catch(() => []);
     const recentAuditLogs: AuditLogItem[] = rawAuditLogs.map((row) => ({
       id: row.id,
@@ -562,6 +565,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       errorCode: row.errorCode ?? null,
       actorType: row.actorType,
       createdAt: row.createdAt.toISOString(),
+      operationId: row.operationId ?? null,
     }));
 
     return {
@@ -2557,29 +2561,18 @@ export default function CustomerDetailPage() {
                     )}
                   </s-stack>
                 </s-section>
-                {data.recentAuditLogs && data.recentAuditLogs.length > 0 && (
-                  <s-section>
-                    <s-stack gap="small">
-                      <s-heading>{cdUi.approvalActivity}</s-heading>
-                      {data.recentAuditLogs.map((log) => (
-                        <s-stack key={log.id} gap="small-400">
-                          <s-text type="strong">{log.eventType.replace(/[._]/g, " ")}</s-text>
-                          <s-text color="subdued">
-                            {log.outcome}
-                            {log.newState ? ` → ${log.newState.replace(/_/g, " ")}` : ""}
-                            {log.errorCode ? ` (${log.errorCode})` : ""}
-                          </s-text>
-                          <s-text color="subdued">
-                            {new Date(log.createdAt).toLocaleString()}
-                            {log.actorType
-                              ? ` · ${String(log.actorType).replace(/_/g, " ")}`
-                              : ""}
-                          </s-text>
-                        </s-stack>
-                      ))}
-                    </s-stack>
-                  </s-section>
-                )}
+                <CustomerApprovalActivity
+                  logs={data.recentAuditLogs || []}
+                  ui={cdUi}
+                  language={adminUiLanguage}
+                  persisted={{
+                    status: data.status,
+                    approvalState: data.approvalState,
+                    approvalVerifiedAt: data.approvalVerifiedAt,
+                    grantSyncStatus: data.workflowMeta?.grantSyncStatus ?? null,
+                    checkoutGrantSynced: data.workflowMeta?.checkoutGrantSynced ?? null,
+                  }}
+                />
                 {newsletterAdminField && !data.isCompanyRegistration
                   ? renderNewsletterCheckboxRow(
                       newsletterAdminField.apiKey,
