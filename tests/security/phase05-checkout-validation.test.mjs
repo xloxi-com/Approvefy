@@ -1076,6 +1076,34 @@ describe("Phase 05 Tier 2 — Real Local Staging PostgreSQL + Mocked Shopify Adm
     assert.equal(state.validationCreateCount, 0);
   });
 
+  test("Missing validation scopes still report an installed Checkout Validation Function", async () => {
+    const { admin } = createPhase05MockShopifyAdmin({
+      grantedScopes: ["read_customers", "write_customers"],
+      functionInstalled: true,
+    });
+    const readiness = await lifecycleMod.inspectCheckoutValidationReadiness(admin, SHOP_B, {
+      persistSnapshot: false,
+      db,
+    });
+    assert.equal(readiness.scopes.hasRequiredScopes, false);
+    assert.deepEqual(readiness.scopes.missingScopes, ["read_validations", "write_validations"]);
+    assert.equal(readiness.functionInfo.installed, true);
+    assert.equal(readiness.remote.functionInstalled, true);
+    assert.equal(readiness.remote.activationStatus, "missing_permission");
+    assert.equal(
+      readiness.eligibility.legacyTagBlockers.some((blocker) =>
+        blocker.includes("not yet deployed/installed"),
+      ),
+      false,
+    );
+    assert.equal(
+      readiness.eligibility.legacyTagBlockers.some((blocker) =>
+        blocker.includes("read_validations"),
+      ),
+      true,
+    );
+  });
+
   test("Unsupported merchant capabilities block Strict B2B while allowing Legacy Tag mode", async () => {
     const { admin } = createPhase05MockShopifyAdmin({
       isShopifyPlus: false,

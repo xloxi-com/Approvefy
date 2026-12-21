@@ -22,7 +22,7 @@
     "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
     // Isolated preview hostname only. Production Shopify URLs stay on Vercel.
     "SHOPIFY_APP_URL": "https://approvefy-preview.nirojannirojan68.workers.dev",
-    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations",
     "APPROVEFY_DISABLE_OUTBOUND_EMAIL": "1",
     "APPROVEFY_PREVIEW_ALLOWED_SHOP": "test-kqnmlfaz.myshopify.com",
     "APPROVEFY_DURABLE_RATE_LIMIT": "1",
