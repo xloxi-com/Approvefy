@@ -201,7 +201,7 @@ describe("Preview package and production sources", () => {
     );
     assert.match(
       read(PREVIEW_LIQUID[1]),
-      /__APPROVEFY_APP_PROXY_FALLBACK__ = '\/apps\/customer-approval-preview'/,
+      /__APPROVEFY_APP_PROXY_FALLBACK__\s*=\s*['"]\/apps\/customer-approval-preview['"]/,
     );
   });
 

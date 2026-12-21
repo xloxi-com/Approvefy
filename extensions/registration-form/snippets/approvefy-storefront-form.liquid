@@ -1,293 +1,137 @@
 {% liquid
-  # Prefer shop dual-write, then app-owned. Try .value (json) then metafield object.
-  assign snap = nil
-  if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.storefront_form != blank
-    assign snap = shop.metafields.approvefy.storefront_form.value
-    if snap == blank
-      assign snap = shop.metafields.approvefy.storefront_form
-    endif
-  endif
-  if snap == blank and app and app.metafields
-    if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].storefront_form != blank
-      assign snap = app.metafields['$app:approvefy'].storefront_form.value
-      if snap == blank
-        assign snap = app.metafields['$app:approvefy'].storefront_form
-      endif
-    endif
-    if snap == blank and app.metafields.approvefy != blank and app.metafields.approvefy.storefront_form != blank
-      assign snap = app.metafields.approvefy.storefront_form.value
-      if snap == blank
-        assign snap = app.metafields.approvefy.storefront_form
-      endif
-    endif
-  endif
-
-  assign snap_fields = nil
-  if snap != blank and snap.fields != blank
-    assign snap_fields = snap.fields
-  endif
-
-  assign locale_raw = request.locale.iso_code | default: localization.language.iso_code | default: 'en' | downcase
-  assign locale_primary = locale_raw | split: '-' | first
-  assign pack = nil
-  if snap != blank and snap.translations != blank
-    if snap.translations[locale_raw] != blank
-      assign pack = snap.translations[locale_raw]
-    elsif snap.translations[locale_primary] != blank
-      assign pack = snap.translations[locale_primary]
-    elsif snap.defaultLanguage != blank and snap.translations[snap.defaultLanguage] != blank
-      assign pack = snap.translations[snap.defaultLanguage]
-    elsif snap.translations.en != blank
-      assign pack = snap.translations.en
-    endif
-  endif
-
-  # Resolve one consistent locale pack, then apply headingKey/descriptionKey/submitBuiltin.
-  assign heading_text = ''
-  assign description_text = ''
-  assign submit_text = 'Submit'
-  if snap != blank
-    assign heading_text = snap.heading | default: ''
-    assign description_text = snap.description | default: ''
-    assign submit_text = snap.submitButtonText | default: 'Submit'
-  endif
-  if pack != blank
-    # Prefer explicit snapshot keys so EN/FR (and merchant overrides) stay consistent
-    # without waiting for progressive JS enrichment.
-    if snap.headingKey != blank and pack[snap.headingKey] != blank
-      assign heading_text = pack[snap.headingKey]
-    elsif snap.formType == 'company' and pack.b2b_company_heading != blank
-      if heading_text == blank or heading_text == 'B2B Company' or heading_text == 'Create Your Account' or heading_text == 'Créez votre compte'
-        assign heading_text = pack.b2b_company_heading
-      endif
-    elsif pack.create_your_account != blank
-      if heading_text == blank or heading_text == 'Create Your Account' or heading_text == 'Créez votre compte'
-        assign heading_text = pack.create_your_account
-      endif
-    endif
-    if snap.descriptionKey != blank and pack[snap.descriptionKey] != blank
-      assign description_text = pack[snap.descriptionKey]
-    elsif snap.formType == 'company' and pack.b2b_company_description != blank
-      if description_text == blank
-        assign description_text = pack.b2b_company_description
-      endif
-    elsif pack.form_description != blank
-      if description_text == blank
-        assign description_text = pack.form_description
-      endif
-    endif
-    if snap.submitBuiltin == true or snap.submitBuiltin == 'true' or submit_text == blank or submit_text == 'Submit' or submit_text == 'Envoyer'
-      if pack.submit != blank
-        assign submit_text = pack.submit
-      endif
-    endif
-  endif
-  if block_heading != blank and heading_text == blank
-    assign heading_text = block_heading
-  endif
-  if block_description != blank and description_text == blank
-    assign description_text = block_description
-  endif
-
-  assign appearance_mode = 'custom'
-  if snap != blank and snap.appearanceMode != blank
-    assign appearance_mode = snap.appearanceMode
-  endif
-  assign card_layout = 'card'
-  if snap != blank and snap.cardLayout == 'borderless'
-    assign card_layout = 'borderless'
-  elsif snap != blank and snap.cardLayout == 'card'
-    assign card_layout = 'card'
-  elsif snap != blank and snap.appearanceCss != blank and snap.appearanceCss contains '--approvefy-card-border-width: 0px'
-    assign card_layout = 'borderless'
-  endif
-  assign form_id_attr = 'custom-registration-form'
-  assign container_id_attr = 'custom-registration-container'
-  assign submit_id_attr = 'custom-submit-btn'
-  assign message_id_attr = 'custom-message'
-  assign hp_id_attr = 'afy_hp_extra'
-  assign field_id_prefix = 'approvefy-field'
-  assign snap_script_id = 'approvefy-storefront-snapshot'
-  if block_id != blank
-    assign block_id_safe = block_id | replace: '/', '-' | replace: ' ', '-'
-    assign form_id_attr = 'custom-registration-form-' | append: block_id_safe
-    assign container_id_attr = 'custom-registration-container-' | append: block_id_safe
-    assign submit_id_attr = 'custom-submit-btn-' | append: block_id_safe
-    assign message_id_attr = 'custom-message-' | append: block_id_safe
-    assign hp_id_attr = 'afy_hp_extra-' | append: block_id_safe
-    assign field_id_prefix = 'approvefy-field-' | append: block_id_safe
-    assign snap_script_id = 'approvefy-storefront-snapshot-' | append: block_id_safe
-  endif
-  assign processing_text = 'Processing...'
-  if pack != blank and pack.processing != blank
-    assign processing_text = pack.processing
-  endif
-  assign loading_text = 'Loading...'
-  if pack != blank and pack.loading_form != blank
-    assign loading_text = pack.loading_form
-  endif
-  assign fallback_error_text = 'An error occurred. Please try again.'
-  if pack != blank and pack.error_occurred != blank
-    assign fallback_error_text = pack.error_occurred
-  endif
-  assign fallback_retry_text = 'Retry'
-  if pack != blank and pack.upload_retry != blank
-    assign fallback_retry_text = pack.upload_retry
-  endif
-  assign hold_logged_in_form = false
-  if customer
-    assign hold_logged_in_form = true
-  endif
-%}
-
-{%- if snap != blank and snap_fields != blank and snap_fields.size > 0 -%}
-  {%- if snap.appearanceCss != blank -%}
-    <style id="customer-approval-theme-style" data-approvefy-liquid-css>
-      {{ snap.appearanceCss }}
-    </style>
-  {%- endif -%}
-  <div
-    id="{{ container_id_attr | escape }}"
-    class="approvefy-registration ap-w-full{% if card_layout == 'borderless' %} approvefy-card-layout--borderless{% endif %}"
-    data-approvefy-registration-root
-    data-approvefy-card-layout="{{ card_layout | escape }}"
-    data-approvefy-liquid-rendered="1"
-    data-approvefy-snapshot-revision="{{ snap.revision | escape }}"
-    data-approvefy-form-id="{{ snap.formId | escape }}"
-    data-approvefy-form-type="{{ snap.formType | escape }}"
-    data-approvefy-appearance-mode="{{ appearance_mode | escape }}"
-    data-approvefy-locale="{{ locale_primary | escape }}"
-    {% if hold_logged_in_form %}data-approvefy-awaiting-eligibility="1"{% endif %}
-  >
-    {%- if hold_logged_in_form -%}
-      <div
-        class="approvefy-customer-state-pending"
-        data-approvefy-eligibility-loading
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-      >
-        <p class="ap-sr-only">{{ loading_text | escape }}</p>
-      </div>
-      <div
-        class="approvefy-customer-state-retry"
-        data-approvefy-eligibility-fallback
-        hidden
-        role="alert"
-      >
-        <p class="form-description">{{ fallback_error_text | escape }}</p>
-        <a class="custom-submit-btn" href="{{ request.path | default: routes.root_url | escape }}">{{ fallback_retry_text | escape }}</a>
-      </div>
-      <noscript>
-        <style>
-          [data-approvefy-eligibility-loading] { display: none !important; }
-          [data-approvefy-eligibility-fallback] { display: flex !important; }
-        </style>
-      </noscript>
-      <script>
-        (function () {
-          var root = document.querySelector('[data-approvefy-registration-root][data-approvefy-awaiting-eligibility="1"]');
-          window.__approvefyShowEligibilityFallback = function () {
-            if (window.__approvefyRegistrationRuntimeReady) return;
-            var scope = root || document;
-            var loading = scope.querySelector('[data-approvefy-eligibility-loading]');
-            var fallback = scope.querySelector('[data-approvefy-eligibility-fallback]');
-            var hold = scope.querySelector('[data-approvefy-eligibility-form]');
-            if (loading) loading.setAttribute('hidden', 'hidden');
-            if (hold) {
-              hold.setAttribute('hidden', 'hidden');
-              hold.setAttribute('aria-hidden', 'true');
-            }
-            if (fallback) fallback.removeAttribute('hidden');
-          };
-          if (window.__approvefyRegistrationScriptFailed) window.__approvefyShowEligibilityFallback();
-          function armEligibilityWatchdog() {
-            window.setTimeout(function () {
-              if (!window.__approvefyRegistrationRuntimeReady) window.__approvefyShowEligibilityFallback();
-            }, 8000);
-          }
-          if (document.readyState === 'complete') armEligibilityWatchdog();
-          else window.addEventListener('load', armEligibilityWatchdog);
-        })();
-      </script>
-      <div data-approvefy-eligibility-form hidden aria-hidden="true" style="display:none !important">
-    {%- endif -%}
-    {%- if heading_text != blank -%}
-      <h2 class="approvefy-form-title">{{ heading_text | escape }}</h2>
-    {%- endif -%}
-    {%- if description_text != blank -%}
-      <p class="approvefy-form-description form-description">{{ description_text | escape }}</p>
-    {%- endif -%}
-    <form
-      id="{{ form_id_attr | escape }}"
-      class="custom-registration-form-el approvefy-liquid-form"
-      data-approvefy-liquid-form
-      novalidate
-      action="#"
-      method="post"
-    >
-      {%- comment -%}Honeypot bait — hidden inline (no CSS/JS required).{%- endcomment -%}
-      <div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">
-        <label for="{{ hp_id_attr | escape }}">Company website</label>
-        <input type="text" id="{{ hp_id_attr | escape }}" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none">
-        <input type="hidden" name="afy_form_rendered_at" value="{{ 'now' | date: '%s' | times: 1000 }}">
-      </div>
-      {% render 'approvefy-storefront-form-fields', snap_fields: snap_fields, pack: pack, form_id_attr: form_id_attr, field_id_prefix: field_id_prefix, shop: shop %}
-      {%- comment -%}
-        Phase 17 — automated-approval opt-out (not marketing consent).
-        Hidden until storefront JS confirms auto/conditional approval + privacy flag.
-      {%- endcomment -%}
-      <div class="approvefy-auto-approval-opt-out" data-approvefy-auto-opt-out hidden style="display:none;margin:0 0 12px;">
-        <label class="custom-checkbox-item" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
-          <input
-            type="checkbox"
-            name="_approvefyOptOutAutoApproval"
-            value="1"
-            data-approvefy-auto-opt-out-input
-          >
-          <span class="custom-option-label-text">
-            {%- if pack.autoApprovalOptOutLabel != blank -%}
-              {{ pack.autoApprovalOptOutLabel | escape }}
-            {%- else -%}
-              Request manual review instead of automatic approval
-            {%- endif -%}
-          </span>
-        </label>
-        <p class="form-description" style="margin:4px 0 0;font-size:12px;opacity:0.85;">
-          {%- if pack.autoApprovalOptOutHelp != blank -%}
-            {{ pack.autoApprovalOptOutHelp | escape }}
-          {%- else -%}
-            This only affects whether your application is approved automatically. It is not marketing consent.
-          {%- endif -%}
-        </p>
-      </div>
-            <button type="submit" class="custom-submit-btn form-final-step" id="{{ submit_id_attr | escape }}" data-approvefy-submit disabled aria-disabled="true">
-        <span class="approvefy-btn-text" id="btn-text">{{ submit_text | escape }}</span>
-        <span class="approvefy-btn-loading custom-btn-loading" id="btn-loading" style="display:none;">
-          <span class="custom-btn-spinner" aria-hidden="true"></span>
-          <span>{{ processing_text | escape }}</span>
-        </span>
-      </button>
-      <div class="custom-message approvefy-form-footer-message" id="{{ message_id_attr | escape }}" data-approvefy-form-message role="status" aria-live="polite"></div>
-    </form>
-    {%- if hold_logged_in_form -%}
-      </div>
-      <div data-approvefy-customer-state hidden></div>
-    {%- endif -%}
-  </div>
-  <script type="application/json" id="{{ snap_script_id | escape }}" data-approvefy-storefront-snapshot>
-    {{ snap | json }}
-  </script>
-{%- else -%}
-  <div
-    class="approvefy-form-recovery"
-    data-approvefy-awaiting-config
-    data-approvefy-snapshot-missing="1"
-    role="status"
-    aria-live="polite"
-  >
-    <p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:14px;line-height:1.5;margin:0;">
-      Registration form is temporarily unavailable. Please refresh this page or contact the store.
-    </p>
-  </div>
-{%- endif -%}
+# Prefer shop dual-write, then app-owned. Try .value (json) then metafield object.
+assign snap = nil
+if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.storefront_form != blank
+assign snap = shop.metafields.approvefy.storefront_form.value
+if snap == blank
+assign snap = shop.metafields.approvefy.storefront_form
+endif
+endif
+if snap == blank and app and app.metafields
+if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].storefront_form != blank
+assign snap = app.metafields['$app:approvefy'].storefront_form.value
+if snap == blank
+assign snap = app.metafields['$app:approvefy'].storefront_form
+endif
+endif
+if snap == blank and app.metafields.approvefy != blank and app.metafields.approvefy.storefront_form != blank
+assign snap = app.metafields.approvefy.storefront_form.value
+if snap == blank
+assign snap = app.metafields.approvefy.storefront_form
+endif
+endif
+endif
+assign snap_fields = nil
+if snap != blank and snap.fields != blank
+assign snap_fields = snap.fields
+endif
+assign locale_raw = request.locale.iso_code | default: localization.language.iso_code | default: 'en' | downcase
+assign locale_primary = locale_raw | split: '-' | first
+assign pack = nil
+if snap != blank and snap.translations != blank
+if snap.translations[locale_raw] != blank
+assign pack = snap.translations[locale_raw]
+elsif snap.translations[locale_primary] != blank
+assign pack = snap.translations[locale_primary]
+elsif snap.defaultLanguage != blank and snap.translations[snap.defaultLanguage] != blank
+assign pack = snap.translations[snap.defaultLanguage]
+elsif snap.translations.en != blank
+assign pack = snap.translations.en
+endif
+endif
+# Resolve one consistent locale pack, then apply headingKey/descriptionKey/submitBuiltin.
+assign heading_text = ''
+assign description_text = ''
+assign submit_text = 'Submit'
+if snap != blank
+assign heading_text = snap.heading | default: ''
+assign description_text = snap.description | default: ''
+assign submit_text = snap.submitButtonText | default: 'Submit'
+endif
+if pack != blank
+# Prefer explicit snapshot keys so EN/FR (and merchant overrides) stay consistent
+# without waiting for progressive JS enrichment.
+if snap.headingKey != blank and pack[snap.headingKey] != blank
+assign heading_text = pack[snap.headingKey]
+elsif snap.formType == 'company' and pack.b2b_company_heading != blank
+if heading_text == blank or heading_text == 'B2B Company' or heading_text == 'Create Your Account' or heading_text == 'Créez votre compte'
+assign heading_text = pack.b2b_company_heading
+endif
+elsif pack.create_your_account != blank
+if heading_text == blank or heading_text == 'Create Your Account' or heading_text == 'Créez votre compte'
+assign heading_text = pack.create_your_account
+endif
+endif
+if snap.descriptionKey != blank and pack[snap.descriptionKey] != blank
+assign description_text = pack[snap.descriptionKey]
+elsif snap.formType == 'company' and pack.b2b_company_description != blank
+if description_text == blank
+assign description_text = pack.b2b_company_description
+endif
+elsif pack.form_description != blank
+if description_text == blank
+assign description_text = pack.form_description
+endif
+endif
+if snap.submitBuiltin == true or snap.submitBuiltin == 'true' or submit_text == blank or submit_text == 'Submit' or submit_text == 'Envoyer'
+if pack.submit != blank
+assign submit_text = pack.submit
+endif
+endif
+endif
+if block_heading != blank and heading_text == blank
+assign heading_text = block_heading
+endif
+if block_description != blank and description_text == blank
+assign description_text = block_description
+endif
+assign appearance_mode = 'custom'
+if snap != blank and snap.appearanceMode != blank
+assign appearance_mode = snap.appearanceMode
+endif
+assign card_layout = 'card'
+if snap != blank and snap.cardLayout == 'borderless'
+assign card_layout = 'borderless'
+elsif snap != blank and snap.cardLayout == 'card'
+assign card_layout = 'card'
+elsif snap != blank and snap.appearanceCss != blank and snap.appearanceCss contains '--approvefy-card-border-width: 0px'
+assign card_layout = 'borderless'
+endif
+assign form_id_attr = 'custom-registration-form'
+assign container_id_attr = 'custom-registration-container'
+assign submit_id_attr = 'custom-submit-btn'
+assign message_id_attr = 'custom-message'
+assign hp_id_attr = 'afy_hp_extra'
+assign field_id_prefix = 'approvefy-field'
+assign snap_script_id = 'approvefy-storefront-snapshot'
+if block_id != blank
+assign block_id_safe = block_id | replace: '/', '-' | replace: ' ', '-'
+assign form_id_attr = 'custom-registration-form-' | append: block_id_safe
+assign container_id_attr = 'custom-registration-container-' | append: block_id_safe
+assign submit_id_attr = 'custom-submit-btn-' | append: block_id_safe
+assign message_id_attr = 'custom-message-' | append: block_id_safe
+assign hp_id_attr = 'afy_hp_extra-' | append: block_id_safe
+assign field_id_prefix = 'approvefy-field-' | append: block_id_safe
+assign snap_script_id = 'approvefy-storefront-snapshot-' | append: block_id_safe
+endif
+assign processing_text = 'Processing...'
+if pack != blank and pack.processing != blank
+assign processing_text = pack.processing
+endif
+assign loading_text = 'Loading...'
+if pack != blank and pack.loading_form != blank
+assign loading_text = pack.loading_form
+endif
+assign fallback_error_text = 'An error occurred. Please try again.'
+if pack != blank and pack.error_occurred != blank
+assign fallback_error_text = pack.error_occurred
+endif
+assign fallback_retry_text = 'Retry'
+if pack != blank and pack.upload_retry != blank
+assign fallback_retry_text = pack.upload_retry
+endif
+assign hold_logged_in_form = false
+if customer
+assign hold_logged_in_form = true
+endif
+%} {%- if snap != blank and snap_fields != blank and snap_fields.size > 0 -%} {%- if snap.appearanceCss != blank -%}<style id="customer-approval-theme-style" data-approvefy-liquid-css>{{ snap.appearanceCss }}</style>{%- endif -%}<div id="{{ container_id_attr | escape }}" class="approvefy-registration ap-w-full{% if card_layout == 'borderless' %} approvefy-card-layout--borderless{% endif %}" data-approvefy-registration-root data-approvefy-card-layout="{{ card_layout | escape }}" data-approvefy-liquid-rendered="1" data-approvefy-snapshot-revision="{{ snap.revision | escape }}" data-approvefy-form-id="{{ snap.formId | escape }}" data-approvefy-form-type="{{ snap.formType | escape }}" data-approvefy-appearance-mode="{{ appearance_mode | escape }}" data-approvefy-locale="{{ locale_primary | escape }}" {% if hold_logged_in_form %}data-approvefy-awaiting-eligibility="1"{% endif %} >{%- if hold_logged_in_form -%}<div class="approvefy-customer-state-pending" data-approvefy-eligibility-loading role="status" aria-live="polite" aria-busy="true" ><p class="ap-sr-only">{{ loading_text | escape }}</p></div><div class="approvefy-customer-state-retry" data-approvefy-eligibility-fallback hidden role="alert" ><p class="form-description">{{ fallback_error_text | escape }}</p><a class="custom-submit-btn" href="{{ request.path | default: routes.root_url | escape }}">{{ fallback_retry_text | escape }}</a></div><noscript><style>[data-approvefy-eligibility-loading] { display: none !important; } [data-approvefy-eligibility-fallback] { display: flex !important; }</style></noscript><script>(function(){var root=document.querySelector('[data-approvefy-registration-root][data-approvefy-awaiting-eligibility="1"]');window.__approvefyShowEligibilityFallback=function(){if(window.__approvefyRegistrationRuntimeReady)return;var scope=root||document;var loading=scope.querySelector('[data-approvefy-eligibility-loading]');var fallback=scope.querySelector('[data-approvefy-eligibility-fallback]');var hold=scope.querySelector('[data-approvefy-eligibility-form]');if(loading)loading.setAttribute('hidden','hidden');if(hold){hold.setAttribute('hidden','hidden');hold.setAttribute('aria-hidden','true');}if(fallback)fallback.removeAttribute('hidden');};if(window.__approvefyRegistrationScriptFailed)window.__approvefyShowEligibilityFallback();function armEligibilityWatchdog(){window.setTimeout(function(){if(!window.__approvefyRegistrationRuntimeReady)window.__approvefyShowEligibilityFallback();},8000);}if(document.readyState==='complete')armEligibilityWatchdog();else window.addEventListener('load',armEligibilityWatchdog);})();</script><div data-approvefy-eligibility-form hidden aria-hidden="true" style="display:none !important">{%- endif -%} {%- if heading_text != blank -%}<h2 class="approvefy-form-title">{{ heading_text | escape }}</h2>{%- endif -%} {%- if description_text != blank -%}<p class="approvefy-form-description form-description">{{ description_text | escape }}</p>{%- endif -%}<form id="{{ form_id_attr | escape }}" class="custom-registration-form-el approvefy-liquid-form" data-approvefy-liquid-form novalidate action="#" method="post" ><div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none"><label for="{{ hp_id_attr | escape }}">Company website</label><input type="text" id="{{ hp_id_attr | escape }}" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none"><input type="hidden" name="afy_form_rendered_at" value="{{ 'now' | date: '%s' | times: 1000 }}"></div>{% render 'approvefy-storefront-form-fields', snap_fields: snap_fields, pack: pack, form_id_attr: form_id_attr, field_id_prefix: field_id_prefix, shop: shop %}<div class="approvefy-auto-approval-opt-out" data-approvefy-auto-opt-out hidden style="display:none;margin:0 0 12px;"><label class="custom-checkbox-item" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;"><input type="checkbox" name="_approvefyOptOutAutoApproval" value="1" data-approvefy-auto-opt-out-input ><span class="custom-option-label-text">{%- if pack.autoApprovalOptOutLabel != blank -%} {{ pack.autoApprovalOptOutLabel | escape }} {%- else -%} Request manual review instead of automatic approval {%- endif -%}</span></label><p class="form-description" style="margin:4px 0 0;font-size:12px;opacity:0.85;">{%- if pack.autoApprovalOptOutHelp != blank -%} {{ pack.autoApprovalOptOutHelp | escape }} {%- else -%} This only affects whether your application is approved automatically. It is not marketing consent. {%- endif -%}</p></div><button type="submit" class="custom-submit-btn form-final-step" id="{{ submit_id_attr | escape }}" data-approvefy-submit disabled aria-disabled="true"><span class="approvefy-btn-text" id="btn-text">{{ submit_text | escape }}</span><span class="approvefy-btn-loading custom-btn-loading" id="btn-loading" style="display:none;"><span class="custom-btn-spinner" aria-hidden="true"></span><span>{{ processing_text | escape }}</span></span></button><div class="custom-message approvefy-form-footer-message" id="{{ message_id_attr | escape }}" data-approvefy-form-message role="status" aria-live="polite"></div></form>{%- if hold_logged_in_form -%}</div><div data-approvefy-customer-state hidden></div>{%- endif -%}</div><script type="application/json" id="{{ snap_script_id | escape }}" data-approvefy-storefront-snapshot>{{ snap | json }}</script>{%- else -%}<div class="approvefy-form-recovery" data-approvefy-awaiting-config data-approvefy-snapshot-missing="1" role="status" aria-live="polite" ><p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:14px;line-height:1.5;margin:0;">Registration form is temporarily unavailable. Please refresh this page or contact the store.</p></div>{%- endif -%}

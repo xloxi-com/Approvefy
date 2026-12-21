@@ -52,7 +52,7 @@ test("App Embed schema exposes only guidance — no duplicated Admin security co
 test("App Embed still renders checkout-guard-early and respects legacy enable_custom_registration false", () => {
   assert.match(embed, /render ['"]checkout-guard-early['"]/);
   assert.match(embed, /enable_custom_registration == false/);
-  assert.match(embed, /__APPROVEFY_APP_EMBED_ENABLED = true/);
+  assert.match(embed, /__APPROVEFY_APP_EMBED_ENABLED\s*=\s*true/);
   assert.match(embed, /__APPROVEFY_REGISTRATION_FORM_ENABLED/);
   assert.match(embed, /Approvefy Admin/);
 });

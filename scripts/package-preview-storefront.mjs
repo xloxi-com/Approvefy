@@ -8,6 +8,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transform } from "esbuild";
 import { PREVIEW_RESOLVER_JS } from "./storefront-app-proxy-base.mjs";
+import {
+  PREVIEW_PACKAGE_ROOT,
+  PRODUCTION_LIQUID_ROOT,
+  assertLiquidBudget,
+  formatSizeReport,
+  measureLiquidTree,
+  toPreviewLiquid,
+} from "./optimize-theme-liquid.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const previewExt = path.join(
@@ -127,17 +135,24 @@ async function main() {
   }
 
   for (const rel of LIQUID_FILES) {
+    const production = await readFile(path.join(root, PRODUCTION_LIQUID_ROOT, rel), "utf8");
+    const previewBody = toPreviewLiquid(rel, production);
     const fixture = path.join(root, "tests/fixtures/shopify-preview", path.basename(rel));
-    const previewFile = path.join(previewExt, rel);
     try {
       const fixtureBody = await readFile(fixture, "utf8");
-      await writeFile(previewFile, fixtureBody);
-      console.log(`preview liquid fixture → ${rel}`);
-    } catch {
-      // Keep the maintained preview-tree Liquid when no fixture override exists.
-      await readFile(previewFile, "utf8");
+      if (fixtureBody !== previewBody) {
+        throw new Error(`Preview fixture drifted from production: ${path.basename(rel)}`);
+      }
+    } catch (err) {
+      if (err && err.code !== "ENOENT") throw err;
     }
+    await writeFile(path.join(previewExt, rel), previewBody);
+    console.log(`preview liquid derived → ${rel}`);
   }
+
+  const previewLiquid = await measureLiquidTree(path.join(root, PREVIEW_PACKAGE_ROOT));
+  console.log(formatSizeReport("preview", previewLiquid));
+  assertLiquidBudget("preview", previewLiquid.total);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

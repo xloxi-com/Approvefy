@@ -8,7 +8,7 @@
  *
  * `--check` writes nothing and exits 1 when a generated asset is out of date with its source.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transform } from "esbuild";
@@ -16,6 +16,16 @@ import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import autoprefixer from "autoprefixer";
 import { generatePhoneCountryLiquid } from "./generate-phone-country-liquid.mjs";
+import {
+  PRODUCTION_LIQUID_ROOT,
+  assertLiquidBudget,
+  checkPreviewFixtures,
+  formatSizeReport,
+  measureLiquidTree,
+  measurePreviewLiquidFromProduction,
+  optimizeLiquidSource,
+  writePreviewFixturesFromProduction,
+} from "./optimize-theme-liquid.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -120,6 +130,48 @@ async function main() {
       await readFile(path.join(root, CSS_ASSET.src), "utf8")
     );
     console.log(`${CSS_ASSET.out}: ${cssSrcBytes} -> ${Buffer.byteLength(cssOutput)} bytes`);
+  }
+
+  const liquidRoot = path.join(root, PRODUCTION_LIQUID_ROOT);
+  async function walkLiquid(dir, acc = []) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walkLiquid(full, acc);
+      else if (entry.name.endsWith(".liquid")) acc.push(full);
+    }
+    return acc;
+  }
+  for (const file of await walkLiquid(liquidRoot)) {
+    const current = await readFile(file, "utf8");
+    const optimized = optimizeLiquidSource(current);
+    if (current !== optimized) {
+      if (check) {
+        stale++;
+        console.error(`out of date: ${path.relative(root, file)} (run npm run build:storefront)`);
+      } else {
+        await writeFile(file, optimized);
+      }
+    }
+  }
+  if (!check) await writePreviewFixturesFromProduction();
+  else stale += await checkPreviewFixtures();
+
+  const productionLiquid = await measureLiquidTree(liquidRoot);
+  console.log(formatSizeReport("production", productionLiquid));
+  try {
+    assertLiquidBudget("production", productionLiquid.total);
+  } catch (err) {
+    stale++;
+    console.error(err.message);
+  }
+
+  const previewLiquid = await measurePreviewLiquidFromProduction();
+  console.log(formatSizeReport("preview", previewLiquid));
+  try {
+    assertLiquidBudget("preview", previewLiquid.total);
+  } catch (err) {
+    stale++;
+    console.error(err.message);
   }
 
   if (stale) process.exitCode = 1;

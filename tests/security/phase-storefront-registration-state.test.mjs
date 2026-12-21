@@ -171,7 +171,7 @@ test("approved\/pending\/rejected hard refresh cannot paint cached status HTML",
   assert.doesNotMatch(jsSrc, /customer_approval_rendered_form_/);
   assert.match(jsSrc, /approvefy-status-panel/);
   assert.doesNotMatch(jsSrc, /localStorage\.setItem\(FORM_HTML_CACHE_KEY/);
-  assert.match(embedSrc, /if \(cfg\.customerLoggedIn === true\) throw err;/);
+  assert.match(embedSrc, /if\s*\(\s*cfg\.customerLoggedIn\s*===\s*true\s*\)\s*throw err;/);
 });
 
 test("cross-customer and cross-shop cache keys stay shop and customer scoped", () => {
@@ -210,7 +210,7 @@ test("JS load failure shows a localized retry fallback and keeps the form hidden
   assert.match(liquidSrc, /__approvefyRegistrationRuntimeReady/);
   assert.match(liquidSrc, /pack\.error_occurred/);
   assert.match(liquidSrc, /pack\.upload_retry/);
-  assert.match(liquidSrc, /document\.readyState === 'complete'/);
+  assert.match(liquidSrc, /document\.readyState\s*===\s*'complete'/);
   assert.doesNotMatch(liquidSrc, /data-approvefy-eligibility-noscript/);
   assert.match(embedSrc, /__approvefyRegistrationScriptFailed=1/);
   assert.match(blockSrc, /__approvefyRegistrationScriptFailed=1/);
@@ -268,7 +268,7 @@ test("resolved registration states stay mutually exclusive in the stamp helper",
 });
 
 test("embed starts the authenticated config request with high fetch priority", () => {
-  assert.match(embedSrc, /priority = 'high'/);
-  assert.match(embedSrc, /window\.__approvefyConfigPromise = startNetworkConfig/);
+  assert.match(embedSrc, /priority\s*=\s*'high'/);
+  assert.match(embedSrc, /window\.__approvefyConfigPromise\s*=\s*startNetworkConfig/);
   assert.match(jsSrc, /canReusePrefetch/);
 });

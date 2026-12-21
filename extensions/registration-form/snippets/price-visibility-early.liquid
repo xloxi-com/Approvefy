@@ -1,266 +1,191 @@
 {% liquid
 assign pv = nil
 if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.price_visibility != blank
-  assign pv = shop.metafields.approvefy.price_visibility.value
-  if pv == blank
-    assign pv = shop.metafields.approvefy.price_visibility
-  endif
+assign pv = shop.metafields.approvefy.price_visibility.value
+if pv == blank
+assign pv = shop.metafields.approvefy.price_visibility
+endif
 endif
 if pv == blank and app and app.metafields
-  if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].price_visibility != blank
-    assign pv = app.metafields['$app:approvefy'].price_visibility.value
-    if pv == blank
-      assign pv = app.metafields['$app:approvefy'].price_visibility
-    endif
-  endif
+if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].price_visibility != blank
+assign pv = app.metafields['$app:approvefy'].price_visibility.value
+if pv == blank
+assign pv = app.metafields['$app:approvefy'].price_visibility
 endif
-
+endif
+endif
 assign pv_enabled = false
 if pv != blank
-  if pv.enabled == true or pv.enabled == 'true'
-    assign pv_enabled = true
-  endif
+if pv.enabled == true or pv.enabled == 'true'
+assign pv_enabled = true
 endif
-
+endif
 assign pv_design_mode = false
 if request.design_mode == true or request.design_mode == 'true'
-  assign pv_design_mode = true
+assign pv_design_mode = true
 endif
-
 assign pv_mode = 'logged_in'
 if pv != blank and pv.mode != blank
-  assign pv_mode = pv.mode | strip
+assign pv_mode = pv.mode | strip
 endif
-
 assign pv_hide_buy = false
 if pv != blank
-  if pv.hidePurchaseButtons == true or pv.hidePurchaseButtons == 'true'
-    assign pv_hide_buy = true
-  endif
+if pv.hidePurchaseButtons == true or pv.hidePurchaseButtons == 'true'
+assign pv_hide_buy = true
 endif
-
+endif
 assign pv_locale_raw = request.locale.iso_code | default: localization.language.iso_code | default: 'en' | downcase
 assign pv_locale = pv_locale_raw | split: '-' | first
 assign pv_i18n = nil
 if pv != blank and pv.i18n != blank
-  if pv.i18n[pv_locale_raw] != blank
-    assign pv_i18n = pv.i18n[pv_locale_raw]
-  elsif pv.i18n[pv_locale] != blank
-    assign pv_i18n = pv.i18n[pv_locale]
-  endif
+if pv.i18n[pv_locale_raw] != blank
+assign pv_i18n = pv.i18n[pv_locale_raw]
+elsif pv.i18n[pv_locale] != blank
+assign pv_i18n = pv.i18n[pv_locale]
 endif
-
+endif
 assign pv_login_text = 'Log in to see price'
 if pv != blank and pv.loginText != blank
-  assign pv_login_text = pv.loginText
+assign pv_login_text = pv.loginText
 endif
 if pv != blank and pv.loginBuiltin == true and pv_i18n != blank and pv_i18n.login != blank
-  assign pv_login_text = pv_i18n.login
+assign pv_login_text = pv_i18n.login
 endif
-
 assign pv_register_text = 'Apply for wholesale access'
 if pv != blank and pv.registerText != blank
-  assign pv_register_text = pv.registerText
+assign pv_register_text = pv.registerText
 endif
 if pv != blank and pv.registerBuiltin == true and pv_i18n != blank and pv_i18n.register != blank
-  assign pv_register_text = pv_i18n.register
+assign pv_register_text = pv_i18n.register
 endif
-
 assign pv_pending_text = 'Approval pending'
 if pv != blank and pv.pendingMessage != blank
-  assign pv_pending_text = pv.pendingMessage
+assign pv_pending_text = pv.pendingMessage
 endif
 if pv != blank and pv.pendingBuiltin == true and pv_i18n != blank and pv_i18n.pending != blank
-  assign pv_pending_text = pv_i18n.pending
+assign pv_pending_text = pv_i18n.pending
 endif
-
 assign pv_restricted_text = 'Access restricted'
 if pv_i18n != blank and pv_i18n.restricted != blank
-  assign pv_restricted_text = pv_i18n.restricted
+assign pv_restricted_text = pv_i18n.restricted
 endif
 if pv_login_text == 'Login to see price'
-  assign pv_login_text = 'Log in to see price'
+assign pv_login_text = 'Log in to see price'
 endif
 if pv_register_text == 'Register to see price'
-  assign pv_register_text = 'Apply for wholesale access'
+assign pv_register_text = 'Apply for wholesale access'
 endif
 if pv_pending_text == 'Your registration is pending approval. Prices will appear after your account is approved.'
-  assign pv_pending_text = 'Approval pending'
+assign pv_pending_text = 'Approval pending'
 endif
-
 assign pv_register_url = '/pages/customer-registration'
 if pv != blank and pv.registrationUrl != blank
-  assign pv_register_url = pv.registrationUrl | strip
+assign pv_register_url = pv.registrationUrl | strip
 endif
 if pv_register_url contains '://'
-  assign pv_register_url = '/pages/customer-registration'
+assign pv_register_url = '/pages/customer-registration'
 endif
 assign pv_register_prefix = pv_register_url | slice: 0, 1
 if pv_register_prefix != '/'
-  assign pv_register_url = '/pages/customer-registration'
+assign pv_register_url = '/pages/customer-registration'
 endif
 assign pv_register_second = pv_register_url | slice: 1, 1
 if pv_register_second == '/'
-  assign pv_register_url = '/pages/customer-registration'
+assign pv_register_url = '/pages/customer-registration'
 endif
-
 assign pv_show = true
 assign pv_cta = 'none'
 assign pv_access_ok = false
 assign pv_access_st = ''
 assign pv_access_src = ''
-
 if customer and customer.metafields['$app:approvefy'] != blank and customer.metafields['$app:approvefy'].price_access != blank
-  assign pv_access = customer.metafields['$app:approvefy'].price_access.value
-  if pv_access == blank
-    assign pv_access = customer.metafields['$app:approvefy'].price_access
-  endif
-  if pv_access != blank
-    assign pv_access_src = pv_access.src | default: '' | strip
-    assign pv_access_st = pv_access.st | default: '' | strip
-    if pv_access.ok == true or pv_access.ok == 'true'
-      assign pv_access_ok = true
-    endif
-  endif
+assign pv_access = customer.metafields['$app:approvefy'].price_access.value
+if pv_access == blank
+assign pv_access = customer.metafields['$app:approvefy'].price_access
 endif
-
+if pv_access != blank
+assign pv_access_src = pv_access.src | default: '' | strip
+assign pv_access_st = pv_access.st | default: '' | strip
+if pv_access.ok == true or pv_access.ok == 'true'
+assign pv_access_ok = true
+endif
+endif
+endif
 if pv_enabled and pv_design_mode == false
-  assign pv_show = false
-  if pv_mode == 'logged_in'
-    if customer
-      assign pv_show = true
-      assign pv_cta = 'none'
-    else
-      assign pv_cta = 'login'
-    endif
-  elsif pv_mode == 'shopify_b2b'
-    if customer and customer.b2b?
-      assign pv_show = true
-      assign pv_cta = 'none'
-    elsif customer
-      assign pv_cta = 'hidden'
-    else
-      assign pv_cta = 'login'
-    endif
-  else
-    if customer == blank
-      assign pv_cta = 'login'
-    elsif pv_access_src != 'approvefy'
-      assign pv_cta = 'register'
-    elsif pv_access_ok and pv_access_st == 'approved'
-      assign pv_show = true
-      assign pv_cta = 'none'
-    elsif pv_access_st == 'unregistered' or pv_access_st == blank
-      assign pv_cta = 'register'
-    elsif pv_access_st == 'pending' or pv_access_st == 'processing'
-      assign pv_cta = 'pending'
-    elsif pv_access_st == 'rejected' or pv_access_st == 'revoked' or pv_access_st == 'unknown'
-      assign pv_cta = 'restricted'
-    else
-      assign pv_cta = 'restricted'
-    endif
-  endif
+assign pv_show = false
+if pv_mode == 'logged_in'
+if customer
+assign pv_show = true
+assign pv_cta = 'none'
+else
+assign pv_cta = 'login'
 endif
-
+elsif pv_mode == 'shopify_b2b'
+if customer and customer.b2b?
+assign pv_show = true
+assign pv_cta = 'none'
+elsif customer
+assign pv_cta = 'hidden'
+else
+assign pv_cta = 'login'
+endif
+else
+if customer == blank
+assign pv_cta = 'login'
+elsif pv_access_src != 'approvefy'
+assign pv_cta = 'register'
+elsif pv_access_ok and pv_access_st == 'approved'
+assign pv_show = true
+assign pv_cta = 'none'
+elsif pv_access_st == 'unregistered' or pv_access_st == blank
+assign pv_cta = 'register'
+elsif pv_access_st == 'pending' or pv_access_st == 'processing'
+assign pv_cta = 'pending'
+elsif pv_access_st == 'rejected' or pv_access_st == 'revoked' or pv_access_st == 'unknown'
+assign pv_cta = 'restricted'
+else
+assign pv_cta = 'restricted'
+endif
+endif
+endif
 assign pv_theme = ''
 if theme != blank and theme.name != blank
-  assign pv_theme = theme.name | downcase
+assign pv_theme = theme.name | downcase
 endif
 assign pv_adapter = 'generic'
 assign pv_supported = false
 if pv_theme contains 'horizon'
-  assign pv_adapter = 'horizon'
-  assign pv_supported = true
+assign pv_adapter = 'horizon'
+assign pv_supported = true
 elsif pv_theme contains 'dawn'
-  assign pv_adapter = 'dawn'
-  assign pv_supported = true
+assign pv_adapter = 'dawn'
+assign pv_supported = true
 elsif pv_theme contains 'trade'
-  assign pv_adapter = 'trade'
-  assign pv_supported = true
+assign pv_adapter = 'trade'
+assign pv_supported = true
 endif
-
 assign pv_custom_price = ''
 assign pv_custom_card = ''
 assign pv_custom_buy = ''
 if pv != blank and pv.customPriceSelectors != blank
-  assign pv_custom_price = pv.customPriceSelectors | strip
+assign pv_custom_price = pv.customPriceSelectors | strip
 endif
 if pv != blank and pv.customCardSelectors != blank
-  assign pv_custom_card = pv.customCardSelectors | strip
+assign pv_custom_card = pv.customCardSelectors | strip
 endif
 if pv != blank and pv.customPurchaseSelectors != blank
-  assign pv_custom_buy = pv.customPurchaseSelectors | strip
+assign pv_custom_buy = pv.customPurchaseSelectors | strip
 endif
 if pv_custom_price contains '{' or pv_custom_price contains '<' or pv_custom_price contains '}'
-  assign pv_custom_price = ''
+assign pv_custom_price = ''
 endif
 if pv_custom_card contains '{' or pv_custom_card contains '<' or pv_custom_card contains '}'
-  assign pv_custom_card = ''
+assign pv_custom_card = ''
 endif
 if pv_custom_buy contains '{' or pv_custom_buy contains '<' or pv_custom_buy contains '}'
-  assign pv_custom_buy = ''
+assign pv_custom_buy = ''
 endif
-
 assign pv_login_url = routes.storefront_login_url | default: routes.account_login_url
 assign pv_account_login_url = routes.account_login_url | default: '/account/login'
 assign pv_return = request.path | default: '/'
-%}
-{% if pv_enabled and pv_design_mode == false and pv_show == false %}
-<style id="approvefy-price-visibility-css">
-html.approvefy-pv-restrict :is(.price,.price-item,.price__container,.price__regular,.price__sale,.price-list,.price--on-sale,.product-price,product-price,.card__information .price,.card-information .price,.product-card .price,.cart-item__price-wrapper,.cart-item__price,.cart-item__totals,.cart-item__discounted-prices,.cart-item__old-price,.cart-item__final-price,.cart-item__details > .product-option,.totals__total-value,.totals__subtotal-value,.cart-drawer .totals,.cart-drawer .price,#CartDrawer .price,.predictive-search__item-price,.unit-price,.volume-pricing,.quantity-breaks,[data-product-price],[data-price],.compare-at-price,s.price-item--regular,.price-item--sale,.price-item--regular,.price-item__group,.cart-items__price,.cart-items__price-unit,.cart-items__unit-price-wrapper,.cart__total-value,.cart-drawer .cart__total-value,.cart-totals__total-value,.cart-totals__original-value,.cart-discounts__value,cart-drawer-component .cart-items__price,cart-drawer-component .cart-totals__total-value,.quick-add-modal .price,.product-recommendations .price,product-recommendations .price,.resource-card .price){visibility:hidden !important;}
-{% if pv_custom_price != blank %}
-  {% assign pv_custom_price_parts = pv_custom_price | split: ',' %}
-  {% for pv_sel in pv_custom_price_parts %}
-    {% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %}
-    {% assign pv_sel_trim = pv_sel_trim | strip %}
-    {% if pv_sel_trim != blank %}
-html.approvefy-pv-restrict {{ pv_sel_trim }}{visibility:hidden !important;}
-    {% endif %}
-  {% endfor %}
-{% endif %}
-html.approvefy-pv-restrict .approvefy-price-cta{visibility:visible !important;display:inline-flex;align-items:center;gap:0.35em;margin:0.15em 0;font:inherit;line-height:inherit;letter-spacing:inherit;text-decoration:underline;}
-html.approvefy-pv-restrict span.approvefy-price-cta{text-decoration:none;}
-{% if pv_hide_buy %}
-html.approvefy-pv-restrict :is(form[action*="/cart/add"] [type="submit"],form[action*="/cart/add"] button[name="add"],.product-form__submit,.shopify-payment-button,[data-shopify="payment-button"],shopify-accelerated-checkout,shopify-buy-it-now-button,.quick-add,.quick-add__submit,.quick-add-modal [type="submit"],.cart__checkout-button,.cart-drawer button[name="checkout"],#checkout,button[name="checkout"],add-to-cart-component,.add-to-cart-button,shopify-accelerated-checkout-cart){display:none !important;}
-{% if pv_custom_buy != blank %}
-  {% assign pv_custom_buy_parts = pv_custom_buy | split: ',' %}
-  {% for pv_sel in pv_custom_buy_parts %}
-    {% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %}
-    {% assign pv_sel_trim = pv_sel_trim | strip %}
-    {% if pv_sel_trim != blank %}
-html.approvefy-pv-restrict {{ pv_sel_trim }}{display:none !important;}
-    {% endif %}
-  {% endfor %}
-{% endif %}
-{% endif %}
-</style>
-<script>
-document.documentElement.classList.add('approvefy-pv-restrict');
-window.__APPROVEFY_PRICE_VISIBILITY__ = {
-  enabled: true,
-  showPrice: false,
-  hidePurchaseButtons: {% if pv_hide_buy %}true{% else %}false{% endif %},
-  cta: {{ pv_cta | json }},
-  loginText: {{ pv_login_text | json }},
-  registerText: {{ pv_register_text | json }},
-  pendingMessage: {{ pv_pending_text | json }},
-  restrictedMessage: {{ pv_restricted_text | json }},
-  loginUrl: {{ pv_login_url | json }},
-  accountLoginUrl: {{ pv_account_login_url | json }},
-  registerUrl: {{ pv_register_url | json }},
-  returnPath: {{ pv_return | json }},
-  supportedTheme: {% if pv_supported %}true{% else %}false{% endif %},
-  themeName: {{ pv_theme | json }},
-  adapter: {{ pv_adapter | json }},
-  customPriceSelectors: {{ pv_custom_price | json }},
-  customCardSelectors: {{ pv_custom_card | json }}
-};
-</script>
-<script src="{{ 'price-visibility.js' | asset_url }}" defer></script>
-{% endif %}
-{% if pv_enabled and pv_show %}
-<script>
-document.documentElement.classList.remove('approvefy-pv-restrict');
-window.__APPROVEFY_PRICE_VISIBILITY__ = { enabled: true, showPrice: true };
-</script>
-{% endif %}
+%} {% if pv_enabled and pv_design_mode == false and pv_show == false %}<style id="approvefy-price-visibility-css">html.approvefy-pv-restrict :is(.price,.price-item,.price__container,.price__regular,.price__sale,.price-list,.price--on-sale,.product-price,product-price,.card__information .price,.card-information .price,.product-card .price,.cart-item__price-wrapper,.cart-item__price,.cart-item__totals,.cart-item__discounted-prices,.cart-item__old-price,.cart-item__final-price,.cart-item__details > .product-option,.totals__total-value,.totals__subtotal-value,.cart-drawer .totals,.cart-drawer .price,#CartDrawer .price,.predictive-search__item-price,.unit-price,.volume-pricing,.quantity-breaks,[data-product-price],[data-price],.compare-at-price,s.price-item--regular,.price-item--sale,.price-item--regular,.price-item__group,.cart-items__price,.cart-items__price-unit,.cart-items__unit-price-wrapper,.cart__total-value,.cart-drawer .cart__total-value,.cart-totals__total-value,.cart-totals__original-value,.cart-discounts__value,cart-drawer-component .cart-items__price,cart-drawer-component .cart-totals__total-value,.quick-add-modal .price,.product-recommendations .price,product-recommendations .price,.resource-card .price){visibility:hidden !important;} {% if pv_custom_price != blank %} {% assign pv_custom_price_parts = pv_custom_price | split: ',' %} {% for pv_sel in pv_custom_price_parts %} {% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %} {% assign pv_sel_trim = pv_sel_trim | strip %} {% if pv_sel_trim != blank %} html.approvefy-pv-restrict {{ pv_sel_trim }}{visibility:hidden !important;} {% endif %} {% endfor %} {% endif %} html.approvefy-pv-restrict .approvefy-price-cta{visibility:visible !important;display:inline-flex;align-items:center;gap:0.35em;margin:0.15em 0;font:inherit;line-height:inherit;letter-spacing:inherit;text-decoration:underline;} html.approvefy-pv-restrict span.approvefy-price-cta{text-decoration:none;} {% if pv_hide_buy %} html.approvefy-pv-restrict :is(form[action*="/cart/add"] [type="submit"],form[action*="/cart/add"] button[name="add"],.product-form__submit,.shopify-payment-button,[data-shopify="payment-button"],shopify-accelerated-checkout,shopify-buy-it-now-button,.quick-add,.quick-add__submit,.quick-add-modal [type="submit"],.cart__checkout-button,.cart-drawer button[name="checkout"],#checkout,button[name="checkout"],add-to-cart-component,.add-to-cart-button,shopify-accelerated-checkout-cart){display:none !important;} {% if pv_custom_buy != blank %} {% assign pv_custom_buy_parts = pv_custom_buy | split: ',' %} {% for pv_sel in pv_custom_buy_parts %} {% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %} {% assign pv_sel_trim = pv_sel_trim | strip %} {% if pv_sel_trim != blank %} html.approvefy-pv-restrict {{ pv_sel_trim }}{display:none !important;} {% endif %} {% endfor %} {% endif %} {% endif %}</style><script>document.documentElement.classList.add('approvefy-pv-restrict');window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:false,hidePurchaseButtons:{% if pv_hide_buy %}true{% else %}false{% endif %},cta:{{ pv_cta | json }},loginText:{{ pv_login_text | json }},registerText:{{ pv_register_text | json }},pendingMessage:{{ pv_pending_text | json }},restrictedMessage:{{ pv_restricted_text | json }},loginUrl:{{ pv_login_url | json }},accountLoginUrl:{{ pv_account_login_url | json }},registerUrl:{{ pv_register_url | json }},returnPath:{{ pv_return | json }},supportedTheme:{% if pv_supported %}true{% else %}false{% endif %},themeName:{{ pv_theme | json }},adapter:{{ pv_adapter | json }},customPriceSelectors:{{ pv_custom_price | json }},customCardSelectors:{{ pv_custom_card | json }}};</script><script src="{{ 'price-visibility.js' | asset_url }}" defer></script>{% endif %} {% if pv_enabled and pv_show %}<script>document.documentElement.classList.remove('approvefy-pv-restrict');window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:true};</script>{% endif %}
