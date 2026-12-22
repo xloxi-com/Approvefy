@@ -59,7 +59,7 @@ test("server status uses registration rows before Shopify tag reads and fails cl
   const guardSrc = read("extensions-src/registration-form/guest-checkout-guard.js");
   assert.match(apiConfig, /doPendingRegistrationLookup\s*\?\s*fetchStorefrontCustomerTags/);
   assert.match(apiConfig, /storefrontCustomerTagsPromise/);
-  assert.match(apiConfig, /tagsUnavailable \? "" : derivedExperienceState/);
+  assert.match(apiConfig, /tagsUnavailable \|\| registrationLookupFailed \? "" : derivedExperienceState/);
   assert.match(apiConfig, /const hasApprovedTag = hasApprovedTagFromShopify/);
   assert.match(apiConfig, /loggedInStatusResolvedFromRegistration/);
   assert.match(apiConfig, /logged_in_customer_id/);

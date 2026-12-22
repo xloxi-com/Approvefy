@@ -39,9 +39,12 @@ export async function fetchStorefrontCustomerTags(
         if (!res?.ok) return null;
         const json = (await res.json()) as {
             data?: { customer?: { tags?: string[] } | null };
+            errors?: unknown[];
         };
         const tags = json.data?.customer?.tags;
-        return Array.isArray(tags) ? tags.map((t) => String(t)) : [];
+        // Missing customer data or GraphQL errors are not proof of an unregistered customer.
+        if (json.errors?.length || !Array.isArray(tags) || !tags.every((t) => typeof t === "string")) return null;
+        return tags;
     } catch {
         return null;
     }

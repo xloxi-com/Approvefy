@@ -529,6 +529,27 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
         delete mock.getMarketCountries;
       }
 
+      // A failed registration DB read must never masquerade as "no registration".
+      // A failed Shopify tag read must likewise never grant eligibility.
+      const originalRegistrationLookup = mock.findRegistration;
+      const originalCustomerTags = mock.getCustomerTags;
+      const signedRequest = () => ({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      });
+      try {
+        mock.findRegistration = () => { throw new Error("temporary DB failure"); };
+        const failedRegistration = await apiConfig.loader(signedRequest());
+        assertPrivateNoStoreHeaders(failedRegistration);
+        assert.equal((await failedRegistration.json()).customerAuth.experienceState, "");
+        mock.findRegistration = originalRegistrationLookup;
+        mock.getCustomerTags = () => null;
+        const failedTags = await apiConfig.loader(signedRequest());
+        assertPrivateNoStoreHeaders(failedTags);
+        assert.equal((await failedTags.json()).customerAuth.experienceState, "");
+      } finally {
+        mock.findRegistration = originalRegistrationLookup;
+        mock.getCustomerTags = originalCustomerTags;
+      }
       // The same merchant-selected appearance must survive a temporary
       // settings lookup failure without the API inventing a card layout.
       const originalSettings = mock.getSettings;

@@ -20,6 +20,8 @@ export type CachedAppSettingsRow = {
   themeSettings: unknown;
   customerApprovalSettings: unknown;
   privacySettings: unknown;
+  customerAccountsVersion: string | null;
+  b2bAccessSettings: unknown;
   merchantPlan: string;
 };
 
@@ -49,6 +51,8 @@ const appSettingsSelect = {
   themeSettings: true,
   customerApprovalSettings: true,
   privacySettings: true,
+  customerAccountsVersion: true,
+  b2bAccessSettings: true,
   merchantPlan: true,
 } as const;
 

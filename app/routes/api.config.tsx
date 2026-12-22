@@ -274,6 +274,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             themeEditorPreview,
         });
 
+        let registrationLookupFailed = false;
         const pendingRegistrationPromise =
             doPendingRegistrationLookup
                 ? (async () => {
@@ -297,6 +298,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                               },
                           });
                       } catch {
+                          registrationLookupFailed = true;
                           return null;
                       }
                   })()
@@ -824,7 +826,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             checkoutProtectionMode: b2bSettingsParsed.checkoutProtectionMode ?? "off",
         });
         // Missing Admin tags with no registration row is unknown, never eligible.
-        const customerExperienceState = tagsUnavailable ? "" : derivedExperienceState;
+        const customerExperienceState = tagsUnavailable || registrationLookupFailed ? "" : derivedExperienceState;
         const hasApprovedTag = hasApprovedTagFromShopify;
         const casRawObj =
             settings &&
