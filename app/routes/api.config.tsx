@@ -195,8 +195,10 @@ function localizeLoggedInCheckoutBlockedMessage<
 }
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
+    const configStartedAt = performance.now();
     try {
         const { admin, session } = await authenticate.public.appProxy(request);
+        const configAuthMs = performance.now() - configStartedAt;
         const url = new URL(request.url);
         const verifiedShop = session?.shop?.trim() || "";
         const shop = verifiedShop || (url.searchParams.get("shop") || "").trim();
@@ -255,6 +257,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             );
         }
 
+        const configGateMs = performance.now() - configStartedAt - configAuthMs;
+        const configLookupStartedAt = performance.now();
         /** Computed early so pending-registration lookup runs ONLY for HMAC-verified logged-in Shopify customers. */
         const pendingCheckDigits =
             signedLoggedInCustomerIdRaw && /^\d{1,20}$/.test(signedLoggedInCustomerIdRaw)
@@ -367,20 +371,87 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 ? fetchStorefrontCustomerTags(verifiedShop, pendingCheckDigits, admin ?? null)
                 : Promise.resolve(null);
 
-        const [formConfigResult, settings, pendingForCustomerRow, storefrontCustomerTags] =
+        // Billing has already passed; the plan read does not depend on the
+        // form, settings, signed registration row or live customer tags.
+        const [formConfigResult, settings, pendingForCustomerRow, storefrontCustomerTags, merchantPlan] =
             await Promise.all([
-            formConfigPromise,
-            settingsPromise,
-            pendingRegistrationPromise,
-            storefrontCustomerTagsPromise,
-        ]);
-        const merchantPlan = shop
-            ? await getMerchantPlanForShop(shop)
-            : "standard";
-        const allowedFormId =
+                formConfigPromise,
+                settingsPromise,
+                pendingRegistrationPromise,
+                storefrontCustomerTagsPromise,
+                shop ? getMerchantPlanForShop(shop) : Promise.resolve("standard" as const),
+            ]);
+
+        const configLookupMs = performance.now() - configLookupStartedAt;
+        const configEnrichStartedAt = performance.now();
+        async function resolveShopCountryCode(): Promise<string> {
+            let shopCountryCode = "US";
+            try {
+                const savedCountry = (settings as { shopCountryCode?: string } | null)?.shopCountryCode;
+                const savedCountryTrim =
+                    savedCountry && typeof savedCountry === "string" ? savedCountry.trim() : "";
+                const hasPersistedCountry = savedCountryTrim.length === 2;
+                if (hasPersistedCountry) {
+                    shopCountryCode = savedCountryTrim.toUpperCase();
+                }
+                // Skip the Admin GraphQL roundtrip when we already have a saved country and
+                // a fresh process-cache hit. Country only ever updates when a merchant moves stores.
+                const cacheKey = (shop || "").toLowerCase();
+                const cached = cacheKey ? shopCountryCache.get(cacheKey) : null;
+                const cacheFresh = !!(cached && Date.now() - cached.at < SHOP_COUNTRY_TTL_MS);
+                if (cached && cacheFresh && cached.code) {
+                    shopCountryCode = cached.code;
+                } else if (hasPersistedCountry) {
+                    // DB already synced — warm cache; do not call Admin API (~200–400ms saved per request).
+                    if (cacheKey) setShopCountryCache(cacheKey, { code: shopCountryCode, at: Date.now() });
+                } else if (!guardOnly && admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
+                    const shopRes = await admin.graphql(
+                        `#graphql
+                        query getShopCountry { shop { billingAddress { countryCodeV2 } } }`
+                    );
+                    const shopData = await shopRes.json();
+                    const code = shopData.data?.shop?.billingAddress?.countryCodeV2;
+                    if (code && typeof code === "string") {
+                        const upper = code.toUpperCase();
+                        shopCountryCode = upper;
+                        if (cacheKey) setShopCountryCache(cacheKey, { code: upper, at: Date.now() });
+                        // Persist only when value actually changed — avoids a write on every storefront load.
+                        if (shop && upper !== savedCountryTrim.toUpperCase()) {
+                            if (settings) {
+                                prisma.appSettings.update({
+                                    where: { shop },
+                                    data: { shopCountryCode: upper },
+                                }).catch(() => { /* ignore */ });
+                            } else {
+                                prisma.appSettings.upsert({
+                                    where: { shop },
+                                    create: { shop, shopCountryCode: upper },
+                                    update: { shopCountryCode: upper },
+                                }).catch(() => { /* ignore */ });
+                            }
+                        }
+                    }
+                }
+            } catch { /* ignore */ }
+            return shopCountryCode;
+        }
+
+        const loggedInStatusResolvedFromRegistration = Boolean(
+            doPendingRegistrationLookup && pendingForCustomerRow,
+        );
+        // These reads are independent once settings, identity and plan are
+        // known. Keep their results and error semantics, but do not serialize
+        // Shopify Markets/country I/O behind plan enforcement or quota counts.
+        const [allowedFormId, planLimits, shopCountryCode, marketCountryCodes] = await Promise.all([
             shop && !planAllowsMultipleForms(merchantPlan)
-                ? await enforceFormPlanLimitsForShop(shop, merchantPlan)
-                : null;
+                ? enforceFormPlanLimitsForShop(shop, merchantPlan)
+                : Promise.resolve(null),
+            shop ? buildPlanLimitsPayload(shop, merchantPlan) : Promise.resolve(null),
+            resolveShopCountryCode(),
+            !guardOnly && admin && shop && !loggedInStatusResolvedFromRegistration
+                ? fetchActiveMarketCountryCodes(admin, shop)
+                : Promise.resolve(null),
+        ]);
 
         const FORM_PLAN_LOCKED_MESSAGE =
             "This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.";
@@ -458,65 +529,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
 
         config = resolvedConfig;
-        const planLimits = shop ? await buildPlanLimitsPayload(shop, merchantPlan) : null;
-
-        let shopCountryCode = "US";
-        try {
-            const savedCountry = (settings as { shopCountryCode?: string } | null)?.shopCountryCode;
-            const savedCountryTrim =
-                savedCountry && typeof savedCountry === "string" ? savedCountry.trim() : "";
-            const hasPersistedCountry = savedCountryTrim.length === 2;
-            if (hasPersistedCountry) {
-                shopCountryCode = savedCountryTrim.toUpperCase();
-            }
-            // Skip the Admin GraphQL roundtrip when we already have a saved country and
-            // a fresh process-cache hit. Country only ever updates when a merchant moves stores.
-            const cacheKey = (shop || "").toLowerCase();
-            const cached = cacheKey ? shopCountryCache.get(cacheKey) : null;
-            const cacheFresh = !!(cached && Date.now() - cached.at < SHOP_COUNTRY_TTL_MS);
-            if (cached && cacheFresh && cached.code) {
-                shopCountryCode = cached.code;
-            } else if (hasPersistedCountry) {
-                // DB already synced — warm cache; do not call Admin API (~200–400ms saved per request).
-                if (cacheKey) setShopCountryCache(cacheKey, { code: shopCountryCode, at: Date.now() });
-            } else if (!guardOnly && admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
-                const shopRes = await admin.graphql(
-                    `#graphql
-                    query getShopCountry { shop { billingAddress { countryCodeV2 } } }`
-                );
-                const shopData = await shopRes.json();
-                const code = shopData.data?.shop?.billingAddress?.countryCodeV2;
-                if (code && typeof code === "string") {
-                    const upper = code.toUpperCase();
-                    shopCountryCode = upper;
-                    if (cacheKey) setShopCountryCache(cacheKey, { code: upper, at: Date.now() });
-                    // Persist only when value actually changed — avoids a write on every storefront load.
-                    if (shop && upper !== savedCountryTrim.toUpperCase()) {
-                        if (settings) {
-                            prisma.appSettings.update({
-                                where: { shop },
-                                data: { shopCountryCode: upper },
-                            }).catch(() => { /* ignore */ });
-                        } else {
-                            prisma.appSettings.upsert({
-                                where: { shop },
-                                create: { shop, shopCountryCode: upper },
-                                update: { shopCountryCode: upper },
-                            }).catch(() => { /* ignore */ });
-                        }
-                    }
-                }
-            }
-        } catch { /* ignore */ }
-
-        let marketCountryCodes: string[] | null = null;
-        const loggedInStatusResolvedFromRegistration = Boolean(
-            doPendingRegistrationLookup && pendingForCustomerRow,
-        );
-        if (!guardOnly && admin && shop && !loggedInStatusResolvedFromRegistration) {
-            marketCountryCodes = await fetchActiveMarketCountryCodes(admin, shop);
-        }
-
         // 2. Fallback to Metafields if DB result is empty (legacy/migration). Skip when a specific formId was requested or plan-locked.
         if (
             !guardOnly &&
@@ -1042,9 +1054,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 directUpload: isDirectUploadEnabled(),
             },
         );
-        const responseHeaders = configNoStore
-            ? CONFIG_JSON_NO_CACHE
-            : configJsonCacheHeaders(computedEtag);
+        const duration = (ms: number) => Math.max(0, Math.round(ms));
+        const responseHeaders = {
+            ...(configNoStore ? CONFIG_JSON_NO_CACHE : configJsonCacheHeaders(computedEtag)),
+            "Server-Timing": [
+                `cfg-auth;dur=${duration(configAuthMs)}`,
+                `cfg-gate;dur=${duration(configGateMs)}`,
+                `cfg-lookup;dur=${duration(configLookupMs)}`,
+                `cfg-enrich;dur=${duration(performance.now() - configEnrichStartedAt)}`,
+            ].join(", "),
+        };
 
         if (matchesConfigIfNoneMatch(request.headers.get("If-None-Match"), computedEtag, configNoStore)) {
             return new Response(null, { status: 304, headers: responseHeaders });

@@ -86,7 +86,7 @@ async function loadCompiledApiConfigRoute() {
             `,
             "plan-limits.server": `
               export async function buildPlanLimitsPayload(shop, plan) {
-                const closed = Boolean(globalThis.__p2ConfigMock.isQuotaExceeded(shop));
+                const closed = Boolean(await globalThis.__p2ConfigMock.isQuotaExceeded(shop));
                 return {
                   plan,
                   registrationClosed: closed,
@@ -106,7 +106,9 @@ async function loadCompiledApiConfigRoute() {
               }
             `,
             "shopify-market-countries.server": `
-              export async function fetchActiveMarketCountryCodes() { return null; }
+              export async function fetchActiveMarketCountryCodes(admin, shop) {
+                return globalThis.__p2ConfigMock.getMarketCountries?.(shop) ?? null;
+              }
             `,
             "rate-limit-durable.server": `
               export async function checkConfigShopRateLimit() {
@@ -460,6 +462,51 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       const unregBody = await unregRes.json();
       assert.equal(unregBody.customerAuth.experienceState, "authenticated_unregistered");
       assert.equal(unregBody.customerAuth.hasApprovedTag, false);
+
+      // Cold signed-in config: independent reads must start while slow I/O is
+      // pending, but the response must still wait for live authorization and quota.
+      const mock = globalThis.__p2ConfigMock;
+      const originalPlan = mock.getPlan;
+      const originalTags = mock.getCustomerTags;
+      const originalQuota = mock.isQuotaExceeded;
+      let releaseTags;
+      let releaseQuota;
+      const tagsGate = new Promise((resolve) => { releaseTags = resolve; });
+      const quotaGate = new Promise((resolve) => { releaseQuota = resolve; });
+      let planStarted = false;
+      let marketsStarted = false;
+      let completed = false;
+      mock.getPlan = (shop) => { planStarted = true; return originalPlan(shop); };
+      mock.getCustomerTags = () => tagsGate;
+      mock.isQuotaExceeded = () => quotaGate;
+      mock.getMarketCountries = () => { marketsStarted = true; return ["FR"]; };
+      const parallelRead = apiConfig.loader({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      }).then((response) => { completed = true; return response; });
+      try {
+        await new Promise(setImmediate);
+        assert.equal(planStarted, true, "plan lookup must overlap live tags");
+        assert.equal(completed, false, "must not expose config before live tags");
+        releaseTags([]);
+        await new Promise(setImmediate);
+        assert.equal(marketsStarted, true, "Markets must overlap quota lookup");
+        assert.equal(completed, false, "must still await registration quota");
+        releaseQuota(false);
+        const res = await parallelRead;
+        assertPrivateNoStoreHeaders(res);
+        const body = await res.json();
+        assert.equal(body.customerAuth.experienceState, "authenticated_unregistered");
+        assert.deepEqual(body.marketCountryCodes, ["FR"]);
+        assert.match(res.headers.get("Server-Timing") || "", /cfg-auth;dur=\d+, cfg-gate;dur=\d+, cfg-lookup;dur=\d+, cfg-enrich;dur=\d+/);
+      } finally {
+        releaseTags([]);
+        releaseQuota(false);
+        await parallelRead;
+        mock.getPlan = originalPlan;
+        mock.getCustomerTags = originalTags;
+        mock.isQuotaExceeded = originalQuota;
+        delete mock.getMarketCountries;
+      }
 
       // 6. Rejected customer (303) on same shop-a -> private no-store, isolated from 101 & 202
       const rejectedRes = await apiConfig.loader({
