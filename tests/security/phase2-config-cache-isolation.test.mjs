@@ -508,6 +508,28 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
         delete mock.getMarketCountries;
       }
 
+      // The same merchant-selected appearance must survive a temporary
+      // settings lookup failure without the API inventing a card layout.
+      const originalSettings = mock.getSettings;
+      const appearanceRequest = () => apiConfig.loader({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      });
+      try {
+        mock.getSettings = (shop) => ({
+          ...originalSettings(shop),
+          themeSettings: { appearanceMode: "custom", cardLayout: "borderless", inputBorder: "#d1d5db" },
+        });
+        const styled = await (await appearanceRequest()).json();
+        assert.equal(styled.cardLayout, "borderless");
+        assert.match(styled.customCss, /--approvefy-card-border-width:\s*0px/);
+        mock.getSettings = () => null;
+        const missing = await (await appearanceRequest()).json();
+        assert.equal(Object.hasOwn(missing, "cardLayout"), false);
+        assert.equal(Object.hasOwn(missing, "customCss"), false);
+      } finally {
+        mock.getSettings = originalSettings;
+      }
+
       // 6. Rejected customer (303) on same shop-a -> private no-store, isolated from 101 & 202
       const rejectedRes = await apiConfig.loader({
         request: new Request(
