@@ -169,6 +169,21 @@ jobs:
           tests/security/db-backup-guards.test.mjs
           tests/security/dev-safety-guards.test.mjs
 
+      - name: Prepare isolated Preview package for security tests
+        # The ignored tmp/ workspaces do not exist in a fresh checkout.
+        # Generate from tracked Preview sources; never invoke Shopify deployment.
+        run: |
+          mkdir -p tmp/shopify-preview-config tmp/shopify-preview-app/approvefy-preview
+          cp tests/fixtures/shopify-preview/shopify.app.toml tmp/shopify-preview-config/shopify.app.toml
+          cp tests/fixtures/shopify-preview/shopify.app.toml tmp/shopify-preview-app/approvefy-preview/shopify.app.toml
+          node scripts/package-preview-storefront.mjs
+
+      - name: Install pinned Shopify CLI for store-isolation verification
+        # Read the actual installed CLI's source markers, without login or app dev.
+        run: |
+          npm install --global --ignore-scripts --prefix "$(dirname "$(dirname "$(node -p 'process.execPath')")")" @shopify/cli@5.2.0
+          node scripts/staging/verify-cli-store-isolation.cjs
+
       - name: Run full repository unit, security, and integration test suite
         # Shared ephemeral staging DB: keep file-level execution serial so phase03b
         # session assertions cannot race with phase13j7e* Session inserts.

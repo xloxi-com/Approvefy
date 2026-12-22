@@ -30,6 +30,11 @@ function resolveInstalledCliRoot() {
     candidates.push(path.join(process.env.APPDATA, "npm", "node_modules", "@shopify", "cli"));
   }
   candidates.push(path.join(path.dirname(process.execPath), "node_modules", "@shopify", "cli"));
+  // On POSIX npm installs global packages under <prefix>/lib/node_modules,
+  // while the Node executable is located at <prefix>/bin/node.
+  if (process.platform !== "win32") {
+    candidates.push(path.resolve(path.dirname(process.execPath), "..", "lib", "node_modules", "@shopify", "cli"));
+  }
   for (const candidate of candidates) {
     if (fs.existsSync(path.join(candidate, "package.json"))) return candidate;
   }
