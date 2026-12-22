@@ -60,8 +60,9 @@ export {
   validateEmailUrl,
 } from "./branding";
 export type { EmailBranding, EmailBrandHints } from "./branding";
+export { EMAIL_DEFAULT_PALETTE, EMAIL_LAYOUTS, EMAIL_LAYOUT_IDS } from "./layouts";
 
-export { builtinEmailCopy, isUncustomizedEmailField, supportedEmailCopyLanguages } from "./default-copy";
+export { builtinEmailCopy, builtinEmailStatusLabel, isUncustomizedEmailField, supportedEmailCopyLanguages } from "./default-copy";
 export type { EmailBuiltinCopy, EmailCopyField } from "./default-copy";
 
 export {

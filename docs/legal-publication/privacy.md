@@ -3,101 +3,132 @@
 **XLOXI PVT LTD** · Product: **Approvefy**  
 **Version:** 2026-12-08.v1 · **Effective date:** pending publication  
 **Proposed URL:** https://approvefy.xloxi.com/privacy  
-**Status:** Draft for counsel/owner approval — **not published**
+**Status:** Draft — pending owner and qualified legal review — **not published**
 
 **Contact:** approvefy@xloxi.com  
-**Address:** Kanagarayankulam South, Kanagarayankulam, Sri Lanka  
-**Company site:** https://xloxi.com · **App:** https://approvefy.vercel.app
+**Registered address:** Kanagarayankulam South, Kanagarayankulam, Sri Lanka  
+**Company site:** https://xloxi.com
+
+This draft is the canonical Privacy Policy source for in-app viewing and later publication. It is not a published or counsel-approved policy.
 
 ---
 
 ## Table of contents
 
-1. [Who we are](#1-who-we-are)  
+1. [About Approvefy](#1-about-approvefy)  
 2. [Roles](#2-roles)  
-3. [Personal data we process](#3-personal-data-we-process)  
-4. [Purposes](#4-purposes)  
+3. [Information we process](#3-information-we-process)  
+4. [How information is used](#4-how-information-is-used)  
 5. [Consent and automated decisions](#5-consent-and-automated-decisions)  
-6. [Retention](#6-retention)  
-7. [Security](#7-security)  
-8. [Subprocessors](#8-subprocessors)  
-9. [Rights and requests](#9-rights-and-requests)  
+6. [Merchant responsibilities and data rights](#6-merchant-responsibilities-and-data-rights)  
+7. [Data retention](#7-data-retention)  
+8. [Security](#8-security)  
+9. [International processing and service providers](#9-international-processing-and-service-providers)  
 10. [Contact](#10-contact)  
 11. [Changes](#11-changes)  
-12. [Counsel fields still open](#12-counsel-fields-still-open)
+12. [Items still open](#12-items-still-open)
 
 ---
 
-## 1. Who we are
+## 1. About Approvefy
 
-**XLOXI PVT LTD** operates **Approvefy**, a Shopify application that helps merchants manage B2B/wholesale-style customer registration, approval workflows, storefront behaviour, and related notifications.
+Approvefy is a Shopify application operated by **XLOXI PVT LTD** that helps merchants manage customer registration, business account verification, approval workflows, storefront access, price visibility, and checkout-related controls.
+
+Company website: https://xloxi.com
 
 ## 2. Roles
 
-- **Merchant:** typically the controller of registration data collected through their forms.  
-- **XLOXI PVT LTD:** processor / service provider delivering Approvefy features.  
-- **Shopify:** platform provider; API access is limited to granted scopes and Protected Customer Data permissions.
+- **Merchant:** generally determines the purposes of customer registration and approval processing and is typically the controller of registration data collected through their forms.  
+- **XLOXI PVT LTD:** processor / service provider delivering Approvefy features on the merchant’s instructions.  
+- **Shopify:** platform provider. Access is limited to permissions granted by the merchant. Shopify is not automatically classified as an Approvefy subprocessor.
 
-## 3. Personal data we process
+## 3. Information we process
 
-**Merchant/admin:** shop identifiers, OAuth session tokens, admin identity fields provided by Shopify as applicable.
+Depending on the merchant’s configuration and granted Shopify permissions, Approvefy may process:
 
-**Customer registration (merchant-configured):** name, email, phone, company, address-related fields, custom fields, uploaded documents, status/notes/timestamps, linked Shopify Customer/Company IDs, workflow metadata (tags, approval state, checkout grants).
+**Merchant / admin:** shop identifiers, session information needed to operate the installed app, and admin identity fields provided by Shopify as applicable.
 
-**Operational:** form and email settings; optional merchant SMTP credentials (AES-256-GCM encrypted); privacy-safe access logs (no raw PII); encrypted GDPR data-request packages for merchant download.
+**Customer registration (merchant-configured):** customer names, email addresses, telephone numbers, business information, addresses, registration form responses, uploaded documents, approval records, customer tags, linked Shopify customer and company identifiers, and related operational information such as status, notes, timestamps, and checkout grants.
 
-## 4. Purposes
+**Operational:** form and email settings; optional merchant email-provider credentials stored in encrypted form; access logs that do not store raw customer personal information; encrypted privacy-request packages staged for authenticated merchant download.
 
-Registration and approval; merchant authentication; transactional emails the merchant enables; Shopify mandatory privacy webhooks (`customers/data_request`, `customers/redact`, `shop/redact`); security and abuse prevention; legal compliance.
+Approvefy does **not** collect Shopify customer passwords.
 
-We do **not** sell personal information or use registration data for third-party advertising.
+## 4. How information is used
+
+Information is processed to provide customer registration, manage account approval, synchronize authorized customer information with Shopify, deliver enabled transactional notifications, support merchant administration, protect the service, fulfil Shopify mandatory privacy requests, and respond to privacy requests.
+
+Approvefy does **not** sell customer personal information or use registration data for third-party advertising. This statement remains subject to verification of actual operational practices before publication.
 
 ## 5. Consent and automated decisions
 
-Marketing consent on the form syncs to Shopify when enabled; transactional approval emails are not marketing consent.
+Marketing consent on the form syncs to Shopify when enabled. Transactional approval emails are not marketing consent.
 
-When automatic or conditional automatic approval is enabled, customers may **opt out of automated approval** and request manual review. That opt-out does not withdraw marketing consent.
+When automatic or conditional automatic approval is enabled, customers may opt out of automated approval and request manual review. That opt-out does not withdraw marketing consent.
 
-## 6. Retention
+Merchants retain responsibility for their customer approval decisions, including automatic approval rules they configure.
 
-Defaults (merchant-configurable in Admin → Privacy):
+## 6. Merchant responsibilities and data rights
+
+Merchants generally determine the purposes of customer registration and approval processing. Customers may contact the relevant merchant to exercise applicable privacy rights. Approvefy assists merchants with applicable access, correction, export, and deletion requests.
+
+- Merchants can export registration records from the authenticated Admin.  
+- Shopify customer data requests stage an encrypted package for merchant download. Packages are not emailed as attachments and are not available on public links. Customer personal information is not placed in privacy-request notices.  
+- Customer deletion requests delete matched app data for the shop.  
+- Shop deletion after uninstall deletes shop-scoped data, including agreement acceptance records, sessions, and configuration, except where law requires retention.
+
+## 7. Data retention
+
+Information is retained according to merchant settings, operational requirements, applicable deletion procedures, and legal obligations.
+
+Defaults (merchant-configurable):
 
 | Class | Default |
 |---|---|
 | Rejected/denied registrations | 365 days |
 | Abandoned pending registrations | 730 days |
 | Access logs | 90 days |
-| GDPR DSAR packages | 30 days |
+| Privacy-request packages | 30 days |
+| Incomplete registration uploads | 30 days |
 | Approved registrations | Retained while installed (not auto-deleted by retention jobs) |
 
-Shopify redaction webhooks delete applicable tenant data. Production destructive retention remains operator-gated (dry-run by default).
+Shopify deletion requests delete applicable tenant data. **Production destructive retention remains operator-gated and dry-run by default.** This draft does not claim that automated production deletion is active.
 
-## 7. Security
+## 8. Security
 
-**Application controls:** HTTPS; shop-scoped queries; authenticated file/DSAR downloads; AES-GCM for SMTP secrets and DSAR packages; HMAC webhook verification; privacy-safe access logging.
+This draft describes only application safeguards:
 
-**Infrastructure (configured / provider-documented):** Vercel hosting with Functions region `sin1`; Supabase Postgres/Storage with project region evidence `ap-southeast-1`; providers document AES-256 at rest and TLS in transit. Live project plan features and private-bucket attestation may require separate owner evidence.
+- Encrypted connections for communications with the application  
+- Authorized, shop-scoped access and tenant isolation  
+- Authenticated merchant downloads for registration files and privacy-request packages  
+- Encryption of stored merchant email credentials and privacy-request packages  
+- Authenticated verification of Shopify platform requests  
+- Authenticated merchant Admin communications  
+- Access logging that avoids storing raw customer personal information  
 
-Registration PII columns are not field-level encrypted.
+Customer contact details submitted through registration forms are protected by access control, encrypted transport, and the hosting providers’ encryption at rest.
 
-## 8. Subprocessors
+Current production application hosting and database/file storage are located in **Singapore**. Cloudflare is used for Preview infrastructure and remains a proposed production host. Production migration is **not** complete. Provider encryption-at-rest and backup features remain subject to owner confirmation before publication.
 
-See https://approvefy.xloxi.com/subprocessors (proposed).
+## 9. International processing and service providers
 
-## 9. Rights and requests
+Approvefy may use infrastructure and service providers to operate the application. Processing locations and provider details must match verified arrangements. See the Subprocessors draft for the current inventory and verification status.
 
-Merchants export CSVs from authenticated Admin. Shopify data requests stage an encrypted package for merchant download (no PII in webhook bodies or notice emails). Redaction deletes matched app data for the shop.
+Current evidenced production locations are Singapore for application hosting and for database and file storage. Platforms may process or replicate data outside Singapore according to provider documentation.
+
+**International transfer safeguards** are **not asserted** in this draft. Counsel must confirm the applicable mechanism before publication.
 
 ## 10. Contact
 
-**approvefy@xloxi.com**  
+Privacy enquiries may be directed to **approvefy@xloxi.com**.
+
 Kanagarayankulam South, Kanagarayankulam, Sri Lanka  
 https://xloxi.com
 
 ## 11. Changes
 
-Material changes will be reflected in an updated version on this URL. The Shopify App Store Privacy URL should point here once published.
+Material changes will be reflected in an updated version. The Shopify App Store Privacy URL should point to https://approvefy.xloxi.com/privacy once the policy is counsel-approved and live.
 
-## 12. Counsel fields still open
+## 12. Items still open
 
-Governing law/venue and detailed international transfer mechanism wording are **not** asserted in this draft beyond naming configured hosting regions. Complete before publication.
+Governing law / venue and detailed international transfer mechanism wording are **not** asserted in this draft. Vendor agreements, production email-provider enablement, and remaining owner attestations must be confirmed before publication. Keep this document marked Draft or pending review until that review is complete.

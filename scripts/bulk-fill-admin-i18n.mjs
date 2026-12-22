@@ -5,7 +5,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { translate } from "@vitalets/google-translate-api";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -163,7 +162,7 @@ function getByPath(obj, path) {
   return cur;
 }
 
-function shouldTranslate(enVal, keyPath) {
+function shouldTranslate(enVal) {
   if (typeof enVal !== "string") return false;
   const t = enVal.trim();
   if (t.length <= 2) return false;
@@ -212,7 +211,7 @@ async function fillPack(packFilter) {
       const leaves = flattenLeaves(en);
       let translated = 0;
       for (const { path: p, value: enVal } of leaves) {
-        if (!shouldTranslate(enVal, p)) continue;
+        if (!shouldTranslate(enVal)) continue;
         const cur = getByPath(locale, p);
         if (cur !== enVal) continue;
         try {

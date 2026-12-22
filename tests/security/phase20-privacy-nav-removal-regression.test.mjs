@@ -38,9 +38,10 @@ describe("Privacy nav removal — merchant UI", () => {
   test("Settings Legal hosts DPA acceptance and DSAR download", () => {
     const legal = read("app/components/SettingsLegalSection.tsx");
     assert.match(legal, /acceptDpa|confirmDpa/);
-    assert.match(legal, /I am authorized for/);
+    assert.match(legal, /confirmDpa/);
     assert.match(legal, /downloadDsar/);
-    assert.match(legal, /Download secure package/);
+    assert.match(read("app/lib/settings-legal-ui-i18n.ts"), /Download secure package/);
+    assert.match(read("app/lib/settings-legal-ui-i18n.ts"), /I am authorized for/);
     assert.doesNotMatch(legal, /retentionDryRun|retentionExecute|savePrivacy/);
     assert.doesNotMatch(legal, /Run cleanup/);
 

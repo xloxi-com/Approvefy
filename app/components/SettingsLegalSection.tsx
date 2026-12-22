@@ -1,12 +1,15 @@
 /**
- * Settings → Legal — DPA acceptance, customer data-request downloads, policy links.
+ * Settings → Legal — DPA acceptance, customer data-request downloads, in-app legal documents.
  * No retention cleanup controls (staging CLI / server jobs only).
  * Uses useSubmit (not nested <form>) so it can render inside the Settings save form.
  */
 import { useNavigation, useSubmit } from "react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { LegalDocumentBody } from "./LegalDocumentBody";
+import type { LegalDocumentView } from "../lib/legal-document-types";
 import type { MerchantDpaAcceptanceStatus } from "../lib/merchant-agreement";
-import type { PrivacyPolicyLink } from "../lib/privacy-policy-links";
+import { getSettingsLegalUiStrings } from "../lib/settings-legal-ui-i18n";
+import { useAdminUiLanguage } from "../lib/use-admin-ui";
 
 type DsarDeliveryRow = {
   id: string;
@@ -25,6 +28,8 @@ export type SettingsLegalActionFlash = {
   dpa?: MerchantDpaAcceptanceStatus;
   alreadyAccepted?: boolean;
 };
+
+const DOCUMENT_MODAL_ID = "approvefy-legal-document-modal";
 
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -48,35 +53,33 @@ function dsarStatusTone(status: string): "success" | "info" | "warning" | "criti
   return "neutral";
 }
 
-function dsarStatusLabel(status: string): string {
-  const s = String(status || "").toLowerCase();
-  if (s === "downloaded") return "Downloaded";
-  if (s === "pending") return "Ready";
-  if (s === "notified") return "Notified";
-  if (!s) return "Unknown";
-  return status.replace(/_/g, " ");
+function interpolate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key: string) => values[key] ?? "");
 }
 
 export function SettingsLegalSection({
   shop,
   dpa,
   deliveries,
-  policyLinks,
-  dpaReviewUrl,
+  documents,
+  acceptedDpaDocument,
   actionFlash,
 }: {
   shop: string;
   dpa: MerchantDpaAcceptanceStatus;
   deliveries: DsarDeliveryRow[];
-  policyLinks: PrivacyPolicyLink[];
-  dpaReviewUrl: string | null;
+  documents: LegalDocumentView[];
+  acceptedDpaDocument: LegalDocumentView;
   actionFlash?: SettingsLegalActionFlash | null;
 }) {
   const navigation = useNavigation();
   const submit = useSubmit();
+  const language = useAdminUiLanguage();
+  const ui = useMemo(() => getSettingsLegalUiStrings(language), [language]);
   const busy = navigation.state !== "idle";
   const effectiveDpa = actionFlash?.dpa || dpa;
   const [dpaConfirmed, setDpaConfirmed] = useState(false);
+  const [openDocument, setOpenDocument] = useState<LegalDocumentView | null>(null);
 
   useEffect(() => {
     if (!actionFlash?.ok || !actionFlash.packageJson || !actionFlash.deliveryId) return;
@@ -92,6 +95,23 @@ export function SettingsLegalSection({
       /* ignore */
     }
   }, [actionFlash?.ok, actionFlash?.packageJson, actionFlash?.deliveryId]);
+
+  const documentTitle = (doc: LegalDocumentView): string => {
+    if (doc.id === "privacy") return ui.privacyTitle;
+    if (doc.id === "terms") return ui.termsTitle;
+    if (doc.id === "dpa" || doc.id === "dpa-accepted") return ui.dpaTitle;
+    if (doc.id === "subprocessors") return ui.subprocessorsTitle;
+    return doc.title;
+  };
+
+  const dsarStatusLabel = (status: string): string => {
+    const s = String(status || "").toLowerCase();
+    if (s === "downloaded") return ui.statusDownloaded;
+    if (s === "pending") return ui.statusReady;
+    if (s === "notified") return ui.statusNotified;
+    if (!s) return ui.statusUnknown;
+    return status.replace(/_/g, " ");
+  };
 
   const submitAcceptDpa = () => {
     const fd = new FormData();
@@ -109,7 +129,7 @@ export function SettingsLegalSection({
 
   return (
     <s-stack gap="base" id="settings-legal">
-      <s-section accessibilityLabel="Merchant Data Processing Agreement">
+      <s-section accessibilityLabel={ui.dpaHeading}>
         <div id="merchant-dpa">
           <s-stack gap="base">
             <s-stack
@@ -119,71 +139,90 @@ export function SettingsLegalSection({
               justifyContent="space-between"
             >
               <s-stack gap="small-200">
-                <s-heading>Merchant Data Processing Agreement</s-heading>
-                <s-paragraph color="subdued">
-                  Approvefy processes customer registration data on your instructions. Acceptance is
-                  recorded for this shop only and is never applied automatically.
-                </s-paragraph>
+                <s-heading>{ui.dpaHeading}</s-heading>
+                <s-paragraph color="subdued">{ui.dpaBody}</s-paragraph>
               </s-stack>
               {effectiveDpa.accepted ? (
-                <s-badge tone="success">Accepted</s-badge>
+                <s-badge tone="success">{ui.acceptedBadge}</s-badge>
               ) : (
-                <s-badge tone="warning">Pending</s-badge>
+                <s-badge tone="warning">{ui.pendingBadge}</s-badge>
               )}
             </s-stack>
 
             <s-paragraph>
-              Current version: <strong>{effectiveDpa.currentVersion}</strong>
+              {ui.currentVersionLabel}: <strong>{effectiveDpa.currentVersion}</strong>
               {effectiveDpa.accepted ? (
                 <>
                   {" "}
-                  · Accepted {formatShortDate(effectiveDpa.acceptedAt)}
+                  · {ui.acceptedOnLabel} {formatShortDate(effectiveDpa.acceptedAt)}
                   {effectiveDpa.acceptedVersion
-                    ? ` (version ${effectiveDpa.acceptedVersion})`
+                    ? ` (${ui.acceptedVersionLabel} ${effectiveDpa.acceptedVersion})`
                     : null}
                 </>
               ) : null}
             </s-paragraph>
 
             {actionFlash?.ok && actionFlash.intent === "acceptDpa" ? (
-              <s-banner tone="success" heading="Agreement accepted">
+              <s-banner tone="success" heading={ui.agreementAcceptedHeading}>
                 <s-paragraph>
-                  Version {effectiveDpa.acceptedVersion || effectiveDpa.currentVersion} was recorded
-                  for this shop.
+                  {interpolate(ui.agreementAcceptedBody, {
+                    version: effectiveDpa.acceptedVersion || effectiveDpa.currentVersion,
+                  })}
                 </s-paragraph>
               </s-banner>
             ) : null}
 
             {actionFlash?.error &&
             (actionFlash.intent === "acceptDpa" || actionFlash.intent === "downloadDsar") ? (
-              <s-banner tone="critical" heading="Something went wrong">
+              <s-banner tone="critical" heading={ui.errorHeading}>
                 <s-paragraph>{actionFlash.error}</s-paragraph>
               </s-banner>
             ) : null}
 
             {effectiveDpa.accepted ? (
               <s-stack gap="small">
-                <s-paragraph color="subdued">
-                  You can review the agreement anytime. Contact support if you need a newer version
-                  recorded for this shop.
-                </s-paragraph>
-                {dpaReviewUrl ? (
-                  <s-button href={dpaReviewUrl} target="_blank" variant="tertiary">
-                    Review agreement
+                <s-paragraph color="subdued">{ui.acceptedReviewNote}</s-paragraph>
+                <s-stack direction="inline" gap="small">
+                  <s-button
+                    type="button"
+                    variant="tertiary"
+                    commandFor={DOCUMENT_MODAL_ID}
+                    command="--show"
+                    onClick={() => setOpenDocument(acceptedDpaDocument)}
+                  >
+                    {ui.reviewAcceptedLabel}
                   </s-button>
-                ) : null}
+                  <s-button
+                    type="button"
+                    variant="tertiary"
+                    commandFor={DOCUMENT_MODAL_ID}
+                    command="--show"
+                    onClick={() =>
+                      setOpenDocument(documents.find((doc) => doc.id === "dpa") || acceptedDpaDocument)
+                    }
+                  >
+                    {ui.reviewDraftLabel}
+                  </s-button>
+                </s-stack>
               </s-stack>
             ) : (
               <s-stack gap="base">
-                {dpaReviewUrl ? (
-                  <s-button href={dpaReviewUrl} target="_blank" variant="secondary">
-                    Review agreement
-                  </s-button>
-                ) : null}
+                <s-button
+                  type="button"
+                  variant="secondary"
+                  commandFor={DOCUMENT_MODAL_ID}
+                  command="--show"
+                  onClick={() => setOpenDocument(acceptedDpaDocument)}
+                >
+                  {ui.reviewAcceptedLabel}
+                </s-button>
                 <s-checkbox
                   name="confirmDpa"
                   checked={dpaConfirmed}
-                  label={`I am authorized for ${shop || "this shop"} and accept Merchant DPA ${effectiveDpa.currentVersion}`}
+                  label={interpolate(ui.confirmDpaLabel, {
+                    shop: shop || "this shop",
+                    version: effectiveDpa.currentVersion,
+                  })}
                   onChange={(event: Event) => {
                     const t = event.currentTarget as HTMLInputElement & { checked?: boolean };
                     setDpaConfirmed(Boolean(t.checked));
@@ -195,7 +234,7 @@ export function SettingsLegalSection({
                   disabled={busy}
                   onClick={submitAcceptDpa}
                 >
-                  Accept agreement
+                  {ui.acceptAgreementLabel}
                 </s-button>
               </s-stack>
             )}
@@ -203,21 +242,14 @@ export function SettingsLegalSection({
         </div>
       </s-section>
 
-      <s-section accessibilityLabel="Customer data requests">
+      <s-section accessibilityLabel={ui.dsarHeading}>
         <s-stack gap="base">
-          <s-heading>Customer data requests</s-heading>
-          <s-paragraph color="subdued">
-            When a customer asks Shopify for their data, Approvefy prepares a secure package you can
-            download while signed in. Packages are not emailed as attachments and are not available
-            on public links.
-          </s-paragraph>
+          <s-heading>{ui.dsarHeading}</s-heading>
+          <s-paragraph color="subdued">{ui.dsarBody}</s-paragraph>
 
           {deliveries.length === 0 ? (
-            <s-empty-state heading="No data requests yet">
-              <s-text slot="subheading">
-                When Shopify sends a customer data request for this store, a secure download will
-                appear here.
-              </s-text>
+            <s-empty-state heading={ui.dsarEmptyHeading}>
+              <s-text slot="subheading">{ui.dsarEmptyBody}</s-text>
             </s-empty-state>
           ) : (
             <s-stack gap="base">
@@ -239,10 +271,10 @@ export function SettingsLegalSection({
                         justifyContent="space-between"
                       >
                         <s-stack gap="small-200">
-                          <s-text type="strong">Customer data request</s-text>
+                          <s-text type="strong">{ui.dsarRequestTitle}</s-text>
                           <s-paragraph color="subdued">
-                            Requested {formatShortDate(d.createdAt)}
-                            {d.expiresAt ? ` · Expires ${formatShortDate(d.expiresAt)}` : ""}
+                            {ui.requestedLabel} {formatShortDate(d.createdAt)}
+                            {d.expiresAt ? ` · ${ui.expiresLabel} ${formatShortDate(d.expiresAt)}` : ""}
                           </s-paragraph>
                         </s-stack>
                         <s-badge tone={dsarStatusTone(d.status)}>
@@ -255,7 +287,7 @@ export function SettingsLegalSection({
                         disabled={busy || !canDownload}
                         onClick={() => submitDownload(d.id)}
                       >
-                        {canDownload ? "Download secure package" : "Already downloaded"}
+                        {canDownload ? ui.downloadPackageLabel : ui.alreadyDownloadedLabel}
                       </s-button>
                     </s-stack>
                   </s-box>
@@ -266,56 +298,64 @@ export function SettingsLegalSection({
         </s-stack>
       </s-section>
 
-      <s-section accessibilityLabel="Policies" id="privacy-policy">
-        <s-stack gap="base">
-          <s-heading>Policies</s-heading>
-          <s-paragraph color="subdued">
-            Official policy pages for Approvefy. Incomplete or unpublished documents are labeled
-            clearly.
-          </s-paragraph>
-          {policyLinks.map((link) => (
-            <s-box
-              key={link.id}
-              padding="base"
-              borderWidth="base"
-              borderRadius="base"
-              background="base"
+      <s-section heading={ui.documentsHeading} accessibilityLabel={ui.documentsHeading} id="privacy-policy">
+        <s-stack gap="small">
+          <s-paragraph color="subdued">{ui.documentsSubheading}</s-paragraph>
+          {documents.map((doc) => (
+            <s-grid
+              key={doc.id}
+              gridTemplateColumns="1fr auto"
+              gap="small"
+              alignItems="center"
             >
-              <s-stack
-                direction="inline"
-                gap="base"
-                alignItems="center"
-                justifyContent="space-between"
-              >
-                <s-stack gap="small-200">
-                  <s-stack direction="inline" gap="small" alignItems="center">
-                    <s-text type="strong">{link.title}</s-text>
-                    <s-badge
-                      tone={
-                        link.status === "ready"
-                          ? "success"
-                          : link.status === "incomplete"
-                            ? "warning"
-                            : "info"
-                      }
-                    >
-                      {link.statusLabel}
-                    </s-badge>
-                  </s-stack>
-                  <s-paragraph color="subdued">{link.description}</s-paragraph>
-                </s-stack>
-                {link.url ? (
-                  <s-button href={link.url} target="_blank" variant="tertiary">
-                    Open
-                  </s-button>
-                ) : (
-                  <s-text color="subdued">URL not configured</s-text>
-                )}
+              <s-stack direction="inline" gap="small" alignItems="center">
+                <s-text type="strong">{documentTitle(doc)}</s-text>
+                <s-badge tone="warning">{doc.reviewStatusLabel}</s-badge>
               </s-stack>
-            </s-box>
+              <s-button
+                type="button"
+                variant="secondary"
+                commandFor={DOCUMENT_MODAL_ID}
+                command="--show"
+                onClick={() => setOpenDocument(doc)}
+              >
+                {ui.viewLabel}
+              </s-button>
+            </s-grid>
           ))}
         </s-stack>
       </s-section>
+
+      <s-modal
+        id={DOCUMENT_MODAL_ID}
+        heading={openDocument ? documentTitle(openDocument) : ui.documentsHeading}
+        size="large"
+      >
+        {openDocument ? (
+          <s-stack gap="small">
+            <s-paragraph color="subdued">
+              {ui.versionLabel}: {openDocument.version} · {ui.effectiveDateLabel}:{" "}
+              {openDocument.effectiveDate} · {ui.reviewStatusLabel}: {openDocument.reviewStatusLabel}
+            </s-paragraph>
+            <s-paragraph color="subdued">{ui.documentLanguageNote}</s-paragraph>
+            <s-scroll-box
+              maxBlockSize="560px"
+              padding="small"
+              accessibilityLabel={documentTitle(openDocument)}
+            >
+              <LegalDocumentBody markdown={openDocument.markdown} />
+            </s-scroll-box>
+          </s-stack>
+        ) : null}
+        <s-button
+          slot="secondary-actions"
+          commandFor={DOCUMENT_MODAL_ID}
+          command="--hide"
+          onClick={() => setOpenDocument(null)}
+        >
+          {ui.closeLabel}
+        </s-button>
+      </s-modal>
     </s-stack>
   );
 }

@@ -88,25 +88,6 @@ function deepMergeEn(en, overlay) {
   return out;
 }
 
-function extractObjectAt(code, startBraceIdx) {
-  const start = startBraceIdx;
-  let depth = 0;
-  let i = start;
-  for (; i < code.length; i++) {
-    const c = code[i];
-    if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) {
-        i++;
-        break;
-      }
-    }
-  }
-  const block = code.slice(start, i);
-  return Function(`"use strict"; return (${block});`)();
-}
-
 const CHECKOUT_STUB = {
   blockedGuestMessage: "__guest__",
   blockedUnapprovedMessage: "__unapproved__",

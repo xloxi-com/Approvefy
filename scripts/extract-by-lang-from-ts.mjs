@@ -36,8 +36,8 @@ export function readByLang(rel) {
     try {
       out[lang] = Function(`"use strict"; return (${raw});`)();
     } catch {
-      // multiline fallback
-      const end = section.indexOf(`\n  ${lang === "pt" ? "};" : `${LANGS[LANGS.indexOf(lang) + 1] || "};"}`}`);
+      const fallback = extractObjectSlice(section, idx);
+      out[lang] = Function(`"use strict"; return (${fallback});`)();
     }
   }
   return out;

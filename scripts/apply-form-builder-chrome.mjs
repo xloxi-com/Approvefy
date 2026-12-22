@@ -41,7 +41,7 @@ for (const lang of langs) {
 
 // Tighten type: require full FormBuilderAdminUiStrings in BY_LANG
 src = src.replace(
-  /\/\*\* Localized packs may omit newer chrome keys; getFormBuilderAdminUiStrings merges EN fallbacks\. \*\/\r?\ntype FormBuilderAdminUiLocalized = Omit<[\s\S]*?\>;\r?\n\r?\nconst BY_LANG: Record<Lang, FormBuilderAdminUiLocalized> = \{/,
+  /\/\*\* Localized packs may omit newer chrome keys; getFormBuilderAdminUiStrings merges EN fallbacks\. \*\/\r?\ntype FormBuilderAdminUiLocalized = Omit<[\s\S]*?>;\r?\n\r?\nconst BY_LANG: Record<Lang, FormBuilderAdminUiLocalized> = \{/,
   "const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {",
 );
 

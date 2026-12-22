@@ -9,6 +9,27 @@ export type EmailLayoutId = (typeof EMAIL_LAYOUT_IDS)[number];
 
 export type EmailLayoutHeader = "plain" | "card" | "band" | "rule" | "solid";
 
+/** Premium default palette. Saved merchant colors always win over these tokens. */
+export const EMAIL_DEFAULT_PALETTE = {
+  primary: "#174C3C",
+  button: "#174C3C",
+  buttonText: "#FFFFFF",
+  emailBg: "#F4F6F5",
+  contentBg: "#FFFFFF",
+  heading: "#182A25",
+  body: "#475569",
+  secondary: "#64748B",
+  border: "#E2E8E5",
+  approved: "#15803D",
+  approvedBg: "#ECFDF3",
+  pending: "#B45309",
+  pendingBg: "#FFFBEB",
+  rejected: "#B91C1C",
+  rejectedBg: "#FEF2F2",
+  info: "#1D4ED8",
+  infoBg: "#EFF6FF",
+} as const;
+
 export type EmailLayoutDefinition = {
   id: EmailLayoutId;
   name: string;
@@ -17,6 +38,7 @@ export type EmailLayoutDefinition = {
   fontFamily: string;
   emailBg: string;
   textColor: string;
+  headingColor: string;
   primaryColor: string;
   buttonColor: string;
   buttonTextColor: string;
@@ -29,81 +51,66 @@ const SANS =
   "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const SERIF = "Georgia,'Times New Roman',Times,serif";
 
+const SHARED = {
+  emailBg: EMAIL_DEFAULT_PALETTE.emailBg,
+  textColor: EMAIL_DEFAULT_PALETTE.body,
+  headingColor: EMAIL_DEFAULT_PALETTE.heading,
+  primaryColor: EMAIL_DEFAULT_PALETTE.primary,
+  buttonColor: EMAIL_DEFAULT_PALETTE.button,
+  buttonTextColor: EMAIL_DEFAULT_PALETTE.buttonText,
+  contentWidth: 600,
+} as const;
+
 export const EMAIL_LAYOUTS: EmailLayoutDefinition[] = [
   {
     id: "minimal",
     name: "Minimal",
-    description: "White background, simple logo, and a clear heading.",
+    description: "Clean white surface, refined type, and quiet spacing.",
     header: "plain",
     fontFamily: SANS,
-    emailBg: "#ffffff",
-    textColor: "#3f3f46",
-    primaryColor: "#18181b",
-    buttonColor: "#18181b",
-    buttonTextColor: "#ffffff",
-    buttonRadius: 4,
-    cardRadius: 0,
-    contentWidth: 600,
+    ...SHARED,
+    buttonRadius: 6,
+    cardRadius: 8,
   },
   {
     id: "modern",
     name: "Modern",
-    description: "Soft background with a rounded content card.",
+    description: "Branded header, compact status, and a prominent action.",
     header: "card",
     fontFamily: SANS,
-    emailBg: "#f4f4f5",
-    textColor: "#3f3f46",
-    primaryColor: "#18181b",
-    buttonColor: "#18181b",
-    buttonTextColor: "#ffffff",
+    ...SHARED,
     buttonRadius: 8,
-    cardRadius: 16,
-    contentWidth: 600,
+    cardRadius: 12,
   },
   {
     id: "corporate",
-    name: "Corporate",
-    description: "Branded header with a structured business layout.",
+    name: "Classic",
+    description: "Structured business letter with a formal header and footer.",
     header: "band",
     fontFamily: SANS,
-    emailBg: "#eef2f6",
-    textColor: "#334155",
-    primaryColor: "#1e293b",
-    buttonColor: "#1e293b",
-    buttonTextColor: "#ffffff",
-    buttonRadius: 2,
-    cardRadius: 2,
-    contentWidth: 600,
+    ...SHARED,
+    buttonRadius: 4,
+    cardRadius: 4,
   },
   {
     id: "elegant",
     name: "Elegant",
-    description: "Refined type, a subtle accent, and calm spacing.",
+    description: "Serif type, a fine accent rule, and calm correspondence.",
     header: "rule",
     fontFamily: SERIF,
-    emailBg: "#f6f3ee",
-    textColor: "#3f3a34",
-    primaryColor: "#8a6a45",
-    buttonColor: "#8a6a45",
-    buttonTextColor: "#ffffff",
-    buttonRadius: 0,
+    ...SHARED,
+    buttonRadius: 2,
     cardRadius: 0,
-    contentWidth: 600,
   },
   {
     id: "bold",
     name: "Bold",
-    description: "Strong header, high-contrast button, and a clean footer.",
+    description: "Strong brand header, high-contrast action, and a defined footer.",
     header: "solid",
     fontFamily: SANS,
-    emailBg: "#f8fafc",
-    textColor: "#1f2937",
-    primaryColor: "#111827",
-    buttonColor: "#111827",
-    buttonTextColor: "#ffffff",
+    ...SHARED,
     buttonRadius: 6,
-    cardRadius: 0,
-    contentWidth: 600,
+    cardRadius: 8,
   },
 ];
 
@@ -154,4 +161,8 @@ export function resolveLayoutId(value: string | null | undefined): EmailLayoutId
 
 export function getEmailLayout(id: string | null | undefined): EmailLayoutDefinition {
   return LAYOUT_BY_ID.get(resolveLayoutId(id)) ?? EMAIL_LAYOUTS[0];
+}
+
+export function isDefaultEmailBodyColor(value: string | null | undefined): boolean {
+  return (value ?? "").trim().toLowerCase() === EMAIL_DEFAULT_PALETTE.body.toLowerCase();
 }

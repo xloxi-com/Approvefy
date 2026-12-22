@@ -11,8 +11,6 @@ const LANGS = ["fr", "de", "es", "it", "nl", "pl", "pt"];
 const SEG = "\n〈I18N_SEG〉\n";
 const PACK_DELAY_MS = 3500;
 
-import { pathToFileURL } from "node:url";
-
 // Reuse parsers from bulk-fill (inline minimal)
 function extractObjectAt(code, startBraceIdx) {
   const start = startBraceIdx;
@@ -84,10 +82,6 @@ function parseLangBlock(code, fullEn, lang) {
   const idx = section.indexOf(m[0]);
   try {
     const slice = extractObjectAt(section, section.indexOf("{", idx));
-    const block = section.slice(
-      section.indexOf("{", idx),
-      section.indexOf("{", idx) + JSON.stringify(slice).length,
-    );
     const raw = (() => {
       let depth = 0;
       const start = section.indexOf("{", idx);

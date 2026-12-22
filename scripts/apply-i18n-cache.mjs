@@ -25,7 +25,7 @@ function replaceByLang(code, lang, obj) {
   if (!m) return null;
   const start = code.indexOf(m[0]);
   let depth = 0;
-  let i = start + needle.length - 1;
+  let i = start + m[0].length - 1;
   for (; i < code.length; i++) {
     const c = code[i];
     if (c === "{") depth++;

@@ -24,6 +24,170 @@ const COPY: Record<string, Record<EmailKind, EmailBuiltinCopy>> = {
       subject: "Your account is approved — {{ shop.name }}",
       heading: "Account approved",
       message:
+        "Hello {{ customer.first_name }},\n\nYour customer account at {{ shop.name }} has been approved. Sign in below to get started.\n\nThe {{ shop.name }} team",
+      buttonText: "Sign in",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Update on your registration — {{ shop.name }}",
+      heading: "Registration not approved",
+      message:
+        "Hello {{ customer.first_name }},\n\nThank you for your interest in {{ shop.name }}. We cannot approve this registration at this time. Contact us if you have questions.\n\nThe {{ shop.name }} team",
+      buttonText: "Contact us",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  fr: pack(
+    {
+      subject: "Votre compte est approuvé — {{ shop.name }}",
+      heading: "Compte approuvé",
+      message:
+        "Bonjour {{ customer.first_name }},\n\nVotre compte client chez {{ shop.name }} a été approuvé. Connectez-vous ci-dessous pour commencer.\n\nL'équipe {{ shop.name }}",
+      buttonText: "Se connecter",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Mise à jour de votre inscription — {{ shop.name }}",
+      heading: "Inscription non approuvée",
+      message:
+        "Bonjour {{ customer.first_name }},\n\nMerci de votre intérêt pour {{ shop.name }}. Nous ne pouvons pas approuver cette inscription pour le moment. Contactez-nous si vous avez des questions.\n\nL'équipe {{ shop.name }}",
+      buttonText: "Nous contacter",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  de: pack(
+    {
+      subject: "Ihr Konto wurde genehmigt — {{ shop.name }}",
+      heading: "Konto genehmigt",
+      message:
+        "Guten Tag {{ customer.first_name }},\n\nIhr Kundenkonto bei {{ shop.name }} wurde genehmigt. Melden Sie sich unten an, um zu starten.\n\nDas Team von {{ shop.name }}",
+      buttonText: "Anmelden",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Aktualisierung Ihrer Registrierung — {{ shop.name }}",
+      heading: "Registrierung nicht genehmigt",
+      message:
+        "Guten Tag {{ customer.first_name }},\n\nVielen Dank für Ihr Interesse an {{ shop.name }}. Wir können diese Registrierung derzeit nicht genehmigen. Bei Fragen kontaktieren Sie uns bitte.\n\nDas Team von {{ shop.name }}",
+      buttonText: "Kontakt aufnehmen",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  es: pack(
+    {
+      subject: "Tu cuenta está aprobada — {{ shop.name }}",
+      heading: "Cuenta aprobada",
+      message:
+        "Hola {{ customer.first_name }},\n\nTu cuenta de cliente en {{ shop.name }} ha sido aprobada. Inicia sesión abajo para comenzar.\n\nEl equipo de {{ shop.name }}",
+      buttonText: "Iniciar sesión",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Actualización de tu registro — {{ shop.name }}",
+      heading: "Registro no aprobado",
+      message:
+        "Hola {{ customer.first_name }},\n\nGracias por tu interés en {{ shop.name }}. No podemos aprobar este registro en este momento. Contáctanos si tienes preguntas.\n\nEl equipo de {{ shop.name }}",
+      buttonText: "Contactarnos",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  it: pack(
+    {
+      subject: "Il tuo account è approvato — {{ shop.name }}",
+      heading: "Account approvato",
+      message:
+        "Ciao {{ customer.first_name }},\n\nIl tuo account cliente su {{ shop.name }} è stato approvato. Accedi qui sotto per iniziare.\n\nIl team di {{ shop.name }}",
+      buttonText: "Accedi",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Aggiornamento sulla tua registrazione — {{ shop.name }}",
+      heading: "Registrazione non approvata",
+      message:
+        "Ciao {{ customer.first_name }},\n\nGrazie per il tuo interesse in {{ shop.name }}. Al momento non possiamo approvare questa registrazione. Contattaci se hai domande.\n\nIl team di {{ shop.name }}",
+      buttonText: "Contattaci",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  nl: pack(
+    {
+      subject: "Je account is goedgekeurd — {{ shop.name }}",
+      heading: "Account goedgekeurd",
+      message:
+        "Hallo {{ customer.first_name }},\n\nJe klantaccount bij {{ shop.name }} is goedgekeurd. Log hieronder in om te beginnen.\n\nHet team van {{ shop.name }}",
+      buttonText: "Inloggen",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Update over je registratie — {{ shop.name }}",
+      heading: "Registratie niet goedgekeurd",
+      message:
+        "Hallo {{ customer.first_name }},\n\nBedankt voor je interesse in {{ shop.name }}. We kunnen deze registratie nu niet goedkeuren. Neem contact op als je vragen hebt.\n\nHet team van {{ shop.name }}",
+      buttonText: "Contact opnemen",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  pl: pack(
+    {
+      subject: "Twoje konto zostało zatwierdzone — {{ shop.name }}",
+      heading: "Konto zatwierdzone",
+      message:
+        "Dzień dobry {{ customer.first_name }},\n\nTwoje konto klienta w {{ shop.name }} zostało zatwierdzone. Zaloguj się poniżej, aby rozpocząć.\n\nZespół {{ shop.name }}",
+      buttonText: "Zaloguj się",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Aktualizacja Twojej rejestracji — {{ shop.name }}",
+      heading: "Rejestracja niezatwierdzona",
+      message:
+        "Dzień dobry {{ customer.first_name }},\n\nDziękujemy za zainteresowanie {{ shop.name }}. Nie możemy teraz zatwierdzić tej rejestracji. Skontaktuj się z nami, jeśli masz pytania.\n\nZespół {{ shop.name }}",
+      buttonText: "Skontaktuj się",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+  pt: pack(
+    {
+      subject: "A sua conta foi aprovada — {{ shop.name }}",
+      heading: "Conta aprovada",
+      message:
+        "Olá {{ customer.first_name }},\n\nA sua conta de cliente em {{ shop.name }} foi aprovada. Inicie sessão abaixo para começar.\n\nA equipa {{ shop.name }}",
+      buttonText: "Iniciar sessão",
+      buttonUrl: "{{ activation_url }}",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+    {
+      subject: "Atualização do seu registo — {{ shop.name }}",
+      heading: "Registo não aprovado",
+      message:
+        "Olá {{ customer.first_name }},\n\nObrigado pelo seu interesse em {{ shop.name }}. Não podemos aprovar este registo neste momento. Contacte-nos se tiver questões.\n\nA equipa {{ shop.name }}",
+      buttonText: "Contactar-nos",
+      buttonUrl: "{{ shop.url }}/pages/contact",
+      footer: `© ${YEAR} {{ shop.name }}`,
+    },
+  ),
+};
+
+/** Previous built-in strings. Still treated as uncustomized so merchants keep receiving defaults. */
+const PREVIOUS_COPY: Record<string, Record<EmailKind, EmailBuiltinCopy>> = {
+  en: pack(
+    {
+      subject: "Your account is approved — {{ shop.name }}",
+      heading: "Account approved",
+      message:
         "Hello {{ customer.first_name }},\n\nYour customer account at {{ shop.name }} has been approved. Use the button below to sign in.\n\nThe {{ shop.name }} team",
       buttonText: "Sign in",
       buttonUrl: "{{ activation_url }}",
@@ -181,6 +345,17 @@ const COPY: Record<string, Record<EmailKind, EmailBuiltinCopy>> = {
   ),
 };
 
+const STATUS_LABELS: Record<string, Record<EmailKind, string>> = {
+  en: { approval: "Approved", rejection: "Not approved" },
+  fr: { approval: "Approuvé", rejection: "Non approuvée" },
+  de: { approval: "Genehmigt", rejection: "Nicht genehmigt" },
+  es: { approval: "Aprobada", rejection: "No aprobada" },
+  it: { approval: "Approvato", rejection: "Non approvata" },
+  nl: { approval: "Goedgekeurd", rejection: "Niet goedgekeurd" },
+  pl: { approval: "Zatwierdzone", rejection: "Niezatwierdzone" },
+  pt: { approval: "Aprovada", rejection: "Não aprovada" },
+};
+
 const LEGACY_SUBJECTS = new Set([
   "your account has been approved",
   "your account registration update",
@@ -203,9 +378,27 @@ function norm(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+function matchesCopyPack(
+  packs: Record<string, Record<EmailKind, EmailBuiltinCopy>>,
+  kind: EmailKind,
+  field: EmailCopyField,
+  folded: string,
+): boolean {
+  for (const lang of Object.keys(packs)) {
+    const sample = packs[lang][kind][field];
+    if (norm(sample) === folded) return true;
+  }
+  return false;
+}
+
 export function builtinEmailCopy(kind: EmailKind, locale: string | null | undefined): EmailBuiltinCopy {
   const code = normalizeLangCode(locale || "") || "en";
   return (COPY[code] || COPY.en)[kind];
+}
+
+export function builtinEmailStatusLabel(kind: EmailKind, locale: string | null | undefined): string {
+  const code = normalizeLangCode(locale || "") || "en";
+  return (STATUS_LABELS[code] || STATUS_LABELS.en)[kind];
 }
 
 export function supportedEmailCopyLanguages(): string[] {
@@ -228,9 +421,6 @@ export function isUncustomizedEmailField(
       if (folded.startsWith(prefix)) return true;
     }
   }
-  for (const lang of Object.keys(COPY)) {
-    const sample = COPY[lang][kind][field];
-    if (norm(sample) === folded) return true;
-  }
-  return false;
+  if (matchesCopyPack(COPY, kind, field, folded)) return true;
+  return matchesCopyPack(PREVIOUS_COPY, kind, field, folded);
 }

@@ -107,6 +107,11 @@ import {
     type PrivacyPolicyLink,
 } from "../lib/privacy-policy-links";
 import {
+    loadAcceptedDpaDocument,
+    loadLegalDocuments,
+} from "../lib/legal-documents";
+import type { LegalDocumentView } from "../lib/legal-document-types";
+import {
     ensureRegistrationStorefrontPage,
     inspectRegistrationPageDestination,
     shouldSkipEnsureRegistrationStorefront,
@@ -1122,6 +1127,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const customerAccountMenuIntegration: CustomerAccountMenuIntegrationUi | null = null;
 
     const policyLinks = buildPrivacyPolicyLinks(process.cwd());
+    const legalDocuments = loadLegalDocuments(process.cwd());
+    const acceptedDpaDocument = loadAcceptedDpaDocument(process.cwd());
     let legalDpa: MerchantDpaAcceptanceStatus = {
         shop,
         currentVersion: CURRENT_DPA_VERSION,
@@ -1174,7 +1181,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         legalDpa,
         legalDeliveries,
         policyLinks,
-        dpaReviewUrl: policyLinks.find((p: PrivacyPolicyLink) => p.id === "dpa")?.url || null,
+        legalDocuments,
+        acceptedDpaDocument,
         /** Resolved after DB work — stream first paint via `<Await>` + `<Suspense>`. */
         shopMeta: shopMetaPromise,
     };
@@ -2563,7 +2571,8 @@ type SettingsPageLoaderData = {
         createdAt: string;
     }>;
     policyLinks: PrivacyPolicyLink[];
-    dpaReviewUrl: string | null;
+    legalDocuments: LegalDocumentView[];
+    acceptedDpaDocument: LegalDocumentView;
 };
 
 function SettingsRouteSkeleton() {
@@ -2631,8 +2640,17 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             actorId: null,
         },
         legalDeliveries = [],
-        policyLinks = [],
-        dpaReviewUrl = null,
+        legalDocuments = [],
+        acceptedDpaDocument = {
+            id: "dpa-accepted",
+            title: "Merchant Data Processing Agreement",
+            version: CURRENT_DPA_VERSION,
+            effectiveDate: "pending publication",
+            reviewStatus: "pending_review",
+            reviewStatusLabel: "Draft — pending review",
+            markdown: "",
+            publicUrl: null,
+        },
     } = data;
     const [formTranslations, setFormTranslations] = useState(loaderFormTranslations);
     const [translationEntries, setTranslationEntries] = useState(loaderTranslationEntries);
@@ -4204,8 +4222,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 shop={legalDpa?.shop || initialStoreDomain || ""}
                                 dpa={legalDpa}
                                 deliveries={legalDeliveries}
-                                policyLinks={policyLinks}
-                                dpaReviewUrl={dpaReviewUrl}
+                                documents={legalDocuments}
+                                acceptedDpaDocument={acceptedDpaDocument}
                                 actionFlash={actionData as SettingsLegalActionFlash | null}
                             />
                         )}

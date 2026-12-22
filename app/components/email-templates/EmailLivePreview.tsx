@@ -231,7 +231,7 @@ export function EmailLivePreview({
             border: "none",
             overflow: isCustomHtml ? "auto" : "hidden",
             pointerEvents: isCustomHtml ? "auto" : "none",
-            background: "#ffffff",
+            background: "#F4F6F5",
           }}
         />
       </s-box>

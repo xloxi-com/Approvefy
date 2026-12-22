@@ -1,10 +1,12 @@
 Northwind
 
+Approved
+
 Account approved
 
 Hello Alex,
 
-Your customer account at Northwind has been approved. Use the button below to sign in.
+Your customer account at Northwind has been approved. Sign in below to get started.
 
 The Northwind team
 

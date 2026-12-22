@@ -12,8 +12,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
 const LANGS = ["fr", "de", "es", "it", "nl", "pl", "pt"];
@@ -82,6 +80,7 @@ const ADMIN_GETTERS = [
   { file: "app/lib/settings-nav-ui-i18n.ts", fn: "getSettingsNavUiStrings" },
   { file: "app/lib/settings-app-nav-ui-i18n.ts", fn: "getSettingsAppNavUiStrings" },
   { file: "app/lib/settings-checkout-ui-i18n.ts", fn: "getSettingsCheckoutUiStrings" },
+  { file: "app/lib/settings-legal-ui-i18n.ts", fn: "getSettingsLegalUiStrings" },
   { file: "app/lib/registration-form-template-ui-i18n.ts", fn: "getTemplateGalleryUiStrings" },
 ];
 

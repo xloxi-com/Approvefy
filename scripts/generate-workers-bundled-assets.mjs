@@ -39,7 +39,23 @@ const legalFiles = [
   "docs/legal-publication/terms.md",
   "docs/legal-publication/dpa.md",
   "docs/legal-publication/subprocessors.md",
+  "docs/legal-publication/versions/dpa-2026-12-08.v1.md",
 ];
+
+const forbiddenLegalNeedles = [
+  ".env",
+  "questionnaire",
+  "legal-publication/internal",
+  "docs/policies",
+  "docs/privacy-policy.md",
+];
+
+for (const rel of legalFiles) {
+  const normalized = rel.replace(/\\/g, "/");
+  if (forbiddenLegalNeedles.some((needle) => normalized.includes(needle))) {
+    throw new Error(`Refusing to bundle non-publication legal file: ${normalized}`);
+  }
+}
 
 const legalEntries = legalFiles
   .map((rel) => `  ${tsString(rel)}: ${tsString(readRequired(rel))},`)
@@ -54,4 +70,22 @@ ${legalEntries}
 `;
 
 fs.writeFileSync(outFile, contents, "utf8");
+
+const generated = fs.readFileSync(outFile, "utf8");
+const generatedForbidden = [
+  "docs/legal-publication/internal",
+  "approvefy-v2-owner-legal-questionnaire",
+  "approvefy-v2-legal-publication-checklist",
+  ".env",
+];
+for (const needle of generatedForbidden) {
+  if (generated.includes(needle)) {
+    throw new Error(`Generated workers bundle contains a forbidden internal source`);
+  }
+}
+const bundledKeys = [...generated.matchAll(/"(docs\/legal-publication\/[^"]+)":/g)].map((match) => match[1]);
+if (bundledKeys.length !== legalFiles.length || bundledKeys.some((key, index) => key !== legalFiles[index])) {
+  throw new Error("Generated workers bundle legal keys do not match the publication allowlist");
+}
+
 console.log(`Wrote ${path.relative(repoRoot, outFile)}`);

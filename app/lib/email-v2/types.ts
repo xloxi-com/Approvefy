@@ -77,4 +77,7 @@ export type EmailRenderModel = {
   accentColor: string;
   poweredByAppName: string;
   poweredByAppUrl: string;
+  /** Localized status chip. Empty when the notification has no status. */
+  statusLabel: string;
+  statusTone: "approved" | "rejected" | "pending" | "info" | "";
 };

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useAdminUiLanguage } from "../../lib/use-admin-ui";
 import { getEmailManagementUiStrings } from "../../lib/email-management-ui-i18n";
+import { isValidHexColor } from "../../lib/email-template-ui";
 import {
   brandingFromLayout,
   brandingUsesSavedColors,
@@ -9,7 +10,6 @@ import {
 } from "../../lib/email-v2/branding";
 import { EMAIL_LAYOUTS, isEmailLayoutId, type EmailLayoutId } from "../../lib/email-v2/layouts";
 import { readPolarisFieldValue } from "../../lib/polaris-field-events";
-import { isValidHexColor } from "../../lib/email-template-ui";
 
 type Props = {
   disabled?: boolean;
@@ -28,7 +28,7 @@ const LAYOUT_NAME: Record<EmailLayoutId, keyof ReturnType<typeof getEmailManagem
 };
 
 /**
- * Shared global branding controls (no preview). Used inside the notification workspace Branding tab.
+ * Shared global branding controls (no full-size preview). Used inside the notification workspace Branding tab.
  */
 export function EmailBrandingFields({
   disabled = false,
@@ -57,8 +57,16 @@ export function EmailBrandingFields({
 
   const patch = (partial: Partial<EmailBranding>) => onChange({ ...branding, ...partial });
 
+  const patchColor = (
+    key: "primaryColor" | "backgroundColor" | "textColor" | "buttonColor" | "buttonTextColor",
+    event: Event,
+  ) => {
+    const value = readPolarisFieldValue(event);
+    if (isValidHexColor(value)) patch({ [key]: value });
+  };
+
   return (
-    <s-stack gap="base">
+    <s-stack gap="small">
       <s-banner tone="info">{copy.brandingSharedNotice}</s-banner>
 
       <s-select
@@ -85,62 +93,53 @@ export function EmailBrandingFields({
         onInput={(event) => patch({ brandName: readPolarisFieldValue(event) })}
       />
 
-      <s-heading>{copy.brandingColorsHeading}</s-heading>
-      <s-query-container>
-        <s-grid gridTemplateColumns="@container (inline-size > 520px) 1fr 1fr, 1fr" gap="small">
-          <s-color-field
-            label={copy.primaryColor}
-            value={branding.primaryColor}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = readPolarisFieldValue(event);
-              if (isValidHexColor(value)) patch({ primaryColor: value });
-            }}
-          />
-          <s-color-field
-            label={copy.buttonColor}
-            value={branding.buttonColor}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = readPolarisFieldValue(event);
-              if (isValidHexColor(value)) patch({ buttonColor: value });
-            }}
-          />
-          <s-color-field
-            label={copy.backgroundColor}
-            value={branding.backgroundColor}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = readPolarisFieldValue(event);
-              if (isValidHexColor(value)) patch({ backgroundColor: value });
-            }}
-          />
-          <s-color-field
-            label={copy.textColor}
-            value={branding.textColor}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = readPolarisFieldValue(event);
-              if (isValidHexColor(value)) patch({ textColor: value });
-            }}
-          />
-          <s-color-field
-            label={copy.buttonTextColor}
-            value={branding.buttonTextColor}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = readPolarisFieldValue(event);
-              if (isValidHexColor(value)) patch({ buttonTextColor: value });
-            }}
-          />
-        </s-grid>
-      </s-query-container>
+      <details open>
+        <summary>
+          <s-text type="strong">{copy.brandingColorsHeading}</s-text>
+        </summary>
+        <s-box paddingBlockStart="small">
+          <s-query-container>
+            <s-grid gridTemplateColumns="@container (inline-size > 360px) 1fr 1fr, 1fr" gap="small">
+              <s-color-field
+                label={copy.primaryColor}
+                value={branding.primaryColor}
+                disabled={disabled}
+                onChange={(event) => patchColor("primaryColor", event)}
+              />
+              <s-color-field
+                label={copy.backgroundColor}
+                value={branding.backgroundColor}
+                disabled={disabled}
+                onChange={(event) => patchColor("backgroundColor", event)}
+              />
+              <s-color-field
+                label={copy.textColor}
+                value={branding.textColor}
+                disabled={disabled}
+                onChange={(event) => patchColor("textColor", event)}
+              />
+              <s-color-field
+                label={copy.buttonColor}
+                value={branding.buttonColor}
+                disabled={disabled}
+                onChange={(event) => patchColor("buttonColor", event)}
+              />
+              <s-color-field
+                label={copy.buttonTextColor}
+                value={branding.buttonTextColor}
+                disabled={disabled}
+                onChange={(event) => patchColor("buttonTextColor", event)}
+              />
+            </s-grid>
+          </s-query-container>
+        </s-box>
+      </details>
 
       <s-text-area
         label={copy.footerText}
         value={branding.footerText}
         disabled={disabled}
-        rows={2}
+        rows={1}
         onInput={(event) => patch({ footerText: readPolarisFieldValue(event) })}
       />
 
