@@ -280,7 +280,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 ? (async () => {
                       try {
                           const gid = `gid://shopify/Customer/${pendingCheckDigits}`;
-                          return prisma.registration.findFirst({
+                          // Await here so rejected Prisma reads reach this fail-closed catch.
+                          return await prisma.registration.findFirst({
                               where: {
                                   shop: verifiedShop,
                                   OR: [{ customerId: gid }, { customerId: pendingCheckDigits }],
