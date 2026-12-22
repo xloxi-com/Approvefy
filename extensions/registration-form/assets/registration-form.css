@@ -432,7 +432,21 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 [data-approvefy-eligibility-loading]:not([hidden]),
 .approvefy-customer-state-pending:not([hidden]) {
   min-height: 3rem;
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-approvefy-eligibility-loading]:not([hidden]) > .ap-sr-only {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
 }
 [data-approvefy-eligibility-form][hidden],
 [data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-form],

@@ -272,3 +272,26 @@ test("embed starts the authenticated config request with high fetch priority", (
   assert.match(embedSrc, /window\.__approvefyConfigPromise\s*=\s*startNetworkConfig/);
   assert.match(jsSrc, /canReusePrefetch/);
 });
+
+
+test("unresolved signed-in state shows localized text without exposing the held form", () => {
+  assert.match(liquidSrc, /data-approvefy-eligibility-loading[^>]*>[\s\S]*?<p class="ap-sr-only">\{\{ loading_text \| escape \}\}/);
+  for (const rel of [
+    "extensions-src/registration-form/styles/registration-form.css",
+    "extensions/registration-form/assets/registration-form.css",
+  ]) {
+    const css = read(rel);
+    assert.match(css, /\[data-approvefy-eligibility-loading\]:not\(\[hidden\]\) > \.ap-sr-only\s*\{[^}]*position: static;[^}]*clip: auto;[^}]*white-space: normal;/);
+    assert.match(css, /\[data-approvefy-awaiting-eligibility="1"\] \[data-approvefy-eligibility-form\][\s\S]*?display: none !important;/);
+  }
+});
+
+test("form and non-English translation assets preload before the form stylesheet", () => {
+  for (const liquid of [embedSrc, blockSrc]) {
+    const main = liquid.indexOf("'registration-form.js' | asset_url | preload_tag: as: 'script'");
+    const translations = liquid.indexOf("'registration-form-i18n.js' | asset_url | preload_tag: as: 'script'");
+    const css = liquid.indexOf("'registration-form.css' | asset_url | stylesheet_tag");
+    assert.ok(main >= 0 && main < translations && translations < css);
+    assert.match(liquid, /\{% unless approvefy_i18n_locale == 'en' %\}\{\{ 'registration-form-i18n\.js' \| asset_url \| preload_tag: as: 'script' \}\}\{% endunless %\}/);
+  }
+});
