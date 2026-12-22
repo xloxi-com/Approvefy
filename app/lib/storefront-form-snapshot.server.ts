@@ -301,14 +301,6 @@ async function readRemoteSnapshotSlots(
   }
 }
 
-function maxRemoteRevision(app: MetafieldSlot | null, shop: MetafieldSlot | null): string | null {
-  const revs = [revisionFromJsonValue(app?.jsonValue), revisionFromJsonValue(shop?.jsonValue)].filter(
-    (v): v is string => !!v,
-  );
-  if (!revs.length) return null;
-  return revs.reduce((best, cur) => (isRevisionNewerOrEqual(cur, best) ? cur : best));
-}
-
 async function metafieldsSetOne(
   admin: AdminGraphqlClient,
   input: {
@@ -527,7 +519,8 @@ export async function publishStorefrontFormSnapshot(
   }
 
   if (!opts?.force) {
-    const remoteRev = maxRemoteRevision(slots.app, slots.shop);
+    // Only the current app installation can fence its own publication.
+    const remoteRev = revisionFromJsonValue(slots.app?.jsonValue);
     if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
       return {
         ok: true,
@@ -566,7 +559,7 @@ export async function publishStorefrontFormSnapshot(
     // One CAS conflict retry with fresh digest.
     if (appWrite.conflict) {
       const fresh = await readRemoteSnapshotSlots(admin, shopOwnerId);
-      const remoteRev = maxRemoteRevision(fresh.app, fresh.shop);
+      const remoteRev = revisionFromJsonValue(fresh.app?.jsonValue);
       if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
         return {
           ok: true,
@@ -608,7 +601,9 @@ export async function publishStorefrontFormSnapshot(
 
   // Best-effort shop dual-write (non-atomic with app — preserves Liquid shop.metafields path).
   let shopDualWriteOk = false;
-  if (shopOwnerId) {
+  if (shopOwnerId && !isRevisionNewerOrEqual(revision, revisionFromJsonValue(slots.shop?.jsonValue))) {
+    warnings.push("shop_dual_write: newer shared snapshot preserved");
+  } else if (shopOwnerId) {
     const shopWrite = await metafieldsSetOne(admin, {
       ownerId: shopOwnerId,
       namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
@@ -621,17 +616,21 @@ export async function publishStorefrontFormSnapshot(
       shopDualWriteOk = true;
     } else if (shopWrite.conflict) {
       const fresh = await readRemoteSnapshotSlots(admin, shopOwnerId);
-      const retry = await metafieldsSetOne(admin, {
-        ownerId: shopOwnerId,
-        namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
-        key: STOREFRONT_FORM_SNAPSHOT_KEY,
-        type: "json",
-        value,
-        compareDigest: fresh.shop?.compareDigest ?? null,
-      });
-      shopDualWriteOk = retry.ok;
-      if (!retry.ok) {
-        warnings.push(`shop_dual_write: ${retry.error || "failed"}`);
+      if (!isRevisionNewerOrEqual(revision, revisionFromJsonValue(fresh.shop?.jsonValue))) {
+        warnings.push("shop_dual_write: newer shared snapshot preserved after CAS");
+      } else {
+        const retry = await metafieldsSetOne(admin, {
+          ownerId: shopOwnerId,
+          namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
+          key: STOREFRONT_FORM_SNAPSHOT_KEY,
+          type: "json",
+          value,
+          compareDigest: fresh.shop?.compareDigest ?? null,
+        });
+        shopDualWriteOk = retry.ok;
+        if (!retry.ok) {
+          warnings.push(`shop_dual_write: ${retry.error || "failed"}`);
+        }
       }
     } else {
       warnings.push(`shop_dual_write: ${shopWrite.error || "failed"}`);

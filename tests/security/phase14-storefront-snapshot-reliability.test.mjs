@@ -77,7 +77,10 @@ test("stale snapshot protection compares remote revision before write", () => {
   const src = read("app/lib/storefront-form-snapshot.server.ts");
   assert.match(src, /isRevisionNewerOrEqual/);
   assert.match(src, /skipped: true/);
-  assert.match(src, /maxRemoteRevision/);
+  assert.match(src, /const remoteRev = revisionFromJsonValue\(slots\.app\?\.jsonValue\)/);
+  assert.match(src, /const remoteRev = revisionFromJsonValue\(fresh\.app\?\.jsonValue\)/);
+  assert.match(src, /isRevisionNewerOrEqual\(revision, revisionFromJsonValue\(slots\.shop\?\.jsonValue\)\)/);
+  assert.match(src, /isRevisionNewerOrEqual\(revision, revisionFromJsonValue\(fresh\.shop\?\.jsonValue\)\)/);
 });
 
 test("concurrent CAS conflict refreshes compareDigest once", () => {
@@ -102,10 +105,12 @@ test("form builder returns sync status and does not claim success on publish fai
   assert.match(src, /snapPublished === false/);
 });
 
-test("Liquid-first fallback reads shop then app metafields", () => {
+test("Liquid-first uses the current app snapshot before the legacy shop fallback", () => {
   const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form.liquid");
   assert.match(liquid, /shop\.metafields\.approvefy\.storefront_form/);
   assert.match(liquid, /app\.metafields\['\$app:approvefy'\]/);
+  assert.ok(liquid.indexOf("app.metafields['$app:approvefy']") < liquid.indexOf("shop.metafields.approvefy.storefront_form"));
+  assert.match(liquid, /if snap\.fields == blank and shop/);
 });
 
 test("env example lists core companies/markets scopes and optional validation scopes", () => {

@@ -576,3 +576,29 @@ test("appearance CSS and no-duplicate-card Liquid shell stay compatible", () => 
   // Block must not nest a second card around the Liquid form.
   assert.doesNotMatch(liquidBlock, /approvefy-form-card[\s\S]*render 'approvefy-storefront-form'/);
 });
+
+test("current installation appearance wins over a newer shared snapshot in both locales", async () => {
+  const shared = buildPublicStorefrontFormSnapshot(baseInput({
+    revision: "1700000000002",
+    cardLayout: "card",
+    appearanceMode: "theme_inherit",
+    appearanceCss: "[data-approvefy-registration-root] { --approvefy-input-border: #000000; }",
+  }));
+  const owned = buildPublicStorefrontFormSnapshot(baseInput({
+    revision: "1700000000001",
+    cardLayout: "borderless",
+    appearanceMode: "custom",
+    appearanceCss: "[data-approvefy-registration-root] { --approvefy-input-border: #d1d5db; }",
+  }));
+  assert.ok(!("error" in shared) && !("error" in owned));
+  const actual = await renderLiquidFormEvidence(root, shared.snapshot, owned.snapshot);
+  for (const html of [actual.html, actual.htmlFr]) {
+    assert.match(html, /data-approvefy-card-layout="borderless"/);
+    assert.match(html, /data-approvefy-appearance-mode="custom"/);
+    assert.match(html, /--approvefy-input-border: #d1d5db/);
+    assert.doesNotMatch(html, /--approvefy-input-border: #000000/);
+  }
+  const fallback = await renderLiquidFormEvidence(root, shared.snapshot);
+  assert.match(fallback.html, /data-approvefy-card-layout="card"/);
+  assert.match(fallback.html, /--approvefy-input-border: #000000/);
+});

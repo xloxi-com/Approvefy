@@ -54,7 +54,7 @@ export function liquidEvidenceChecks(html, htmlFr) {
   };
 }
 
-export async function renderLiquidFormEvidence(root, snapshot) {
+export async function renderLiquidFormEvidence(root, snapshot, appSnapshot) {
   const engine = new Liquid({
     root: join(root, "extensions/registration-form/snippets"),
     extname: ".liquid",
@@ -76,7 +76,11 @@ export async function renderLiquidFormEvidence(root, snapshot) {
         },
         address: { country_code: "US" },
       },
-      app: { metafields: {} },
+      app: {
+        metafields: appSnapshot
+          ? { "$app:approvefy": { storefront_form: { value: appSnapshot } } }
+          : {},
+      },
       request: { locale: { iso_code: locale } },
       localization: { language: { iso_code: locale } },
       block_id: "",
