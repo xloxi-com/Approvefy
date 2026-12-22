@@ -372,23 +372,32 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 ? fetchStorefrontCustomerTags(verifiedShop, pendingCheckDigits, admin ?? null)
                 : Promise.resolve(null);
 
-        // Billing has already passed; the plan read does not depend on the
-        // form, settings, signed registration row or live customer tags.
-        const [formConfigResult, settings, pendingForCustomerRow, storefrontCustomerTags, merchantPlan] =
-            await Promise.all([
-                formConfigPromise,
-                settingsPromise,
-                pendingRegistrationPromise,
-                storefrontCustomerTagsPromise,
-                shop ? getMerchantPlanForShop(shop) : Promise.resolve("standard" as const),
-            ]);
+        // Start quota as soon as the plan is known, and Markets as soon as the
+        // signed registration lookup says enrichment is needed. Neither read
+        // needs to wait for live customer tags or the form/settings lookup.
+        // Keep the signed customer state and quota in the response barrier.
+        const merchantPlanPromise = shop ? getMerchantPlanForShop(shop) : Promise.resolve("standard" as const);
+        const planLimitsPromise = merchantPlanPromise.then((plan) =>
+            shop ? buildPlanLimitsPayload(shop, plan) : null,
+        );
+        const marketCountryCodesPromise = pendingRegistrationPromise.then((registration) =>
+            !guardOnly && admin && shop && !(doPendingRegistrationLookup && registration)
+                ? fetchActiveMarketCountryCodes(admin, shop)
+                : null,
+        );
+        const configLookupPromise = Promise.all([
+            formConfigPromise,
+            settingsPromise,
+            pendingRegistrationPromise,
+            storefrontCustomerTagsPromise,
+            merchantPlanPromise,
+        ]).then((result) => ({ result, completedAt: performance.now() }));
 
-        const configLookupMs = performance.now() - configLookupStartedAt;
-        const configEnrichStartedAt = performance.now();
-        const resolveShopCountryCode = async (): Promise<string> => {
+        // Country only depends on settings and the signed registration lookup.
+        const shopCountryCodePromise = Promise.all([settingsPromise, pendingRegistrationPromise]).then(async ([countrySettings, registrationForCountry]) => {
             let shopCountryCode = "US";
             try {
-                const savedCountry = (settings as { shopCountryCode?: string } | null)?.shopCountryCode;
+                const savedCountry = (countrySettings as { shopCountryCode?: string } | null)?.shopCountryCode;
                 const savedCountryTrim =
                     savedCountry && typeof savedCountry === "string" ? savedCountry.trim() : "";
                 const hasPersistedCountry = savedCountryTrim.length === 2;
@@ -405,7 +414,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 } else if (hasPersistedCountry) {
                     // DB already synced — warm cache; do not call Admin API (~200–400ms saved per request).
                     if (cacheKey) setShopCountryCache(cacheKey, { code: shopCountryCode, at: Date.now() });
-                } else if (!guardOnly && admin && !(doPendingRegistrationLookup && pendingForCustomerRow)) {
+                } else if (!guardOnly && admin && !(doPendingRegistrationLookup && registrationForCountry)) {
                     const shopRes = await admin.graphql(
                         `#graphql
                         query getShopCountry { shop { billingAddress { countryCodeV2 } } }`
@@ -418,7 +427,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                         if (cacheKey) setShopCountryCache(cacheKey, { code: upper, at: Date.now() });
                         // Persist only when value actually changed — avoids a write on every storefront load.
                         if (shop && upper !== savedCountryTrim.toUpperCase()) {
-                            if (settings) {
+                            if (countrySettings) {
                                 prisma.appSettings.update({
                                     where: { shop },
                                     data: { shopCountryCode: upper },
@@ -435,24 +444,28 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 }
             } catch { /* ignore */ }
             return shopCountryCode;
-        };
+        });
 
+        // Preserve form-read-before-enforcement ordering for Basic plan writes.
+        const allowedFormIdPromise = Promise.all([formConfigPromise, merchantPlanPromise]).then(([, plan]) =>
+            shop && !planAllowsMultipleForms(plan)
+                ? enforceFormPlanLimitsForShop(shop, plan)
+                : null,
+        );
+
+        // Await every required read, with rejection handlers attached in the
+        // same request. Only the independent work overlaps; no check is skipped.
+        const [lookup, [allowedFormId, planLimits, shopCountryCode, marketCountryCodes]] = await Promise.all([
+            configLookupPromise,
+            Promise.all([allowedFormIdPromise, planLimitsPromise, shopCountryCodePromise, marketCountryCodesPromise]),
+        ]);
+        const [formConfigResult, settings, pendingForCustomerRow, storefrontCustomerTags, merchantPlan] = lookup.result;
+        const configLookupMs = lookup.completedAt - configLookupStartedAt;
+        // Enrichment now overlaps lookup; this measures the remaining response tail.
+        const configEnrichStartedAt = lookup.completedAt;
         const loggedInStatusResolvedFromRegistration = Boolean(
             doPendingRegistrationLookup && pendingForCustomerRow,
         );
-        // These reads are independent once settings, identity and plan are
-        // known. Keep their results and error semantics, but do not serialize
-        // Shopify Markets/country I/O behind plan enforcement or quota counts.
-        const [allowedFormId, planLimits, shopCountryCode, marketCountryCodes] = await Promise.all([
-            shop && !planAllowsMultipleForms(merchantPlan)
-                ? enforceFormPlanLimitsForShop(shop, merchantPlan)
-                : Promise.resolve(null),
-            shop ? buildPlanLimitsPayload(shop, merchantPlan) : Promise.resolve(null),
-            resolveShopCountryCode(),
-            !guardOnly && admin && shop && !loggedInStatusResolvedFromRegistration
-                ? fetchActiveMarketCountryCodes(admin, shop)
-                : Promise.resolve(null),
-        ]);
 
         const FORM_PLAN_LOCKED_MESSAGE =
             "This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.";

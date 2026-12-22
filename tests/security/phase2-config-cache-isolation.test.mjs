@@ -475,10 +475,11 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       const quotaGate = new Promise((resolve) => { releaseQuota = resolve; });
       let planStarted = false;
       let marketsStarted = false;
+      let quotaStarted = false;
       let completed = false;
       mock.getPlan = (shop) => { planStarted = true; return originalPlan(shop); };
       mock.getCustomerTags = () => tagsGate;
-      mock.isQuotaExceeded = () => quotaGate;
+      mock.isQuotaExceeded = () => { quotaStarted = true; return quotaGate; };
       mock.getMarketCountries = () => { marketsStarted = true; return ["FR"]; };
       const parallelRead = apiConfig.loader({
         request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
@@ -486,6 +487,8 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       try {
         await new Promise(setImmediate);
         assert.equal(planStarted, true, "plan lookup must overlap live tags");
+        assert.equal(marketsStarted, true, "Markets must start before live tags resolve");
+        assert.equal(quotaStarted, true, "quota must start before live tags resolve");
         assert.equal(completed, false, "must not expose config before live tags");
         releaseTags([]);
         await new Promise(setImmediate);
@@ -505,6 +508,24 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
         mock.getPlan = originalPlan;
         mock.getCustomerTags = originalTags;
         mock.isQuotaExceeded = originalQuota;
+        delete mock.getMarketCountries;
+      }
+
+      // Registered customers and checkout guard requests must not start the
+      // Markets enrichment, even when they share the parallel config path.
+      let unusedMarketsCalls = 0;
+      mock.getMarketCountries = () => { unusedMarketsCalls++; return ["FR"]; };
+      try {
+        const pending = await apiConfig.loader({
+          request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=202"),
+        });
+        assert.equal((await pending.json()).customerAuth.experienceState, "registration_pending");
+        const guard = await apiConfig.loader({
+          request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404&guardOnly=1"),
+        });
+        assert.equal((await guard.json()).customerAuth.experienceState, "authenticated_unregistered");
+        assert.equal(unusedMarketsCalls, 0);
+      } finally {
         delete mock.getMarketCountries;
       }
 
