@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, test } from "node:test";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -223,6 +224,70 @@ describe("Isolated V2 Shopify preview env bridge", () => {
     const prodId = prodToml.match(/^\s*client_id\s*=\s*"([^"]+)"/m)?.[1];
     assert.equal(stagingId, PROD_CLIENT);
     assert.equal(prodId, PROD_CLIENT);
+  });
+
+  test("9. Bridge whose writer runner is gone → rejected as stale", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-web-bridge-"));
+    const bridgePath = path.join(tmpDir, ".isolated-web-env.json");
+    const bridgeEnv = { APPROVEFY_ISOLATED_WEB_BRIDGE_PATH: bridgePath };
+    try {
+      preview.writeIsolatedWebEnvBridge(baseIsolatedEnv(), bridgeEnv);
+
+      const stale = preview.loadIsolatedWebEnvBridge(bridgeEnv, { isProcessAlive: () => false });
+      assert.equal(stale.ok, false);
+      assert.equal(stale.reason, "bridge-stale");
+
+      const live = preview.loadIsolatedWebEnvBridge(bridgeEnv);
+      assert.equal(live.ok, true, live.reason);
+
+      const payload = JSON.parse(fs.readFileSync(bridgePath, "utf8"));
+      delete payload.writerPid;
+      fs.writeFileSync(bridgePath, JSON.stringify(payload), "utf8");
+      assert.equal(preview.loadIsolatedWebEnvBridge(bridgeEnv).reason, "bridge-stale");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("10. web-dev removes a stale bridge and fails closed without starting React Router", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-web-bridge-"));
+    const bridgePath = path.join(tmpDir, ".isolated-web-env.json");
+    try {
+      preview.writeIsolatedWebEnvBridge(baseIsolatedEnv(), {
+        APPROVEFY_ISOLATED_WEB_BRIDGE_PATH: bridgePath,
+      });
+      const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+      const payload = JSON.parse(fs.readFileSync(bridgePath, "utf8"));
+      payload.writerPid = deadPid;
+      fs.writeFileSync(bridgePath, JSON.stringify(payload), "utf8");
+
+      const out = spawnSync(process.execPath, [path.resolve("scripts/staging/web-dev.cjs")], {
+        encoding: "utf8",
+        timeout: 15_000,
+        env: {
+          PATH: process.env.PATH,
+          SYSTEMROOT: process.env.SYSTEMROOT,
+          APPROVEFY_ISOLATED_WEB_BRIDGE_PATH: bridgePath,
+        },
+      });
+      assert.equal(out.status, 1);
+      const combined = `${out.stdout}\n${out.stderr}`;
+      assert.match(combined, /stale isolated env bridge/);
+      assert.match(combined, /run-shopify-dev-isolated\.cjs/);
+      assert.equal(fs.existsSync(bridgePath), false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("11. probeTcpPort distinguishes listening and closed ports", async () => {
+    const net = await import("node:net");
+    const server = net.createServer();
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    assert.equal(await preview.probeTcpPort("127.0.0.1", port), true);
+    await new Promise((resolve) => server.close(resolve));
+    assert.equal(await preview.probeTcpPort("127.0.0.1", port, 1000), false);
   });
 
   test("web-dev without bridge still fails closed when env is empty (CLI-stripped case)", () => {
