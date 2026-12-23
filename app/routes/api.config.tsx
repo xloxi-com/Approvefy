@@ -326,7 +326,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         const formConfigPromise = shop && !guardOnly
             ? getCachedFormConfig(shop, { formId, formType }).then((dbConfig) => {
-                  if (!dbConfig) {
+                  // An explicitly selected form must exist, belong to this shop, and be enabled.
+                  if (!dbConfig || (requestedFormId && dbConfig.enabled === false)) {
                       return {
                           fields: [] as unknown[],
                           formType: undefined as string | undefined,

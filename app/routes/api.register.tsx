@@ -286,6 +286,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 : Promise.resolve(null),
         ]);
 
+        if (formIdEarly && (!formConfigRow || formConfigRow.enabled === false)) {
+            return new Response(
+                JSON.stringify({
+                    error: "form_not_found",
+                    message: "This registration form is no longer available. Please refresh the page and try again.",
+                }),
+                {
+                    status: 404,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Access-Control-Allow-Origin": "*",
+                    },
+                },
+            );
+        }
+
         const allowedFormId =
             shop && !planAllowsMultipleForms(merchantPlan)
                 ? await enforceFormPlanLimitsForShop(shop, merchantPlan)

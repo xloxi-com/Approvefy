@@ -129,9 +129,10 @@ export async function getCachedFormConfig(
           return row;
         }
       }
+      // Same resolution as the storefront snapshot publisher: enabled default first.
       row = (await prisma.formConfig.findFirst({
         where: { shop },
-        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+        orderBy: [{ enabled: "desc" }, { isDefault: "desc" }, { createdAt: "asc" }],
         select: formConfigSelect,
       } as never)) as CachedFormConfigRow | null;
       if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);

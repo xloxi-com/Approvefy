@@ -12,7 +12,10 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { resolveMerchantPlanForAdmin, type MerchantPlanId } from "../lib/merchant-plan.server";
 import { planAllowsMultipleForms } from "../lib/plan-limits";
-import { enforceFormPlanLimitsForShop } from "../lib/enforce-plan-limits.server";
+import {
+    enforceFormPlanLimitsForShop,
+    invalidateFormConfigCaches,
+} from "../lib/enforce-plan-limits.server";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { DEFAULT_COMPANY_B2B_FORM_NAME, readShowProgressBarForForm } from "../lib/default-form-config";
@@ -225,6 +228,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 });
                 if (persist.ok && !persist.unchanged) updatedCount += 1;
             }
+            invalidateFormConfigCaches(shop, rows.map((row) => row.id));
 
             const snapshotPublish = await publishStorefrontFormSnapshotSafe(admin, shop, {});
             if (!snapshotPublish.ok) {
@@ -269,6 +273,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (result.count === 0) {
                 return { success: false, error: "Form not found" };
             }
+            invalidateFormConfigCaches(shop, formIds);
             try {
                 const { deleteAnalyticsSessionsForForm } = await import(
                     "../lib/registration-analytics-session.server"

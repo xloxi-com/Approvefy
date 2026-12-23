@@ -18,6 +18,7 @@ fr: {
       b2bCompanyDescription:
         'Veuillez remplir les informations ci-dessous pour enregistrer votre entreprise. Votre demande sera examin\u00e9e par notre \u00e9quipe.',
       formNotConfigured: "Le formulaire d'inscription n'est pas encore configur\u00e9. Veuillez contacter le propri\u00e9taire de la boutique.",
+      formUnavailable: "Ce formulaire d'inscription n'est plus disponible. Veuillez actualiser la page ou contacter la boutique.",
       enterPrefix: 'Saisir ',
       selectPlaceholder: 'S\u00e9lectionner...',
       selectCountry: 'Choisir un pays',

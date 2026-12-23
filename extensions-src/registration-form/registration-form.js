@@ -622,6 +622,11 @@
     return window.__REGISTRATION_FORM_CONFIG__ || {};
   }
   function readEmbedFormId() {
+    // The block this runtime mounts owns the selection; the page global is last-block-wins.
+    var block = document.querySelector('[data-approvefy-registration-block]');
+    if (block && block.hasAttribute('data-approvefy-form-id-setting')) {
+      return String(block.getAttribute('data-approvefy-form-id-setting') || '').trim();
+    }
     var id = readRegistrationFormConfig().embedFormId;
     return typeof id === 'string' ? id.trim() : '';
   }
@@ -820,6 +825,7 @@
       b2bCompanyDescription:
         'Please fill out the information below to register your company. Your application will be reviewed by our team.',
       formNotConfigured: 'Registration form is not configured yet. Please contact the store owner.',
+      formUnavailable: 'This registration form is no longer available. Please refresh the page or contact the store.',
       enterPrefix: 'Enter ',
       enterYour: 'Enter your',
       selectPlaceholder: 'Select...',
@@ -1233,6 +1239,7 @@
   // local `configPromise`, so opening and closing the form repeatedly on the same page does
   // NOT cause a refetch. Locale changes + visibility refresh rebuild the promise.
   var configPromise;
+  var configPromiseFormId = readEmbedFormId();
   function wireConfigPromise(p, expectedLocale, requestId) {
     return p.then(function (cfg) {
       if (requestId != null && requestId !== localeConfigRequestId) {
@@ -1259,6 +1266,7 @@
     var bust = !!(opts && opts.cacheBust);
     var expectedLocale = locale;
     var requestId = ++localeConfigRequestId;
+    configPromiseFormId = readEmbedFormId();
     var nextUrl = buildApprovefyConfigUrl(expectedLocale, bust);
     configUrl = buildApprovefyConfigUrl(expectedLocale, false);
     window.__approvefyConfigPrefetchUrl = nextUrl;
@@ -1431,6 +1439,7 @@
         null;
     }
     return {
+      id: snap.formId,
       fields: snap.fields,
       formId: snap.formId,
       formType: snap.formType,
@@ -4195,7 +4204,12 @@
       (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
       document.querySelector('[data-approvefy-liquid-rendered="1"]');
     var liquidSnapshot = liquidContainer ? readLiquidStorefrontSnapshot() : null;
-    var liquidFirstMode = !!(liquidContainer && liquidSnapshot);
+    var selectedFormId = readEmbedFormId();
+    var liquidFirstMode = !!(
+      liquidContainer &&
+      liquidSnapshot &&
+      (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
+    );
     if (cfg.customerLoggedIn && !window.__approvefyPreserveResolvedUi) {
       paintRegistrationInitializing(inlineRoot);
     }
@@ -4228,6 +4242,9 @@
         clearStoredApprovalConfigCache();
         rebuildConfigPromise();
       }
+    }
+    if (configPromiseFormId !== selectedFormId) {
+      rebuildConfigPromise();
     }
     if (!isInline && window.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
       if (isRegistrationFormDirty()) return;
@@ -4347,10 +4364,16 @@
       if (!config) throw new Error('Approvefy config unavailable');
       rememberCollectRegistrationPassword(config);
       var embedFormId = readEmbedFormId();
-      if (config.formPlanLocked || (config.formNotFound && embedFormId)) {
+      if (config.formPlanLocked) {
         window.__approvefyFormPlanLockedMessage =
           (typeof config.formPlanLockedMessage === 'string' && config.formPlanLockedMessage.trim()) ||
           'This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.';
+      } else if (config.formNotFound && embedFormId) {
+        window.__approvefyFormPlanLockedMessage = isShopifyDesignMode()
+          ? 'Form ID "' + embedFormId + '" was not found or is disabled. Copy an enabled Form ID from Approvefy → Form Configuration, or leave Form ID blank for the default form.'
+          : t('formUnavailable');
+      } else {
+        window.__approvefyFormPlanLockedMessage = '';
       }
       if (config.shopCountryCode) shopCountryCode = config.shopCountryCode;
       if (config.marketCountryCodes) {
@@ -4501,7 +4524,10 @@
       }
       if (isInline && inlineRoot) {
         var mountEmpty = inlineRoot.querySelector('.approvefy-registration-mount');
-        if (mountEmpty && !mountEmpty.querySelector('[data-approvefy-liquid-rendered="1"]')) {
+        if (
+          mountEmpty &&
+          (readEmbedFormId() || !mountEmpty.querySelector('[data-approvefy-liquid-rendered="1"]'))
+        ) {
           var planLockedMsg =
             window.__approvefyFormPlanLockedMessage ||
             (config && typeof config.formPlanLockedMessage === 'string' ? config.formPlanLockedMessage : '');
@@ -8131,6 +8157,7 @@
           var isApprovalRemovedContactSupport =
             rawTrim === 'email_approval_removed_contact_support';
           var isPlanLimitReached = rawTrim === 'plan_limit_reached';
+          var isFormNotFound = rawTrim === 'form_not_found';
           var errMsg = '';
           var useHtmlMessage = false;
           if (rawTrim) {
@@ -8150,6 +8177,8 @@
               errMsg =
                 (typeof data.message === 'string' && data.message.trim()) ||
                 'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+            } else if (isFormNotFound) {
+              errMsg = t('formUnavailable');
             } else {
               errMsg = translateError(rawTrim);
             }
