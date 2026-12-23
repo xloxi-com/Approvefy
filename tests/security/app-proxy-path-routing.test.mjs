@@ -119,6 +119,25 @@ describe("Storefront sources resolve a shared proxy base", () => {
     assert.doesNotMatch(embed, /workers\.dev/);
   });
 
+  test("block proxy_base does not clobber app-embed custom proxy and superseded head prefetch cannot leak unhandled rejection", () => {
+    const embed = read("extensions/registration-form/snippets/registration-form-embed.liquid");
+    const form = read("extensions/registration-form/blocks/registration-form.liquid");
+    const guard = read("extensions-src/registration-form/guest-checkout-guard.js");
+    assert.match(
+      form,
+      /if\(\{\{ approvefy_block_proxy_raw \| json \}\}\|\|!window\.__APPROVEFY_APP_PROXY_BASE__\)/,
+    );
+    assert.match(
+      form,
+      /if\(\{\{ approvefy_block_proxy_raw \| json \}\}\)window\.__APPROVEFY_APP_PROXY_BASE__=\{\{ approvefy_proxy_base \| json \}\}/,
+    );
+    assert.match(
+      embed,
+      /window\.__approvefyConfigPromise\.catch\(function\(\)\{\}\)/,
+    );
+    assert.match(guard, /if \(!r\.ok\) \{\s*throw new Error\('Guard config HTTP ' \+ r\.status\);/);
+  });
+
   test("upload authorize returns a path_prefix-aware local PUT path", () => {
     const authorize = read("app/routes/api.upload-authorize.tsx");
     const intent = read("app/lib/upload-intent.server.ts");

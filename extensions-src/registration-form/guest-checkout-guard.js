@@ -456,6 +456,9 @@
     guardConfigNetworkUrl = requestUrl;
     guardConfigNetworkPromise = fetch(requestUrl, fetchOpts)
       .then(function (r) {
+        if (!r.ok) {
+          throw new Error('Guard config HTTP ' + r.status);
+        }
         return r.json();
       })
       .then(function (data) {
@@ -1475,6 +1478,10 @@
     }
   }
 
+  /**
+   * Public documented `<shopify-account sign-in-url="...">` sync only.
+   * Does NOT change the avatar click destination or touch private Shadow DOM.
+   */
   function scheduleApplyShopifyAccountSignInUrl() {
     applyShopifyAccountSignInUrl();
     ensureGuardDomObserver();
