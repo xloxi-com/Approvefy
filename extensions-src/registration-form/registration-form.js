@@ -221,8 +221,8 @@
     rootEl.setAttribute('data-approvefy-auth-tabs-bound', '1');
 
     var tabButtons = Array.prototype.slice.call(rootEl.querySelectorAll('[role="tab"][data-approvefy-tab]'));
-    var loginPanel = rootEl.querySelector('#approvefy-panel-login');
-    var registerPanel = rootEl.querySelector('#approvefy-panel-register');
+    var loginPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-login');
+    var registerPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-register');
 
     function activateTab(tabName, moveFocus) {
       tabButtons.forEach(function (btn) {
@@ -256,12 +256,12 @@
       });
     });
 
-    var otpForm = rootEl.querySelector('#approvefy-otp-login-form');
+    var otpForm = approvefyFindScopedId(rootEl, 'approvefy-otp-login-form');
     if (otpForm) {
       otpForm.addEventListener('submit', function (e) {
         e.preventDefault();
-        var emailInput = otpForm.querySelector('#approvefy-login-email');
-        var errBox = otpForm.querySelector('#approvefy-login-error');
+        var emailInput = approvefyFindScopedId(otpForm, 'approvefy-login-email');
+        var errBox = approvefyFindScopedId(otpForm, 'approvefy-login-error');
         var rawEmail = emailInput ? String(emailInput.value || '').trim() : '';
         if (!isApprovefyValidEmailSyntax(rawEmail)) {
           if (errBox) {
@@ -330,13 +330,205 @@
     return false;
   }
 
-  function bootApprovefyRegistrationRuntime() {
-    if (window.__approvefyRegistrationScriptLoaded) return;
-    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return;
-    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return;
-    if (window.__approvefyRegistrationAssetsEnabled === false) return;
-    if (!hasApprovefyMountOrRegisterPage()) return;
-    window.__approvefyRegistrationScriptLoaded = true;
+  /*
+   * Multi-instance runtime: every Registration Form block gets its own runtime closure whose
+   * `document` is scoped to the block, so selectors, state, listeners and config never cross
+   * blocks. Only page-wide resources (prefetch, i18n/upload scripts, history hook) are shared.
+   */
+  function approvefyCssAttrValue(value) {
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+  function approvefyFindScopedId(root, id) {
+    if (!root || !id) return null;
+    if (root.id === id) return root;
+    var v = approvefyCssAttrValue(id);
+    var exact = /^[A-Za-z][\w-]*$/.test(id) ? '#' + id : '[id="' + v + '"]';
+    return root.querySelector(exact) || root.querySelector('[data-approvefy-scoped-id="' + v + '"]');
+  }
+  var APPROVEFY_ID_REF_ATTRS = ['for', 'aria-labelledby', 'aria-describedby', 'aria-controls'];
+  /** Renames ids that also exist outside `root`; the original id stays in data-approvefy-scoped-id. */
+  function approvefyDedupeInstanceIds(root, suffix) {
+    if (!root || !root.querySelectorAll || !suffix) return 0;
+    var renamed = {};
+    var count = 0;
+    var nodes = root.querySelectorAll('[id]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var id = el.id;
+      if (!id) continue;
+      var same = document.querySelectorAll('[id="' + approvefyCssAttrValue(id) + '"]');
+      var clash = false;
+      for (var j = 0; j < same.length; j++) {
+        if (same[j] !== el && !root.contains(same[j])) {
+          clash = true;
+          break;
+        }
+      }
+      if (!clash) continue;
+      if (!el.hasAttribute('data-approvefy-scoped-id')) el.setAttribute('data-approvefy-scoped-id', id);
+      // Suffix before a trailing "-error" so `zone.id + '-error'` lookups keep resolving.
+      var next = id.replace(/(-error)?$/, '--' + suffix + '$1');
+      el.id = next;
+      renamed[id] = next;
+      count++;
+    }
+    if (!count) return 0;
+    APPROVEFY_ID_REF_ATTRS.forEach(function (attr) {
+      root.querySelectorAll('[' + attr + ']').forEach(function (ref) {
+        var parts = String(ref.getAttribute(attr) || '').split(/\s+/);
+        var changed = false;
+        for (var k = 0; k < parts.length; k++) {
+          if (renamed[parts[k]]) {
+            parts[k] = renamed[parts[k]];
+            changed = true;
+          }
+        }
+        if (changed) ref.setAttribute(attr, parts.join(' '));
+      });
+    });
+    return count;
+  }
+
+  var APPROVEFY_PAGE_LEVEL_IDS = {
+    MainContent: true,
+    'customer-approval-theme-style': true,
+    'customer-approval-google-font': true,
+  };
+  // Theme landmarks, injected scripts and dropdown panels ported to <body> live outside the block.
+  var APPROVEFY_PAGE_LEVEL_SELECTOR =
+    /^(?:#MainContent|main\b|\[role="main"\]|script\b|cart-drawer|\.custom-(?:country-)?select-(?:list|trigger)\.open|\.approvefy-anchored-open|\.approvefy-dropdown-ported)/;
+
+  function approvefyCreateInstanceContext(root) {
+    var realDoc = window.document;
+    var cleanups = [];
+    function listen(target, type, fn, opts) {
+      target.addEventListener(type, fn, opts);
+      cleanups.push(function () {
+        target.removeEventListener(type, fn, opts);
+      });
+    }
+    var ctx = {
+      root: root,
+      cleanups: cleanups,
+      document: realDoc,
+      listenWindow: function (type, fn, opts) {
+        listen(window, type, fn, opts);
+      },
+    };
+    if (!root || typeof Proxy !== 'function') return ctx;
+    var overrides = {
+      querySelector: function (sel) {
+        if (root.matches(sel)) return root;
+        var hit = root.querySelector(sel);
+        if (!hit && APPROVEFY_PAGE_LEVEL_SELECTOR.test(sel)) hit = realDoc.querySelector(sel);
+        return hit;
+      },
+      querySelectorAll: function (sel) {
+        if (APPROVEFY_PAGE_LEVEL_SELECTOR.test(sel)) return realDoc.querySelectorAll(sel);
+        var list = Array.prototype.slice.call(root.querySelectorAll(sel));
+        if (root.matches(sel)) list.unshift(root);
+        return list;
+      },
+      getElementById: function (id) {
+        if (APPROVEFY_PAGE_LEVEL_IDS[id] === true) return realDoc.getElementById(id);
+        return approvefyFindScopedId(root, id);
+      },
+      addEventListener: function (type, fn, opts) {
+        listen(realDoc, type, fn, opts);
+      },
+      removeEventListener: function (type, fn, opts) {
+        realDoc.removeEventListener(type, fn, opts);
+      },
+    };
+    ctx.document = new Proxy(realDoc, {
+      get: function (target, prop) {
+        if (Object.prototype.hasOwnProperty.call(overrides, prop)) return overrides[prop];
+        var value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+      set: function (target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
+    return ctx;
+  }
+
+  /** In-flight /config requests shared by exact URL (shop, locale, form, customer); cache-bust ignored. */
+  var approvefyConfigInflight = {};
+  function approvefyConfigInflightKey(url) {
+    return String(url || '').replace(/&_t=\d+/, '');
+  }
+  function approvefyCloneConfig(data) {
+    if (!data || typeof data !== 'object') return data;
+    try {
+      return JSON.parse(JSON.stringify(data));
+    } catch (eClone) {
+      void eClone;
+      return data;
+    }
+  }
+
+  var approvefyScriptLoads = {};
+  function approvefyLoadScriptOnce(url) {
+    if (!approvefyScriptLoads[url]) {
+      approvefyScriptLoads[url] = new Promise(function (resolve) {
+        var script = document.createElement('script');
+        script.src = url;
+        script.defer = true;
+        script.onload = function () {
+          resolve(true);
+        };
+        script.onerror = function () {
+          delete approvefyScriptLoads[url];
+          resolve(false);
+        };
+        (document.head || document.documentElement).appendChild(script);
+      });
+    }
+    return approvefyScriptLoads[url];
+  }
+
+  var approvefyHistoryListeners = [];
+  var approvefyHistoryWrapped = false;
+  function approvefyOnHistoryChange(fn) {
+    if (!approvefyHistoryWrapped) {
+      approvefyHistoryWrapped = true;
+      try {
+        var wrapHistory = function (methodName) {
+          var original = history[methodName];
+          if (typeof original !== 'function') return;
+          history[methodName] = function () {
+            var result = original.apply(this, arguments);
+            approvefyHistoryListeners.slice().forEach(function (listener) {
+              try {
+                listener();
+              } catch (eHist) {
+                void eHist;
+              }
+            });
+            return result;
+          };
+        };
+        wrapHistory('pushState');
+        wrapHistory('replaceState');
+      } catch (eHistWrap) {
+        void eHistWrap;
+      }
+    }
+    approvefyHistoryListeners.push(fn);
+    return function () {
+      var idx = approvefyHistoryListeners.indexOf(fn);
+      if (idx !== -1) approvefyHistoryListeners.splice(idx, 1);
+    };
+  }
+
+  function bootApprovefyRegistrationRuntime(instanceRoot, instanceSuffix, isPrimaryInstance) {
+    var approvefyInstance = approvefyCreateInstanceContext(instanceRoot || null);
+    // Shadows the global for this closure: lookups stay inside this block (see approvefyCreateInstanceContext).
+    var document = approvefyInstance.document;
+    var approvefyInstanceGlobals = {};
+    if (instanceRoot) approvefyDedupeInstanceIds(instanceRoot, instanceSuffix);
     try {
       var jsFallback = document.querySelector('[data-approvefy-eligibility-fallback]');
       if (jsFallback) jsFallback.setAttribute('hidden', 'hidden');
@@ -650,6 +842,49 @@
     return approvefyConfigAbort ? approvefyConfigAbort.signal : undefined;
   }
   function fetchConfigWithTimeout(url, fetchOpts, timeoutMs) {
+    var opts = fetchOpts || {};
+    var signal = opts.signal;
+    var key = approvefyConfigInflightKey(url);
+    var shared = approvefyConfigInflight[key];
+    if (!shared) {
+      // The shared request never takes a caller's AbortSignal: aborting one block must not cancel another's.
+      shared = fetchConfigNetworkWithTimeout(
+        url,
+        { cache: opts.cache || 'no-store', credentials: opts.credentials || 'same-origin' },
+        timeoutMs
+      );
+      approvefyConfigInflight[key] = shared;
+      var release = function () {
+        if (approvefyConfigInflight[key] === shared) delete approvefyConfigInflight[key];
+      };
+      shared.then(release, release);
+    }
+    var own = shared.then(approvefyCloneConfig);
+    if (!signal) return own;
+    return new Promise(function (resolve, reject) {
+      function onAbort() {
+        var abortErr = new Error('Approvefy config request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      own.then(
+        function (data) {
+          signal.removeEventListener('abort', onAbort);
+          resolve(data);
+        },
+        function (err) {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+  function fetchConfigNetworkWithTimeout(url, fetchOpts, timeoutMs) {
     var ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : CONFIG_FETCH_TIMEOUT_MS;
     return new Promise(function (resolve, reject) {
       var done = false;
@@ -937,19 +1172,9 @@
     if (approvefyI18nModulePromise) return approvefyI18nModulePromise;
     var url = typeof window.__APPROVEFY_I18N_JS_URL === 'string' ? window.__APPROVEFY_I18N_JS_URL.trim() : '';
     if (!url) return Promise.resolve();
-    approvefyI18nModulePromise = new Promise(function (resolve) {
-      var script = document.createElement('script');
-      script.src = url;
-      script.defer = true;
-      script.onload = function () {
-        approvefyApplyLazyI18nPack();
-        resolve();
-      };
-      script.onerror = function () {
-        approvefyI18nModulePromise = null;
-        resolve();
-      };
-      (document.head || document.documentElement).appendChild(script);
+    approvefyI18nModulePromise = approvefyLoadScriptOnce(url).then(function (loaded) {
+      if (loaded) approvefyApplyLazyI18nPack();
+      else approvefyI18nModulePromise = null;
     });
     return approvefyI18nModulePromise;
   }
@@ -1240,6 +1465,12 @@
   // NOT cause a refetch. Locale changes + visibility refresh rebuild the promise.
   var configPromise;
   var configPromiseFormId = readEmbedFormId();
+  /** Only the primary block publishes the page-level prefetch pair read by the embed and checkout guard. */
+  function publishPageConfigPromise(url, promise) {
+    if (!isPrimaryInstance) return;
+    if (url) window.__approvefyConfigPrefetchUrl = url;
+    window.__approvefyConfigPromise = promise;
+  }
   function wireConfigPromise(p, expectedLocale, requestId) {
     return p.then(function (cfg) {
       if (requestId != null && requestId !== localeConfigRequestId) {
@@ -1269,7 +1500,6 @@
     configPromiseFormId = readEmbedFormId();
     var nextUrl = buildApprovefyConfigUrl(expectedLocale, bust);
     configUrl = buildApprovefyConfigUrl(expectedLocale, false);
-    window.__approvefyConfigPrefetchUrl = nextUrl;
     var abortSignal = nextConfigAbortSignal();
     var nextPromise = wireConfigPromise(
       withConfigTimeout(
@@ -1285,7 +1515,7 @@
       expectedLocale,
       requestId
     );
-    window.__approvefyConfigPromise = nextPromise;
+    publishPageConfigPromise(nextUrl, nextPromise);
     configPromise = nextPromise;
     return nextPromise;
   }
@@ -1299,15 +1529,14 @@
     (!resolvedLoggedInCustomerId || prefetchHadCustomerId);
   if (canReusePrefetch) {
     configPromise = wireConfigPromise(
-      withConfigTimeout(window.__approvefyConfigPromise, CONFIG_FETCH_TIMEOUT_MS),
+      withConfigTimeout(window.__approvefyConfigPromise.then(approvefyCloneConfig), CONFIG_FETCH_TIMEOUT_MS),
       locale,
       null
     );
-    window.__approvefyConfigPromise = configPromise;
+    publishPageConfigPromise(null, configPromise);
   } else if (seededConfig && !cfg.customerLoggedIn) {
     configPromise = wireConfigPromise(Promise.resolve(seededConfig), locale, null);
-    window.__approvefyConfigPrefetchUrl = configUrl;
-    window.__approvefyConfigPromise = configPromise;
+    publishPageConfigPromise(configUrl, configPromise);
     if (!canReusePrefetch) {
       // Always revalidate against origin so admin Appearance saves aren't stuck behind CDN/browser cache.
       fetchConfigWithTimeout(
@@ -1338,8 +1567,7 @@
       locale,
       null
     );
-    window.__approvefyConfigPrefetchUrl = configUrl;
-    window.__approvefyConfigPromise = configPromise;
+    publishPageConfigPromise(configUrl, configPromise);
   }
 
   function fetchFreshConfig() {
@@ -1466,7 +1694,7 @@
   function enableLiquidSubmitWhenReady(formEl) {
     if (!formEl) return;
     var btn =
-      formEl.querySelector('#custom-submit-btn') ||
+      approvefyFindScopedId(formEl, 'custom-submit-btn') ||
       formEl.querySelector('[data-approvefy-submit]');
     if (!btn) return;
     btn.removeAttribute('disabled');
@@ -1695,7 +1923,7 @@
       if (isRegistrationFormDirty()) return;
       var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
       if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-      window.__approvefyRegistrationFormMounted = false;
+      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
       init(shop);
     });
   }
@@ -1811,7 +2039,7 @@
           mount.innerHTML = '';
         }
       }
-      window.__approvefyPreserveResolvedUi = false;
+      approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
       paintRegistrationInitializing(null);
       refreshConfigAndForm();
       return;
@@ -1826,7 +2054,7 @@
       .then(function (fresh) {
         if (revalidateSeq !== approvefyInitSeq || !fresh || typeof fresh !== 'object') return;
         if (!registrationIdentityIsStable()) {
-          window.__approvefyPreserveResolvedUi = false;
+          approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
           refreshConfigAndForm();
           return;
         }
@@ -1835,23 +2063,23 @@
           stampResolvedRegistrationUi(preservedState);
           return;
         }
-        window.__approvefyPreserveResolvedUi = nextState !== 'loading_error';
-        window.__approvefyConfigPromise = Promise.resolve(fresh);
-        configPromise = window.__approvefyConfigPromise;
+        approvefyInstanceGlobals.__approvefyPreserveResolvedUi = nextState !== 'loading_error';
+        configPromise = Promise.resolve(fresh);
+        publishPageConfigPromise(null, configPromise);
         var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
         if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        window.__approvefyRegistrationFormMounted = false;
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
         return init(shop);
       })
       .catch(function (err) {
         if (/HTTP 401|HTTP 403/.test(String((err && err.message) || '')) || !registrationIdentityIsStable()) {
-          window.__approvefyPreserveResolvedUi = false;
+          approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
           paintRegistrationLoadError(document.querySelector('[data-approvefy-registration-block]'));
         }
       })
       .then(function () {
         approvefyRevalidateInFlight = false;
-        window.__approvefyPreserveResolvedUi = false;
+        approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
       });
   }
 
@@ -1892,7 +2120,7 @@
       return pair[1];
     });
     var requestId = localeConfigRequestId;
-    window.__approvefyPendingLocaleFieldRestore = {
+    approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore = {
       requestId: requestId,
       snapshot: snapshot,
     };
@@ -1909,7 +2137,7 @@
         }
         var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
         if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        window.__approvefyRegistrationFormMounted = false;
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
         return init(shop);
       })
       .catch(function () {
@@ -1917,9 +2145,9 @@
       })
       .then(function () {
         if (requestId !== localeConfigRequestId) return;
-        var pending = window.__approvefyPendingLocaleFieldRestore;
+        var pending = approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore;
         if (!pending || pending.requestId !== requestId) return;
-        window.__approvefyPendingLocaleFieldRestore = null;
+        approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore = null;
         if (pending.snapshot) {
           try {
             restoreRegistrationFormFieldValues(pending.snapshot);
@@ -1947,36 +2175,20 @@
     syncStorefrontLocaleFromEnvironment();
     scheduleRegistrationRevalidation();
   });
-  window.addEventListener('pageshow', function (ev) {
+  approvefyInstance.listenWindow('pageshow', function (ev) {
     if (ev.persisted) {
       syncStorefrontLocaleFromEnvironment();
       scheduleRegistrationRevalidation();
     }
   });
-  window.addEventListener('popstate', function () {
+  approvefyInstance.listenWindow('popstate', function () {
     syncStorefrontLocaleFromEnvironment();
   });
+  // Block mount/dispose on shopify:section:load / unload is owned by the page-level instance registry.
   document.addEventListener(
     'shopify:section:load',
-    function (ev) {
+    function () {
       syncStorefrontLocaleFromEnvironment();
-      var section = ev && ev.target;
-      if (!section || !section.querySelector) return;
-      var block = section.querySelector('[data-approvefy-registration-block]');
-      if (!block) return;
-      block.removeAttribute('data-approvefy-mounted');
-      window.__approvefyRegistrationFormMounted = false;
-      init(shop);
-    },
-    false
-  );
-  document.addEventListener(
-    'shopify:section:unload',
-    function (ev) {
-      var section = ev && ev.target;
-      if (!section || !section.querySelector) return;
-      if (!section.querySelector('[data-approvefy-registration-block]')) return;
-      window.__approvefyRegistrationFormMounted = false;
     },
     false
   );
@@ -1987,6 +2199,9 @@
     htmlLangObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['lang'],
+    });
+    approvefyInstance.cleanups.push(function () {
+      htmlLangObserver.disconnect();
     });
   } catch (eObs) {
     void eObs;
@@ -2024,26 +2239,8 @@
     },
     true
   );
-  // Localized path changes via History API (Markets / some language pickers).
-  try {
-    var wrapHistory = function (methodName) {
-      var original = history[methodName];
-      if (typeof original !== 'function') return;
-      history[methodName] = function () {
-        var result = original.apply(this, arguments);
-        try {
-          syncStorefrontLocaleFromEnvironment();
-        } catch (eHist) {
-          void eHist;
-        }
-        return result;
-      };
-    };
-    wrapHistory('pushState');
-    wrapHistory('replaceState');
-  } catch (eHistWrap) {
-    void eHistWrap;
-  }
+  // Localized path changes via History API (Markets / some language pickers); wrapped once per page.
+  approvefyInstance.cleanups.push(approvefyOnHistoryChange(syncStorefrontLocaleFromEnvironment));
 
   var COUNTRY_PHONES = [{c:'AF',d:'+93'},{c:'AL',d:'+355'},{c:'DZ',d:'+213'},{c:'AD',d:'+376'},{c:'AO',d:'+244'},{c:'AG',d:'+1268'},{c:'AR',d:'+54'},{c:'AM',d:'+374'},{c:'AU',d:'+61'},{c:'AT',d:'+43'},{c:'AZ',d:'+994'},{c:'BS',d:'+1242'},{c:'BH',d:'+973'},{c:'BD',d:'+880'},{c:'BB',d:'+1246'},{c:'BY',d:'+375'},{c:'BE',d:'+32'},{c:'BZ',d:'+501'},{c:'BJ',d:'+229'},{c:'BT',d:'+975'},{c:'BO',d:'+591'},{c:'BA',d:'+387'},{c:'BW',d:'+267'},{c:'BR',d:'+55'},{c:'BN',d:'+673'},{c:'BG',d:'+359'},{c:'BF',d:'+226'},{c:'BI',d:'+257'},{c:'KH',d:'+855'},{c:'CM',d:'+237'},{c:'CA',d:'+1'},{c:'CV',d:'+238'},{c:'CF',d:'+236'},{c:'TD',d:'+235'},{c:'CL',d:'+56'},{c:'CN',d:'+86'},{c:'CO',d:'+57'},{c:'KM',d:'+269'},{c:'CG',d:'+242'},{c:'CD',d:'+243'},{c:'CR',d:'+506'},{c:'CI',d:'+225'},{c:'HR',d:'+385'},{c:'CU',d:'+53'},{c:'CY',d:'+357'},{c:'CZ',d:'+420'},{c:'DK',d:'+45'},{c:'DJ',d:'+253'},{c:'DM',d:'+1767'},{c:'DO',d:'+1809'},{c:'EC',d:'+593'},{c:'EG',d:'+20'},{c:'SV',d:'+503'},{c:'GQ',d:'+240'},{c:'ER',d:'+291'},{c:'EE',d:'+372'},{c:'SZ',d:'+268'},{c:'ET',d:'+251'},{c:'FJ',d:'+679'},{c:'FI',d:'+358'},{c:'FR',d:'+33'},{c:'GA',d:'+241'},{c:'GM',d:'+220'},{c:'GE',d:'+995'},{c:'DE',d:'+49'},{c:'GH',d:'+233'},{c:'GR',d:'+30'},{c:'GD',d:'+1473'},{c:'GT',d:'+502'},{c:'GN',d:'+224'},{c:'GW',d:'+245'},{c:'GY',d:'+592'},{c:'HT',d:'+509'},{c:'HN',d:'+504'},{c:'HK',d:'+852'},{c:'HU',d:'+36'},{c:'IS',d:'+354'},{c:'IN',d:'+91'},{c:'ID',d:'+62'},{c:'IR',d:'+98'},{c:'IQ',d:'+964'},{c:'IE',d:'+353'},{c:'IL',d:'+972'},{c:'IT',d:'+39'},{c:'JM',d:'+1876'},{c:'JP',d:'+81'},{c:'JO',d:'+962'},{c:'KZ',d:'+7'},{c:'KE',d:'+254'},{c:'KI',d:'+686'},{c:'KP',d:'+850'},{c:'KR',d:'+82'},{c:'KW',d:'+965'},{c:'KG',d:'+996'},{c:'LA',d:'+856'},{c:'LV',d:'+371'},{c:'LB',d:'+961'},{c:'LS',d:'+266'},{c:'LR',d:'+231'},{c:'LY',d:'+218'},{c:'LI',d:'+423'},{c:'LT',d:'+370'},{c:'LU',d:'+352'},{c:'MO',d:'+853'},{c:'MG',d:'+261'},{c:'MW',d:'+265'},{c:'MY',d:'+60'},{c:'MV',d:'+960'},{c:'ML',d:'+223'},{c:'MT',d:'+356'},{c:'MH',d:'+692'},{c:'MR',d:'+222'},{c:'MU',d:'+230'},{c:'MX',d:'+52'},{c:'FM',d:'+691'},{c:'MD',d:'+373'},{c:'MC',d:'+377'},{c:'MN',d:'+976'},{c:'ME',d:'+382'},{c:'MA',d:'+212'},{c:'MZ',d:'+258'},{c:'MM',d:'+95'},{c:'NA',d:'+264'},{c:'NR',d:'+674'},{c:'NP',d:'+977'},{c:'NL',d:'+31'},{c:'NZ',d:'+64'},{c:'NI',d:'+505'},{c:'NE',d:'+227'},{c:'NG',d:'+234'},{c:'MK',d:'+389'},{c:'NO',d:'+47'},{c:'OM',d:'+968'},{c:'PK',d:'+92'},{c:'PW',d:'+680'},{c:'PA',d:'+507'},{c:'PG',d:'+675'},{c:'PY',d:'+595'},{c:'PE',d:'+51'},{c:'PH',d:'+63'},{c:'PL',d:'+48'},{c:'PT',d:'+351'},{c:'PR',d:'+1787'},{c:'QA',d:'+974'},{c:'RO',d:'+40'},{c:'RU',d:'+7'},{c:'RW',d:'+250'},{c:'KN',d:'+1869'},{c:'LC',d:'+1758'},{c:'VC',d:'+1784'},{c:'WS',d:'+685'},{c:'SM',d:'+378'},{c:'ST',d:'+239'},{c:'SA',d:'+966'},{c:'SN',d:'+221'},{c:'RS',d:'+381'},{c:'SC',d:'+248'},{c:'SL',d:'+232'},{c:'SG',d:'+65'},{c:'SK',d:'+421'},{c:'SI',d:'+386'},{c:'SB',d:'+677'},{c:'SO',d:'+252'},{c:'ZA',d:'+27'},{c:'SS',d:'+211'},{c:'ES',d:'+34'},{c:'LK',d:'+94'},{c:'SD',d:'+249'},{c:'SR',d:'+597'},{c:'SE',d:'+46'},{c:'CH',d:'+41'},{c:'SY',d:'+963'},{c:'TW',d:'+886'},{c:'TJ',d:'+992'},{c:'TZ',d:'+255'},{c:'TH',d:'+66'},{c:'TL',d:'+670'},{c:'TG',d:'+228'},{c:'TO',d:'+676'},{c:'TT',d:'+1868'},{c:'TN',d:'+216'},{c:'TR',d:'+90'},{c:'TM',d:'+993'},{c:'TV',d:'+688'},{c:'UG',d:'+256'},{c:'UA',d:'+380'},{c:'AE',d:'+971'},{c:'GB',d:'+44'},{c:'US',d:'+1'},{c:'UY',d:'+598'},{c:'UZ',d:'+998'},{c:'VU',d:'+678'},{c:'VA',d:'+379'},{c:'VE',d:'+58'},{c:'VN',d:'+84'},{c:'YE',d:'+967'},{c:'ZM',d:'+260'},{c:'ZW',d:'+263'},{c:'XK',d:'+383'}];
   // Display names: Intl.DisplayNames via getLocalizedCountryName(iso, iso).
@@ -4062,7 +4259,7 @@
   function paintRegistrationInitializing(inlineRootEl) {
     var mount = registrationMountEl(inlineRootEl);
     if (!mount) return;
-    if (window.__approvefyPreserveResolvedUi && mount.getAttribute('data-approvefy-resolved-state')) return;
+    if (approvefyInstanceGlobals.__approvefyPreserveResolvedUi && mount.getAttribute('data-approvefy-resolved-state')) return;
     var root = liquidRegistrationRoot(mount) || mount.querySelector('[data-approvefy-registration-root]') || mount;
     if (root) {
       root.setAttribute('data-approvefy-awaiting-eligibility', '1');
@@ -4210,7 +4407,7 @@
       liquidSnapshot &&
       (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
     );
-    if (cfg.customerLoggedIn && !window.__approvefyPreserveResolvedUi) {
+    if (cfg.customerLoggedIn && !approvefyInstanceGlobals.__approvefyPreserveResolvedUi) {
       paintRegistrationInitializing(inlineRoot);
     }
     if (liquidFirstMode && inlineRoot) {
@@ -4238,7 +4435,7 @@
       }
       if (inlineRoot.getAttribute('data-approvefy-mounted') === '1' && mountedFormId !== activeFormId) {
         inlineRoot.removeAttribute('data-approvefy-mounted');
-        window.__approvefyRegistrationFormMounted = false;
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
         clearStoredApprovalConfigCache();
         rebuildConfigPromise();
       }
@@ -4246,7 +4443,7 @@
     if (configPromiseFormId !== selectedFormId) {
       rebuildConfigPromise();
     }
-    if (!isInline && window.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
+    if (!isInline && approvefyInstanceGlobals.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
       if (isRegistrationFormDirty()) return;
     }
 
@@ -4285,8 +4482,8 @@
       if (config) {
         hasConfig = true;
         liquidEnhanceOnly = true;
-        window.__registrationFormType = (config.formType || '').toLowerCase();
-        window.__registrationFormSteps = 1;
+        approvefyInstanceGlobals.__registrationFormType = (config.formType || '').toLowerCase();
+        approvefyInstanceGlobals.__registrationFormSteps = 1;
         if (config.translations && typeof config.translations === 'object') {
           backendTranslations = config.translations;
         }
@@ -4365,15 +4562,15 @@
       rememberCollectRegistrationPassword(config);
       var embedFormId = readEmbedFormId();
       if (config.formPlanLocked) {
-        window.__approvefyFormPlanLockedMessage =
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage =
           (typeof config.formPlanLockedMessage === 'string' && config.formPlanLockedMessage.trim()) ||
           'This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.';
       } else if (config.formNotFound && embedFormId) {
-        window.__approvefyFormPlanLockedMessage = isShopifyDesignMode()
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage = isShopifyDesignMode()
           ? 'Form ID "' + embedFormId + '" was not found or is disabled. Copy an enabled Form ID from Approvefy → Form Configuration, or leave Form ID blank for the default form.'
           : t('formUnavailable');
       } else {
-        window.__approvefyFormPlanLockedMessage = '';
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage = '';
       }
       if (config.shopCountryCode) shopCountryCode = config.shopCountryCode;
       if (config.marketCountryCodes) {
@@ -4411,8 +4608,8 @@
           const formResult = buildFormFieldsHTML(config.fields, config);
           formFieldsHTML = formResult.html;
           hasConfig = formFieldsHTML.length > 0;
-          window.__registrationFormSteps = formResult.steps;
-          window.__registrationFormType = formType;
+          approvefyInstanceGlobals.__registrationFormSteps = formResult.steps;
+          approvefyInstanceGlobals.__registrationFormType = formType;
         }
       }
     } catch (e) {
@@ -4529,7 +4726,7 @@
           (readEmbedFormId() || !mountEmpty.querySelector('[data-approvefy-liquid-rendered="1"]'))
         ) {
           var planLockedMsg =
-            window.__approvefyFormPlanLockedMessage ||
+            approvefyInstanceGlobals.__approvefyFormPlanLockedMessage ||
             (config && typeof config.formPlanLockedMessage === 'string' ? config.formPlanLockedMessage : '');
           mountEmpty.innerHTML =
             '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
@@ -4579,7 +4776,7 @@
       }
     }
 
-    const stepCount = window.__registrationFormSteps || 1;
+    const stepCount = approvefyInstanceGlobals.__registrationFormSteps || 1;
     var initialStepPct = stepCount > 1 ? Math.min(100, Math.round((1 / stepCount) * 100)) : 0;
     var showStorefrontStepProgress = stepCount > 1 && config && config.showProgressBar !== false;
     var stepNavHTML = '';
@@ -4640,7 +4837,7 @@
     var hasThemeBlockCopy = !!(blockHeading || blockDescription);
     var skipFormHeader =
       isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
-    var isCompanyForm = (config && config.formType || window.__registrationFormType || '').toLowerCase() === 'company';
+    var isCompanyForm = (config && config.formType || approvefyInstanceGlobals.__registrationFormType || '').toLowerCase() === 'company';
     var BUILTIN_EN_COMPANY_HEADING = 'B2B Company';
     var BUILTIN_EN_COMPANY_DESC =
       'Please fill out the information below to register your company. Your application will be reviewed by our team.';
@@ -5698,6 +5895,7 @@
 
       container.outerHTML = formHTML;
     }
+    if (instanceRoot) approvefyDedupeInstanceIds(instanceRoot, instanceSuffix);
     setApprovefyFormActiveState(true, isInline ? inlineRoot : null);
     var mountedAuthRoot =
       (isInline && inlineRoot ? getRegistrationContainerElement(inlineRoot) : null) ||
@@ -5722,7 +5920,7 @@
     if (isRegisterPage) {
       reconcileRegisterPageSectionBlocks();
     }
-    window.__approvefyRegistrationFormMounted = true;
+    approvefyInstanceGlobals.__approvefyRegistrationFormMounted = true;
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
         window.requestAnimationFrame(injectGoogleFontDeferred);
@@ -5797,7 +5995,7 @@
       console.warn('[Approvefy] conditional logic init skipped', condErr);
     }
     
-    const currentStepCount = window.__registrationFormSteps || 1;
+    const currentStepCount = approvefyInstanceGlobals.__registrationFormSteps || 1;
     var updateStepUI;
     if (currentStepCount > 1) {
       let currentStep = 1;
@@ -6557,11 +6755,16 @@
           approvefyRepositionOpenDropdowns();
         });
       };
-      window.addEventListener('resize', schedule);
-      window.addEventListener('scroll', schedule, true);
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', schedule);
-        window.visualViewport.addEventListener('scroll', schedule);
+      approvefyInstance.listenWindow('resize', schedule);
+      approvefyInstance.listenWindow('scroll', schedule, true);
+      var viewport = window.visualViewport;
+      if (viewport) {
+        viewport.addEventListener('resize', schedule);
+        viewport.addEventListener('scroll', schedule);
+        approvefyInstance.cleanups.push(function () {
+          viewport.removeEventListener('resize', schedule);
+          viewport.removeEventListener('scroll', schedule);
+        });
       }
       document.addEventListener('toggle', function(e) {
         // Close when a theme modal/details overlay opens.
@@ -7218,9 +7421,9 @@
           t.setAttribute('aria-expanded', 'false');
         });
       }
-      // Phase 13I: document/window listeners once per page (multi-form safe).
-      if (!window.__approvefySelectDropdownGlobalsBound) {
-        window.__approvefySelectDropdownGlobalsBound = true;
+      // Phase 13I: document/window listeners once per block instance, removed when the instance is disposed.
+      if (!approvefyInstanceGlobals.__approvefySelectDropdownGlobalsBound) {
+        approvefyInstanceGlobals.__approvefySelectDropdownGlobalsBound = true;
         document.addEventListener('click', function(e) {
           if (approvefyDropdownCloseGuardActive()) return;
           if (approvefyIsDropdownSearchTarget(e.target)) return;
@@ -7235,12 +7438,12 @@
             });
           }
         });
-        window.addEventListener('resize', function() {
+        approvefyInstance.listenWindow('resize', function() {
           if (document.querySelector('.custom-select-list.open')) {
             approvefyRepositionOpenDropdowns();
           }
         });
-        window.addEventListener('scroll', function(e) {
+        approvefyInstance.listenWindow('scroll', function(e) {
           if (approvefyDropdownCloseGuardActive()) {
             approvefyRepositionOpenDropdowns();
             return;
@@ -7314,8 +7517,8 @@
         });
       }
       // Phase 13I: bind document/window handlers once (avoids listener growth on re-init).
-      if (!window.__approvefyCountryDropdownGlobalsBound) {
-        window.__approvefyCountryDropdownGlobalsBound = true;
+      if (!approvefyInstanceGlobals.__approvefyCountryDropdownGlobalsBound) {
+        approvefyInstanceGlobals.__approvefyCountryDropdownGlobalsBound = true;
         document.addEventListener('click', function(e) {
           if (approvefyDropdownCloseGuardActive()) return;
           if (approvefyIsDropdownSearchTarget(e.target)) return;
@@ -7330,12 +7533,12 @@
             });
           }
         });
-        window.addEventListener('resize', function() {
+        approvefyInstance.listenWindow('resize', function() {
           if (document.querySelector('.custom-country-select-list.open')) {
             approvefyRepositionOpenDropdowns();
           }
         });
-        window.addEventListener('scroll', function(e) {
+        approvefyInstance.listenWindow('scroll', function(e) {
           if (approvefyDropdownCloseGuardActive() || approvefyDropdownSearchIsFocused()) {
             approvefyRepositionOpenDropdowns();
             return;
@@ -8247,36 +8450,166 @@
     }
   }
 
+  return {
+    root: instanceRoot || null,
+    primary: !!isPrimaryInstance,
+    reinit: function () {
+      var block = document.querySelector('[data-approvefy-registration-block]');
+      if (block) block.removeAttribute('data-approvefy-mounted');
+      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+      return init(shop);
+    },
+    dispose: function () {
+      // Bumping both sequences makes every pending init / config continuation of this block a no-op.
+      approvefyInitSeq++;
+      localeConfigRequestId++;
+      try {
+        if (approvefyConfigAbort) approvefyConfigAbort.abort();
+      } catch (eAbortDispose) {
+        void eAbortDispose;
+      }
+      if (approvefyRevalidateTimer) clearTimeout(approvefyRevalidateTimer);
+      approvefyRevalidateTimer = 0;
+      approvefyInstance.cleanups.splice(0).forEach(function (cleanup) {
+        try {
+          cleanup();
+        } catch (eCleanup) {
+          void eCleanup;
+        }
+      });
+    },
+  };
+  }
+
+  /** Live runtime instances: one per Registration Form block, or one page-level instance. */
+  var approvefyInstances = [];
+  var approvefyInstanceSeq = 0;
+
+  function approvefyRuntimeAllowed() {
+    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return false;
+    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return false;
+    if (window.__approvefyRegistrationAssetsEnabled === false) return false;
+    return hasApprovefyMountOrRegisterPage();
+  }
+
+  function approvefyIsAccountRegisterPath() {
+    return String(window.location.pathname || '').toLowerCase().indexOf('/account/register') !== -1;
+  }
+
+  function disposeApprovefyInstance(inst) {
+    try {
+      inst.dispose();
+    } catch (eDispose) {
+      void eDispose;
+    }
+    if (inst.root && inst.root.__approvefyRuntimeInstance === inst) inst.root.__approvefyRuntimeInstance = null;
+  }
+
+  function pruneApprovefyInstances(shouldDispose) {
+    approvefyInstances = approvefyInstances.filter(function (inst) {
+      var drop = (inst.root && !inst.root.isConnected) || (shouldDispose && shouldDispose(inst));
+      if (drop) disposeApprovefyInstance(inst);
+      return !drop;
+    });
+  }
+
+  function showApprovefyBlockFallback(block) {
+    try {
+      var loading = block && block.querySelector('[data-approvefy-eligibility-loading]');
+      if (loading) loading.setAttribute('hidden', 'hidden');
+      var fallback = block && block.querySelector('[data-approvefy-eligibility-fallback]');
+      if (fallback) fallback.removeAttribute('hidden');
+    } catch (eBlockFallback) {
+      void eBlockFallback;
+    }
+  }
+
+  function bootApprovefyInstance(root) {
+    var hasPrimary = approvefyInstances.some(function (inst) {
+      return inst.primary;
+    });
+    var inst = bootApprovefyRegistrationRuntime(root, root ? 'afy' + ++approvefyInstanceSeq : '', !hasPrimary);
+    approvefyInstances.push(inst);
+    if (root) root.__approvefyRuntimeInstance = inst;
+    return inst;
+  }
+
+  /** Boots every unmounted block (or the page-level instance) and disposes instances whose block is gone. */
+  function mountApprovefyRegistrationInstances() {
+    pruneApprovefyInstances(null);
+    var blocks = Array.prototype.slice.call(document.querySelectorAll('[data-approvefy-registration-block]'));
+    // /account/register: the app embed renders one page-level form and hides section blocks.
+    if (approvefyIsAccountRegisterPath() || !blocks.length) {
+      if (!approvefyInstances.length) bootApprovefyInstance(null);
+      return { booted: 1, failed: 0 };
+    }
+    pruneApprovefyInstances(function (inst) {
+      return !inst.root;
+    });
+    var booted = 0;
+    var failed = 0;
+    blocks.forEach(function (block) {
+      var existing = block.__approvefyRuntimeInstance;
+      if (existing && approvefyInstances.indexOf(existing) !== -1) return;
+      try {
+        bootApprovefyInstance(block);
+        booted++;
+      } catch (eBlockBoot) {
+        failed++;
+        showApprovefyBlockFallback(block);
+      }
+    });
+    return { booted: booted, failed: failed };
+  }
+
   var approvefyDesignMountTimer = null;
   function scheduleDesignPreviewInit() {
     clearTimeout(approvefyDesignMountTimer);
     approvefyDesignMountTimer = setTimeout(function () {
-      var pendingMount = document.querySelector(
-        '[data-approvefy-registration-block]:not([data-approvefy-mounted="1"])'
-      );
-      if (pendingMount) init(shop);
+      try {
+        mountApprovefyRegistrationInstances();
+      } catch (eDesignMount) {
+        void eDesignMount;
+      }
     }, 250);
   }
 
-  if (isShopifyDesignMode()) {
-    document.addEventListener('shopify:section:load', scheduleDesignPreviewInit);
-    var approvefyDesignMountObserver = new MutationObserver(scheduleDesignPreviewInit);
-    var observeRoot =
-      document.querySelector('[data-approvefy-registration-block]') ||
-      document.getElementById('MainContent') ||
-      document.body ||
-      document.documentElement;
-    if (observeRoot) {
-      approvefyDesignMountObserver.observe(observeRoot, { childList: true, subtree: true });
+  function bindApprovefyInstanceLifecycle() {
+    document.addEventListener('shopify:section:unload', function (ev) {
+      var section = ev && ev.target;
+      if (!section || !section.contains) return;
+      pruneApprovefyInstances(function (inst) {
+        return !!(inst.root && section.contains(inst.root));
+      });
+    });
+    document.addEventListener('shopify:section:load', function (ev) {
+      var section = ev && ev.target;
+      if (!section || !section.querySelector || !section.querySelector('[data-approvefy-registration-block]')) return;
+      if (approvefyIsAccountRegisterPath()) {
+        approvefyInstances.forEach(function (inst) {
+          if (!inst.root) inst.reinit();
+        });
+        return;
+      }
+      mountApprovefyRegistrationInstances();
+    });
+    if (isShopifyDesignModeEarly() && typeof MutationObserver === 'function') {
+      var approvefyDesignMountObserver = new MutationObserver(scheduleDesignPreviewInit);
+      var observeRoot = document.getElementById('MainContent') || document.body || document.documentElement;
+      if (observeRoot) {
+        approvefyDesignMountObserver.observe(observeRoot, { childList: true, subtree: true });
+      }
     }
-  }
-
   }
 
   function runApprovefyRegistrationBoot() {
     try {
-      bootApprovefyRegistrationRuntime();
-      if (window.__approvefyRegistrationScriptLoaded) window.__approvefyRegistrationRuntimeReady = true;
+      if (window.__approvefyRegistrationScriptLoaded || !approvefyRuntimeAllowed()) return;
+      window.__approvefyRegistrationScriptLoaded = true;
+      var result = mountApprovefyRegistrationInstances();
+      bindApprovefyInstanceLifecycle();
+      if (result.failed && !result.booted) throw new Error('Approvefy registration runtime failed to boot');
+      window.__approvefyRegistrationRuntimeReady = true;
     } catch (eBoot) {
       window.__approvefyRegistrationScriptLoaded = window.__approvefyRegistrationRuntimeReady = false;
       try {

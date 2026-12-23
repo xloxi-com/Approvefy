@@ -444,6 +444,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = { URL, URLSearchParams, window: { location: { pathname: "/", origin: "https://example.myshopify.com" } } };
@@ -494,6 +496,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = {

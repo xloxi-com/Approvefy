@@ -182,7 +182,8 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   padding: 4px 0 8px 0;
 }
 [data-approvefy-registration-root] .approvefy-login-panel[hidden],
-[data-approvefy-registration-root] #approvefy-panel-register[hidden] {
+[data-approvefy-registration-root] #approvefy-panel-register[hidden],
+[data-approvefy-registration-root] [data-approvefy-scoped-id="approvefy-panel-register"][hidden] {
   display: none !important;
 }
 [data-approvefy-registration-root] .approvefy-login-panel__title {
@@ -441,7 +442,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   text-align: center;
 }
 
-.custom-loading-row, #btn-loading.custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.custom-loading-row, #btn-loading.custom-btn-loading, [data-approvefy-scoped-id="btn-loading"].custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .custom-btn-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff; animation: custom-spin 0.65s linear infinite; flex-shrink: 0; }
 @keyframes custom-spin { to { transform: rotate(360deg); } }
 
