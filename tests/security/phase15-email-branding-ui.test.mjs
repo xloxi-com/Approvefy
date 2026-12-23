@@ -233,11 +233,11 @@ test("safe logo URL validation, saved layout restoration, and renderer still sha
 test("storefront assets unchanged by branding UI work", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  // Reviewed storefront growth: explicit Form ID selection + multi-instance registration runtime.
-  assert.equal(js.length, 191090);
+  // Reviewed storefront growth: Form ID selection + multi-instance runtime (+61 B hardening).
+  assert.equal(js.length, 191151);
   // Intentional first-paint CSS plus scoped-id selectors for repeated blocks; keep the exact pin.
   assert.equal(css.length, 50854);
-  assert.equal(zlib.gzipSync(js).length, 54565);
+  assert.equal(zlib.gzipSync(js).length, 54618);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

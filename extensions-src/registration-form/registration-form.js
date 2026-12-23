@@ -528,7 +528,6 @@
     // Shadows the global for this closure: lookups stay inside this block (see approvefyCreateInstanceContext).
     var document = approvefyInstance.document;
     var approvefyInstanceGlobals = {};
-    if (instanceRoot) approvefyDedupeInstanceIds(instanceRoot, instanceSuffix);
     try {
       var jsFallback = document.querySelector('[data-approvefy-eligibility-fallback]');
       if (jsFallback) jsFallback.setAttribute('hidden', 'hidden');
@@ -1844,17 +1843,19 @@
     ) {
       return;
     }
-    var existing = document.getElementById('customer-approval-theme-style');
-    if (existing) {
-      while (existing.firstChild) existing.removeChild(existing.firstChild);
-      existing.appendChild(document.createTextNode(scopedCss));
-      return;
+    upsertPageThemeCss(scopedCss);
+  }
+
+  /** Appearance CSS is shop-level: one <style> in <head> serves every block and outlives block unloads. */
+  function upsertPageThemeCss(scopedCss) {
+    var styleEl = document.getElementById('customer-approval-theme-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'customer-approval-theme-style';
     }
-    var styleEl = document.createElement('style');
-    styleEl.id = 'customer-approval-theme-style';
-    styleEl.type = 'text/css';
-    styleEl.appendChild(document.createTextNode(scopedCss));
-    document.head.appendChild(styleEl);
+    if (styleEl.textContent !== scopedCss) styleEl.textContent = scopedCss;
+    styleEl.setAttribute('data-approvefy-appearance-source', 'network');
+    if (styleEl.parentNode !== document.head) document.head.appendChild(styleEl);
   }
 
   function setApprovefyFormActiveState(active, inlineRoot) {
@@ -5828,31 +5829,33 @@
         /* ignore */
       }
     } else {
-      var existingThemeStyle = document.getElementById('customer-approval-theme-style');
-      if (existingThemeStyle) existingThemeStyle.remove();
-      if (backendCustomCss && typeof backendCustomCss === 'string' && backendCustomCss.trim().length > 0) {
-        try {
-          var styleEl = document.createElement('style');
-          styleEl.id = 'customer-approval-theme-style';
-          styleEl.type = 'text/css';
-          styleEl.appendChild(document.createTextNode(scopeThemeCssToForm(backendCustomCss)));
-          document.head.appendChild(styleEl);
-        } catch (e) {
-          /* ignore */
+      try {
+        if (backendCustomCss && typeof backendCustomCss === 'string' && backendCustomCss.trim().length > 0) {
+          upsertPageThemeCss(scopeThemeCssToForm(backendCustomCss));
+        } else {
+          var existingThemeStyle = document.getElementById('customer-approval-theme-style');
+          if (existingThemeStyle) existingThemeStyle.remove();
         }
+      } catch (e) {
+        /* ignore */
       }
     }
 
     function injectGoogleFontDeferred() {
       var existingFontLink = document.getElementById('customer-approval-google-font');
+      var hasFont = !!(config.googleFont && typeof config.googleFont === 'string' && config.googleFont.trim().length > 0);
+      var href = hasFont
+        ? 'https://fonts.googleapis.com/css2?family=' + config.googleFont.trim().replace(/\s+/g, '+') + ':wght@400;500;600;700&display=swap'
+        : '';
+      // Same font for every block: keep the loaded stylesheet instead of re-fetching it per instance.
+      if (existingFontLink && existingFontLink.getAttribute('href') === href) return;
       if (existingFontLink) existingFontLink.remove();
-      if (!(config.googleFont && typeof config.googleFont === 'string' && config.googleFont.trim().length > 0)) return;
+      if (!hasFont) return;
       try {
-        var fontFamilyParam = config.googleFont.trim().replace(/\s+/g, '+');
         var fontLink = document.createElement('link');
         fontLink.id = 'customer-approval-google-font';
         fontLink.rel = 'stylesheet';
-        fontLink.href = 'https://fonts.googleapis.com/css2?family=' + fontFamilyParam + ':wght@400;500;600;700&display=swap';
+        fontLink.href = href;
         document.head.appendChild(fontLink);
       } catch (e) {
         /* ignore */
@@ -8470,6 +8473,15 @@
       }
       if (approvefyRevalidateTimer) clearTimeout(approvefyRevalidateTimer);
       approvefyRevalidateTimer = 0;
+      // Open dropdown panels are ported to <body>; drop the ones whose home was inside this block.
+      if (instanceRoot) {
+        document.querySelectorAll('.approvefy-dropdown-ported').forEach(function (list) {
+          var home = list._approvefyHome;
+          if (home && home.parent && instanceRoot.contains(home.parent) && list.parentNode) {
+            list.parentNode.removeChild(list);
+          }
+        });
+      }
       approvefyInstance.cleanups.splice(0).forEach(function (cleanup) {
         try {
           cleanup();

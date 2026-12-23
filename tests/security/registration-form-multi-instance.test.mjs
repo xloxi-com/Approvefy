@@ -100,6 +100,7 @@ class FakeElement extends FakeEventTarget {
     this.attrs.delete(n);
   }
   appendChild(child) {
+    if (child.parentNode) child.parentNode.children.splice(child.parentNode.children.indexOf(child), 1);
     child.parentNode = this;
     this.children.push(child);
     return child;
@@ -138,8 +139,10 @@ function el(tag, attrs, children) {
 
 function makePage(blocks) {
   const html = new FakeDocumentRoot("html");
+  const head = el("head");
   const body = el("body");
   const main = el("main", { id: "MainContent" });
+  html.appendChild(head);
   html.appendChild(body);
   body.appendChild(main);
   blocks.forEach((b) => main.appendChild(b));
@@ -147,13 +150,13 @@ function makePage(blocks) {
   Object.assign(doc, {
     documentElement: html,
     body,
-    head: el("head"),
+    head,
     querySelector: (sel) => html.querySelector(sel),
     querySelectorAll: (sel) => html.querySelectorAll(sel),
     getElementById: (id) => html.querySelector(`[id="${id}"]`),
     createElement: (tag) => el(tag),
   });
-  return { doc, html, body, main };
+  return { doc, html, head, body, main };
 }
 
 /** One rendered block with the ids the Liquid snippet / JS renderer emit without a block suffix. */
@@ -217,7 +220,12 @@ describe("Liquid output for two blocks with the same Form ID", () => {
                 formId: "form_default",
                 formType: "wholesale",
                 revision: "r1",
-                fields: [{ type: "email", label: "Email", name: "email", required: true }],
+                appearanceCss: "[data-approvefy-registration-root]{--x:1}",
+                fields: [
+                  { type: "email", label: "Email", name: "email", required: true },
+                  { type: "phone", label: "Phone", name: "phone" },
+                  { type: "file", label: "Certificate", name: "certificate" },
+                ],
                 translations: { en: {} },
               },
             },
@@ -228,23 +236,37 @@ describe("Liquid output for two blocks with the same Form ID", () => {
     });
   }
 
-  test("structural ids are block-suffixed; only leaf ids repeat and are deduped at runtime", async () => {
-    const ids = (html) => [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
-    const a = ids(await renderBlock("b1"));
-    const b = ids(await renderBlock("b2"));
-    assert.ok(a.length > 0);
-    const shared = a.filter((id) => b.includes(id));
-    for (const id of shared) {
-      assert.match(
-        id,
-        /^(btn-text|btn-loading|phone-field-error|file-zone-\d+(-error)?|customer-approval-theme-style|afy_hp_extra)$/,
-        `unexpected shared id ${id}`,
-      );
+  const ids = (html) => [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+
+  test("ids are unique across blocks before any JavaScript runs", async () => {
+    const htmlA = await renderBlock("b1");
+    const htmlB = await renderBlock("b2");
+    const a = ids(htmlA);
+    const b = ids(htmlB);
+    assert.equal(new Set(a).size, a.length, "no duplicate ids inside one block");
+    // The appearance <style> repeats by design; its inline script keeps one while the page parses.
+    assert.deepEqual(a.filter((id) => b.includes(id)), ["customer-approval-theme-style"]);
+    assert.match(htmlA, /styles\[i\][\s\S]{0,200}other\.remove\(\)/);
+    for (const id of ["btn-text--b1", "btn-loading--b1", "phone-field--b1-error", "file-zone-2--b1", "file-zone-2--b1-error"]) {
+      assert.ok(a.includes(id), `missing ${id}`);
     }
-    for (const prefix of ["custom-registration-form", "custom-registration-container", "approvefy-storefront-snapshot"]) {
-      assert.ok(a.some((id) => id.startsWith(prefix) && id.endsWith("b1")), `${prefix} suffixed for b1`);
-      assert.ok(!b.some((id) => id.endsWith("b1")), "block 2 never reuses block 1 suffixed ids");
+  });
+
+  test("suffixed Liquid ids keep their runtime lookup keys and label pairing", async () => {
+    const html = await renderBlock("b1");
+    assert.match(html, /id="btn-text--b1" data-approvefy-scoped-id="btn-text"/);
+    assert.match(html, /id="btn-loading--b1" data-approvefy-scoped-id="btn-loading"/);
+    assert.match(html, /id="phone-field--b1-error" data-approvefy-scoped-id="phone-field-error"/);
+    for (const [, target] of html.matchAll(/\sfor="([^"]+)"/g)) {
+      assert.ok(ids(html).includes(target), `label for="${target}" has no matching id`);
     }
+  });
+
+  test("page-level form without a block id keeps the legacy ids", async () => {
+    const html = await renderBlock("");
+    assert.match(html, /id="btn-text" data-approvefy-scoped-id="btn-text"/);
+    assert.match(html, /id="phone-field-error"/);
+    assert.match(html, /id="file-zone-2"/);
   });
 });
 
@@ -547,6 +569,60 @@ describe("Runtime contracts", () => {
     const writes = runtimeSrc.match(/window\.__approvefyConfigPromise\s*=(?!=)/g) || [];
     assert.equal(writes.length, 1, "the publish helper is the only writer");
     assert.match(runtimeSrc, /window\.__approvefyConfigPromise\.then\(approvefyCloneConfig\)/);
+  });
+
+  test("shop appearance CSS is one <style> in <head>, rewritten only when it changes", () => {
+    const b1 = registrationBlock("b1", "form_a");
+    const liquidStyle = el("style", { id: "customer-approval-theme-style", "data-approvefy-liquid-css": "" });
+    let css = ".snap{}";
+    let writes = 0;
+    Object.defineProperty(liquidStyle, "textContent", {
+      get: () => css,
+      set: (v) => {
+        css = v;
+        writes++;
+      },
+    });
+    b1.appendChild(liquidStyle);
+    const page = makePage([b1]);
+    const upsert = new Function("document", `${extractFunctions(RUNTIME, ["upsertPageThemeCss"])}; return upsertPageThemeCss;`)(
+      page.doc,
+    );
+    upsert(".snap{}");
+    assert.equal(writes, 0, "identical CSS (second block, same shop) is not rewritten");
+    assert.equal(liquidStyle.parentNode, page.head, "moved out of the block so unloading that block keeps the CSS");
+    assert.equal(liquidStyle.getAttribute("data-approvefy-appearance-source"), "network");
+    upsert(".fresh{}");
+    assert.equal(writes, 1);
+    assert.equal(page.html.querySelectorAll('[id="customer-approval-theme-style"]').length, 1);
+  });
+
+  test("checkout guard only consumes shop/customer-level data from whichever block published the prefetch", () => {
+    const guard = read("extensions-src/registration-form/guest-checkout-guard.js");
+    const apply = guard.slice(guard.indexOf("function applyGuardConfig"), guard.indexOf("function applyGuardConfig") + 1200);
+    assert.doesNotMatch(apply, /data\.(fields|id|formType|formNotFound|storefrontHeading)\b/);
+    assert.match(guard, /if \(canUsePrefetch && resolveLoggedInShopifyCustomerId\(\) && prefetchUrl && !prefetchHadCustomerId\)/);
+    assert.match(guard, /'&guardOnly=1'/);
+    const api = read("app/routes/api.config.tsx");
+    const payload = api.slice(api.indexOf("const payload = guardOnly"));
+    assert.equal((payload.match(/customerApprovalSettings,/g) || []).length >= 2, true, "guardOnly and full payloads");
+    assert.equal((payload.match(/customerAuth: \{/g) || []).length >= 2, true);
+  });
+
+  test("Google Font stylesheet is kept when every block asks for the same font", () => {
+    const fn = runtimeSrc.slice(runtimeSrc.indexOf("function injectGoogleFontDeferred"));
+    assert.match(fn, /if \(existingFontLink && existingFontLink\.getAttribute\('href'\) === href\) return;/);
+  });
+
+  test("Liquid ids are unique at render, so boot no longer rescans; JS-rendered markup still dedupes", () => {
+    const boot = runtimeSrc.slice(runtimeSrc.indexOf("function bootApprovefyRegistrationRuntime"), runtimeSrc.indexOf("/** Same rules as app/lib/safe-registration-redirect.ts */"));
+    assert.doesNotMatch(boot, /approvefyDedupeInstanceIds/);
+    assert.equal(runtimeSrc.match(/if \(instanceRoot\) approvefyDedupeInstanceIds\(instanceRoot, instanceSuffix\);/g).length, 1);
+  });
+
+  test("dispose removes dropdown panels this block ported to <body>", () => {
+    const dispose = runtimeSrc.slice(runtimeSrc.indexOf("dispose: function () {"), runtimeSrc.indexOf("/** Live runtime instances"));
+    assert.match(dispose, /querySelectorAll\('\.approvefy-dropdown-ported'\)[\s\S]{0,200}instanceRoot\.contains\(home\.parent\)/);
   });
 
   test("dispose invalidates pending init and config responses for that block", () => {
