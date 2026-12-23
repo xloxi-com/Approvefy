@@ -258,26 +258,54 @@
 
     var otpForm = approvefyFindScopedId(rootEl, 'approvefy-otp-login-form');
     if (otpForm) {
+      var emailInput = approvefyFindScopedId(otpForm, 'approvefy-login-email');
+      var errBox = approvefyFindScopedId(otpForm, 'approvefy-login-error');
+      var submitBtn = otpForm.querySelector('button[type="submit"]');
+      var setEmailError = function (msg) {
+        if (errBox) {
+          errBox.textContent = msg;
+          errBox.hidden = !msg;
+        }
+        if (!emailInput) return;
+        if (msg) emailInput.setAttribute('aria-invalid', 'true');
+        else emailInput.removeAttribute('aria-invalid');
+        var field = emailInput.closest && emailInput.closest('.custom-form-field');
+        if (field) field.classList.toggle('has-field-error', !!msg);
+      };
+      var setBusy = function (busy) {
+        if (!submitBtn) return;
+        submitBtn.disabled = busy;
+        var spinner = submitBtn.querySelector('.custom-btn-spinner');
+        if (busy) {
+          submitBtn.setAttribute('aria-busy', 'true');
+          if (!spinner) submitBtn.insertAdjacentHTML('afterbegin', '<span class="custom-btn-spinner" aria-hidden="true"></span>');
+        } else {
+          submitBtn.removeAttribute('aria-busy');
+          if (spinner) spinner.remove();
+        }
+      };
+      if (emailInput) {
+        emailInput.addEventListener('input', function () {
+          if (errBox && !errBox.hidden) setEmailError('');
+        });
+      }
       otpForm.addEventListener('submit', function (e) {
         e.preventDefault();
-        var emailInput = approvefyFindScopedId(otpForm, 'approvefy-login-email');
-        var errBox = approvefyFindScopedId(otpForm, 'approvefy-login-error');
+        if (submitBtn && submitBtn.disabled) return;
         var rawEmail = emailInput ? String(emailInput.value || '').trim() : '';
         if (!isApprovefyValidEmailSyntax(rawEmail)) {
-          if (errBox) {
-            var invalidEmailMsg =
-              (authOpts && typeof authOpts.getInvalidEmailMessage === 'function'
-                ? authOpts.getInvalidEmailMessage()
-                : '') || 'Please enter a valid email address.';
-            errBox.textContent = invalidEmailMsg;
-            errBox.hidden = false;
-          }
+          setEmailError(
+            (authOpts && typeof authOpts.getInvalidEmailMessage === 'function'
+              ? authOpts.getInvalidEmailMessage()
+              : '') || 'Please enter a valid email address.'
+          );
           if (emailInput && typeof emailInput.focus === 'function') emailInput.focus();
           return;
         }
-        if (errBox) {
-          errBox.textContent = '';
-          errBox.hidden = true;
+        setEmailError('');
+        if (submitBtn && typeof authOpts.listenWindow === 'function') {
+          setBusy(true);
+          authOpts.listenWindow('pageshow', function () { setBusy(false); }, { once: true });
         }
         var targetUrl = buildApprovefyShopifyLoginHref({
           accountVersion: authOpts.accountVersion,
@@ -937,7 +965,6 @@
 
   // Map frontend t() keys to backend translation keys (snake_case)
   var UI_KEY_TO_BACKEND = {
-    createAccount: 'create_account_btn',
     processing: 'processing',
     previous: 'step_previous',
     next: 'step_next',
@@ -949,12 +976,9 @@
     b2bCompanyHeading: 'b2b_company_heading',
     b2bCompanyDescription: 'b2b_company_description',
     formNotConfigured: 'form_not_configured',
-    enterPrefix: 'enter_prefix',
-    enterYour: 'enter_your',
     selectPlaceholder: 'select_placeholder',
     selectCountry: 'select_country',
     searchCountry: 'search_country',
-    noCountryFound: 'no_country_found',
     phonePlaceholder: 'phone_placeholder',
     addressPlaceholder: 'address_placeholder',
     uploadClickOrDrag: 'upload_click_or_drag',
@@ -968,7 +992,6 @@
     uploadVerifying: 'upload_verifying',
     uploadVerifyFailed: 'upload_verify_failed',
     uploadRetry: 'upload_retry',
-    uploadCancel: 'upload_cancel',
     uploadRemove: 'upload_remove',
     uploadIncompleteBlock: 'upload_incomplete_block',
     selectFile: 'select_file',
@@ -1001,20 +1024,17 @@
     approvedAccountMessage: 'approved_account_message',
     registrationPendingHeading: 'registration_pending_heading',
     registrationPendingMessage: 'registration_pending_message',
-    pendingNoticeLine1: 'pending_notice_line1',
-    pendingNoticeLine2: 'pending_notice_line2',
     pendingSubmittedAccountMessage: 'pending_submitted_account_message',
     myAccount: 'my_account',
     progressComplete: 'progress_complete',
     signUpTab: 'sign_up_tab',
     logInTab: 'log_in_tab',
     logInHeading: 'log_in_heading',
-    logInDescription: 'log_in_description',
-    logInBtn: 'log_in_btn',
     continueToSignIn: 'continue_to_sign_in',
     loginClassicDescription: 'login_classic_description',
     loginOtpDescription: 'login_otp_description',
-    forgotPassword: 'forgot_password',
+    emailAddress: 'email_address',
+    loginSecureNote: 'login_secure_note',
     emailPendingApproval: 'email_pending_approval',
     emailAlreadyRegistered: 'email_already_registered',
     emailAlreadyPendingRegistration: 'email_already_pending_registration',
@@ -1046,7 +1066,6 @@
 
   var TRANSLATIONS = {
     en: {
-      createAccount: 'Create Account',
       processing: 'Processing...',
       previous: 'Previous step',
       next: 'Next step',
@@ -1060,12 +1079,9 @@
         'Please fill out the information below to register your company. Your application will be reviewed by our team.',
       formNotConfigured: 'Registration form is not configured yet. Please contact the store owner.',
       formUnavailable: 'This registration form is no longer available. Please refresh the page or contact the store.',
-      enterPrefix: 'Enter ',
-      enterYour: 'Enter your',
       selectPlaceholder: 'Select...',
       selectCountry: 'Select country',
       searchCountry: 'Search country...',
-      noCountryFound: 'No country found',
       phonePlaceholder: 'Phone number',
       addressPlaceholder: 'Enter your address',
       uploadClickOrDrag: 'Click or drag to upload',
@@ -1074,7 +1090,6 @@
       uploadVerifying: 'Verifying upload…',
       uploadVerifyFailed: 'Upload verification failed.',
       uploadRetry: 'Retry',
-      uploadCancel: 'Cancel upload',
       uploadRemove: 'Remove',
       uploadIncompleteBlock: 'Please wait for file uploads to finish before submitting.',
       selectFile: 'Click or drag to upload',
@@ -1108,8 +1123,6 @@
       registrationPendingHeading: 'Application under review',
       registrationPendingMessage:
         'Thank you for registering. Your application is currently under review.',
-      pendingNoticeLine1: 'Already submitted',
-      pendingNoticeLine2: 'Please wait for your approval',
       pendingSubmittedAccountMessage:
         'Thank you for registering. Your application is currently under review.',
       myAccount: 'My account',
@@ -1125,13 +1138,12 @@
       progressComplete: '{pct}% complete',
       signUpTab: 'Sign up',
       logInTab: 'Log in',
-      logInHeading: 'Log in to your account',
-      logInDescription: 'Enter your email and password to continue.',
-      logInBtn: 'Log in',
-      continueToSignIn: 'Continue to Sign In',
+      logInHeading: 'Welcome back',
+      continueToSignIn: 'Continue to sign in',
       loginClassicDescription: 'Sign in securely using your store customer account on Shopify.',
-      loginOtpDescription: 'Enter your email address to sign in with a secure one-time verification code sent by Shopify.',
-      forgotPassword: 'Forgot password?',
+      loginOtpDescription: 'Enter your email address to receive a secure one-time verification code.',
+      emailAddress: 'Email address',
+      loginSecureNote: 'Secure sign-in powered by Shopify',
       emailPendingApproval:
         'Your application is currently under review. Please check back for updates.',
       emailAlreadyPendingRegistration: 'This customer is already registered. Approval is pending.',
@@ -1204,6 +1216,13 @@
     if (locLine) return locLine;
     if (key === 'loading' && LOADING_FALLBACK_BY_LOCALE[locale]) return LOADING_FALLBACK_BY_LOCALE[locale];
     return TRANSLATIONS.en[key] || key;
+  }
+
+  /** Newer copy keys: untranslated non-English locales use `fallbackKey` (or nothing) instead of English. */
+  function tLocalized(key, fallbackKey) {
+    var value = t(key);
+    if (locale !== 'en' && value === TRANSLATIONS.en[key]) return fallbackKey ? t(fallbackKey) : '';
+    return value;
   }
   // If server sends an error key (snake_case or camelCase), return translated message; else return msg as-is
   function translateError(msg) {
@@ -4757,18 +4776,6 @@
         void eSess;
       }
     }
-    // eslint-disable-next-line no-unused-vars -- pending UI now requires an authoritative server registration
-    function readLoggedInPendingSubmittedSession() {
-      try {
-        if (window.sessionStorage && cfg.customerLoggedIn) {
-          var v = sessionStorage.getItem(getLoggedInPendingSessionKey());
-          return v === '1' || v === 'true';
-        }
-      } catch (eRead) {
-        void eRead;
-      }
-      return false;
-    }
     function clearLoggedInPendingSubmittedSession() {
       try {
         if (window.sessionStorage) sessionStorage.removeItem(getLoggedInPendingSessionKey());
@@ -5765,27 +5772,31 @@
             '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-register" tabindex="' + (!loginSelected ? '0' : '-1') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
           '</div>';
 
+        var loginNote = tLocalized('loginSecureNote');
+        var loginHead =
+          '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
+            '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInHeading')) + '</h2>' +
+            '<p class="approvefy-login-panel__desc">' + escapeHtml(t(accountVersion === 'classic' ? 'loginClassicDescription' : 'loginOtpDescription')) + '</p>';
+        var loginFoot =
+            (loginNote
+              ? '<p class="approvefy-login-panel__note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg>' + escapeHtml(loginNote) + '</p>'
+              : '') +
+          '</div>';
         if (accountVersion === 'classic') {
-          loginPanelHtml =
-            '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
-              '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInTab')) + '</h2>' +
-              '<p class="approvefy-login-panel__desc">' + escapeHtml(t('loginClassicDescription') || 'Sign in securely using your store customer account on Shopify.') + '</p>' +
-              '<a class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1" href="' + escapeHtml(loginHrefClassic) + '">' + escapeHtml(t('continueToSignIn') || 'Continue to Sign In') + '</a>' +
-            '</div>';
+          loginPanelHtml = loginHead +
+            '<a class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1" href="' + escapeHtml(loginHrefClassic) + '">' + escapeHtml(t('continueToSignIn')) + '</a>' +
+            loginFoot;
         } else {
-          loginPanelHtml =
-            '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
-              '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInTab')) + '</h2>' +
-              '<p class="approvefy-login-panel__desc">' + escapeHtml(t('loginOtpDescription') || 'Enter your email address to sign in with a secure one-time verification code sent by Shopify.') + '</p>' +
-              '<form id="approvefy-otp-login-form" class="approvefy-login-form" novalidate>' +
-                '<div class="form-group">' +
-                  '<label for="approvefy-login-email" class="form-label">' + escapeHtml(t('email') || 'Email') + ' <span class="required">*</span></label>' +
-                  '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" class="form-input" placeholder="you@company.com" required />' +
-                '</div>' +
-                '<div id="approvefy-login-error" class="approvefy-login-error" role="alert" aria-live="polite" hidden></div>' +
-                '<button type="submit" class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1">' + escapeHtml(t('continueToSignIn') || 'Continue to Sign In') + '</button>' +
-              '</form>' +
-            '</div>';
+          loginPanelHtml = loginHead +
+            '<form id="approvefy-otp-login-form" class="approvefy-login-form" novalidate>' +
+              '<div class="custom-form-field">' +
+                '<label for="approvefy-login-email">' + escapeHtml(tLocalized('emailAddress', 'email')) + ' <span class="required" aria-hidden="true">*</span></label>' +
+                '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@company.com" aria-describedby="approvefy-login-error" required />' +
+                '<div id="approvefy-login-error" class="custom-field-error" role="alert" hidden></div>' +
+              '</div>' +
+              '<button type="submit" class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1">' + escapeHtml(t('continueToSignIn')) + '</button>' +
+            '</form>' +
+            loginFoot;
         }
       }
     }
@@ -5918,6 +5929,7 @@
         getInvalidEmailMessage: function () {
           return t('invalidEmailFormat');
         },
+        listenWindow: approvefyInstance.listenWindow,
       });
     }
     if (isRegisterPage) {

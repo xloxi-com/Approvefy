@@ -519,6 +519,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
         focused: false,
         getAttribute(k) { return this.attrs[k] ?? null; },
         setAttribute(k, v) { this.attrs[k] = String(v); },
+        removeAttribute(k) { delete this.attrs[k]; },
         classList: {
           toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
           contains(c) { return classes.has(c); },
