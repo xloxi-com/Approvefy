@@ -2759,7 +2759,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [smtpFromName, setSmtpFromName] = useState(initialSmtpSettings?.fromName ?? "");
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
-    /** Must match loader `customerApprovalSettings` (includes inferred preset ids). Do not re-fetch from `/app/api/template-selection` on mount — that API reads raw JSON and can disagree with the loader, which falsely triggers the Save Bar. */
     const buildTranslationsFromLoader = useCallback(() => {
         const init: Record<string, Record<string, string>> = {};
         const langs = new Set(["en", ...languageOptions.map((l) => l.code), ...Object.keys(formTranslations || {})]);

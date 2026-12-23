@@ -40,20 +40,6 @@ export const DEFAULT_APPROVE_SUBJECT = "Your account has been approved";
 export const DEFAULT_APPROVE_BODY =
   "Congratulations! Your customer account has been approved. Use the link below to log in to the store (Shopify may ask you to finish activating your account the first time).";
 
-export const HEADER_TITLE_SIZE_OPTIONS = [
-  { label: "16px", value: "16" },
-  { label: "18px", value: "18" },
-  { label: "20px", value: "20" },
-  { label: "24px", value: "24" },
-  { label: "28px", value: "28" },
-];
-
-export const LOGO_ALIGN_OPTIONS = [
-  { label: "Left", value: "left" },
-  { label: "Center", value: "center" },
-  { label: "Right", value: "right" },
-];
-
 /** Demo storefront used in admin email previews only — never the merchant's real URL. */
 export const EMAIL_PREVIEW_SHOP_HANDLE = "your-store";
 export const EMAIL_PREVIEW_SHOP_URL = `https://${EMAIL_PREVIEW_SHOP_HANDLE}.myshopify.com`;

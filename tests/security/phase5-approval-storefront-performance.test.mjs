@@ -83,7 +83,7 @@ describe("phase 5 approval and storefront performance", () => {
     assert.match(main, /await approvefyLoadI18nModule\(\)/);
     assert.match(main, /__APPROVEFY_I18N_JS_URL/);
     assert.doesNotMatch(main, /var FIELD_LABEL_FR/);
-    assert.match(i18n, /Créer un compte|Cr\\u00e9er un compte/);
+    assert.match(i18n, /Cr(?:é|\\u00e9)e[rz] (?:un|votre) compte/);
     assert.match(i18n, /FIELD_LABEL_DE/);
     assert.match(main, /data-approvefy-phone-field/);
     assert.match(embed, /__APPROVEFY_I18N_JS_URL/);

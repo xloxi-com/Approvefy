@@ -15,7 +15,6 @@ const render = await loadTsModule("app/lib/email-v2/render-email.ts");
 const liquid = await loadTsModule("app/lib/liquid-placeholders.ts");
 
 const OUT = path.join(root, "tests/fixtures/email-previews");
-const LEGACY_OUT = path.join(root, "tests/fixtures/email-layouts");
 const YEAR = "2026";
 const SHOP = "Northwind";
 
@@ -80,7 +79,6 @@ function renderFixture(kind, layoutId, extras = {}) {
 }
 
 fs.mkdirSync(OUT, { recursive: true });
-fs.mkdirSync(LEGACY_OUT, { recursive: true });
 
 for (const kind of ["approval", "rejection"]) {
   for (const layoutId of layouts.EMAIL_LAYOUT_IDS) {
@@ -89,8 +87,6 @@ for (const kind of ["approval", "rejection"]) {
       fs.writeFileSync(path.join(OUT, `${kind}-${layoutId}-${viewport}.html`), fixture.html);
       fs.writeFileSync(path.join(OUT, `${kind}-${layoutId}-${viewport}.txt`), fixture.text);
     }
-    fs.writeFileSync(path.join(LEGACY_OUT, `${kind}-${layoutId}.html`), fixture.html);
-    fs.writeFileSync(path.join(LEGACY_OUT, `${kind}-${layoutId}.txt`), fixture.text);
   }
 }
 

@@ -366,6 +366,34 @@ describe("Block-scoped document facade", () => {
     assert.equal(fakeWindow.count("pageshow"), 0);
   });
 
+  test("resetRenderListeners prevents document/window listener accumulation across re-renders", () => {
+    const { doc, fakeWindow, make, b1 } = setup();
+    const ctx = make(b1);
+    ctx.document.addEventListener("visibilitychange", () => {});
+    let customCleaned = 0;
+
+    for (let render = 0; render < 4; render++) {
+      ctx.resetRenderListeners();
+      ctx.listenRenderDocument("click", () => {});
+      ctx.listenRenderDocument("keydown", () => {});
+      ctx.listenRenderWindow("resize", () => {});
+      ctx.addRenderCleanup(() => {
+        customCleaned += 1;
+      });
+      assert.equal(doc.count("click"), 1, "per-render document click listener must not accumulate");
+      assert.equal(doc.count("keydown"), 1, "per-render document keydown listener must not accumulate");
+      assert.equal(fakeWindow.count("resize"), 1, "per-render window resize listener must not accumulate");
+      assert.equal(doc.count("visibilitychange"), 1, "instance-level listener stays active across re-renders");
+    }
+    assert.equal(customCleaned, 3);
+
+    ctx.resetRenderListeners();
+    assert.equal(doc.count("click"), 0);
+    assert.equal(doc.count("keydown"), 0);
+    assert.equal(fakeWindow.count("resize"), 0);
+    assert.equal(customCleaned, 4);
+  });
+
   test("the page-level instance (no block root) keeps the real document", () => {
     const { doc, make } = setup();
     assert.equal(make(null).document, doc);

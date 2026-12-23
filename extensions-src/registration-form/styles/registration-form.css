@@ -25,8 +25,8 @@
 body.template-customers-register #MainContent:has([data-approvefy-registration-root].approvefy-form-active) form[action*="/account"],
 .shopify-section[data-approvefy-hidden-for-success="1"],
 [data-approvefy-hidden-for-success="1"],
-:is(#MainContent, main):has([data-approvefy-registration-block] :is(.approvefy-status-panel, .approvefy-success-screen, .approvefy-approved-screen, .approvefy-pending-notice)) > .shopify-section:not(:has([data-approvefy-registration-block])),
-:is(#MainContent, main):has([data-approvefy-registration-root] :is(.approvefy-status-panel, .approvefy-success-screen, .approvefy-approved-screen, .approvefy-pending-notice)) > .shopify-section:not(:has([data-approvefy-registration-root])) {
+:is(#MainContent, main):has([data-approvefy-registration-block] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-block])),
+:is(#MainContent, main):has([data-approvefy-registration-root] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-root])) {
   display: none !important;
 }
 
@@ -366,32 +366,10 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 }
 .approvefy-status-mode .approvefy-status-panel__refresh-msg[hidden] { display: none !important; }
 
-@media (max-width: 749px) {
-  #custom-registration-container.approvefy-status-mode,
-  [data-approvefy-registration-root].approvefy-status-mode {
-    padding: 0 !important;
-    margin-block: 1rem;
-  }
-  .approvefy-status-mode .approvefy-status-panel__inner { padding: 1rem 0.75rem; }
-  .approvefy-status-mode h2.approvefy-status-panel__title,
-  .approvefy-status-mode .approvefy-status-panel__title {
-    text-align: center !important;
-  }
-}
 @media (max-width: 374px) {
   .approvefy-status-mode .approvefy-status-panel__btn {
     width: 100%;
     max-width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  [data-approvefy-registration-root] .approvefy-auth-tabs {
-    gap: 2px;
-    padding: 3px;
-  }
-  [data-approvefy-registration-root] .approvefy-auth-tab {
-    padding: 10px 8px;
-    font-size: 13px;
   }
 }
 
@@ -434,7 +412,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   text-align: center;
 }
 
-.custom-loading-row, #btn-loading.custom-btn-loading, [data-approvefy-scoped-id="btn-loading"].custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+#btn-loading.custom-btn-loading, [data-approvefy-scoped-id="btn-loading"].custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .custom-btn-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff; animation: custom-spin 0.65s linear infinite; flex-shrink: 0; }
 @keyframes custom-spin { to { transform: rotate(360deg); } }
 
@@ -1071,10 +1049,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 .custom-registration-form-el .custom-radio-item input[type="radio"]::after { content: none !important; display: none !important; }
 
 /* 11. File Upload Dropzone & Address Autocomplete */
-.custom-file-upload-wrap { width: 100%; }
-
-.custom-file-upload-zone,
-.custom-file-dropzone {
+.custom-file-upload-zone {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1090,7 +1065,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 
-:is(.custom-file-upload-zone, .custom-file-dropzone):hover, .custom-file-upload-zone.dragover { border-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); background: var(--approvefy-muted-bg, #f1f5f9); }
+.custom-file-upload-zone:is(:hover, .dragover) { border-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); background: var(--approvefy-muted-bg, #f1f5f9); }
 .custom-file-upload-zone.has-file { border-style: solid; border-color: var(--approvefy-input-border, #e2e8f0); background: var(--approvefy-input-bg, #ffffff); min-height: 0; padding: 12px 14px; }
 .custom-file-upload-prompt { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 .custom-file-upload-zone.has-file .custom-file-upload-prompt { display: none; }
@@ -1105,7 +1080,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 .custom-file-upload-progress-bar { height: 100%; width: 0%; border-radius: 999px; background: #0f172a; transition: width 200ms ease-out; }
 .custom-file-upload-progress-text { font-size: 12.5px; font-weight: 500; color: #475569; white-space: nowrap; }
 
-.custom-file-upload-list, .custom-file-list { margin-top: 8px; width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.custom-file-upload-list { margin-top: 8px; width: 100%; display: flex; flex-direction: column; gap: 6px; }
 .custom-file-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--approvefy-input-border, #e2e8f0); border-radius: 7px; background: #f8fafc; }
 .custom-file-item-name { font-size: 13px; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .custom-file-item-remove { border: none; background: transparent; color: var(--approvefy-secondary-text, #64748b); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
@@ -1122,7 +1097,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 
 /* 12. Multi-Step Progress & Buttons */
 .custom-registration-form-el .approvefy-step-nav-wrap { margin-top: 24px; }
-.custom-registration-form-el :is(.approvefy-step-progress, .approvefy-progress-bar) { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.custom-registration-form-el .approvefy-step-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 [data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-track { flex: 1; min-width: 0; height: 6px; border-radius: 999px; background-color: var(--approvefy-input-border, #e2e8f0) !important; overflow: hidden; }
 [data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-bar { display: block !important; height: 100%; border-radius: 999px; background-color: var(--approvefy-accent-color, #0f172a) !important; transition: width 250ms ease; }
 .custom-registration-form-el .approvefy-step-progress-text { flex-shrink: 0; font-size: 12.5px; font-weight: 500; color: var(--approvefy-secondary-text, #64748b); min-width: 4.5em; text-align: right; }
@@ -1166,28 +1141,13 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 }
 :is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
-/* 13. Messages, Info Boxes & Post-Submit Status Cards */
-.custom-info-box { display: flex; gap: 12px; padding: 14px 16px; background: #f8fafc; border: 1px solid var(--approvefy-input-border, #e2e8f0); border-left: 3px solid #0f172a; border-radius: 8px; margin: 20px 0; }
-.custom-info-box p { margin: 0; font-size: 13.5px; line-height: 1.6; }
-.custom-info-box.approvefy-approved-message-html { display: block; }
-.custom-info-box.approvefy-approved-message-html p { margin: 0 0 0.75em; }
-.custom-info-box.approvefy-approved-message-html p:last-child { margin-bottom: 0; }
-
+/* 13. Form Messages */
 .custom-message, .approvefy-form-message { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 13.5px; line-height: 1.5; display: none; }
 [data-approvefy-registration-root] > .custom-message { width: 100%; margin-top: 20px; }
 .custom-message.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; text-align: center; }
 .custom-message.error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
 .custom-message.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; text-align: center; }
 .custom-message .approvefy-contact-link { font-weight: 600; text-decoration: underline; color: inherit; }
-
-/* Legacy status card class names kept as no-op aliases for cached HTML / older themes */
-[data-approvefy-registration-root].approvefy-approved-screen,
-[data-approvefy-registration-root] :is(.approvefy-pending-notice, .approvefy-approved-notice) {
-  text-align: center;
-  box-shadow: none;
-  border-color: transparent;
-  width: 100%;
-}
 
 /* 14. Responsive Breakpoints & Reduced Motion */
 @media (max-width: 749px) {
@@ -1201,7 +1161,9 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   #custom-registration-container.approvefy-status-mode,
   [data-approvefy-registration-root].approvefy-status-mode {
     padding: 0 !important;
+    margin-block: 1rem;
   }
+  .approvefy-status-mode .approvefy-status-panel__inner { padding: 1rem 0.75rem; }
   .approvefy-status-mode h2.approvefy-status-panel__title,
   .approvefy-status-mode .approvefy-status-panel__title {
     text-align: center !important;
@@ -1221,6 +1183,15 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
     margin-inline: auto;
   }
 
+  [data-approvefy-registration-root] .approvefy-auth-tabs {
+    gap: 2px;
+    padding: 3px;
+  }
+  [data-approvefy-registration-root] .approvefy-auth-tab {
+    padding: 10px 8px;
+    font-size: 13px;
+  }
+
   .custom-registration-form-el .company-tax-address-fields { gap: var(--approvefy-field-stack-gap, 16px); }
   .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }
   .custom-registration-form-el .company-tax-information-block { padding: 14px; }
@@ -1231,7 +1202,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   .custom-dropdown-search { font-size: 16px; }
 
   :is(.custom-radio-item, .custom-checkbox-item) { min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px); padding: 2px 0; }
-  :is(.custom-file-upload-zone, .custom-file-dropzone) { min-height: 112px; padding: 22px 14px; }
+  .custom-file-upload-zone { min-height: 112px; padding: 22px 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

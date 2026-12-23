@@ -141,8 +141,6 @@ elsif pv_access_st == 'unregistered' or pv_access_st == blank
 assign pv_cta = 'register'
 elsif pv_access_st == 'pending' or pv_access_st == 'processing'
 assign pv_cta = 'pending'
-elsif pv_access_st == 'rejected' or pv_access_st == 'revoked' or pv_access_st == 'unknown'
-assign pv_cta = 'restricted'
 else
 assign pv_cta = 'restricted'
 endif

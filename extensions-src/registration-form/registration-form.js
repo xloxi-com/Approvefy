@@ -131,7 +131,7 @@
   function isApprovefyValidEmailSyntax(raw) {
     if (typeof raw !== 'string') return false;
     var email = raw.trim();
-    if (!email || email.length > 254) return false;
+    if (!email || email.length > 254 || email.indexOf('..') !== -1) return false;
     if (/[\s\r\n\t\0<>()[\]\\,;:]/.test(email)) return false;
     var parts = email.split('@');
     if (parts.length !== 2) return false;
@@ -343,11 +343,7 @@
   }
 
   function isCustomerRegistrationPathEarly() {
-    var path = String(window.location.pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    var localeMatch = path.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
-    if (localeMatch && localeMatch[1] && localeMatch[1].length <= 6) {
-      path = localeMatch[2] && localeMatch[2].length > 0 ? localeMatch[2] : '/';
-    }
+    var path = stripApprovefyLocalePrefix(String(window.location.pathname || '/').split('?')[0]).replace(/\/+$/, '') || '/';
     return /\/pages\/customer-registration\/?$/i.test(path);
   }
 
@@ -429,18 +425,38 @@
   function approvefyCreateInstanceContext(root) {
     var realDoc = window.document;
     var cleanups = [];
-    function listen(target, type, fn, opts) {
+    var renderCleanups = [];
+    function listen(target, type, fn, opts, bucket) {
       target.addEventListener(type, fn, opts);
-      cleanups.push(function () {
+      (bucket || cleanups).push(function () {
         target.removeEventListener(type, fn, opts);
       });
     }
     var ctx = {
       root: root,
       cleanups: cleanups,
+      renderCleanups: renderCleanups,
       document: realDoc,
       listenWindow: function (type, fn, opts) {
-        listen(window, type, fn, opts);
+        listen(window, type, fn, opts, cleanups);
+      },
+      listenRenderDocument: function (type, fn, opts) {
+        listen(realDoc, type, fn, opts, renderCleanups);
+      },
+      listenRenderWindow: function (type, fn, opts) {
+        listen(window, type, fn, opts, renderCleanups);
+      },
+      addRenderCleanup: function (fn) {
+        if (typeof fn === 'function') renderCleanups.push(fn);
+      },
+      resetRenderListeners: function () {
+        renderCleanups.splice(0).forEach(function (cleanup) {
+          try {
+            cleanup();
+          } catch (eRenderClean) {
+            void eRenderClean;
+          }
+        });
       },
     };
     if (!root || typeof Proxy !== 'function') return ctx;
@@ -769,7 +785,7 @@
       };
 
       sendViewIfAllowed();
-      document.addEventListener('visitorConsentCollected', function () {
+      approvefyInstance.listenRenderDocument('visitorConsentCollected', function () {
         if (approvefyAnalyticsProcessingAllowed()) sendViewIfAllowed();
       });
       formEl.addEventListener('input', onMeaningfulStart, true);
@@ -944,20 +960,21 @@
 
   function withConfigTimeout(promise, timeoutMs) {
     var ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : CONFIG_FETCH_TIMEOUT_MS;
+    var timer = 0;
     return Promise.race([
       promise,
       new Promise(function (_resolve, reject) {
-        setTimeout(function () {
+        timer = setTimeout(function () {
           reject(new Error('Approvefy config timed out after ' + ms + 'ms'));
         }, ms);
       }),
-    ]);
+    ]).finally(function () {
+      if (timer) clearTimeout(timer);
+    });
   }
 
   // Backend translations (from Settings) - set after config fetch. When set, these override fallbacks.
   var backendTranslations = null;
-  // eslint-disable-next-line no-unused-vars -- stored from config.availableLocales for future use
-  var backendAvailableLocales = ['en'];
   // Custom CSS coming from app backend Appearance tab
   var backendCustomCss = '';
   /* Classic Customer Accounts only — updated when api.config customerAuth loads. Fail closed. */
@@ -1190,14 +1207,6 @@
     return approvefyI18nModulePromise;
   }
 
-  var LOADING_FALLBACK_BY_LOCALE = {
-    de: 'Formular wird geladen...',
-    es: 'Cargando formulario...',
-    it: 'Caricamento modulo...',
-    nl: 'Formulier laden...',
-    pl: '\u0141adowanie formularza...',
-    pt: 'A carregar formul\u00e1rio...'
-  };
   approvefyLoadI18nModule();
   function t(key) {
     if (backendTranslations) {
@@ -1214,7 +1223,6 @@
     }
     var locLine = TRANSLATIONS[locale] && TRANSLATIONS[locale][key];
     if (locLine) return locLine;
-    if (key === 'loading' && LOADING_FALLBACK_BY_LOCALE[locale]) return LOADING_FALLBACK_BY_LOCALE[locale];
     return TRANSLATIONS.en[key] || key;
   }
 
@@ -1520,14 +1528,11 @@
     configUrl = buildApprovefyConfigUrl(expectedLocale, false);
     var abortSignal = nextConfigAbortSignal();
     var nextPromise = wireConfigPromise(
-      withConfigTimeout(
-        fetchConfigWithTimeout(
-          nextUrl,
-          abortSignal
-            ? { credentials: 'same-origin', cache: 'no-store', signal: abortSignal }
-            : { credentials: 'same-origin', cache: 'no-store' },
-          CONFIG_FETCH_TIMEOUT_MS
-        ),
+      fetchConfigWithTimeout(
+        nextUrl,
+        abortSignal
+          ? { credentials: 'same-origin', cache: 'no-store', signal: abortSignal }
+          : { credentials: 'same-origin', cache: 'no-store' },
         CONFIG_FETCH_TIMEOUT_MS
       ),
       expectedLocale,
@@ -1555,26 +1560,6 @@
   } else if (seededConfig && !cfg.customerLoggedIn) {
     configPromise = wireConfigPromise(Promise.resolve(seededConfig), locale, null);
     publishPageConfigPromise(configUrl, configPromise);
-    if (!canReusePrefetch) {
-      // Always revalidate against origin so admin Appearance saves aren't stuck behind CDN/browser cache.
-      fetchConfigWithTimeout(
-        buildApprovefyConfigUrl(locale, true),
-        { cache: 'no-store', credentials: 'same-origin' },
-        CONFIG_FETCH_TIMEOUT_MS
-      )
-        .then(function (fresh) {
-          if (
-            fresh &&
-            fresh.locale &&
-            normalizeStorefrontLocalePrimary(fresh.locale) &&
-            normalizeStorefrontLocalePrimary(fresh.locale) !== locale
-          ) {
-            return;
-          }
-          writeCachedConfig(fresh);
-        })
-        .catch(function () {});
-    }
   } else {
     configPromise = wireConfigPromise(
       fetchConfigWithTimeout(
@@ -1631,7 +1616,12 @@
         var latestFingerprint = configStructureFingerprint(latestConfig);
         if (cachedFingerprint === latestFingerprint) return;
         if (isRegistrationFormDirty()) return;
-        refreshConfigAndForm();
+        configPromise = wireConfigPromise(Promise.resolve(latestConfig), locale, null);
+        publishPageConfigPromise(null, configPromise);
+        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
+        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+        init(shop);
       } catch (bgErr) {
         void bgErr;
       }
@@ -1902,12 +1892,6 @@
       .forEach(function (el) {
         el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
       });
-  }
-
-  function clearAllApprovefyFormActiveState() {
-    document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
-      el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
-    });
     document.body.classList.remove('approvefy-post-submit-success');
   }
 
@@ -3971,15 +3955,12 @@
     }
   }
 
-  function buildRejectedRegistrationMessageHtml() {
+  function buildContactSupportMessageHtml(leadKey, leadFallback, ctaKey, ctaFallback) {
     var href = escapeHtml(resolveStorefrontContactHref());
-    var lead = t('emailRegistrationRejectedLead');
-    if (!lead || lead === 'emailRegistrationRejectedLead') {
-      lead = 'We have rejected this email. Please';
-    }
-    lead = String(lead).replace(/\s+$/, '');
-    var cta = t('contactUs');
-    if (!cta || cta === 'contactUs') cta = 'Contact us';
+    var leadVal = t(leadKey);
+    var lead = String((leadVal && leadVal !== leadKey ? leadVal : '') || leadFallback).replace(/\s+$/, '');
+    var ctaVal = t(ctaKey);
+    var cta = (ctaVal && ctaVal !== ctaKey ? ctaVal : '') || ctaFallback;
     return (
       '<span class="approvefy-rejected-msg">' +
       escapeHtml(lead) +
@@ -3991,23 +3972,21 @@
     );
   }
 
+  function buildRejectedRegistrationMessageHtml() {
+    return buildContactSupportMessageHtml(
+      'emailRegistrationRejectedLead',
+      'We have rejected this email. Please',
+      'contactUs',
+      'Contact us',
+    );
+  }
+
   function buildApprovalRemovedSupportMessageHtml() {
-    var href = escapeHtml(resolveStorefrontContactHref());
-    var lead = t('emailApprovalRemovedLead');
-    if (!lead || lead === 'emailApprovalRemovedLead') {
-      lead = 'Your account no longer shows as approved in our records. Please';
-    }
-    lead = String(lead).replace(/\s+$/, '');
-    var cta = t('contactSupport');
-    if (!cta || cta === 'contactSupport') cta = 'Contact support';
-    return (
-      '<span class="approvefy-rejected-msg">' +
-      escapeHtml(lead) +
-      '</span> <a href="' +
-      href +
-      '" class="approvefy-contact-link">' +
-      escapeHtml(cta) +
-      '</a><span class="approvefy-rejected-msg-tail">.</span>'
+    return buildContactSupportMessageHtml(
+      'emailApprovalRemovedLead',
+      'Your account no longer shows as approved in our records. Please',
+      'contactSupport',
+      'Contact support',
     );
   }
 
@@ -4122,33 +4101,8 @@
     emailInput.setAttribute('data-email-locked', 'true');
   }
 
-  function isValidEmailAddress(value) {
-    var email = String(value || '').trim();
-    if (!email || email.length > 254) return false;
-    if (email.indexOf(' ') !== -1) return false;
-    if (email.indexOf('@') <= 0 || email.lastIndexOf('@') !== email.indexOf('@')) return false;
-    var parts = email.split('@');
-    if (parts.length !== 2) return false;
-    var local = parts[0];
-    var domain = parts[1];
-    if (!local || !domain) return false;
-    if (local.length > 64) return false;
-    if (domain.indexOf('.') === -1) return false;
-    if (domain.startsWith('.') || domain.endsWith('.')) return false;
-    if (domain.indexOf('..') !== -1 || local.indexOf('..') !== -1) return false;
-    if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
-    if (!/^[A-Za-z0-9.-]+$/.test(domain)) return false;
-    if (!/[A-Za-z]{2,}$/.test(domain.split('.').pop() || '')) return false;
-    return true;
-  }
-
   function pathWithoutLocaleForRegistration(pathname) {
-    var p = pathname || '/';
-    var m = p.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
-    if (m && m[1] && m[1].length <= 6) {
-      return m[2] && m[2].length > 0 ? m[2] : '/';
-    }
-    return p;
+    return stripApprovefyLocalePrefix(pathname || '/');
   }
 
   function normalizeComparePathForRegistration(pathnameOrUrl) {
@@ -4469,11 +4423,12 @@
 
     /** Page title first, Registration Form app block below — never inject into Page section. */
     if (onDedicatedRegistrationPage && !inlineRoot) {
+      approvefyInstance.resetRenderListeners();
       var staleInjected = document.getElementById('custom-registration-container');
       if (staleInjected && staleInjected.parentNode) {
         staleInjected.parentNode.removeChild(staleInjected);
       }
-      clearAllApprovefyFormActiveState();
+      setApprovefyFormActiveState(false);
       return;
     }
 
@@ -4509,9 +4464,6 @@
         }
         if (typeof config.customCss === 'string' && config.customCss.trim().length > 0) {
           backendCustomCss = String(config.customCss);
-        }
-        if (Array.isArray(config.availableLocales) && config.availableLocales.length > 0) {
-          backendAvailableLocales = config.availableLocales;
         }
       }
     }
@@ -4609,9 +4561,6 @@
         }
         // Stale locale payload: keep prior pack until a matching response arrives.
       }
-      if (config.availableLocales && Array.isArray(config.availableLocales) && config.availableLocales.length > 0) {
-        backendAvailableLocales = config.availableLocales;
-      }
       if (typeof config.customCss === 'string' && config.customCss.trim().length > 0) {
         backendCustomCss = String(config.customCss);
       }
@@ -4635,6 +4584,7 @@
     } catch (e) {
       if (cfg.customerLoggedIn) {
         if (initSeq !== approvefyInitSeq) return;
+        approvefyInstance.resetRenderListeners();
         paintRegistrationLoadError(inlineRoot);
         return;
       }
@@ -4647,6 +4597,7 @@
     }
 
     if (initSeq !== approvefyInitSeq) return;
+    approvefyInstance.resetRenderListeners();
 
     if (cfg.customerLoggedIn) {
       var resolvedUiState = resolveAuthoritativeRegistrationState(config, true);
@@ -4677,26 +4628,20 @@
         config.customerApprovalSettings = casDefaults;
       } else {
         config.customerApprovalSettings = Object.assign({}, casDefaults, cas0);
-        if (typeof cas0.redirectGuestsFromCheckout === 'boolean') {
-          config.customerApprovalSettings.redirectGuestsFromCheckout = cas0.redirectGuestsFromCheckout;
-        }
-        if (typeof cas0.blockLoggedInWithoutApprovedTag === 'boolean') {
-          config.customerApprovalSettings.blockLoggedInWithoutApprovedTag = cas0.blockLoggedInWithoutApprovedTag;
-        }
-        if (typeof cas0.redirectSignInLinksToFormPage === 'boolean') {
-          config.customerApprovalSettings.redirectSignInLinksToFormPage = cas0.redirectSignInLinksToFormPage;
-        }
-        if (typeof cas0.showAuthTabsOnRegistration === 'boolean') {
-          config.customerApprovalSettings.showAuthTabsOnRegistration = cas0.showAuthTabsOnRegistration;
-        }
+        [
+          'redirectGuestsFromCheckout',
+          'blockLoggedInWithoutApprovedTag',
+          'redirectSignInLinksToFormPage',
+          'showAuthTabsOnRegistration',
+          'showAutoApprovalOptOut',
+          'automatedDecisionPossible',
+        ].forEach(function (boolKey) {
+          if (typeof cas0[boolKey] !== 'boolean') {
+            config.customerApprovalSettings[boolKey] = casDefaults[boolKey];
+          }
+        });
         if (!String(config.customerApprovalSettings.approvedTag || '').trim()) {
           config.customerApprovalSettings.approvedTag = casDefaults.approvedTag;
-        }
-        if (typeof cas0.showAutoApprovalOptOut === 'boolean') {
-          config.customerApprovalSettings.showAutoApprovalOptOut = cas0.showAutoApprovalOptOut;
-        }
-        if (typeof cas0.automatedDecisionPossible === 'boolean') {
-          config.customerApprovalSettings.automatedDecisionPossible = cas0.automatedDecisionPossible;
         }
       }
       try {
@@ -4827,24 +4772,10 @@
       isInline && inlineRoot && inlineRoot.getAttribute('data-description')
         ? String(inlineRoot.getAttribute('data-description') || '').trim()
         : '';
-    function isCustomerRegistrationPagePath() {
-      try {
-        var path = (window.location.pathname || '').replace(/\/+$/, '') || '/';
-        if (/\/pages\/customer-registration$/i.test(path)) return true;
-        var regPath = cfg && cfg.registrationPagePath;
-        if (typeof regPath === 'string' && regPath.trim()) {
-          var norm = regPath.trim().replace(/\/+$/, '') || '/';
-          if (path === norm || path.endsWith(norm)) return true;
-        }
-      } catch (ePath) {
-        void ePath;
-      }
-      return false;
-    }
     var hasBuilderStorefrontCopy = !!(cfgHeading || cfgDesc);
     var hasThemeBlockCopy = !!(blockHeading || blockDescription);
     var skipFormHeader =
-      isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
+      isInline && isDedicatedRegistrationPagePath(config && config.customerApprovalSettings) && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
     var isCompanyForm = (config && config.formType || approvefyInstanceGlobals.__registrationFormType || '').toLowerCase() === 'company';
     var BUILTIN_EN_COMPANY_HEADING = 'B2B Company';
     var BUILTIN_EN_COMPANY_DESC =
@@ -4957,36 +4888,24 @@
       cfg.customerLoggedIn && registrationUiState === 'approved';
 
     function storefrontAccountPath(segment) {
+      var suffix = segment ? '/account/' + segment : '/account';
       var path = window.location.pathname || '';
       var regMarker = '/account/register';
       var regIdx = path.indexOf(regMarker);
       if (regIdx !== -1) {
-        return path.slice(0, regIdx) + '/account/' + segment + path.slice(regIdx + regMarker.length);
+        return path.slice(0, regIdx) + suffix + path.slice(regIdx + regMarker.length);
       }
       var loginMarker = '/account/login';
       var loginIdx = path.indexOf(loginMarker);
       if (loginIdx !== -1) {
-        return path.slice(0, loginIdx) + '/account/' + segment + path.slice(loginIdx + loginMarker.length);
+        return path.slice(0, loginIdx) + suffix + path.slice(loginIdx + loginMarker.length);
       }
       var pref = path.match(/^(\/[a-z]{2}(?:-[a-z]{2})?)\//);
-      if (pref) return pref[1] + '/account/' + segment;
-      return '/account/' + segment;
+      if (pref) return pref[1] + suffix;
+      return suffix;
     }
     function storefrontCustomerAccountHref() {
-      var path = window.location.pathname || '';
-      var regMarker = '/account/register';
-      var regIdx = path.indexOf(regMarker);
-      if (regIdx !== -1) {
-        return path.slice(0, regIdx) + '/account' + path.slice(regIdx + regMarker.length);
-      }
-      var loginMarker = '/account/login';
-      var loginIdx = path.indexOf(loginMarker);
-      if (loginIdx !== -1) {
-        return path.slice(0, loginIdx) + '/account' + path.slice(loginIdx + loginMarker.length);
-      }
-      var pref = path.match(/^(\/[a-z]{2}(?:-[a-z]{2})?)\//);
-      if (pref) return pref[1] + '/account';
-      return '/account';
+      return storefrontAccountPath('');
     }
 
     var shopifyLoginHref = storefrontAccountPath('login');
@@ -5981,24 +5900,16 @@
       form.appendChild(hidCid);
     }
 
-    form.addEventListener('input', function(e) {
-      var target = e.target;
-      var wrap = target.closest('.custom-form-field');
+    function clearFieldErrorOnEdit(e) {
+      var wrap = e.target && e.target.closest ? e.target.closest('.custom-form-field') : null;
       if (wrap) {
         wrap.classList.remove('has-field-error');
         var err = wrap.querySelector('.custom-field-error');
         if (err) { err.style.display = 'none'; err.textContent = ''; }
       }
-    });
-    form.addEventListener('change', function(e) {
-      var target = e.target;
-      var wrap = target.closest('.custom-form-field');
-      if (wrap) {
-        wrap.classList.remove('has-field-error');
-        var err = wrap.querySelector('.custom-field-error');
-        if (err) { err.style.display = 'none'; err.textContent = ''; }
-      }
-    });
+    }
+    form.addEventListener('input', clearFieldErrorOnEdit);
+    form.addEventListener('change', clearFieldErrorOnEdit);
 
     try {
       var condFields =
@@ -6019,24 +5930,9 @@
       const nextBtn = document.getElementById('step-next-btn');
       const stepIndicator = document.getElementById('step-indicator');
       const stepProgressBar = document.getElementById('step-progress-bar');
-      const stepProgressTrack = document.getElementById('step-progress-track');
       const stepProgressText = document.getElementById('step-progress-text');
       const stepProgressRoot = document.getElementById('step-progress-root');
       var finalElements = form.querySelectorAll('.form-final-step');
-      var applyProgressBarColors = function() {
-        if (stepProgressTrack) {
-          stepProgressTrack.style.setProperty('background-color', '#e5e7eb', 'important');
-          stepProgressTrack.style.setProperty('background-image', 'none', 'important');
-        }
-        if (stepProgressBar) {
-          stepProgressBar.style.setProperty('display', 'block', 'important');
-          stepProgressBar.style.setProperty('min-height', '10px', 'important');
-          stepProgressBar.style.setProperty('height', '100%', 'important');
-          stepProgressBar.style.setProperty('background-color', '#2563eb', 'important');
-          stepProgressBar.style.setProperty('background-image', 'linear-gradient(90deg, #1d4ed8, #6366f1)', 'important');
-          stepProgressBar.style.setProperty('box-shadow', 'inset 0 0 0 1px rgba(255,255,255,0.2)', 'important');
-        }
-      };
       updateStepUI = function() {
         steps.forEach(function(el, idx) { el.style.display = (idx + 1) === currentStep ? 'block' : 'none'; });
         if (prevBtn) prevBtn.disabled = currentStep <= 1;
@@ -6044,8 +5940,7 @@
         if (stepIndicator) stepIndicator.textContent = t('stepOf') + ' ' + currentStep + ' ' + t('of') + ' ' + currentStepCount;
         var pct = Math.min(100, Math.round((currentStep / currentStepCount) * 100));
         var pctMsg = (t('progressComplete') || '{pct}% complete').replace('{pct}', String(pct));
-        applyProgressBarColors();
-        if (stepProgressBar) stepProgressBar.style.setProperty('width', pct + '%', 'important');
+        if (stepProgressBar) stepProgressBar.style.width = pct + '%';
         if (stepProgressText) stepProgressText.textContent = pctMsg;
         if (stepProgressRoot) {
           stepProgressRoot.setAttribute('aria-valuenow', String(pct));
@@ -6343,44 +6238,14 @@
           e.preventDefault();
           zone.classList.remove('dragover');
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            var existing = fileDataMap[fieldName];
-            var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-            var incomingCount = e.dataTransfer.files.length;
-            if (existingCount >= maxCount || existingCount + incomingCount > maxCount) {
-              if (errorDiv) {
-                var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-                errorDiv.style.display = 'block';
-              }
-              return;
-            }
-            var allowed = Math.min(maxCount - existingCount, incomingCount);
-            var files = Array.prototype.slice.call(e.dataTransfer.files, 0, allowed);
-            handleFileSelect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            handleFileSelect(Array.prototype.slice.call(e.dataTransfer.files), zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           }
         });
 
         input.addEventListener('change', function() {
           if (input.files && input.files.length > 0) {
-            var existing = fileDataMap[fieldName];
-            var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-            var incomingCount = input.files.length;
-            if (existingCount >= maxCount || existingCount + incomingCount > maxCount) {
-              if (errorDiv) {
-                var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-                errorDiv.style.display = 'block';
-              }
-              input.value = '';
-              return;
-            }
-            var allowed = Math.min(maxCount - existingCount, incomingCount);
-            var files = Array.prototype.slice.call(input.files, 0, allowed);
-            handleFileSelect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            var selected = Array.prototype.slice.call(input.files);
+            handleFileSelect(selected, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           }
         });
       });
@@ -6391,10 +6256,18 @@
       if (!files || files.length === 0) return;
       maxCount = maxCount || 1;
       maxFileSizeBytes = maxFileSizeBytes || (5 * 1024 * 1024);
+      var fileList = files.length ? (Array.isArray(files) ? files : Array.prototype.slice.call(files)) : [];
+      var existing = fileDataMap[fieldName];
+      var validFiles = approvefyValidateSelectedFiles(fileList, errorDiv, maxCount, maxFileSizeBytes, existing);
+      if (!validFiles || !validFiles.length) {
+        var resetInput = zone.querySelector('input[type="file"]');
+        if (resetInput) resetInput.value = '';
+        return;
+      }
       if (approvefyDirectUploadLiveEnabled()) {
         approvefyLoadDirectUploadModule()
           .then(function (impl) {
-            impl.handleFileSelectDirect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            impl.handleFileSelectDirect(validFiles, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           })
           .catch(function () {
             var loadFail = t('uploadVerifyFailed') || 'Upload verification failed.';
@@ -6406,31 +6279,16 @@
         return;
       }
       if (config && config.directUpload === true && approvefyIsMetadataOnlyFileSimulation()) {
-        handleFileSelectMetadataOnly(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+        handleFileSelectMetadataOnly(validFiles, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
         return;
       }
-      var fileList = files.length ? Array.isArray(files) ? files : [files] : [];
-      var existing = fileDataMap[fieldName];
-      var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-      if (existingCount + fileList.length > maxCount) {
-        if (errorDiv) {
-          var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-          if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-          errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-          errorDiv.style.display = 'block';
-        }
-        return;
-      }
-      var hasError = false;
       var results = [];
-      var pending = fileList.length;
-      var maxMb = Math.round(maxFileSizeBytes / (1024 * 1024));
+      var pending = validFiles.length;
       var progressWrap = zone.querySelector('.custom-file-upload-progress');
       var progressBar = zone.querySelector('.custom-file-upload-progress-bar');
       var progressText = zone.querySelector('.custom-file-upload-progress-text');
       var totalBytes = 0;
-      fileList.forEach(function(f) { totalBytes += f.size; });
+      validFiles.forEach(function(f) { totalBytes += f.size; });
       var loadedByIndex = {};
       function updateProgress() {
         if (!progressBar || !progressText) return;
@@ -6441,40 +6299,19 @@
         var label = t('uploadProgress') || 'Uploading';
         progressText.textContent = label + ' ' + pct + '%';
       }
-      var readersStarted = 0;
       if (progressWrap && progressBar && progressText) {
         progressWrap.style.display = 'block';
         progressBar.style.width = '0%';
         var startLabel = t('uploadProgress') || 'Uploading';
         progressText.textContent = startLabel + ' 0%';
       }
-      fileList.forEach(function(file, idx) {
-        var ext = '.' + file.name.split('.').pop().toLowerCase();
-        if (ALLOWED_EXT.indexOf(ext) === -1 && ALLOWED_TYPES.indexOf(file.type) === -1) {
-          var typeErr = t('fileTypeError');
-          if (errorDiv) { errorDiv.textContent = (typeErr && typeErr !== 'fileTypeError') ? typeErr : 'Only JPG, PNG, and PDF files are allowed.'; errorDiv.style.display = 'block'; }
-          hasError = true;
-          return;
-        }
-        if (file.size > maxFileSizeBytes) {
-          if (errorDiv) {
-            var sizeErrorMsg = t('fileSizeError');
-            if (!sizeErrorMsg || sizeErrorMsg === 'fileSizeError') sizeErrorMsg = 'File size must be under {max} MB.';
-            if (sizeErrorMsg.indexOf('{max}') === -1) sizeErrorMsg = 'File size must be under {max} MB.';
-            errorDiv.textContent = sizeErrorMsg.replace('{max}', String(maxMb));
-            errorDiv.style.display = 'block';
-          }
-          hasError = true;
-          return;
-        }
-        readersStarted++;
+      validFiles.forEach(function(file, idx) {
         var reader = new FileReader();
         reader.onprogress = function(e) {
           loadedByIndex[idx] = (e && e.lengthComputable && e.loaded != null) ? e.loaded : file.size;
           updateProgress();
         };
         reader.onload = function() {
-          if (hasError) return;
           loadedByIndex[idx] = file.size;
           updateProgress();
           results.push({ name: file.name, type: file.type, size: file.size, data: reader.result });
@@ -6484,19 +6321,13 @@
               progressWrap.style.display = 'none';
               progressBar.style.width = '0%';
             }
-            var existingArr = Array.isArray(existing) ? existing.slice() : (existing ? [existing] : []);
-            var combined = existingArr.concat(results).slice(0, maxCount);
-            if (combined.length === 1) {
-              fileDataMap[fieldName] = combined[0];
-            } else {
-              fileDataMap[fieldName] = combined;
-            }
+            var existingArr = approvefyReadFileListValue(fieldName);
+            approvefyMergeFileDataMap(fieldName, existingArr.concat(results), maxCount);
             renderFileList(zone, fieldName);
           }
         };
         reader.readAsDataURL(file);
       });
-      if (readersStarted === 0 && progressWrap) progressWrap.style.display = 'none';
     }
 
     function renderFileList(zone, fieldName) {
@@ -6661,13 +6492,6 @@
         el.closest('.custom-select-list')
       );
     }
-    function approvefyDropdownSearchIsFocused() {
-      var ae = document.activeElement;
-      return !!(ae && ae.classList && (
-        ae.classList.contains('custom-dropdown-search') ||
-        ae.classList.contains('custom-country-select-search')
-      ));
-    }
     function approvefyThemeOverlayActive() {
       try {
         return !!(
@@ -6770,25 +6594,36 @@
           approvefyRepositionOpenDropdowns();
         });
       };
-      approvefyInstance.listenWindow('resize', schedule);
-      approvefyInstance.listenWindow('scroll', schedule, true);
+      approvefyInstance.listenRenderWindow('resize', schedule);
+      approvefyInstance.listenRenderWindow('scroll', schedule, true);
       var viewport = window.visualViewport;
       if (viewport) {
         viewport.addEventListener('resize', schedule);
         viewport.addEventListener('scroll', schedule);
-        approvefyInstance.cleanups.push(function () {
+      }
+      approvefyInstance.addRenderCleanup(function () {
+        if (approvefyAnchoredRaf) {
+          cancelAnimationFrame(approvefyAnchoredRaf);
+          approvefyAnchoredRaf = 0;
+        }
+        if (viewport) {
           viewport.removeEventListener('resize', schedule);
           viewport.removeEventListener('scroll', schedule);
+        }
+        document.querySelectorAll('.approvefy-anchored-open').forEach(function (panel) {
+          var home = panel._approvefyHome;
+          if (!instanceRoot || (home && home.parent && instanceRoot.contains(home.parent))) {
+            approvefyCloseAnchoredPanel(panel);
+          }
         });
-      }
-      document.addEventListener('toggle', function(e) {
+      });
+      approvefyInstance.listenRenderDocument('toggle', function() {
         // Close when a theme modal/details overlay opens.
         if (approvefyThemeOverlayActive()) {
           document.querySelectorAll('.approvefy-anchored-open').forEach(function(panel) {
             approvefyCloseAnchoredPanel(panel);
           });
         }
-        void e;
       }, true);
     }
     function approvefyOpenAnchoredPanel(list, trigger, opts) {
@@ -6907,14 +6742,7 @@
         (resolvePhoneCountrySelection(iso).d);
       if (dialInput) dialInput.value = dial;
       if (phoneInput && iso) phoneInput.setAttribute('data-phone-country', iso);
-      var cp = null;
-      for (var i = 0; i < COUNTRY_PHONES.length; i++) {
-        if (COUNTRY_PHONES[i].c === iso) {
-          cp = COUNTRY_PHONES[i];
-          break;
-        }
-      }
-      if (!cp) cp = { c: iso, d: dial, n: '' };
+      var cp = COUNTRY_PHONES_BY_ISO[iso] || { c: iso, d: dial, n: '' };
       syncPhoneCountryFace(phoneField || (selectEl.closest && selectEl.closest('[data-approvefy-phone-field], .custom-phone-field')), cp);
       return cp;
     }
@@ -6928,14 +6756,7 @@
         var opt = opts[i];
         var iso = String(opt.value || '').toUpperCase();
         var dial = opt.getAttribute('data-dial') || '';
-        var cp = null;
-        for (var j = 0; j < COUNTRY_PHONES.length; j++) {
-          if (COUNTRY_PHONES[j].c === iso) {
-            cp = COUNTRY_PHONES[j];
-            break;
-          }
-        }
-        if (!cp) cp = { c: iso, d: dial, n: iso };
+        var cp = COUNTRY_PHONES_BY_ISO[iso] || { c: iso, d: dial, n: iso };
         opt.textContent = formatPhoneCountryOptionLabel(cp);
       }
       opts.sort(function(a, b) {
@@ -7030,9 +6851,7 @@
         (phoneField && phoneField.querySelector('select[data-approvefy-phone-country], select.custom-phone-country-select'));
       if (selectEl && selectEl.value) {
         var iso = String(selectEl.value).toUpperCase();
-        for (var i = 0; i < COUNTRY_PHONES.length; i++) {
-          if (COUNTRY_PHONES[i].c === iso) return COUNTRY_PHONES[i];
-        }
+        if (COUNTRY_PHONES_BY_ISO[iso]) return COUNTRY_PHONES_BY_ISO[iso];
         var opt = selectEl.options[selectEl.selectedIndex];
         var dialFromOpt = opt && opt.getAttribute('data-dial');
         if (dialFromOpt) return { c: iso, d: dialFromOpt, n: iso };
@@ -7045,9 +6864,7 @@
       var dataIso = phoneInput && phoneInput.getAttribute('data-phone-country');
       if (dataIso) {
         var preferred = String(dataIso).toUpperCase();
-        for (var p = 0; p < COUNTRY_PHONES.length; p++) {
-          if (COUNTRY_PHONES[p].c === preferred) return COUNTRY_PHONES[p];
-        }
+        if (COUNTRY_PHONES_BY_ISO[preferred]) return COUNTRY_PHONES_BY_ISO[preferred];
       }
       for (var d = 0; d < COUNTRY_PHONES.length; d++) {
         if (COUNTRY_PHONES[d].d === dial) return COUNTRY_PHONES[d];
@@ -7302,7 +7119,11 @@
         });
       });
 
-      document.addEventListener('click', function(e) {
+      approvefyInstance.addRenderCleanup(function () {
+        clearTimeout(debounceTimer);
+        if (currentAbort) currentAbort.abort();
+      });
+      approvefyInstance.listenRenderDocument('click', function(e) {
         if (!e.target.closest('.address-autocomplete-wrap')) hideAllLists();
       });
     }
@@ -7427,6 +7248,7 @@
 
     function initCustomSelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-select-dropdown');
+      if (!dropdowns.length) return;
       function closeAllSelect() {
         document.querySelectorAll('.custom-select-list.open').forEach(function(l) {
           approvefyUnportDropdown(l);
@@ -7453,21 +7275,6 @@
             });
           }
         });
-        approvefyInstance.listenWindow('resize', function() {
-          if (document.querySelector('.custom-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        });
-        approvefyInstance.listenWindow('scroll', function(e) {
-          if (approvefyDropdownCloseGuardActive()) {
-            approvefyRepositionOpenDropdowns();
-            return;
-          }
-          if (e.target && e.target.closest && e.target.closest('.custom-select-list')) return;
-          if (document.querySelector('.custom-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        }, true);
       }
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-select-trigger');
@@ -7522,6 +7329,7 @@
 
     function initCountrySelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-country-select-dropdown');
+      if (!dropdowns.length) return;
       function closeAll() {
         document.querySelectorAll('.custom-country-select-list.open').forEach(function(l) {
           approvefyUnportDropdown(l);
@@ -7548,21 +7356,6 @@
             });
           }
         });
-        approvefyInstance.listenWindow('resize', function() {
-          if (document.querySelector('.custom-country-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        });
-        approvefyInstance.listenWindow('scroll', function(e) {
-          if (approvefyDropdownCloseGuardActive() || approvefyDropdownSearchIsFocused()) {
-            approvefyRepositionOpenDropdowns();
-            return;
-          }
-          if (e.target && e.target.closest && e.target.closest('.custom-country-select-list')) return;
-          if (document.querySelector('.custom-country-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        }, true);
       }
       dropdowns.forEach(function(dd) {
         var trigger = dd.querySelector('.custom-country-select-trigger');
@@ -7769,6 +7562,7 @@
 
     function initDatePickers() {
       var wraps = form.querySelectorAll('.custom-date-input-wrap');
+      if (!wraps.length) return;
       var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       var openPicker = null;
 
@@ -7878,15 +7672,15 @@
         input.addEventListener('click', function() { showPicker(); });
       });
 
-      document.addEventListener('click', function(e) {
+      approvefyInstance.listenRenderDocument('click', function(e) {
         if (openPicker && !openPicker.contains(e.target)) closeAllPickers();
       });
-      document.addEventListener('keydown', function(e) {
+      approvefyInstance.listenRenderDocument('keydown', function(e) {
         if (e.key === 'Escape') closeAllPickers();
       });
     }
 
-    /** Upgrade legacy custom phone dropdown markup to native <select> without rebuilding the form. */
+    /** Ensure Liquid phone fields have a complete native <select> without rebuilding the form. */
     function hydrateLiquidPhoneCountrySelects() {
       form.querySelectorAll('.custom-phone-wrapper').forEach(function(wrapper, idx) {
         var phoneField = wrapper.closest('[data-approvefy-phone-field], .custom-phone-field');
@@ -7898,33 +7692,23 @@
           phoneField.appendChild(wrapper);
         }
         var existing = wrapper.querySelector('select[data-approvefy-phone-country], select.custom-phone-country-select');
-        var tel = wrapper.querySelector('input[type="tel"], input[name="phone"], input[data-field-type="phone"]');
-        var legacyShell = wrapper.querySelector('.custom-phone-country-dropdown');
-        var legacyPanel = phoneField.querySelector('.custom-phone-country-panel, .custom-phone-country-list');
-        var noscriptNative = phoneField.querySelector('noscript');
-        if (legacyPanel && legacyPanel.parentNode) legacyPanel.parentNode.removeChild(legacyPanel);
-        if (noscriptNative && noscriptNative.parentNode) noscriptNative.parentNode.removeChild(noscriptNative);
         if (existing && existing.options && existing.options.length > 1) {
           return;
         }
+        var tel = wrapper.querySelector('input[type="tel"], input[name="phone"], input[data-field-type="phone"]');
         var defaultCountry =
           (existing && existing.value) ||
           (tel && tel.getAttribute('data-phone-country')) ||
-          (legacyShell && legacyShell.getAttribute('data-default-country')) ||
           shopCountryCode ||
           'US';
         var uniqueId =
           (existing && existing.getAttribute('data-unique')) ||
-          (legacyShell && legacyShell.getAttribute('data-unique')) ||
           'phone-cc-liquid-' + idx;
         var labelEl = phoneField.parentElement && phoneField.parentElement.querySelector('label');
         var built = buildPhoneNativeSelectHTML(defaultCountry, uniqueId, labelEl ? labelEl.textContent : '');
         var tmp = document.createElement('div');
         tmp.innerHTML = built.html;
-        if (legacyShell && legacyShell.parentNode === wrapper) {
-          while (tmp.firstChild) wrapper.insertBefore(tmp.firstChild, legacyShell);
-          wrapper.removeChild(legacyShell);
-        } else if (existing) {
+        if (existing) {
           while (tmp.firstChild) wrapper.insertBefore(tmp.firstChild, existing);
           wrapper.removeChild(existing);
           var oldDial = wrapper.querySelectorAll('input[name="phoneCountryCode"]');
@@ -8064,7 +7848,7 @@
         var hiddenEmailInput = form.querySelector('input[type="hidden"][name="email"]');
         emailValueForValidation = hiddenEmailInput ? (hiddenEmailInput.value || '') : '';
       }
-      if (emailValueForValidation && !isValidEmailAddress(emailValueForValidation)) {
+      if (emailValueForValidation && !isApprovefyValidEmailSyntax(emailValueForValidation)) {
         var invalidEmailMsg = t('invalidEmailFormat');
         if (!invalidEmailMsg || invalidEmailMsg === 'invalidEmailFormat') invalidEmailMsg = 'Please enter a valid email address.';
         if (emailErrEl) {
@@ -8431,26 +8215,19 @@
       }
     });
     
-    function showMessage(msg, type) {
+    function renderMessage(content, type, asHtml) {
       var el = messageDiv && messageDiv.isConnected ? messageDiv : document.getElementById('custom-message');
-      if (!el) {
-        console.warn('[Approvefy] Missing #custom-message; cannot show message.');
-        return;
-      }
-      el.textContent = msg;
+      if (!el) return;
+      if (asHtml) el.innerHTML = content;
+      else el.textContent = content;
       el.className = 'custom-message ' + (type || 'error');
       el.style.display = 'block';
     }
-
+    function showMessage(msg, type) {
+      renderMessage(msg, type, false);
+    }
     function showMessageHtml(html, type) {
-      var el = messageDiv && messageDiv.isConnected ? messageDiv : document.getElementById('custom-message');
-      if (!el) {
-        console.warn('[Approvefy] Missing #custom-message; cannot show message.');
-        return;
-      }
-      el.innerHTML = html;
-      el.className = 'custom-message ' + (type || 'error');
-      el.style.display = 'block';
+      renderMessage(html, type, true);
     }
 
     if (config && config.registrationClosed) {
@@ -8494,6 +8271,7 @@
           }
         });
       }
+      approvefyInstance.resetRenderListeners();
       approvefyInstance.cleanups.splice(0).forEach(function (cleanup) {
         try {
           cleanup();

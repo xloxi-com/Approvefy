@@ -108,22 +108,6 @@ export function buildPreviewFrameStyle(
     minWidth: 0,
     transform: safeScale < 0.999 ? `scale(${safeScale})` : undefined,
     transformOrigin: "top center",
-    // Reserve layout space after CSS scale so following content does not overlap.
-    marginBottom: safeScale < 0.999 ? undefined : undefined,
-  };
-}
-
-/**
- * Outer shell that measures available width and clips overflow while the inner
- * canvas keeps the authoritative device width.
- */
-export function buildPreviewShellStyle(): CSSProperties {
-  return {
-    width: "100%",
-    maxWidth: "100%",
-    minWidth: 0,
-    overflowX: "auto",
-    overflowY: "visible",
   };
 }
 
@@ -168,7 +152,7 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px);
   padding: 2px 0;
 }
-[data-fb-preview-mode="mobile"] #custom-registration-form :is(.custom-file-upload-zone, .custom-file-dropzone) {
+[data-fb-preview-mode="mobile"] #custom-registration-form .custom-file-upload-zone {
   min-height: 112px;
   padding: 22px 14px;
 }

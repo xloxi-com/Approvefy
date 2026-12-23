@@ -1,5 +1,5 @@
 /**
- * Email template CRUD (create, edit, list). Per-shop templates by slug.
+ * Built-in per-shop email templates (approval & rejection) persisted by slug.
  */
 
 import prisma from "../db.server";
@@ -27,15 +27,6 @@ const emailTemplateSelect = {
   createdAt: true,
   updatedAt: true,
 } as const;
-
-export async function listEmailTemplates(shop: string): Promise<EmailTemplateRecord[]> {
-  const list = await prisma.emailTemplate.findMany({
-    where: { shop },
-    orderBy: { name: "asc" },
-    select: emailTemplateSelect,
-  });
-  return list;
-}
 
 export async function getEmailTemplateBySlug(
   shop: string,
@@ -68,87 +59,30 @@ export async function getEmailTemplatesBySlugs(
   return out;
 }
 
-export async function getEmailTemplateById(
+async function upsertBuiltinEmailTemplate(
   shop: string,
-  id: string
-): Promise<EmailTemplateRecord | null> {
-  const row = await prisma.emailTemplate.findUnique({
-    where: { id },
-    select: emailTemplateSelect,
-  });
-  if (!row || row.shop !== shop) return null;
-  return row;
-}
-
-export async function createEmailTemplate(
-  shop: string,
-  data: { slug: string; name: string; subject: string; bodyHtml?: string; bodyText?: string }
-): Promise<{ template?: EmailTemplateRecord; error?: string }> {
-  const slug = data.slug.trim().toLowerCase().replace(/\s+/g, "-");
-  if (!slug) return { error: "Slug is required." };
-  const name = data.name.trim() || slug;
-  const subject = data.subject.trim() || "(No subject)";
-  const bodyHtml = data.bodyHtml?.trim() ?? "";
-  const bodyText = data.bodyText?.trim() ?? null;
-  try {
-    const template = await prisma.emailTemplate.create({
-      data: {
-        shop,
-        slug,
-        name,
-        subject,
-        bodyHtml,
-        bodyText,
-      },
-    });
-    return { template };
-  } catch (e: unknown) {
-    const msg = e && typeof e === "object" && "code" in e && (e as { code: string }).code === "P2002"
-      ? "A template with this slug already exists."
-      : e instanceof Error ? e.message : "Failed to create template.";
-    return { error: msg };
-  }
-}
-
-export async function updateEmailTemplate(
-  shop: string,
-  id: string,
-  data: { name?: string; subject?: string; bodyHtml?: string; bodyText?: string }
-): Promise<{ template?: EmailTemplateRecord; error?: string }> {
+  slug: "rejection" | "approval",
+  name: string,
+  defaultSubject: string,
+  defaultBodyHtml: string,
+  data: { subject: string; bodyHtml: string },
+): Promise<{ template: EmailTemplateRecord }> {
+  const subject = data.subject.trim() || defaultSubject;
+  const bodyHtml = data.bodyHtml.trim() || defaultBodyHtml;
   const existing = await prisma.emailTemplate.findUnique({
-    where: { id },
-    select: emailTemplateSelect,
+    where: { shop_slug: { shop, slug } },
   });
-  if (!existing || existing.shop !== shop) return { error: "Template not found." };
-  const name = data.name !== undefined ? data.name.trim() || existing.name : existing.name;
-  const subject = data.subject !== undefined ? data.subject.trim() || existing.subject : existing.subject;
-  const bodyHtml = data.bodyHtml !== undefined ? data.bodyHtml.trim() : existing.bodyHtml;
-  const bodyText = data.bodyText !== undefined ? (data.bodyText.trim() || null) : existing.bodyText;
-  try {
+  if (existing) {
     const template = await prisma.emailTemplate.update({
-      where: { id },
-      data: { name, subject, bodyHtml, bodyText },
+      where: { id: existing.id },
+      data: { subject, bodyHtml },
     });
     return { template };
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "Failed to update template.";
-    return { error: message };
   }
-}
-
-export async function deleteEmailTemplate(shop: string, id: string): Promise<{ error?: string }> {
-  const existing = await prisma.emailTemplate.findUnique({
-    where: { id },
-    select: { id: true, shop: true },
+  const template = await prisma.emailTemplate.create({
+    data: { shop, slug, name, subject, bodyHtml },
   });
-  if (!existing || existing.shop !== shop) return { error: "Template not found." };
-  try {
-    await prisma.emailTemplate.delete({ where: { id } });
-    return {};
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "Failed to delete template.";
-    return { error: message };
-  }
+  return { template };
 }
 
 /** Create or update the built-in "rejection" template (used by Settings). */
@@ -156,22 +90,14 @@ export async function upsertRejectionTemplate(
   shop: string,
   data: { subject: string; bodyHtml: string }
 ): Promise<{ template: EmailTemplateRecord }> {
-  const subject = data.subject.trim() || "Your account registration update";
-  const bodyHtml = data.bodyHtml.trim() || "Unfortunately, your registration was not approved at this time.";
-  const existing = await prisma.emailTemplate.findUnique({
-    where: { shop_slug: { shop, slug: "rejection" } },
-  });
-  if (existing) {
-    const template = await prisma.emailTemplate.update({
-      where: { id: existing.id },
-      data: { subject, bodyHtml },
-    });
-    return { template };
-  }
-  const template = await prisma.emailTemplate.create({
-    data: { shop, slug: "rejection", name: "Rejection", subject, bodyHtml },
-  });
-  return { template };
+  return upsertBuiltinEmailTemplate(
+    shop,
+    "rejection",
+    "Rejection",
+    "Your account registration update",
+    "Unfortunately, your registration was not approved at this time.",
+    data,
+  );
 }
 
 /** Create or update the built-in "approval" template (used by Settings for approval success email). */
@@ -179,20 +105,12 @@ export async function upsertApprovalTemplate(
   shop: string,
   data: { subject: string; bodyHtml: string }
 ): Promise<{ template: EmailTemplateRecord }> {
-  const subject = data.subject.trim() || "Your account has been approved";
-  const bodyHtml = data.bodyHtml.trim() || "Congratulations! Your registration has been approved. You can now log in to your account.";
-  const existing = await prisma.emailTemplate.findUnique({
-    where: { shop_slug: { shop, slug: "approval" } },
-  });
-  if (existing) {
-    const template = await prisma.emailTemplate.update({
-      where: { id: existing.id },
-      data: { subject, bodyHtml },
-    });
-    return { template };
-  }
-  const template = await prisma.emailTemplate.create({
-    data: { shop, slug: "approval", name: "Approval", subject, bodyHtml },
-  });
-  return { template };
+  return upsertBuiltinEmailTemplate(
+    shop,
+    "approval",
+    "Approval",
+    "Your account has been approved",
+    "Congratulations! Your registration has been approved. You can now log in to your account.",
+    data,
+  );
 }

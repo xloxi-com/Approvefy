@@ -1,14 +1,6 @@
 /**
- * Fixed copy for the in-app Pricing page (Basic · Standard · Premium).
- * Keep in sync with APPROVEFY-FEATURES-AND-PRICING.txt (feature comparison table).
+ * Fixed copy and plan feature comparison rows for the in-app Pricing page (Basic · Standard · Premium).
  */
-
-/** Page title (Polaris Page heading) */
-export const PRICING_PAGE_TITLE = "Pricing";
-
-/** Hero subtext — one paragraph (no copyright or legal footer on this page) */
-export const PRICING_PAGE_INTRO =
-  "Choose a plan and switch anytime. Every plan includes support.";
 
 /** Shown in small text under each Subscribe button */
 export const PRICING_TRIAL_CTA_NOTE = "7-day free trial";
@@ -84,9 +76,6 @@ export const PRICING_TIERS: PricingTier[] = [
   },
 ];
 
-/** Section heading above the comparison table */
-export const PRICING_COMPARE_TITLE = "Compare plans";
-
 /** Rows: feature label + included on each tier (true = included at that plan level) */
 export type PricingCompareRow = {
   feature: string;
@@ -95,7 +84,7 @@ export type PricingCompareRow = {
   premium: boolean;
 };
 
-/** Mirrors APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table. */
+/** Feature comparison rows displayed on the Pricing page. */
 export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
   { feature: "7-day free trial", basic: true, standard: true, premium: true },
   { feature: "30 customers/month (Basic only)", basic: true, standard: false, premium: false },

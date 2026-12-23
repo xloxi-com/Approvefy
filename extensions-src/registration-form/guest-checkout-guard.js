@@ -619,17 +619,7 @@
   var DEFAULT_REGISTRATION_PAGE_PATH = '/pages/customer-registration';
 
   function signInRedirectDestinationRaw() {
-    var dest = redirectDestination();
-    if (dest) {
-      return dest;
-    }
-    if (guardConfig && guardConfig.guestCheckoutRedirectUrl) {
-      var configured = String(guardConfig.guestCheckoutRedirectUrl).trim();
-      if (configured && !isUnsafeRegistrationRedirectUrl(configured)) {
-        return configured;
-      }
-    }
-    return registrationPageFallback();
+    return redirectDestination() || registrationPageFallback();
   }
 
   /**
@@ -946,23 +936,16 @@
     return basePath + '?' + params.toString();
   }
 
-  var shopifyAccountSignInObserver = null;
-
-  /**
-   * Set the official light-DOM `sign-in-url` on Horizon `<shopify-account>`.
-   * Official docs: sign-in-url is where the buyer is sent when they attempt to sign in
-   * (OTP / Shop / social). It does NOT change the avatar click destination — the avatar
-   * still opens Shopify's native account sheet. Do NOT enter shadow DOM, hide the
-   * component, or rewrite Orders/Profile menu links.
-   * @see https://shopify.dev/docs/api/storefront-web-components/components/shopify-account
-   */
   function publishShopifyAccountMenuHandleHint(handle) {
     try {
-      if (!document.documentElement || !document.documentElement.setAttribute) return;
+      var rootEl = document.documentElement;
+      if (!rootEl || !rootEl.setAttribute) return;
       if (handle) {
-        document.documentElement.setAttribute('data-approvefy-shopify-account-menu', handle);
-      } else {
-        document.documentElement.removeAttribute('data-approvefy-shopify-account-menu');
+        if (rootEl.getAttribute('data-approvefy-shopify-account-menu') !== handle) {
+          rootEl.setAttribute('data-approvefy-shopify-account-menu', handle);
+        }
+      } else if (rootEl.hasAttribute('data-approvefy-shopify-account-menu')) {
+        rootEl.removeAttribute('data-approvefy-shopify-account-menu');
       }
     } catch (eHint) {
       void eHint;
@@ -1399,11 +1382,14 @@
 
   function publishAccountMenuCapabilityHint(strategy) {
     try {
-      if (!document.documentElement || !document.documentElement.setAttribute) return;
+      var rootEl = document.documentElement;
+      if (!rootEl || !rootEl.setAttribute) return;
       if (strategy) {
-        document.documentElement.setAttribute('data-approvefy-account-menu-strategy', strategy);
-      } else {
-        document.documentElement.removeAttribute('data-approvefy-account-menu-strategy');
+        if (rootEl.getAttribute('data-approvefy-account-menu-strategy') !== strategy) {
+          rootEl.setAttribute('data-approvefy-account-menu-strategy', strategy);
+        }
+      } else if (rootEl.hasAttribute('data-approvefy-account-menu-strategy')) {
+        rootEl.removeAttribute('data-approvefy-account-menu-strategy');
       }
     } catch (eHint) {
       void eHint;
@@ -1458,29 +1444,40 @@
     syncMerchantHeaderRegisterBlockLabels();
   }
 
-  function scheduleApplyShopifyAccountSignInUrl() {
-    applyShopifyAccountSignInUrl();
-    if (typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(function () {
-        applyShopifyAccountSignInUrl();
-      });
-    }
-    window.setTimeout(applyShopifyAccountSignInUrl, 250);
-    window.setTimeout(applyShopifyAccountSignInUrl, 1200);
-    if (shopifyAccountSignInObserver || typeof MutationObserver !== 'function') {
+  var guardDomObserver = null;
+  var guardDomRaf = 0;
+  function ensureGuardDomObserver() {
+    if (guardDomObserver || typeof MutationObserver !== 'function') {
       return;
     }
-    shopifyAccountSignInObserver = new MutationObserver(function () {
-      applyShopifyAccountSignInUrl();
+    var flush = function () {
+      guardDomRaf = 0;
+      syncHeaderAccountIconRedirectState();
+      if (shouldInterceptCheckout()) {
+        coverBuyItNowButtons();
+      }
+    };
+    guardDomObserver = new MutationObserver(function () {
+      if (guardDomRaf) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        guardDomRaf = window.requestAnimationFrame(flush);
+      } else {
+        guardDomRaf = window.setTimeout(flush, 16);
+      }
     });
     try {
-      shopifyAccountSignInObserver.observe(document.documentElement, {
+      guardDomObserver.observe(document.documentElement || document.body, {
         childList: true,
         subtree: true,
       });
     } catch (eObs) {
-      shopifyAccountSignInObserver = null;
+      guardDomObserver = null;
     }
+  }
+
+  function scheduleApplyShopifyAccountSignInUrl() {
+    applyShopifyAccountSignInUrl();
+    ensureGuardDomObserver();
   }
 
   function normalizePathForCompare(pathname, search) {
@@ -2019,15 +2016,11 @@
 
   function ensureShopifyAccountModalHidden() {
     // Phase 06: Never hide or disable Shopify's official <shopify-account> UI components.
-    // Clean up any legacy injected style element if present.
+    // Clean up any legacy injected style elements if present.
     var existing = document.getElementById('approvefy-hide-shopify-account-ui');
-    if (existing && existing.parentNode) {
-      existing.parentNode.removeChild(existing);
-    }
-  }
-
-  function dismissShopifyAccountModalIfOpen() {
-    // Phase 06: Preserve native <shopify-account> modal/drawer functionality untouched.
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    var legacyDrawer = document.getElementById('approvefy-block-shopify-account-drawer');
+    if (legacyDrawer && legacyDrawer.parentNode) legacyDrawer.parentNode.removeChild(legacyDrawer);
   }
 
   function redirectHeaderAccountIcon(e) {
@@ -2079,7 +2072,7 @@
       restoreHeaderAccountIconHrefs();
       return;
     }
-    var currentPathNoLocale = pathWithoutLocale(window.location.pathname || '/');
+    var currentPathNoLocale = pathWithoutLocaleSegment(window.location.pathname || '/');
     if (
       isIntentionalShopifyLoginHref(currentPathNoLocale) ||
       isAlreadyOnRedirectDestination(signInRedirectDestination())
@@ -2160,16 +2153,8 @@
     }, 50);
   }
 
-  var headerAccountHrefObserverStarted = false;
   function startHeaderAccountHrefObserver() {
-    if (headerAccountHrefObserverStarted || typeof MutationObserver !== 'function') {
-      return;
-    }
-    headerAccountHrefObserverStarted = true;
-    var observer = new MutationObserver(function () {
-      syncHeaderAccountIconRedirectState();
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    ensureGuardDomObserver();
   }
 
   function handleHeaderAccountIconClick(e) {
@@ -2370,7 +2355,6 @@
 
   var PAYMENT_BUTTON_HOSTS =
     '[data-shopify="payment-button"], .shopify-payment-button, shopify-accelerated-checkout, shopify-buy-it-now-button, shopify-accelerated-checkout-button';
-  var binCoverObserver = null;
 
   function ensureBinGuardStyle() {
     if (document.getElementById('approvefy-bin-guard-style')) {
@@ -2482,15 +2466,7 @@
         parent.appendChild(cover);
       }
     }
-    if (!binCoverObserver && typeof MutationObserver === 'function') {
-      binCoverObserver = new MutationObserver(function () {
-        coverBuyItNowButtons();
-      });
-      binCoverObserver.observe(document.documentElement || document.body, {
-        childList: true,
-        subtree: true,
-      });
-    }
+    ensureGuardDomObserver();
   }
 
   function syncCheckoutGuardRuntimeFromConfig() {
@@ -3104,12 +3080,6 @@
     }, 0);
   }
 
-  /** @deprecated Use showCheckoutApprovalPopup — kept for older theme-snippet call sites. */
-  function showCheckoutBlockedModal(message, dest) {
-    void message;
-    showCheckoutApprovalPopup(dest);
-  }
-
   function resumeCheckoutIntent(intent) {
     window.__approvefyBypassGuestCheckoutGuard = true;
     if (intent.kind === 'link' && intent.href) {
@@ -3331,17 +3301,8 @@
    * (e.g. status:pending or status:denied) are redirected away from /account* so a login session
    * cannot use the account area until they have an approved tag. Uses the same guard settings as checkout.
    */
-  function pathWithoutLocale(pathname) {
-    var p = pathname || '/';
-    var m = p.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
-    if (m && m[1] && m[1].length <= 6) {
-      return m[2] && m[2].length > 0 ? m[2] : '/';
-    }
-    return p;
-  }
-
   function isAccountAreaPath() {
-    var p = pathWithoutLocale(window.location.pathname || '/').toLowerCase();
+    var p = pathWithoutLocaleSegment(window.location.pathname || '/');
     if (p === '/account' || p.indexOf('/account/') === 0) {
       if (p.indexOf('/account/logout') === 0) {
         return false;
@@ -3418,7 +3379,7 @@
         guardConfig.blockLoggedInWithoutApprovedTag === true &&
         loggedInBlockedAlertMessage()
       ) {
-        showCheckoutBlockedModal(loggedInBlockedAlertMessage(), dest);
+        showCheckoutApprovalPopup(dest);
         return;
       }
       go(dest);
@@ -3457,13 +3418,6 @@
     }
   }
 
-  function removeLegacyAccountDrawerBlocker() {
-    var legacyStyle = document.getElementById('approvefy-block-shopify-account-drawer');
-    if (legacyStyle && legacyStyle.parentNode) {
-      legacyStyle.parentNode.removeChild(legacyStyle);
-    }
-  }
-
   /** Previous builds overlaid Buy it now; strip leftovers so native checkout works when the setting is off. */
   function removeLeftoverBuyItNowCovers() {
     var covers = document.querySelectorAll('.approvefy-bin-guard-cover');
@@ -3497,9 +3451,7 @@
   function runInitialGuardTasks() {
     runGuardIdle(function () {
       removeCheckoutBlockedModal();
-      removeLegacyAccountDrawerBlocker();
       ensureShopifyAccountModalHidden();
-      dismissShopifyAccountModalIfOpen();
       if (guardConfig !== null) {
         syncHeaderAccountIconRedirectState();
         bindHeaderShopifyAccountRedirects();
