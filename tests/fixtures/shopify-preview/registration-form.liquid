@@ -1,4 +1,4 @@
-{% capture approvefy_proxy_base %}{% render 'approvefy-proxy-base', proxy_base: block.settings.proxy_base %}{% endcapture %} {% assign approvefy_proxy_base = approvefy_proxy_base | strip %} {% if approvefy_proxy_base == blank %} {% assign approvefy_proxy_base = '/apps/customer-approval-preview' %} {% endif %} {%- liquid
+{% capture approvefy_proxy_base %}{% render 'approvefy-proxy-base', proxy_base: block.settings.proxy_base %}{% endcapture %} {% assign approvefy_proxy_base = approvefy_proxy_base | strip_html | strip %} {% if approvefy_proxy_base == blank %} {% assign approvefy_proxy_base = '/apps/customer-approval-preview' %} {% endif %} {%- liquid
 # The app embed already loads the form assets in <head> on these pages
 # (keep in sync with snippets/registration-form-embed.liquid).
 assign approvefy_form_assets_in_head = false

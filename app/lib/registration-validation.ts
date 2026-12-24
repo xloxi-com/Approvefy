@@ -148,6 +148,14 @@ export function stripHiddenCustomFieldValues(
   for (let i = 0; i < metas.length; i++) {
     const field = metas[i];
     const type = normalizeFieldTypeKey(field.type);
+    if (type === "company_tax_information") {
+      if (!isFieldApplicable(field, metas, valuesByFieldKey, visibility)) {
+        for (const k of Object.keys(out)) {
+          if (k.startsWith("cti_")) delete out[k];
+        }
+      }
+      continue;
+    }
     if (BUILTIN_SKIP_STRIP.has(type)) continue;
     if (isFieldApplicable(field, metas, valuesByFieldKey, visibility)) continue;
     const key = resolveFieldKey(field);

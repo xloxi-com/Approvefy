@@ -123,6 +123,7 @@ import {
 import {
     asConditionalFields,
     getCoreFieldRequirementsFromConfig,
+    lookupRegistrationFieldValue,
     resolveSubmitNameForRegistrationField,
     stripHiddenCustomFieldValues,
 } from "../lib/registration-validation";
@@ -975,7 +976,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 if (!applicable) continue;
 
                 const submitName = resolveSubmitNameForRegistrationField(field, fi);
-                const rawVal = builtinSubmit[submitName];
+                const rawVal = lookupRegistrationFieldValue(field, fi, builtinSubmit);
                 const effectiveRequired =
                     field.required === true &&
                     !shouldRelaxAddressFieldRequired(field, type, country);
@@ -1386,8 +1387,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (companyId) mergedCustomData.companyId = companyId;
         if (taxId) mergedCustomData.taxId = taxId;
 
-        // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping.
-        const ctiConfig = findCompanyTaxConfigInFields(storefrontFields);
+        // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping
+        // only when the CTI block is enabled AND applicable under conditional logic.
+        const ctiMetas = asConditionalFields(storefrontFields);
+        const ctiVisibility = evaluateAllVisibility(ctiMetas, conditionalValues);
+        const applicableCtiFields = storefrontFields.filter((rf) => {
+            if (!rf || typeof rf !== "object") return false;
+            const o = rf as Record<string, unknown>;
+            if (normalizeFieldTypeKey(o.type) !== "company_tax_information" || o.enabled === false) {
+                return false;
+            }
+            const ctiKey = resolveFieldKey({
+                type: "company_tax_information",
+                sortKey: typeof o.sortKey === "string" ? o.sortKey : null,
+                translationKey: typeof o.translationKey === "string" ? o.translationKey : null,
+                label: typeof o.label === "string" ? o.label : null,
+            });
+            const meta = ctiMetas.find((m) => resolveFieldKey(m) === ctiKey);
+            return meta
+                ? isFieldApplicable(meta, ctiMetas, conditionalValues, ctiVisibility)
+                : true;
+        });
+        const ctiConfig = findCompanyTaxConfigInFields(applicableCtiFields);
         if (ctiConfig) {
             if (ctiConfig.address.enabled && zipCode) {
                 const zipCheck = validateInternationalPostalCode(zipCode, country);

@@ -233,7 +233,14 @@ function num(v: unknown): number | undefined {
 function sanitizeOptions(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out = raw
-    .map((o) => (typeof o === "string" ? o : o != null ? String((o as { text?: string }).text ?? o) : ""))
+    .map((o) => {
+      if (typeof o === "string") return o;
+      if (o && typeof o === "object") {
+        const rec = o as { label?: unknown; text?: unknown; value?: unknown };
+        return String(rec.label ?? rec.text ?? rec.value ?? "");
+      }
+      return o != null ? String(o) : "";
+    })
     .map((s) => s.trim().slice(0, 200))
     .filter(Boolean)
     .slice(0, 100);

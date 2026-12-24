@@ -762,13 +762,20 @@ export function evaluateFieldValidation(
       if (r.type === "minSelections" && selected.length < r.value) push("minSelections");
       if (r.type === "maxSelections" && selected.length > r.value) push("maxSelections");
       if (r.type === "allowedOptions" && opts.options?.length) {
-        const allowed = new Set(
-          opts.options.map((o) =>
-            typeof o === "string"
-              ? o.trim()
-              : String(o.id ?? o.value ?? o.label ?? o.text ?? "").trim(),
-          ),
-        );
+        const allowed = new Set<string>();
+        for (const o of opts.options) {
+          if (typeof o === "string") {
+            if (o.trim()) allowed.add(o.trim());
+            continue;
+          }
+          if (o && typeof o === "object") {
+            for (const candidate of [o.value, o.label, o.text, o.id]) {
+              if (typeof candidate === "string" && candidate.trim()) {
+                allowed.add(candidate.trim());
+              }
+            }
+          }
+        }
         if (selected.some((s) => !allowed.has(s))) push("allowedOptions");
       }
     }

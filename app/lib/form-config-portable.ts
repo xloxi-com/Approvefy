@@ -428,15 +428,32 @@ export function buildFormExportDocument(input: ExportFormInput): ApproveyFormExp
     fields.push(portable);
   }
 
-  // Remap conditional sources to portable keys (already sortKeys in saved forms).
+  // Remap conditional sources to portable keys (already sortKeys in saved forms)
+  // and canonicalize any legacy option-id compare values to option labels so fresh
+  // option IDs generated on import never orphan conditional rules.
+  const fieldsByPortableKey = new Map<string, PortableField>();
+  for (const pf of fields) fieldsByPortableKey.set(pf.portableKey, pf);
+
   for (const f of fields) {
     if (!f.conditionalLogic) continue;
     const remapped = f.conditionalLogic.rules
       .map((rule) => {
         const next = keyAlias.get(rule.sourceFieldKey) || rule.sourceFieldKey;
-        return { ...rule, sourceFieldKey: next };
+        const srcField = fieldsByPortableKey.get(next);
+        let nextValue = rule.value;
+        if (nextValue && srcField?.options?.length) {
+          const matchByKey = srcField.options.find(
+            (o) => o.portableOptionKey === nextValue && o.label !== nextValue,
+          );
+          if (matchByKey) nextValue = matchByKey.label;
+        }
+        return {
+          ...rule,
+          sourceFieldKey: next,
+          ...(nextValue !== undefined ? { value: nextValue } : {}),
+        };
       })
-      .filter((r) => fields.some((x) => x.portableKey === r.sourceFieldKey));
+      .filter((r) => fieldsByPortableKey.has(r.sourceFieldKey));
     if (!remapped.length) {
       delete f.conditionalLogic;
       continue;
@@ -884,7 +901,19 @@ export function normalizeImportedFormConfig(
       .map((rule) => {
         const next = keyToSortKey.get(rule.sourceFieldKey);
         if (!next) return null;
-        return { ...rule, sourceFieldKey: next };
+        const srcPortable = portableFields.find((pf) => pf.portableKey === rule.sourceFieldKey);
+        let nextValue = rule.value;
+        if (nextValue && srcPortable?.options?.length) {
+          const matchByKey = srcPortable.options.find(
+            (o) => o.portableOptionKey === nextValue && o.label !== nextValue,
+          );
+          if (matchByKey) nextValue = matchByKey.label;
+        }
+        return {
+          ...rule,
+          sourceFieldKey: next,
+          ...(nextValue !== undefined ? { value: nextValue } : {}),
+        };
       })
       .filter((r): r is NonNullable<typeof r> => r != null);
     if (!remappedRules.length) {

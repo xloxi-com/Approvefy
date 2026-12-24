@@ -4069,6 +4069,7 @@ export default function FormBuilder() {
                                                 dateFormatPlaceholders={DATE_FORMAT_PLACEHOLDERS}
                                                 errorColor={previewVisualTheme.errorColor}
                                                 resolveFieldKey={resolveFieldKey}
+                                                previewValues={previewValues}
                                                 onPreviewValueChange={(key, value) => {
                                                     setPreviewValues((prev) =>
                                                         prev[key] === value

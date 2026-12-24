@@ -173,6 +173,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       companyId: typeof values.companyId === "string" ? values.companyId : "",
       taxId: typeof values.taxId === "string" ? values.taxId : "",
       address: typeof values.address === "string" ? values.address : "",
+      address2: typeof values.address2 === "string" ? values.address2 : "",
       city: typeof values.city === "string" ? values.city : "",
       state: typeof values.state === "string" ? values.state : "",
       zipCode: typeof values.zipCode === "string" ? values.zipCode : "",

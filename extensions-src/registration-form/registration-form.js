@@ -660,19 +660,13 @@
       if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
         var bytes = new Uint8Array(16);
         window.crypto.getRandomValues(bytes);
-        var hex = '';
-        for (var i = 0; i < bytes.length; i++) {
-          hex += (bytes[i] & 0xff).toString(16).padStart(2, '0');
-        }
-        return hex;
+        return Array.from(bytes, function (b) { return (b & 0xff).toString(16).padStart(2, '0'); }).join('');
       }
     } catch (eKey) {
       void eKey;
     }
     var fallback = '';
-    for (var j = 0; j < 32; j++) {
-      fallback += Math.floor(Math.random() * 16).toString(16);
-    }
+    for (var j = 0; j < 32; j++) fallback += Math.floor(Math.random() * 16).toString(16);
     return fallback;
   }
 
@@ -808,40 +802,20 @@
   }
   function detectStorefrontLocale() {
     try {
-      var pathMatch = window.location.pathname.match(
-        /^\/([a-z]{2}(?:-[a-z]{2})?)(?=\/|$)/i
+      var pathMatch = window.location.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)(?=\/|$)/i);
+      var fromPath = pathMatch && normalizeStorefrontLocalePrimary(pathMatch[1]);
+      if (fromPath) return fromPath;
+    } catch (ePath) { void ePath; }
+    try {
+      var sl = window.Shopify && window.Shopify.locale;
+      var fromSl = normalizeStorefrontLocalePrimary(
+        typeof sl === 'string' ? sl : (sl && (sl.active || sl.iso_code || sl.isoCode || sl.language))
       );
-      if (pathMatch) {
-        var fromPath = normalizeStorefrontLocalePrimary(pathMatch[1]);
-        if (fromPath) return fromPath;
-      }
-    } catch (ePath) {
-      void ePath;
-    }
+      if (fromSl) return fromSl;
+    } catch (eShopifyLoc) { void eShopifyLoc; }
     try {
-      var shopifyLocale = window.Shopify && window.Shopify.locale;
-      if (typeof shopifyLocale === 'string') {
-        var fromShopify = normalizeStorefrontLocalePrimary(shopifyLocale);
-        if (fromShopify) return fromShopify;
-      } else if (shopifyLocale && typeof shopifyLocale === 'object') {
-        var active =
-          shopifyLocale.active ||
-          shopifyLocale.iso_code ||
-          shopifyLocale.isoCode ||
-          shopifyLocale.language;
-        var fromObj = normalizeStorefrontLocalePrimary(active);
-        if (fromObj) return fromObj;
-      }
-    } catch (eShopifyLoc) {
-      void eShopifyLoc;
-    }
-    try {
-      var fromHtml = normalizeStorefrontLocalePrimary(document.documentElement.lang);
-      if (fromHtml) return fromHtml;
-    } catch (eHtml) {
-      void eHtml;
-    }
-    return 'en';
+      return normalizeStorefrontLocalePrimary(document.documentElement.lang) || 'en';
+    } catch (eHtml) { return 'en'; }
   }
   var locale = detectStorefrontLocale();
   var localeConfigRequestId = 0;
@@ -1082,11 +1056,7 @@
     var pack = window.__approvefyStorefrontI18n;
     if (!pack || typeof pack !== 'object') return;
     if (pack.translations && typeof pack.translations === 'object') {
-      for (var loc in pack.translations) {
-        if (Object.prototype.hasOwnProperty.call(pack.translations, loc)) {
-          TRANSLATIONS[loc] = pack.translations[loc];
-        }
-      }
+      Object.assign(TRANSLATIONS, pack.translations);
     }
     if (pack.fieldLabelsByLocale && typeof pack.fieldLabelsByLocale === 'object') {
       FIELD_LABEL_BY_LOCALE = pack.fieldLabelsByLocale;
@@ -1141,7 +1111,7 @@
     if (!msg || typeof msg !== 'string') return msg;
     var trimmed = msg.trim();
     var uiKey = null;
-    if (trimmed === 'Unable to save your application. Please contact the store for help.') {
+    if (trimmed === TRANSLATIONS.en.registrationSaveFailed) {
       uiKey = 'registrationSaveFailed';
     } else if (TRANSLATIONS.en[trimmed]) uiKey = trimmed;
     else {
@@ -1158,26 +1128,23 @@
     }
     return trimmed;
   }
+  function nonEmptyTrans(key) {
+    if (!backendTranslations || !key) return '';
+    var v = backendTranslations[key];
+    return v != null && String(v).trim() !== '' ? String(v).trim() : '';
+  }
+  function normTransTypeKey(ft) {
+    var k = ft && String(ft).trim().toLowerCase().replace(/\s+/g, '_');
+    return k === 'newsletter' ? 'newsletter_label' : (k || '');
+  }
   function translateLabel(label, translationKey, fieldType) {
     if (!label && !translationKey && !fieldType) return '';
     var trimmed = String(label || '').trim();
     if (backendTranslations) {
-      var customKey = translationKey && String(translationKey).trim();
-      if (customKey) {
-        var customVal = backendTranslations[customKey];
-        if (customVal != null && String(customVal).trim() !== '') return String(customVal).trim();
-      }
-      // Prefer field type key so Form Builder label edits (synced to translations) always apply.
-      var typeKey = fieldType && String(fieldType).trim().toLowerCase().replace(/\s+/g, '_');
-      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
-      if (typeKey && backendTranslations[typeKey] != null && String(backendTranslations[typeKey]).trim() !== '') {
-        return String(backendTranslations[typeKey]).trim();
-      }
-      var key = LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label];
-      if (key) {
-        var val = backendTranslations[key];
-        if (val != null && String(val).trim() !== '') return String(val).trim();
-      }
+      var hit = nonEmptyTrans(translationKey && String(translationKey).trim()) ||
+        nonEmptyTrans(normTransTypeKey(fieldType)) ||
+        nonEmptyTrans(LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label]);
+      if (hit) return hit;
     }
     var locLabels = FIELD_LABEL_BY_LOCALE[locale];
     if (locLabels) {
@@ -1190,17 +1157,8 @@
   function lookupFieldTransSuffix(field, suffix) {
     if (!backendTranslations || !field) return '';
     var tk = field.translationKey && String(field.translationKey).trim();
-    if (tk) {
-      var val = backendTranslations[tk + suffix];
-      if (val != null && String(val).trim() !== '') return String(val).trim();
-    }
-    var typeKey = field.type && String(field.type).trim().toLowerCase().replace(/\s+/g, '_');
-    if (typeKey === 'newsletter') typeKey = 'newsletter_label';
-    if (typeKey) {
-      var builtin = backendTranslations[typeKey + suffix];
-      if (builtin != null && String(builtin).trim() !== '') return String(builtin).trim();
-    }
-    return '';
+    var typeKey = normTransTypeKey(field.type);
+    return (tk && nonEmptyTrans(tk + suffix)) || (typeKey && nonEmptyTrans(typeKey + suffix)) || '';
   }
 
   function translateFieldHelpText(field) {
@@ -1224,15 +1182,9 @@
     var raw = parts.text;
     if (!backendTranslations) return raw;
     var tk = field && field.translationKey && String(field.translationKey).trim();
-    if (tk && parts.id) {
-      var stableVal = backendTranslations[tk + '_opt_' + parts.id];
-      if (stableVal != null && String(stableVal).trim() !== '') return String(stableVal).trim();
-    }
-    if (tk && parts.index != null) {
-      var legacyVal = backendTranslations[tk + '_option_' + parts.index];
-      if (legacyVal != null && String(legacyVal).trim() !== '') return String(legacyVal).trim();
-    }
-    return raw;
+    return (tk && parts.id && nonEmptyTrans(tk + '_opt_' + parts.id)) ||
+      (tk && parts.index != null && nonEmptyTrans(tk + '_option_' + parts.index)) ||
+      raw;
   }
 
   function translateFieldPlaceholder(field, fallback) {
@@ -1275,18 +1227,7 @@
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
   var CACHE_SCHEMA_VERSION = 'v21';
   var CONFIG_CACHE_KEY = function () {
-    return (
-      'customer_approval_config_' +
-      CACHE_SCHEMA_VERSION +
-      '_' +
-      shop +
-      '_' +
-      (readEmbedFormId() || '') +
-      '_' +
-      locale +
-      '_' +
-      loggedInCustIdForCache
-    );
+    return 'customer_approval_config_' + [CACHE_SCHEMA_VERSION, shop, readEmbedFormId() || '', locale, loggedInCustIdForCache].join('_');
   };
   var CONFIG_CACHE_TTL_MS = 15 * 1000; // 15s — instant paint, then network reconcile picks up admin saves
   try {
@@ -2705,10 +2646,34 @@
     return s;
   }
 
-  function evaluateCondRule(operator, sourceType, sourceValue, compareValue) {
+  function resolveCondOptionValue(opts, rawVal) {
+    var t = rawVal == null ? '' : String(rawVal).trim();
+    if (!t || !Array.isArray(opts)) return t;
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = 0; i < opts.length; i++) {
+        var p = readOptionParts(opts[i], i);
+        var txt = p.text.trim();
+        if (pass === 0 ? txt === t : p.id && p.id === t) return txt || p.id;
+      }
+    }
+    return t;
+  }
+
+  function evaluateCondRule(operator, sourceType, sourceValue, compareValue, sourceOptions) {
     var type = String(sourceType || '').toLowerCase();
-    var left = normalizeCondCompareValue(type, sourceValue);
-    var right = normalizeCondCompareValue(type, compareValue == null ? '' : compareValue);
+    if (type === 'checkbox' && typeof sourceValue === 'string') {
+      var sTrim = sourceValue.trim();
+      if (!sTrim) sourceValue = [];
+      else if (sTrim.charAt(0) === '[') {
+        try { var parsed = JSON.parse(sTrim); if (Array.isArray(parsed)) sourceValue = parsed; } catch (e) { void e; }
+      }
+    }
+    var resolvedCompare = resolveCondOptionValue(sourceOptions, compareValue == null ? '' : compareValue);
+    var normSrc = (typeof sourceValue === 'string' && (type === 'radio' || type === 'dropdown'))
+      ? resolveCondOptionValue(sourceOptions, sourceValue)
+      : sourceValue;
+    var left = normalizeCondCompareValue(type, normSrc);
+    var right = normalizeCondCompareValue(type, resolvedCompare);
     switch (operator) {
       case 'is_empty': return left === '';
       case 'is_not_empty': return left !== '';
@@ -2716,7 +2681,7 @@
         if (typeof sourceValue === 'boolean') return sourceValue;
         if (Array.isArray(sourceValue)) return sourceValue.length > 0;
         return left === 'true' || left === 'on' || left === '1' || left === 'yes';
-      case 'is_not_checked': return !evaluateCondRule('is_checked', sourceType, sourceValue, compareValue);
+      case 'is_not_checked': return !evaluateCondRule('is_checked', sourceType, sourceValue, compareValue, sourceOptions);
       case 'equals': return left === right;
       case 'not_equals': return left !== right;
       case 'contains': return left.indexOf(right) !== -1;
@@ -2725,12 +2690,12 @@
       case 'ends_with': return right === '' ? true : left.slice(-right.length) === right;
       case 'includes': {
         if (Array.isArray(sourceValue)) {
-          return sourceValue.map(function (x) { return String(x).trim(); }).indexOf(right) !== -1;
+          return sourceValue.map(function (x) { return resolveCondOptionValue(sourceOptions, String(x == null ? '' : x).trim()); }).indexOf(right) !== -1;
         }
         var parts = left ? left.split('\u0001') : [];
         return parts.indexOf(right) !== -1 || left === right;
       }
-      case 'not_includes': return !evaluateCondRule('includes', sourceType, sourceValue, compareValue);
+      case 'not_includes': return !evaluateCondRule('includes', sourceType, sourceValue, compareValue, sourceOptions);
       case 'gt':
       case 'lt':
       case 'gte':
@@ -2805,7 +2770,7 @@
           results.push(false);
           continue;
         }
-        results.push(evaluateCondRule(rule.operator, src.type, values[srcKey], rule.value));
+        results.push(evaluateCondRule(rule.operator, src.type, values[srcKey], rule.value, src.options));
       }
       var matched = logic.match === 'any'
         ? results.some(Boolean)
@@ -2870,6 +2835,8 @@
         // Mark file zones so submit can skip hidden uploads without touching enhance-local maps.
         var zone = wrap.querySelector('.custom-file-upload-zone[data-field-name]');
         if (zone) zone.setAttribute('data-approvefy-cond-skip', '1');
+        var cbHideErr = wrap.querySelector('.custom-checkbox-error');
+        if (cbHideErr) cbHideErr.style.display = 'none';
         wrap.classList.add('approvefy-cond-hidden');
         wrap.setAttribute('aria-hidden', 'true');
         wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
@@ -2939,23 +2906,23 @@
   function buildCompanyTaxInformationHTML(field, index) {
     var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label || 'Company Tax Information';
     var cfg = sanitizeCompanyTaxConfig(field.companyTaxInformation || field);
-    var html = '<div class="custom-form-field field-w-100 company-tax-information-block" data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
+    var ctiKey = getConditionalFieldKey(field);
+    var ctiCondAttr = ' data-field-key="' + escapeHtml(ctiKey) + '"' + (field.conditionalLogic && field.conditionalLogic.enabled === true && Array.isArray(field.conditionalLogic.rules) && field.conditionalLogic.rules.length > 0 ? ' data-approvefy-conditional="1"' : '');
+    var html = '<div class="custom-form-field field-w-100 company-tax-information-block"' + ctiCondAttr + ' data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
     html += '<div class="custom-heading-h3">' + escapeHtml(displayLabel) + '</div>';
     if (field.helpText) {
       html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field) || field.helpText) + '</p>';
     }
 
-    function ctiFieldBox(wCls, extraCls, lbl, name, fType, markerAttr, req) {
+    function ctiFieldBox(wCls, extraCls, lbl, name, fType, markerAttr, req, ph) {
       return '<div class="custom-form-field ' + wCls + (extraCls ? ' ' + extraCls : '') + '"><label>' + escapeHtml(lbl) + (req ? ' <span class="required">*</span>' : '') + '</label>' +
-        '<input type="text" name="' + name + '" data-field-type="' + fType + '" ' + markerAttr + '="1" data-step="' + (field.step || 1) + '"' + (req ? ' required' : '') + ' placeholder="' + escapeHtml(lbl) + '">' +
+        '<input type="text" name="' + name + '" data-field-type="' + fType + '" ' + markerAttr + '="1" data-step="' + (field.step || 1) + '"' + (req ? ' required' : '') + ' placeholder="' + escapeHtml(ph || lbl) + '">' +
         '<div class="custom-field-error" style="display:none;"></div></div>';
     }
     if (cfg.showCompany) {
       var companyLabel = translateLabel('Company', null, 'company') || 'Company';
       var companyPh = translateFieldPlaceholder({ type: 'company', placeholder: '' }, companyLabel) || companyLabel;
-      html += '<div class="custom-form-field field-w-100 company-tax-company-field"><label>' + escapeHtml(companyLabel) + ' <span class="required">*</span></label>' +
-        '<input type="text" name="company" data-field-type="company" data-cti-company="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(companyPh) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += ctiFieldBox('field-w-100', 'company-tax-company-field', companyLabel, 'company', 'company', 'data-cti-company', true, companyPh);
     }
 
     if (cfg.address.enabled) {
@@ -3311,8 +3278,8 @@
           for (var bi = 0; bi < list.length; bi++) if (advDomainMatch(domain, list[bi], allowSub)) return failMsg;
         }
       }
-      if (rule.type === 'minSelections' || rule.type === 'maxSelections' || rule.type === 'allowedOptions') {
-        // handled for checkbox groups separately where applicable
+      if (rule.type === 'minSelections' || rule.type === 'maxSelections') {
+        // handled for checkbox groups separately
       }
     }
     return null;
@@ -3368,8 +3335,7 @@
       var val = (input.value && input.value.trim()) || '';
       if (!val) continue;
       if (validateTextFormatValue(val, fmt)) continue;
-      var msg = messageOverride || getTextFormatErrorMessage(fmt);
-      if (!msg) msg = 'Please enter a value in the correct format.';
+      var msg = messageOverride || getTextFormatErrorMessage(fmt) || 'Please enter a value in the correct format.';
       return displayInlineFieldError(input, msg);
     }
 
@@ -3380,9 +3346,7 @@
       if (attrFmt === 'text') continue;
       var attrVal = (inp.value && inp.value.trim()) || '';
       if (!attrVal || validateTextFormatValue(attrVal, attrFmt)) continue;
-      var attrMsg = messageOverride || getTextFormatErrorMessage(attrFmt);
-      if (!attrMsg) attrMsg = 'Please enter a value in the correct format.';
-      return displayInlineFieldError(inp, attrMsg);
+      return displayInlineFieldError(inp, messageOverride || getTextFormatErrorMessage(attrFmt) || 'Please enter a value in the correct format.');
     }
 
     if (messageOverride) {
@@ -3524,6 +3488,11 @@
     var helpHtml = translatedHelp ? '<p class="custom-help-text">' + escapeHtml(translatedHelp) + '</p>' : '';
     var phPhone = translateFieldPlaceholder(field, t('phonePlaceholder'));
     var widthClass = 'field-w-' + (field.width || '100');
+    function wrapField(bodyHtml, errHtml, starOverride) {
+      var star = starOverride !== undefined ? starOverride : requiredStar;
+      var err = errHtml !== undefined ? errHtml : '<div class="custom-field-error" style="display:none;"></div>';
+      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '><label>' + escapeHtml(displayLabel) + star + '</label>' + helpHtml + bodyHtml + err + '</div>';
+    }
 
     // File upload field (uses drag & drop zone + hidden JS data map)
     if (field.type === 'file_upload') {
@@ -3537,9 +3506,7 @@
       if (!hintMax || hintMax === 'uploadHintMax') hintMax = 'JPG, PNG, PDF \u2014 Max {max} MB';
       var uploadHint = hintMax.replace('{max}', String(maxFileSizeMb)) + (maxCount > 1 ? ' \u00b7 Max ' + maxCount + ' files' : '');
       var multipleAttr = maxCount > 1 ? ' multiple' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-file-upload-zone" id="' + zoneId + '" data-field-name="' + name + '" data-max-file-count="' + maxCount + '" data-max-file-size-mb="' + maxFileSizeMb + '"' + (field.required ? ' data-required="true"' : '') + '>' +
           '<div class="custom-file-upload-prompt">' +
             '<div class="custom-file-upload-icon" aria-hidden="true">' +
@@ -3557,26 +3524,24 @@
             '<div class="custom-file-upload-progress-text"></div>' +
           '</div>' +
           '<div class="custom-file-upload-list"></div>' +
-        '</div>' +
-        '<div class="custom-file-upload-error" id="' + zoneId + '-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>',
+        '<div class="custom-file-upload-error" id="' + zoneId + '-error" style="display:none;"></div>'
+      );
     }
 
     if (field.type === 'phone') {
       var defaultPhoneCountry = (field.phoneCountryCode && String(field.phoneCountryCode).trim()) ? field.phoneCountryCode : shopCountryCode;
       var phoneSelectId = 'phone-cc-' + index;
       var phoneSelect = buildPhoneNativeSelectHTML(defaultPhoneCountry, phoneSelectId, displayLabel);
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-phone-field" data-approvefy-phone-field>' +
           '<div class="custom-phone-wrapper">' +
             phoneSelect.html +
             '<input type="tel" name="' + name + '" data-field-type="phone" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-phone-country="' + escapeHtml(phoneSelect.selected.c) + '"' + requiredAttr + ' placeholder="' + escapeHtml(phPhone) + '">' +
           '</div>' +
-        '</div>' +
-        '<div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>',
+        '<div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>'
+      );
     }
 
     if (field.type === 'heading') {
@@ -3599,9 +3564,7 @@
       var ddId = 'custom-dd-' + index;
       var reqDataAttr = field.required ? ' data-required="true"' : '';
       var reqInputAttr = field.required ? ' required' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-select-dropdown" id="' + ddId + '" data-field-name="' + name + '" data-field-type="dropdown" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqDataAttr + '>' +
           '<div class="custom-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
             '<span class="custom-select-trigger-text placeholder">' + escapeHtml(placeholder) + '</span>' +
@@ -3609,9 +3572,8 @@
           '</div>' +
           '<div class="custom-select-list" role="listbox">' + listHtml + '</div>' +
           '<input type="hidden" name="' + name + '" value="" data-initial-value=""' + reqInputAttr + '>' +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>'
+      );
     }
 
     if (field.type === 'radio') {
@@ -3622,12 +3584,7 @@
         var rLabel = translateFieldOption(field, o, oi);
         radioHtml += '<label class="custom-radio-item"><input type="radio" name="' + name + '" value="' + escapeHtml(rParts.text) + '" data-field-type="radio" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + '><span class="custom-option-label-text">' + escapeHtml(rLabel) + '</span></label>';
       });
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group">' + radioHtml + '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField('<div class="custom-options-group">' + radioHtml + '</div>');
     }
 
     if (field.type === 'checkbox') {
@@ -3641,12 +3598,11 @@
         var cLabel = translateFieldOption(field, o, idx);
         checkHtml += '<label class="custom-checkbox-item"><input type="checkbox" name="' + name + '" value="' + escapeHtml(cParts.text) + '" data-field-type="checkbox" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqAttr + '><span class="custom-option-label-text">' + escapeHtml(cLabel) + '</span></label>';
       });
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + checkboxRequiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group" data-min-required="' + minReq + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + checkHtml + '</div>' +
-        '<div class="custom-checkbox-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField(
+        '<div class="custom-options-group" data-min-required="' + minReq + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + checkHtml + '</div>',
+        '<div class="custom-checkbox-error" style="display:none;"></div>',
+        checkboxRequiredStar
+      );
     }
 
     if (field.type === 'newsletter') {
@@ -3725,24 +3681,16 @@
       });
       if (visibleChannelCount === 0) return '';
       var newsletterRequired = field.required ? 1 : 0;
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + (newsletterRequired ? ' <span class="required">*</span>' : '') + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group" data-min-required="' + newsletterRequired + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' +
-          newsletterCheckHtml +
-        '</div>' +
-        '<div class="custom-checkbox-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField(
+        '<div class="custom-options-group" data-min-required="' + newsletterRequired + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + newsletterCheckHtml + '</div>',
+        '<div class="custom-checkbox-error" style="display:none;"></div>',
+        newsletterRequired ? ' <span class="required">*</span>' : ''
+      );
     }
 
     if (field.type === 'textarea') {
       var ph = resolveTextFieldPlaceholder(field, displayLabel);
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<textarea name="' + name + '" rows="4" data-field-type="textarea" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(ph) + '"></textarea>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField('<textarea name="' + name + '" rows="4" data-field-type="textarea" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(ph) + '"></textarea>');
     }
 
     if (field.type === 'country') {
@@ -3752,9 +3700,7 @@
       var triggerText = selectedCountry ? getLocalizedCountryName(selIso, selIso) : t('selectCountry');
       var isSingleCountry = countryOptions.length <= 1;
       var triggerFlagSrc = selIso ? FLAG_CDN + selIso.toLowerCase() + '.png' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-country-select-dropdown" data-field-name="' + escapeHtml(name) + '" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-default-country="' + escapeHtml(field.phoneCountryCode || '') + '" data-show-all-countries="' + (field.showAllCountries === true ? 'true' : 'false') + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
           '<div class="custom-country-select-trigger"' + (isSingleCountry ? '' : ' tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox"') + '>' +
             (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" data-iso="' + escapeHtml(selIso) + '" alt="" role="presentation"></span>' : '') +
@@ -3763,22 +3709,18 @@
           '</div>' +
           (isSingleCountry ? '' : '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' + buildCountryPanelInnerHtml(countryOptions, selIso) + '</div>') +
           '<input type="hidden" name="' + name + '" value="' + escapeHtml(selIso) + '" data-initial-value="' + escapeHtml(selIso) + '"' + requiredAttr + '>' +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>'
+      );
     }
 
     if (field.type === 'date' && field.dateFormat) {
       var datePh = translateFieldPlaceholder(field, DATE_FORMAT_PLACEHOLDERS[field.dateFormat] || 'YYYY-MM-DD');
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-date-input-wrap" id="custom-date-wrap-' + index + '" data-date-format="' + escapeHtml(field.dateFormat) + '">' +
           '<input type="text" name="' + name + '" data-field-type="date" data-date-format="' + escapeHtml(field.dateFormat) + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(datePh) + '" autocomplete="off">' +
           buildDatePickerTailHtml() +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>'
+      );
     }
 
     var isAddr1 = field.type === 'address' || LABEL_TO_KEY[field.label] === 'address';
@@ -3788,12 +3730,7 @@
       : resolveTextFieldPlaceholder(field, displayLabel);
     var acMap = { first_name: 'given-name', last_name: 'family-name', email: 'email', company: 'organization', address: 'street-address', address2: 'address-line2', city: 'address-level2', state: 'address-level1', zip_code: 'postal-code', password: 'new-password' };
     var acAttr = acMap[effType] ? ' autocomplete="' + acMap[effType] + '"' : '';
-    return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-      '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-      helpHtml +
-      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(effType) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + acAttr + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
-      '<div class="custom-field-error" style="display:none;"></div>' +
-    '</div>';
+    return wrapField('<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(effType) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + acAttr + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">');
   }
   
   function formHasCtiShowCompany(fields) {
@@ -3859,115 +3796,57 @@
     }
   }
 
-  function buildContactSupportMessageHtml(leadKey, leadFallback, ctaKey, ctaFallback) {
+  function buildContactSupportMessageHtml(leadKey, ctaKey) {
     var href = escapeHtml(resolveStorefrontContactHref());
-    var leadVal = t(leadKey);
-    var lead = String((leadVal && leadVal !== leadKey ? leadVal : '') || leadFallback).replace(/\s+$/, '');
-    var ctaVal = t(ctaKey);
-    var cta = (ctaVal && ctaVal !== ctaKey ? ctaVal : '') || ctaFallback;
-    return (
-      '<span class="approvefy-rejected-msg">' +
-      escapeHtml(lead) +
-      '</span> <a href="' +
-      href +
-      '" class="approvefy-contact-link">' +
-      escapeHtml(cta) +
-      '</a><span class="approvefy-rejected-msg-tail">.</span>'
-    );
+    var lead = String(t(leadKey) || '').replace(/\s+$/, '');
+    var cta = t(ctaKey) || '';
+    return '<span class="approvefy-rejected-msg">' + escapeHtml(lead) + '</span> <a href="' + href + '" class="approvefy-contact-link">' + escapeHtml(cta) + '</a><span class="approvefy-rejected-msg-tail">.</span>';
   }
 
   function buildRejectedRegistrationMessageHtml() {
-    return buildContactSupportMessageHtml(
-      'emailRegistrationRejectedLead',
-      'We have rejected this email. Please',
-      'contactUs',
-      'Contact us',
-    );
+    return buildContactSupportMessageHtml('emailRegistrationRejectedLead', 'contactUs');
   }
 
   function buildApprovalRemovedSupportMessageHtml() {
-    return buildContactSupportMessageHtml(
-      'emailApprovalRemovedLead',
-      'Your account no longer shows as approved in our records. Please',
-      'contactSupport',
-      'Contact support',
-    );
+    return buildContactSupportMessageHtml('emailApprovalRemovedLead', 'contactSupport');
   }
 
   /** Logged-in customer has at least one Customer-approval "approved" tag (same rules as checkout guard). */
   function customerHasApprovedTagFromSettings(cas) {
     var raw = cas && cas.approvedTag;
-    if (!raw || typeof raw !== 'string') {
-      return false;
-    }
-    var parts = raw.split(',').map(function (s) {
-      return String(s || '').trim().toLowerCase();
-    }).filter(Boolean);
-    if (!parts.length) {
-      return false;
-    }
-    var tags = cfg.customerTags;
-    if (!Array.isArray(tags)) {
-      return false;
-    }
-    var i;
-    var j;
-    for (i = 0; i < tags.length; i++) {
-      var ct = String(tags[i] == null ? '' : tags[i]).trim().toLowerCase();
-      if (!ct) continue;
-      for (j = 0; j < parts.length; j++) {
-        if (ct === parts[j]) {
-          return true;
-        }
-      }
-    }
-    return false;
+    if (!raw || typeof raw !== 'string' || !Array.isArray(cfg.customerTags)) return false;
+    var parts = raw.split(',').map(function (s) { return String(s || '').trim().toLowerCase(); }).filter(Boolean);
+    return parts.length > 0 && cfg.customerTags.some(function (tag) {
+      var ct = String(tag == null ? '' : tag).trim().toLowerCase();
+      return ct && parts.indexOf(ct) !== -1;
+    });
   }
 
   /** Pre-fill email (and name) when logged in and not yet carrying the approved tag. */
   function shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig) {
-    if (!cfg.customerLoggedIn) {
-      return false;
-    }
+    if (!cfg.customerLoggedIn) return false;
     var cas = formConfig && formConfig.customerApprovalSettings;
-    if (!cas || !cas.approvedTag || !String(cas.approvedTag).trim()) {
-      return true;
-    }
+    if (!cas || !cas.approvedTag || !String(cas.approvedTag).trim()) return true;
     return !customerHasApprovedTagFromSettings(cas);
   }
 
   function prefillLoggedInCustomerRegistrationFields(formEl, formConfig) {
-    if (!formEl || !shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig)) {
-      return;
-    }
+    if (!formEl || !shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig)) return;
     var email = typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '';
-    if (!email) {
-      return;
-    }
+    if (!email) return;
     var emailInput = formEl.querySelector('input[name="email"]');
     if (emailInput && !String(emailInput.value || '').trim()) {
       emailInput.value = email;
       try {
         emailInput.dispatchEvent(new Event('input', { bubbles: true }));
         emailInput.dispatchEvent(new Event('change', { bubbles: true }));
-      } catch (evErr) {
-        void evErr;
-      }
+      } catch (evErr) { void evErr; }
     }
-    var fn = typeof cfg.customerFirstName === 'string' ? cfg.customerFirstName.trim() : '';
-    var ln = typeof cfg.customerLastName === 'string' ? cfg.customerLastName.trim() : '';
-    if (fn) {
-      var firstInp = formEl.querySelector('input[name="firstName"]');
-      if (firstInp && !String(firstInp.value || '').trim()) {
-        firstInp.value = fn;
-      }
-    }
-    if (ln) {
-      var lastInp = formEl.querySelector('input[name="lastName"]');
-      if (lastInp && !String(lastInp.value || '').trim()) {
-        lastInp.value = ln;
-      }
-    }
+    [['firstName', cfg.customerFirstName], ['lastName', cfg.customerLastName]].forEach(function (pair) {
+      var val = typeof pair[1] === 'string' ? pair[1].trim() : '';
+      var inp = val && formEl.querySelector('input[name="' + pair[0] + '"]');
+      if (inp && !String(inp.value || '').trim()) inp.value = val;
+    });
   }
 
   /** Logged-in customers should not edit the account email on storefront registration form. */
@@ -4052,23 +3931,9 @@
 
   function isDedicatedRegistrationPagePath(cas) {
     var current = normalizeComparePathForRegistration(window.location.pathname);
-    if (/\/pages\/customer-registration\/?$/i.test(current)) {
-      return true;
-    }
-    var candidates = ['/pages/customer-registration'];
-    if (cfg && cfg.registrationPagePath) {
-      candidates.push(cfg.registrationPagePath);
-    }
-    if (cas && cas.registrationPagePath) {
-      candidates.push(cas.registrationPagePath);
-    }
-    var i;
-    for (i = 0; i < candidates.length; i++) {
-      if (normalizeComparePathForRegistration(candidates[i]) === current) {
-        return true;
-      }
-    }
-    return false;
+    return ['/pages/customer-registration', cfg && cfg.registrationPagePath, cas && cas.registrationPagePath].some(function (p) {
+      return p && normalizeComparePathForRegistration(p) === current;
+    });
   }
 
   function markInlineRegistrationMounted(inlineBlock) {
@@ -4159,14 +4024,10 @@
     loading.setAttribute('role', 'status');
     loading.setAttribute('aria-live', 'polite');
     loading.setAttribute('aria-busy', 'true');
-    var p = document.createElement('p');
-    p.className = 'ap-sr-only';
-    p.textContent = 'Loading...';
-    loading.appendChild(p);
+    loading.innerHTML = '<p class="ap-sr-only">Loading...</p>';
     var hold = mount.querySelector('[data-approvefy-eligibility-form]');
     if (hold && hold.parentNode) hold.parentNode.insertBefore(loading, hold);
-    else if (root) root.appendChild(loading);
-    else mount.appendChild(loading);
+    else (root || mount).appendChild(loading);
   }
 
   function revealEligibleRegistrationForm(inlineRootEl) {
@@ -4251,14 +4112,12 @@
     wrap.setAttribute('role', 'alert');
     var msg = document.createElement('p');
     msg.className = 'form-description';
-    msg.textContent = tOr('errorOccurred', 'An error occurred. Please try again.');
+    msg.textContent = t('errorOccurred');
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'custom-submit-btn';
-    btn.textContent = tOr('uploadRetry', 'Retry');
-    btn.onclick = function () {
-      refreshConfigAndForm();
-    };
+    btn.textContent = t('uploadRetry');
+    btn.onclick = function () { refreshConfigAndForm(); };
     wrap.appendChild(msg);
     wrap.appendChild(btn);
     mount.appendChild(wrap);
@@ -7217,43 +7076,40 @@
           var prevYear = month === 0 ? year - 1 : year;
           var prevLast = new Date(prevYear, prevMonth + 1, 0);
           var prevDays = prevLast.getDate();
+          function dpCell(other, y, m, d) {
+            return '<td class="custom-date-picker-day' + (other ? ' other-month' : '') + '"><button type="button" data-year="' + y + '" data-month="' + m + '" data-day="' + d + '">' + d + '</button></td>';
+          }
           var html = '<div class="custom-date-picker-header">' +
             '<button type="button" class="custom-date-picker-prev" aria-label="Previous month">&lsaquo;</button>' +
             '<span class="custom-date-picker-title">' + monthNames[month] + ' ' + year + '</span>' +
             '<button type="button" class="custom-date-picker-next" aria-label="Next month">&rsaquo;</button>' +
             '</div><table class="custom-date-picker-table"><thead><tr>' +
-            '<th scope="col">Su</th><th scope="col">Mo</th><th scope="col">Tu</th><th scope="col">We</th><th scope="col">Th</th><th scope="col">Fr</th><th scope="col">Sa</th>' +
+            ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(function(w) { return '<th scope="col">' + w + '</th>'; }).join('') +
             '</tr></thead><tbody><tr>';
           var dayCount = 0;
-          for (var i = 0; i < startDay; i++) {
-            var d = prevDays - startDay + i + 1;
-            html += '<td class="custom-date-picker-day other-month"><button type="button" data-year="' + prevYear + '" data-month="' + (prevMonth + 1) + '" data-day="' + d + '">' + d + '</button></td>';
-            dayCount++;
+          for (var i = 0; i < startDay; i++, dayCount++) {
+            html += dpCell(true, prevYear, prevMonth + 1, prevDays - startDay + i + 1);
           }
-          for (var dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+          for (var dayNum = 1; dayNum <= daysInMonth; dayNum++, dayCount++) {
             if (dayCount > 0 && dayCount % 7 === 0) html += '</tr><tr>';
-            html += '<td class="custom-date-picker-day"><button type="button" data-year="' + year + '" data-month="' + (month + 1) + '" data-day="' + dayNum + '">' + dayNum + '</button></td>';
-            dayCount++;
+            html += dpCell(false, year, month + 1, dayNum);
           }
-          var nextMonthStart = 1;
-          while (dayCount % 7 !== 0) {
-            html += '<td class="custom-date-picker-day other-month"><button type="button" data-year="' + (month === 11 ? year + 1 : year) + '" data-month="' + (month === 11 ? 1 : month + 2) + '" data-day="' + nextMonthStart + '">' + nextMonthStart + '</button></td>';
-            nextMonthStart++;
-            dayCount++;
+          for (var nextMonthStart = 1; dayCount % 7 !== 0; nextMonthStart++, dayCount++) {
+            html += dpCell(true, month === 11 ? year + 1 : year, month === 11 ? 1 : month + 2, nextMonthStart);
           }
           html += '</tr></tbody></table>';
           pickerEl.innerHTML = html;
 
-          pickerEl.querySelector('.custom-date-picker-prev').addEventListener('click', function(e) {
-            e.preventDefault();
-            if (month === 0) { month = 11; year--; } else month--;
-            renderCalendar(year, month);
-          });
-          pickerEl.querySelector('.custom-date-picker-next').addEventListener('click', function(e) {
-            e.preventDefault();
-            if (month === 11) { month = 0; year++; } else month++;
-            renderCalendar(year, month);
-          });
+          function shiftMonth(delta) {
+            return function(e) {
+              e.preventDefault();
+              month += delta;
+              if (month < 0) { month = 11; year--; } else if (month > 11) { month = 0; year++; }
+              renderCalendar(year, month);
+            };
+          }
+          pickerEl.querySelector('.custom-date-picker-prev').addEventListener('click', shiftMonth(-1));
+          pickerEl.querySelector('.custom-date-picker-next').addEventListener('click', shiftMonth(1));
 
           pickerEl.querySelectorAll('.custom-date-picker-day button').forEach(function(bt) {
             bt.addEventListener('click', function(e) {

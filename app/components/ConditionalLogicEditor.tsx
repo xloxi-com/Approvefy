@@ -11,6 +11,7 @@ import {
   normalizeFieldTypeKey,
   operatorLabel,
   operatorsForSourceType,
+  resolveConditionalOptionValue,
   resolveFieldKey,
   sanitizeConditionalLogic,
   type ConditionalLogic,
@@ -47,8 +48,8 @@ function optionLabel(opt: string | { id?: string; text?: string; label?: string;
 }
 
 function optionValue(opt: string | { id?: string; text?: string; label?: string; value?: string }): string {
-  if (typeof opt === "string") return opt;
-  return String(opt.id ?? opt.value ?? opt.label ?? opt.text ?? "").trim();
+  if (typeof opt === "string") return opt.trim();
+  return String(opt.value ?? opt.label ?? opt.text ?? opt.id ?? "").trim();
 }
 
 function needsCompareValue(op: ConditionalOperator): boolean {
@@ -298,10 +299,11 @@ function CompareValueInput({
   onChange: (v: string) => void;
 }) {
   if (sourceType === "checkbox") {
+    const resolvedVal = resolveConditionalOptionValue(sourceOptions, value);
     return (
       <s-select
         label="Value"
-        value={value}
+        value={resolvedVal}
         onChange={(e) => onChange(readSelectValue(e))}
       >
         <s-option value="">Select an option</s-option>
@@ -319,10 +321,11 @@ function CompareValueInput({
   }
 
   if (sourceType === "dropdown" || sourceType === "radio") {
+    const resolvedVal = resolveConditionalOptionValue(sourceOptions, value);
     return (
       <s-select
         label="Value"
-        value={value}
+        value={resolvedVal}
         onChange={(e) => onChange(readSelectValue(e))}
       >
         <s-option value="">Select an option</s-option>

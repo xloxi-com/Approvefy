@@ -5,10 +5,21 @@ import {
   type TestResultCategory,
 } from "../lib/test-registration-mode";
 import { COUNTRY_ENTRIES } from "../lib/country-code";
-import { normalizeFieldTypeKey, resolveFieldKey } from "../lib/conditional-logic";
+import {
+  buildConditionalValueMap,
+  evaluateAllVisibility,
+  normalizeFieldTypeKey,
+  resolveFieldKey,
+  type ConditionalFieldMeta,
+} from "../lib/conditional-logic";
 import { isCustomFieldTranslationKey } from "../lib/custom-field-translations";
 import { formSupportsMultiStepSettings } from "../lib/default-form-config";
 import { getFormBuilderAdminUiStrings } from "../lib/form-builder-admin-ui-i18n";
+import {
+  readPolarisCheckboxChecked,
+  readPolarisFieldValue,
+} from "../lib/polaris-field-events";
+import { resolveSubmitNameForRegistrationField } from "../lib/registration-validation";
 
 type OverlayModalElement = HTMLElement & {
   showOverlay?: () => void;
@@ -68,31 +79,14 @@ function visibleResultCategories(categories: TestResultCategory[]): TestResultCa
   return categories.filter((cat) => cat.id !== "idem");
 }
 
-function fieldSubmitKey(field: Record<string, unknown>): string {
+function fieldSubmitKey(field: Record<string, unknown>, index: number): string {
   const type = normalizeFieldTypeKey(field.type);
-  if (type === "email") return "email";
-  if (type === "first_name") return "firstName";
-  if (type === "last_name") return "lastName";
-  if (type === "phone") return "phone";
-  if (type === "company") return "company";
-  if (type === "company_id") return "companyId";
-  if (type === "tax_id") return "taxId";
-  if (type === "address") return "address";
-  if (type === "address2") return "address2";
-  if (type === "city") return "city";
-  if (type === "state") return "state";
-  if (type === "zip_code") return "zipCode";
   if (type === "country") {
     const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
     if (tk && isCustomFieldTranslationKey(tk)) return tk;
     return "country";
   }
-  return resolveFieldKey({
-    type,
-    sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
-    translationKey: typeof field.translationKey === "string" ? field.translationKey : null,
-    label: typeof field.label === "string" ? field.label : null,
-  });
+  return resolveSubmitNameForRegistrationField(field, index);
 }
 
 export function TestRegistrationModal({
@@ -220,20 +214,55 @@ export function TestRegistrationModal({
     }
   };
 
-  const visibleFields = fields.filter((f) => {
-    if (f.enabled === false) return false;
-    const type = normalizeFieldTypeKey(f.type);
-    if (type === "heading" || type === "password" || type === "file_upload") return false;
-    const key = resolveFieldKey({
-      type,
-      sortKey: typeof f.sortKey === "string" ? f.sortKey : null,
-      translationKey: typeof f.translationKey === "string" ? f.translationKey : null,
-      label: typeof f.label === "string" ? f.label : null,
-    });
-    if (result?.visibility && key && result.visibility[key] === false) return false;
-    if (maxStep > 1 && Number(f.step || 1) !== step) return false;
-    return true;
-  });
+  const conditionalMetas = useMemo<ConditionalFieldMeta[]>(
+    () =>
+      fields.map((f) => ({
+        type: normalizeFieldTypeKey(f.type),
+        sortKey: typeof f.sortKey === "string" ? f.sortKey : null,
+        translationKey: typeof f.translationKey === "string" ? f.translationKey : null,
+        label: typeof f.label === "string" ? f.label : null,
+        enabled: f.enabled !== false,
+        step: typeof f.step === "number" ? f.step : Number(f.step) || 1,
+        options: Array.isArray(f.options) ? f.options : undefined,
+        conditionalLogic: f.conditionalLogic,
+      })),
+    [fields],
+  );
+
+  const liveVisibility = useMemo(() => {
+    const payload: Record<string, unknown> = {
+      ...values,
+      ...customFields,
+    };
+    const condValues = buildConditionalValueMap(conditionalMetas, payload);
+    return evaluateAllVisibility(conditionalMetas, condValues);
+  }, [conditionalMetas, values, customFields]);
+
+  const indexedVisibleFields = useMemo(() => {
+    return fields
+      .map((field, index) => ({ field, index }))
+      .filter(({ field }) => {
+        if (field.enabled === false) return false;
+        const type = normalizeFieldTypeKey(field.type);
+        if (
+          type === "heading" ||
+          type === "password" ||
+          type === "file_upload" ||
+          type === "company_tax_information"
+        ) {
+          return false;
+        }
+        const condKey = resolveFieldKey({
+          type,
+          sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+          translationKey: typeof field.translationKey === "string" ? field.translationKey : null,
+          label: typeof field.label === "string" ? field.label : null,
+        });
+        if (condKey && liveVisibility.get(condKey) === false) return false;
+        if (maxStep > 1 && Number(field.step || 1) !== step) return false;
+        return true;
+      });
+  }, [fields, liveVisibility, maxStep, step]);
 
   return (
     <s-modal
@@ -306,9 +335,16 @@ export function TestRegistrationModal({
 
         <s-box border="small base solid" borderRadius="base" padding="base">
           <s-stack gap="small">
-            {visibleFields.map((field) => {
+            {indexedVisibleFields.map(({ field, index: fieldIdx }) => {
               const type = normalizeFieldTypeKey(field.type);
-              const key = fieldSubmitKey(field);
+              const key = fieldSubmitKey(field, fieldIdx);
+              const condKey = resolveFieldKey({
+                type,
+                sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
+                translationKey:
+                  typeof field.translationKey === "string" ? field.translationKey : null,
+                label: typeof field.label === "string" ? field.label : null,
+              });
               const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
               const isBuiltin = [
                 "email",
@@ -325,21 +361,28 @@ export function TestRegistrationModal({
                 "zipCode",
                 "country",
               ].includes(key);
-              const value = isBuiltin ? values[key] || "" : customFields[key] || (tk ? customFields[tk] || "" : "");
+              const value = isBuiltin
+                ? values[key] || ""
+                : customFields[key] ||
+                  (condKey ? customFields[condKey] || "" : "") ||
+                  (tk ? customFields[tk] || "" : "");
               const label = String(field.label || key);
               const issue = result?.issues.find(
-                (i) => i.field === key || i.fieldKey === key || (tk !== "" && i.field === tk),
+                (i) =>
+                  i.field === key ||
+                  i.fieldKey === key ||
+                  (condKey !== "" && (i.field === condKey || i.fieldKey === condKey)) ||
+                  (tk !== "" && i.field === tk),
               );
               if (type === "country") {
                 return (
-                  <s-stack key={key} gap="small-200">
+                  <s-stack key={condKey || key} gap="small-200">
                     <s-select
                       label={`${label}${field.required ? " *" : ""}`}
                       value={value}
                       error={issue?.message}
                       onChange={(e: Event) => {
-                        const t = e.currentTarget as HTMLSelectElement;
-                        setFieldValue(key, t.value, !isBuiltin);
+                        setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
                       }}
                     >
                       <s-option value="">Select…</s-option>
@@ -355,14 +398,13 @@ export function TestRegistrationModal({
               if (type === "dropdown" || type === "radio") {
                 const opts = Array.isArray(field.options) ? field.options : [];
                 return (
-                  <s-stack key={key} gap="small-200">
+                  <s-stack key={condKey || key} gap="small-200">
                     <s-select
                       label={`${label}${field.required ? " *" : ""}`}
                       value={value}
                       error={issue?.message}
                       onChange={(e: Event) => {
-                        const t = e.currentTarget as HTMLSelectElement;
-                        setFieldValue(key, t.value, !isBuiltin);
+                        setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
                       }}
                     >
                       <s-option value="">Select…</s-option>
@@ -399,7 +441,7 @@ export function TestRegistrationModal({
                   }
                 }
                 return (
-                  <s-stack key={key} gap="small-200">
+                  <s-stack key={condKey || key} gap="small-200">
                     <s-text type="strong">{`${label}${field.required ? " *" : ""}`}</s-text>
                     {opts.map((opt, idx) => {
                       const optLabel =
@@ -418,7 +460,7 @@ export function TestRegistrationModal({
                           label={optLabel}
                           checked={isChecked}
                           onChange={(e: Event) => {
-                            const checked = Boolean((e.currentTarget as HTMLInputElement).checked);
+                            const checked = readPolarisCheckboxChecked(e);
                             const next = checked
                               ? [...selectedList.filter((x) => x !== optLabel), optLabel]
                               : selectedList.filter((x) => x !== optLabel);
@@ -433,19 +475,18 @@ export function TestRegistrationModal({
               }
               return (
                 <s-text-field
-                  key={key}
+                  key={condKey || key}
                   label={`${label}${field.required ? " *" : ""}`}
                   value={value}
                   error={issue?.message}
                   autocomplete="off"
                   onInput={(e: Event) => {
-                    const t = e.currentTarget as HTMLInputElement;
-                    setFieldValue(key, t.value, !isBuiltin);
+                    setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
                   }}
                 />
               );
             })}
-            {!visibleFields.length ? (
+            {!indexedVisibleFields.length ? (
               <s-paragraph color="subdued">No fields on this step.</s-paragraph>
             ) : null}
           </s-stack>
