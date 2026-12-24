@@ -487,7 +487,7 @@ function PreviewCompanyTaxInformation({
             <input type="text" placeholder="City" style={theme.inputStyle} />
           </s-grid-item>
           <s-grid-item gridColumn="span 6">
-            <FieldLabel label="Postal Code" required={!isPostalCodeOptionalForCountry(country)} theme={theme} />
+            <FieldLabel label="Postal Code" required={!isPostalCodeOptionalForCountry(country, { compositeBlock: true })} theme={theme} />
             <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
           </s-grid-item>
         </s-grid>

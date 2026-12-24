@@ -1087,15 +1087,6 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
 .custom-file-item-remove { border: none; background: transparent; color: var(--approvefy-secondary-text, #64748b); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
 .custom-file-item-remove:hover { color: #dc2626; background: #fee2e2; }
 
-.address-autocomplete-wrap { position: relative; }
-.address-autocomplete-list {
-  position: absolute; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
-  background: var(--approvefy-input-bg, #ffffff); border: 1px solid var(--approvefy-input-border, #e2e8f0); border-radius: 10px;
-  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12); max-height: 220px; overflow-y: auto; z-index: 80;
-}
-.address-autocomplete-list li { padding: 8px 10px; border-radius: 6px; font-size: 13.5px; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); cursor: pointer; }
-.address-autocomplete-list li:is(:hover, [aria-selected="true"]) { background: var(--approvefy-muted-bg, #f1f5f9); }
-
 /* 12. Multi-Step Progress & Buttons */
 .custom-registration-form-el .approvefy-step-nav-wrap { margin-top: 24px; }
 .custom-registration-form-el .approvefy-step-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

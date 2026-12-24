@@ -3,7 +3,7 @@
  * postal code validation, and Shopify Admin GraphQL 2026-10 address normalization.
  *
  * Verified against Shopify Admin GraphQL 2026-10 (`MailingAddressInput`, `CompanyAddressInput`,
- * and `CountryCode` enum). Zero external network calls or paid lookup APIs.
+ * and `CountryCode` enum — all 252 ISO codes validated). Zero external network calls or paid APIs.
  */
 
 import { resolveCountryCode } from "./country-code";
@@ -14,32 +14,52 @@ export type SubdivisionEntry = {
 };
 
 /**
- * Countries & territories where postal/ZIP codes do not exist or are not mandatory
- * in international & Shopify address validation.
+ * Countries & territories that genuinely have NO national postal/ZIP code system.
+ * Note: Ireland (`IE`) is intentionally NOT in this set because Ireland uses Eircode
+ * (`D02 X285`) — see `OPTIONAL_SHOPIFY_POSTAL_CODE_COUNTRIES` for composite address blocks.
  */
 export const NO_POSTAL_CODE_COUNTRIES: ReadonlySet<string> = new Set([
-    "AC", "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BQ", "BS", "BV", "BW", "BZ",
-    "CD", "CF", "CG", "CI", "CK", "CM", "CW", "DJ", "DM", "ER", "FJ", "FK", "GA", "GD",
-    "GH", "GM", "GQ", "GS", "GY", "HK", "HM", "IE", "JM", "KE", "KI", "KM", "KN", "KP",
-    "LC", "LY", "ML", "MO", "MR", "MS", "MW", "NA", "NR", "NU", "PA", "QA", "RW", "SB",
-    "SC", "SH", "SL", "SO", "SR", "SS", "ST", "SX", "SY", "TA", "TF", "TG", "TK", "TL",
-    "TO", "TT", "TV", "TZ", "UG", "UM", "VU", "YE", "ZW",
+    "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BQ", "BS", "BV", "BW", "BZ",
+    "CD", "CF", "CG", "CI", "CK", "CM", "CW", "DJ", "DM", "ER", "FJ", "GA", "GD",
+    "GH", "GM", "GQ", "GY", "HK", "JM", "KI", "KM", "KN", "KP", "LC", "ML", "MO",
+    "MR", "MS", "MW", "NA", "NR", "NU", "PA", "QA", "RW", "SB", "SC", "SL", "SO",
+    "SR", "SS", "ST", "SX", "SY", "TF", "TG", "TK", "TL", "TO", "TT", "TV", "TZ",
+    "UG", "VU", "YE", "ZW",
 ]);
 
 /**
- * ISO 3166-1 alpha-2 US territories that Shopify's `CountryCode` GraphQL enum represents
- * under `countryCode: "US"` with `provinceCode` / `zoneCode` equal to the territory code.
- * Verified via Shopify Admin GraphQL 2026-10 schema validator (`PR`, `VI`, `GU`, `AS`, `MP`).
+ * Countries that HAVE postal codes (e.g. Ireland's Eircode) which Shopify treats as optional
+ * in composite address blocks (`company_tax_information`), while standalone `zip_code` fields
+ * honor the merchant's explicit `required` setting and validate the format when entered.
+ */
+export const OPTIONAL_SHOPIFY_POSTAL_CODE_COUNTRIES: ReadonlySet<string> = new Set([
+    "IE",
+]);
+
+/**
+ * All 8 USPS / US-associated ISO 3166-1 alpha-2 codes absent from Shopify's `CountryCode`
+ * GraphQL enum that Shopify represents under `countryCode: "US"` with `provinceCode` / `zoneCode`
+ * equal to the territory/state code.
+ * Verified across all 252 ISO codes via Shopify Admin GraphQL 2026-10 schema validator:
+ * `AS`, `FM`, `GU`, `MH`, `MP`, `PR`, `PW`, `VI`.
  */
 export const SHOPIFY_US_TERRITORY_SUBDIVISIONS: ReadonlySet<string> = new Set([
     "AS",
+    "FM",
     "GU",
+    "MH",
     "MP",
     "PR",
+    "PW",
     "VI",
 ]);
 
-/** ISO codes absent from Shopify's `CountryCode` enum with no parent country subdivision. */
+/**
+ * ISO codes absent from Shopify's `CountryCode` enum with NO parent country subdivision
+ * (verified across all 252 ISO codes against Admin GraphQL 2026-10: only `AQ`).
+ * Native Shopify `MailingAddressInput` / `CompanyAddressInput` sync must be skipped rather than
+ * omitting `countryCode` (which would silently assign the store's home country).
+ */
 export const SHOPIFY_UNSUPPORTED_ADDRESS_COUNTRY_CODES: ReadonlySet<string> = new Set([
     "AQ",
 ]);
@@ -67,9 +87,10 @@ export const COUNTRY_SUBDIVISIONS: Readonly<Record<string, ReadonlyArray<Subdivi
         { code: "TN", name: "Tennessee" }, { code: "TX", name: "Texas" }, { code: "UT", name: "Utah" },
         { code: "VT", name: "Vermont" }, { code: "VA", name: "Virginia" }, { code: "WA", name: "Washington" },
         { code: "WV", name: "West Virginia" }, { code: "WI", name: "Wisconsin" }, { code: "WY", name: "Wyoming" },
-        { code: "AS", name: "American Samoa" }, { code: "GU", name: "Guam" },
-        { code: "MP", name: "Northern Mariana Islands" }, { code: "PR", name: "Puerto Rico" },
-        { code: "VI", name: "U.S. Virgin Islands" },
+        { code: "AS", name: "American Samoa" }, { code: "FM", name: "Federated States of Micronesia" },
+        { code: "GU", name: "Guam" }, { code: "MH", name: "Marshall Islands" },
+        { code: "MP", name: "Northern Mariana Islands" }, { code: "PW", name: "Palau" },
+        { code: "PR", name: "Puerto Rico" }, { code: "VI", name: "U.S. Virgin Islands" },
         { code: "AA", name: "Armed Forces Americas" }, { code: "AE", name: "Armed Forces Europe" }, { code: "AP", name: "Armed Forces Pacific" },
     ],
     CA: [
@@ -132,6 +153,11 @@ export const COUNTRY_SUBDIVISIONS: Readonly<Record<string, ReadonlyArray<Subdivi
         { code: "FU", name: "Fujairah" }, { code: "RK", name: "Ras Al Khaimah" },
         { code: "SH", name: "Sharjah" }, { code: "UQ", name: "Umm Al Quwain" },
     ],
+    HK: [
+        { code: "HK", name: "Hong Kong Island" },
+        { code: "KL", name: "Kowloon" },
+        { code: "NT", name: "New Territories" },
+    ],
     IE: [
         { code: "CW", name: "Carlow" }, { code: "CN", name: "Cavan" }, { code: "CE", name: "Clare" },
         { code: "CO", name: "Cork" }, { code: "DL", name: "Donegal" }, { code: "D", name: "Dublin" },
@@ -185,31 +211,31 @@ export const COUNTRY_SUBDIVISIONS: Readonly<Record<string, ReadonlyArray<Subdivi
 });
 
 /**
- * Countries where Shopify does NOT use or accept `provinceCode` / `zoneCode`
- * (submitting a `provinceCode` / `zoneCode` for these countries causes Shopify `userErrors`,
- * and forcing a `state` field as required blocks valid addresses).
+ * Countries where Shopify supports `provinceCode` / `zoneCode` subdivisions.
+ * All other countries do not use Shopify province codes (omitting `provinceCode` / `zoneCode`
+ * prevents Shopify `userErrors`).
  */
+export const COUNTRIES_REQUIRING_PROVINCE: ReadonlySet<string> = new Set([
+    "AE", "AR", "AU", "BO", "BR", "CA", "CL", "CN", "CO", "CR", "EC", "EG", "ES", "GT",
+    "HK", "ID", "IE", "IN", "IT", "JP", "KR", "MY", "MX", "NG", "NI", "NZ", "PA", "PE",
+    "PH", "PT", "PY", "RO", "RU", "SV", "TH", "US", "UY", "VE", "ZA",
+]);
+
+/** Countries where Shopify does NOT accept `provinceCode` / `zoneCode`. */
 export const COUNTRIES_WITHOUT_PROVINCES: ReadonlySet<string> = new Set([
     "AC", "AD", "AI", "AL", "AM", "AT", "AW", "AX", "AZ", "BA", "BB", "BD", "BE", "BF", "BG", "BH",
     "BI", "BJ", "BL", "BM", "BN", "BQ", "BS", "BT", "BV", "BW", "BY", "BZ", "CC", "CD", "CF", "CG",
     "CH", "CI", "CK", "CM", "CW", "CX", "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EE", "ER",
     "ET", "FI", "FJ", "FK", "FO", "FR", "GA", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM",
-    "GN", "GP", "GQ", "GR", "GS", "GW", "GY", "HK", "HM", "HN", "HR", "HT", "HU", "IL", "IM", "IO",
+    "GN", "GP", "GQ", "GR", "GS", "GW", "GY", "HM", "HN", "HR", "HT", "HU", "IL", "IM", "IO",
     "IQ", "IS", "JE", "JM", "JO", "KE", "KG", "KH", "KI", "KM", "KN", "KW", "KY", "LA", "LB", "LC",
-    "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK",
+    "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MK",
     "ML", "MM", "MN", "MO", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MZ", "NA", "NC", "NE", "NF",
-    "NL", "NO", "NP", "NR", "NU", "OM", "PK", "PL", "PM", "PN", "PS", "PW", "QA", "RE", "RS", "RW",
+    "NL", "NO", "NP", "NR", "NU", "OM", "PK", "PL", "PM", "PN", "PS", "QA", "RE", "RS", "RW",
     "SA", "SB", "SC", "SD", "SE", "SG", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS",
     "ST", "SX", "SY", "SZ", "TA", "TC", "TD", "TF", "TG", "TJ", "TK", "TL", "TM", "TN", "TO", "TR",
     "TT", "TV", "TZ", "UA", "UG", "UM", "VA", "VC", "VG", "VN", "VU", "WF", "WS", "XK", "YE", "YT",
     "ZM", "ZW",
-]);
-
-/** Countries where a province/state is genuinely expected when the form includes a required `state` field. */
-export const COUNTRIES_REQUIRING_PROVINCE: ReadonlySet<string> = new Set([
-    "US", "CA", "AU", "BR", "MX", "IN", "IT", "ES", "JP", "CN", "MY", "ID", "AR", "CL", "CO", "PE",
-    "PH", "TH", "KR", "NG", "EG", "RU", "RO", "PT", "VE", "PA", "CR", "GT", "SV", "NI", "UY", "PY",
-    "BO", "EC", "AE", "IE", "NZ", "ZA",
 ]);
 
 function normalizeSubdivisionKey(raw: string): string {
@@ -236,7 +262,6 @@ const SUBDIVISION_INDEX_BY_COUNTRY: Readonly<Record<string, Map<string, string>>
         }
         out[country] = map;
     }
-    // Common localized/historical subdivision aliases
     out.CA?.set("quebec", "QC");
     out.CA?.set("pei", "PE");
     out.CA?.set("newfoundland", "NL");
@@ -258,10 +283,29 @@ const SUBDIVISION_INDEX_BY_COUNTRY: Readonly<Record<string, Map<string, string>>
     return out;
 })();
 
-export function isPostalCodeOptionalForCountry(countryRaw: unknown): boolean {
+/** True ONLY for countries/territories that have no national postal code system at all. */
+export function isNoPostalCodeCountry(countryRaw: unknown): boolean {
     const cc = resolveCountryCode(countryRaw);
     if (!cc) return false;
     return NO_POSTAL_CODE_COUNTRIES.has(cc);
+}
+
+/**
+ * Whether postal code is optional for `countryRaw`.
+ * - Default (`compositeBlock` false/omitted): true ONLY when the country has no postal code system
+ *   (`NO_POSTAL_CODE_COUNTRIES`). Countries like Ireland (`IE`, Eircode) return `false` so a
+ *   merchant's standalone `zip_code` (`required: true`) is honored!
+ * - `compositeBlock: true` (`company_tax_information`): also true for `OPTIONAL_SHOPIFY_POSTAL_CODE_COUNTRIES` (`IE`).
+ */
+export function isPostalCodeOptionalForCountry(
+    countryRaw: unknown,
+    opts?: { compositeBlock?: boolean },
+): boolean {
+    const cc = resolveCountryCode(countryRaw);
+    if (!cc) return false;
+    if (NO_POSTAL_CODE_COUNTRIES.has(cc)) return true;
+    if (opts?.compositeBlock && OPTIONAL_SHOPIFY_POSTAL_CODE_COUNTRIES.has(cc)) return true;
+    return false;
 }
 
 export function isProvinceOptionalForCountry(countryRaw: unknown): boolean {
@@ -272,10 +316,54 @@ export function isProvinceOptionalForCountry(countryRaw: unknown): boolean {
 }
 
 /**
+ * Determine whether a standalone `zip_code` or `state` field's generic `required: true` flag
+ * should be relaxed for the selected `country`.
+ *
+ * CRITICAL INVARIANT: Never override explicit merchant validation rules (`field.validation`),
+ * explicit Country Requirements (`field.countryRequirements.enabled`), or explicit Conditional
+ * Logic (`field.conditionalLogic.enabled`).
+ */
+export function shouldRelaxAddressFieldRequired(
+    field: Record<string, unknown>,
+    normalizedType: string,
+    countryRaw: unknown,
+): boolean {
+    if (normalizedType !== "zip_code" && normalizedType !== "state") return false;
+    const val = field.validation;
+    if (
+        val &&
+        typeof val === "object" &&
+        Array.isArray((val as { rules?: unknown[] }).rules) &&
+        (val as { rules: unknown[] }).rules.length > 0
+    ) {
+        return false;
+    }
+    const cr = field.countryRequirements;
+    if (cr && typeof cr === "object" && (cr as { enabled?: boolean }).enabled === true) {
+        return false;
+    }
+    const cl = field.conditionalLogic;
+    if (
+        cl &&
+        typeof cl === "object" &&
+        (cl as { enabled?: boolean }).enabled === true &&
+        Array.isArray((cl as { rules?: unknown[] }).rules) &&
+        (cl as { rules: unknown[] }).rules.length > 0
+    ) {
+        return false;
+    }
+    if (normalizedType === "zip_code") return isNoPostalCodeCountry(countryRaw);
+    if (normalizedType === "state") return isProvinceOptionalForCountry(countryRaw);
+    return false;
+}
+
+/** Official Irish Eircode format: 3-char routing key (`A65`, `D02`, `D6W`) + optional space/hyphen + 4-char unique ID. */
+const IE_EIRCODE_RE = /^(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ -]?[0-9AC-FHKNPRTV-Y]{4}$/i;
+
+/**
  * Validate an international postal/ZIP code without imposing US-only 5-digit rules.
  * Rejects control characters, HTML/XSS angle brackets, and implausible lengths (> 16 chars)
- * while accepting alphanumeric + space + hyphen formats worldwide (UK `SW1A 1AA`, CA `K1A 0B1`,
- * JP `100-0001`, NL `1234 AB`, IE `D02 X285`, US `94105-1234`, BR `01310-100`, etc.).
+ * while enforcing exact country formats for `US`, `CA`, `IE` (Eircode), and `LK`.
  */
 export function validateInternationalPostalCode(
     rawZip: unknown,
@@ -296,6 +384,9 @@ export function validateInternationalPostalCode(
     if (cc === "CA" && !/^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d$/i.test(zip)) {
         return { ok: false, message: "Enter a valid Canadian postal code (e.g. K1A 0B1)." };
     }
+    if (cc === "IE" && !IE_EIRCODE_RE.test(zip)) {
+        return { ok: false, message: "Enter a valid Irish Eircode (e.g. D02 X285)." };
+    }
     if (cc === "LK" && !/^\d{5}$/.test(zip)) {
         return { ok: false, message: "Enter a valid 5-digit Sri Lanka postal code." };
     }
@@ -315,7 +406,7 @@ export function resolveShopifyProvinceCode(
     if (cc && SHOPIFY_US_TERRITORY_SUBDIVISIONS.has(cc)) {
         return cc;
     }
-    if (cc && COUNTRIES_WITHOUT_PROVINCES.has(cc)) {
+    if (cc && (COUNTRIES_WITHOUT_PROVINCES.has(cc) || !COUNTRIES_REQUIRING_PROVINCE.has(cc))) {
         return null;
     }
     const raw = typeof provinceRaw === "string" ? provinceRaw.trim() : String(provinceRaw ?? "").trim();
@@ -327,8 +418,6 @@ export function resolveShopifyProvinceCode(
         return byLower || null;
     }
 
-    // For countries with Shopify subdivisions not enumerated above (e.g. IT 2-letter province codes, ES, CN, etc.),
-    // pass short alphanumeric ISO subdivision codes while omitting long free-text names so Shopify never rejects the write.
     if (/^[A-Za-z0-9]{1,3}$/.test(raw)) {
         return raw.toUpperCase();
     }
@@ -338,36 +427,56 @@ export function resolveShopifyProvinceCode(
     return null;
 }
 
+export type NormalizedShopifyRegion = {
+    countryCode: string | null;
+    provinceCode: string | null;
+    /** True when ISO country was mapped onto `US` + territory `provinceCode` (`PR`, `GU`, `FM`, etc.). */
+    isUsTerritory: boolean;
+    /** True when the caller supplied a non-empty country that Shopify's `CountryCode` enum cannot represent (`AQ` or invalid). */
+    unsupportedCountry: boolean;
+};
+
 /**
  * Normalize `{ country, province }` for Shopify Admin GraphQL `MailingAddressInput` / `CompanyAddressInput`:
- * - Maps US territories (`PR`, `VI`, `GU`, `AS`, `MP`) to `{ countryCode: "US", provinceCode: "<TERRITORY>" }`
- *   because Shopify's `CountryCode` enum treats them as US subdivisions.
- * - Omits `countryCode` for `AQ` (absent from Shopify's `CountryCode` enum).
- * - Resolves full state/province names (`"California"` → `"CA"`, `"Ontario"` → `"ON"`, `"Tokyo"` → `"JP-13"`)
- *   and omits invalid province codes for countries without subdivisions (`GB`, `DE`, `FR`, `SG`, etc.).
+ * - Maps all 8 US territories/FAS (`AS`, `FM`, `GU`, `MH`, `MP`, `PR`, `PW`, `VI`) to
+ *   `{ countryCode: "US", provinceCode: "<TERRITORY>", isUsTerritory: true }`.
+ * - Flags `AQ` (and any non-empty unresolvable country) with `unsupportedCountry: true` and `countryCode: null`
+ *   so callers skip lossy Shopify address writes rather than silently defaulting to the store's home country.
  */
 export function normalizeAddressRegionForShopify(
     countryRaw: unknown,
     provinceRaw: unknown,
-): { countryCode: string | null; provinceCode: string | null } {
+): NormalizedShopifyRegion {
+    const rawTrimmed = typeof countryRaw === "string" ? countryRaw.trim() : String(countryRaw ?? "").trim();
     const resolvedCountry = resolveCountryCode(countryRaw);
     if (!resolvedCountry) {
         return {
             countryCode: null,
-            provinceCode: resolveShopifyProvinceCode(null, provinceRaw),
+            provinceCode: rawTrimmed ? null : resolveShopifyProvinceCode(null, provinceRaw),
+            isUsTerritory: false,
+            unsupportedCountry: rawTrimmed.length > 0,
         };
     }
     if (SHOPIFY_UNSUPPORTED_ADDRESS_COUNTRY_CODES.has(resolvedCountry)) {
-        return { countryCode: null, provinceCode: null };
+        return {
+            countryCode: null,
+            provinceCode: null,
+            isUsTerritory: false,
+            unsupportedCountry: true,
+        };
     }
     if (SHOPIFY_US_TERRITORY_SUBDIVISIONS.has(resolvedCountry)) {
         return {
             countryCode: "US",
             provinceCode: resolvedCountry,
+            isUsTerritory: true,
+            unsupportedCountry: false,
         };
     }
     return {
         countryCode: resolvedCountry,
         provinceCode: resolveShopifyProvinceCode(resolvedCountry, provinceRaw),
+        isUsTerritory: false,
+        unsupportedCountry: false,
     };
 }

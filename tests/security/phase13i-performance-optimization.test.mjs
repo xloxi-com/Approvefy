@@ -26,9 +26,8 @@ const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 /** Raised for appearance parity card-layout sync + theme CSS refresh helpers. */
 /** Raised for the storefront registration state controller and identity-safe revalidation. */
 /** Raised for the environment-aware App Proxy base resolver. */
-/** Raised gzip ceiling for 252-ISO country dataset + Liquid-first country/date hydration + international address/keyboard a11y. */
 const JS_RAW_CEILING = 195_000;
-const JS_GZIP_CEILING = 57_500;
+const JS_GZIP_CEILING = 54_650;
 /** Raised for appearance accent/focus/border-width token wiring in base CSS. */
 const CSS_RAW_CEILING = 51_000;
 

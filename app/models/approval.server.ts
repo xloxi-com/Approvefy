@@ -272,20 +272,31 @@ export function extractRegistrationAddressFields(reg: {
 /**
  * Build Admin GraphQL MailingAddressInput from registration fields.
  * Schema (2026-04+): MailingAddressInput accepts provinceCode only + countryCode — never send legacy `province` / `country`.
+ * Returns `null` when an explicit country cannot be represented in Shopify's `CountryCode` enum (`AQ` or invalid)
+ * so we never silently assign the store's home country or retain a stale country on `customerAddressUpdate`.
  */
 export function buildMailingAddressInputFromRegistrationFields(
   fields: RegistrationAddressFields,
-): Record<string, string> {
-  const { countryCode, provinceCode } = normalizeAddressRegionForShopify(
+): Record<string, string> | null {
+  const region = normalizeAddressRegionForShopify(
     fields.country,
     fields.province,
   );
+  if (region.unsupportedCountry) {
+    return null;
+  }
+  const { countryCode, provinceCode, isUsTerritory } = region;
+  const effectiveCity =
+    fields.city ||
+    (isUsTerritory && fields.province && fields.province.trim().toUpperCase() !== provinceCode
+      ? fields.province.trim()
+      : "");
   const addressInput: Record<string, string> = {
     firstName: fields.first_name,
     lastName: fields.last_name,
     ...(fields.address1 && { address1: fields.address1 }),
     ...(fields.address2 && { address2: fields.address2 }),
-    ...(fields.city && { city: fields.city }),
+    ...(effectiveCity && { city: effectiveCity }),
     ...(fields.zip && { zip: fields.zip }),
     ...(countryCode && { countryCode }),
     ...(fields.company && { company: fields.company }),
@@ -295,13 +306,21 @@ export function buildMailingAddressInputFromRegistrationFields(
   return addressInput;
 }
 
-function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
+export function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
   const hasStreetData = Boolean(
     addressInput.address1 || addressInput.address2 || addressInput.city || addressInput.zip || addressInput.provinceCode,
   );
   const variants: Record<string, string>[] = [addressInput];
 
-  if (addressInput.provinceCode) {
+  // Never strip provinceCode when it encodes a US territory (PR, GU, VI, AS, MP, FM, MH, PW),
+  // otherwise a territory address would silently degrade into a mainland US address.
+  const isTerritorySubdivision =
+    addressInput.countryCode === "US" &&
+    Boolean(
+      addressInput.provinceCode &&
+        /^(?:AS|FM|GU|MH|MP|PR|PW|VI)$/.test(addressInput.provinceCode),
+    );
+  if (addressInput.provinceCode && !isTerritorySubdivision) {
     const withoutProvince = { ...addressInput };
     delete withoutProvince.provinceCode;
     variants.push(withoutProvince);
@@ -2685,6 +2704,7 @@ function buildAddressInputFromData(data: {
   });
   if (!fields) return null;
   const addressInput = buildMailingAddressInputFromRegistrationFields(fields);
+  if (!addressInput) return null;
   return Object.keys(addressInput).length > 2 ? addressInput : null;
 }
 

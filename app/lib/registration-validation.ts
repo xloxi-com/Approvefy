@@ -18,8 +18,7 @@ import {
   fieldValidationForPersistence,
 } from "./field-validation";
 import {
-  isPostalCodeOptionalForCountry,
-  isProvinceOptionalForCountry,
+  shouldRelaxAddressFieldRequired,
   validateInternationalPostalCode,
 } from "./international-address";
 import {
@@ -27,6 +26,12 @@ import {
   getTextFormatErrorMessage,
   validateTextFormatValue,
 } from "./text-format";
+import {
+  findCompanyTaxConfigInFields,
+  getCompanyTaxFieldSubmitName,
+  getCompanyTaxFieldsForCountry,
+  normalizeCountryCode,
+} from "./company-tax-information";
 import { validateStoredRegistrationPhone } from "./registration-phone";
 
 export type CoreFieldRequirements = {
@@ -181,6 +186,14 @@ export function resolveSubmitNameForRegistrationField(
     return secondary || "country";
   }
   if (type === "password") return "password";
+  if (type === "company_tax_information") return "companyTaxInformation";
+  if (type === "newsletter") {
+    const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
+    if (tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
+    const label = String(field.label ?? "").trim() || "newsletter";
+    const slug = label.toLowerCase().replace(/\s+/g, "_");
+    return `custom_${slug}_${index}`;
+  }
   return (
     getCustomFieldSubmitName(field, index) ||
     resolveFieldKey({
@@ -207,9 +220,11 @@ export function lookupRegistrationFieldValue(
     label: typeof field.label === "string" ? field.label : null,
   });
   const tk = String(field.translationKey || "").trim();
+  const liquidFallback = `custom_${index}`;
   if (Object.prototype.hasOwnProperty.call(bag, submitName)) return bag[submitName];
   if (fieldKey && Object.prototype.hasOwnProperty.call(bag, fieldKey)) return bag[fieldKey];
   if (tk && Object.prototype.hasOwnProperty.call(bag, tk)) return bag[tk];
+  if (Object.prototype.hasOwnProperty.call(bag, liquidFallback)) return bag[liquidFallback];
   return undefined;
 }
 
@@ -394,6 +409,16 @@ export function validateRegistrationSubmissionPure(
       message: "Password is required.",
       category: "required",
     });
+  } else if (
+    opts?.allowPassword !== false &&
+    password &&
+    (password.length < 8 || password.length > 256)
+  ) {
+    issues.push({
+      field: "password",
+      message: "Password must be between 8 and 256 characters.",
+      category: "format",
+    });
   }
 
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -471,6 +496,7 @@ export function validateRegistrationSubmissionPure(
     if (!rawField || typeof rawField !== "object") continue;
     const field = rawField as Record<string, unknown>;
     const type = normalizeFieldTypeKey(field.type);
+    if (!type || type === "heading" || type === "company_tax_information") continue;
     const meta = metas.find(
       (m) =>
         resolveFieldKey(m) ===
@@ -488,7 +514,14 @@ export function validateRegistrationSubmissionPure(
     if (!applicable) continue;
 
     const validation = fieldValidationForPersistence(field.validation);
-    if (!validation && type !== "checkbox" && field.required !== true) continue;
+    const hasBuiltinTypeCheck =
+      type === "zip_code" ||
+      type === "number" ||
+      type === "date" ||
+      type === "url" ||
+      type === "dropdown" ||
+      type === "radio";
+    if (!validation && !hasBuiltinTypeCheck && type !== "checkbox" && field.required !== true) continue;
 
     const submitName = resolveSubmitNameForRegistrationField(field, fi);
     const rawVal = lookupRegistrationFieldValue(field, fi, builtinSubmit);
@@ -504,35 +537,142 @@ export function validateRegistrationSubmissionPure(
             label: typeof field.label === "string" ? field.label : null,
           });
 
+    const isCoreField =
+      type === "email" ||
+      type === "first_name" ||
+      type === "last_name" ||
+      type === "phone" ||
+      type === "company" ||
+      type === "company_id" ||
+      type === "tax_id" ||
+      type === "password";
     const effectiveRequired =
-      field.required === true &&
-      !(type === "zip_code" && isPostalCodeOptionalForCountry(country)) &&
-      !(type === "state" && isProvinceOptionalForCountry(country));
+      field.required === true && !shouldRelaxAddressFieldRequired(field, type, country);
 
-    if (effectiveRequired) {
-      const empty =
-        rawVal == null ||
-        (typeof rawVal === "string" && !rawVal.trim()) ||
-        (Array.isArray(rawVal) && rawVal.length === 0);
-      if (empty && type !== "checkbox") {
-        issues.push({
-          field: submitName,
-          fieldKey: fieldKeyForIssue,
-          message: `${String(field.label || submitName)} is required.`,
-          category: "required",
-        });
-        continue;
+    if (effectiveRequired && !isCoreField && type !== "checkbox") {
+      if (type === "newsletter") {
+        const rawStr = typeof rawVal === "string" ? rawVal.trim() : "";
+        let hasChan = false;
+        if (rawStr) {
+          try {
+            const parsed = JSON.parse(rawStr) as unknown;
+            hasChan = Array.isArray(parsed)
+              ? parsed.some((x) => String(x || "").trim() !== "")
+              : rawStr !== "[]" && rawStr !== "false";
+          } catch {
+            hasChan = rawStr !== "false";
+          }
+        } else if (Array.isArray(rawVal)) {
+          hasChan = rawVal.some((x) => String(x || "").trim() !== "");
+        }
+        if (!hasChan) {
+          issues.push({
+            field: submitName,
+            fieldKey: fieldKeyForIssue,
+            message: `${String(field.label || submitName)} is required.`,
+            category: "required",
+          });
+          continue;
+        }
+      } else {
+        const empty =
+          rawVal == null ||
+          (typeof rawVal === "string" && !rawVal.trim()) ||
+          (Array.isArray(rawVal) && rawVal.length === 0);
+        if (empty) {
+          issues.push({
+            field: submitName,
+            fieldKey: fieldKeyForIssue,
+            message: `${String(field.label || submitName)} is required.`,
+            category: "required",
+          });
+          continue;
+        }
       }
     }
 
-    if (type === "zip_code" && typeof rawVal === "string" && rawVal.trim()) {
-      const zipCheck = validateInternationalPostalCode(rawVal, country);
+    const trimmedScalar =
+      typeof rawVal === "string"
+        ? rawVal.trim()
+        : typeof rawVal === "number" || typeof rawVal === "boolean"
+          ? String(rawVal)
+          : "";
+
+    if (trimmedScalar && type === "zip_code") {
+      const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
       if (!zipCheck.ok) {
         issues.push({
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: zipCheck.message,
           category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "number") {
+      if (!/^-?\d+(?:\.\d+)?$/.test(trimmedScalar) || !Number.isFinite(Number(trimmedScalar))) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid number.",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "date") {
+      const isoMatch = trimmedScalar.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+      const normalizedIso = isoMatch
+        ? `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`
+        : "";
+      const dt = normalizedIso ? new Date(`${normalizedIso}T00:00:00Z`) : null;
+      if (!dt || Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== normalizedIso) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid date (YYYY-MM-DD).",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "url") {
+      let validHttpUrl = false;
+      try {
+        const parsedUrl = new URL(trimmedScalar);
+        const proto = parsedUrl.protocol.replace(/:$/, "").toLowerCase();
+        validHttpUrl = proto === "http" || proto === "https";
+      } catch {
+        validHttpUrl = false;
+      }
+      if (!validHttpUrl) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid http:// or https:// URL.",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && (type === "dropdown" || type === "radio") && Array.isArray(field.options) && field.options.length > 0) {
+      const allowedOpts = new Set<string>();
+      for (const opt of field.options) {
+        if (typeof opt === "string") allowedOpts.add(opt.trim());
+        else if (opt && typeof opt === "object") {
+          const rec = opt as Record<string, unknown>;
+          for (const k of ["id", "value", "label", "text"]) {
+            if (typeof rec[k] === "string" && rec[k].trim()) allowedOpts.add(rec[k].trim());
+          }
+        }
+      }
+      if (allowedOpts.size > 0 && !allowedOpts.has(trimmedScalar)) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Select a valid option.",
+          category: "option",
         });
         continue;
       }
@@ -556,6 +696,54 @@ export function validateRegistrationSubmissionPure(
         ruleType: result.issues[0]?.ruleType,
         category: "validation",
       });
+    }
+  }
+
+  const ctiFieldIdx = fields.findIndex((rf) => {
+    if (!rf || typeof rf !== "object") return false;
+    const o = rf as Record<string, unknown>;
+    return normalizeFieldTypeKey(o.type) === "company_tax_information" && o.enabled !== false;
+  });
+  if (ctiFieldIdx >= 0) {
+    const ctiRaw = fields[ctiFieldIdx] as Record<string, unknown>;
+    const ctiKey = resolveFieldKey({
+      type: "company_tax_information",
+      sortKey: typeof ctiRaw.sortKey === "string" ? ctiRaw.sortKey : null,
+      translationKey: typeof ctiRaw.translationKey === "string" ? ctiRaw.translationKey : null,
+      label: typeof ctiRaw.label === "string" ? ctiRaw.label : null,
+    });
+    const ctiMeta = metas.find((m) => resolveFieldKey(m) === ctiKey);
+    const ctiApplicable = ctiMeta
+      ? isFieldApplicable(ctiMeta, metas, conditionalValues, visibilityMap)
+      : true;
+    const ctiConfig = ctiApplicable ? findCompanyTaxConfigInFields([ctiRaw]) : null;
+    if (ctiConfig) {
+      if (ctiConfig.address.enabled && zipCode) {
+        const zipCheck = validateInternationalPostalCode(zipCode, country);
+        if (!zipCheck.ok && !issues.some((i) => i.field === "zipCode")) {
+          issues.push({
+            field: "zipCode",
+            message: zipCheck.message,
+            category: "address",
+          });
+        }
+      }
+      const cc = normalizeCountryCode(country);
+      if (cc) {
+        for (const subField of getCompanyTaxFieldsForCountry(ctiConfig, cc)) {
+          if (!subField.required) continue;
+          const subKey = getCompanyTaxFieldSubmitName(subField.key, cc);
+          const subVal = customFields[subKey];
+          if (!subVal || !String(subVal).trim()) {
+            issues.push({
+              field: subKey,
+              fieldKey: subKey,
+              message: `${subField.label || subKey} is required.`,
+              category: "required",
+            });
+          }
+        }
+      }
     }
   }
 

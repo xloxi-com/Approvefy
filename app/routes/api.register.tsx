@@ -117,8 +117,7 @@ import {
 import { getCustomFieldSubmitName } from "../lib/custom-field-translations";
 import { resolveCountryCode } from "../lib/country-code";
 import {
-    isPostalCodeOptionalForCountry,
-    isProvinceOptionalForCountry,
+    shouldRelaxAddressFieldRequired,
     validateInternationalPostalCode,
 } from "../lib/international-address";
 import {
@@ -979,8 +978,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 const rawVal = builtinSubmit[submitName];
                 const effectiveRequired =
                     field.required === true &&
-                    !(type === "zip_code" && isPostalCodeOptionalForCountry(country)) &&
-                    !(type === "state" && isProvinceOptionalForCountry(country));
+                    !shouldRelaxAddressFieldRequired(field, type, country);
 
                 if (effectiveRequired && !CORE_VALIDATED_TYPES.has(type) && type !== "checkbox") {
                     if (type === "file" || type === "file_upload") {
@@ -1104,6 +1102,38 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     if (!validHttpUrl) {
                         return new Response(
                             JSON.stringify({ error: "Enter a valid http:// or https:// URL.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                }
+
+                if (
+                    trimmedScalar &&
+                    (type === "dropdown" || type === "radio") &&
+                    Array.isArray(field.options) &&
+                    field.options.length > 0
+                ) {
+                    const allowedOpts = new Set<string>();
+                    for (const opt of field.options) {
+                        if (typeof opt === "string") allowedOpts.add(opt.trim());
+                        else if (opt && typeof opt === "object") {
+                            const rec = opt as Record<string, unknown>;
+                            for (const k of ["id", "value", "label", "text"]) {
+                                if (typeof rec[k] === "string" && rec[k].trim()) {
+                                    allowedOpts.add(rec[k].trim());
+                                }
+                            }
+                        }
+                    }
+                    if (allowedOpts.size > 0 && !allowedOpts.has(trimmedScalar)) {
+                        return new Response(
+                            JSON.stringify({ error: "Select a valid option.", field: submitName }),
                             {
                                 status: 400,
                                 headers: {

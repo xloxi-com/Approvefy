@@ -66,6 +66,13 @@ assign fname = 'country'
 endif
 when 'company_tax_information'
 assign fname = 'companyTaxInformation'
+when 'newsletter'
+if field.translationKey != blank
+assign fname = field.translationKey
+else
+assign nl_slug = field.label | default: 'newsletter' | strip | downcase | replace: ' ', '_'
+assign fname = 'custom_' | append: nl_slug | append: '_' | append: forloop.index0
+endif
 else
 if field.translationKey != blank
 assign fname = field.translationKey
@@ -150,6 +157,9 @@ assign field_key = field.sortKey | default: field.translationKey | default: ftyp
 assign cond_attr = ''
 if field.conditionalLogic != blank and field.conditionalLogic.enabled == true
 assign cond_attr = ' data-approvefy-conditional="1"'
+endif
+if field.validation != blank and field.validation.rules != blank
+assign cond_attr = cond_attr | append: ' data-approvefy-merchant-val="1"'
 endif
 assign input_type = 'text'
 if ftype == 'email'

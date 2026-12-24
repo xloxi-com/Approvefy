@@ -234,11 +234,11 @@ test("safe logo URL validation, saved layout restoration, and renderer still sha
 test("storefront assets unchanged by branding UI work", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  // Phase 20 complete form field audit: 252-ISO country dataset + Liquid-first country/date hydration + international address/keyboard a11y (194,417 B raw; 57,060 B gzip).
-  assert.equal(js.length, 194417);
-  // Portaled dropdown z-index + keyboard focus styling: 49,255 -> 49,294 B (+39 B).
-  assert.equal(css.length, 49294);
-  assert.equal(zlib.gzipSync(js).length, 57060);
+  // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
+  assert.equal(js.length, 181843);
+  // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
+  assert.equal(css.length, 48571);
+  assert.equal(zlib.gzipSync(js).length, 54632);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 
