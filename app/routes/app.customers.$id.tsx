@@ -45,6 +45,7 @@ import {
   getRegistrationFormFieldsForRegistration,
   type RegistrationDetailLayoutItem,
 } from "../lib/form-config-labels.server";
+import { resolveCountryCode, COUNTRY_ENTRIES } from "../lib/country-code";
 import { hydrateCustomDataAliasesOntoCanonicalKeys } from "../lib/custom-field-key-compat";
 import {
   normalizeRegistrationPhone,
@@ -167,7 +168,13 @@ function mergeRegistrationCustomDataFromForm(
 
   for (const [key, value] of formData.entries()) {
     if (typeof key === "string" && key.startsWith("customData.") && typeof value === "string") {
-      merged[key.slice("customData.".length)] = value;
+      const subKey = key.slice("customData.".length);
+      if (subKey === "country") {
+        const trimmedCountry = value.trim();
+        merged[subKey] = trimmedCountry ? (resolveCountryCode(trimmedCountry) || trimmedCountry) : "";
+      } else {
+        merged[subKey] = value;
+      }
     }
   }
 
@@ -2043,6 +2050,42 @@ export default function CustomerDetailPage() {
                           );
                         }
 
+                        if (fieldType === "country") {
+                          const rawCountryVal =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const normalizedVal = rawCountryVal
+                            ? resolveCountryCode(rawCountryVal) || rawCountryVal
+                            : "";
+                          const hasKnownCountry = COUNTRY_ENTRIES.some((e) => e.code === normalizedVal);
+                          return (
+                            <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
+                              <input type="hidden" name={`customData.${apiKey}`} value={normalizedVal} />
+                              <s-select
+                                label={label}
+                                details={helpText}
+                                value={normalizedVal}
+                                onChange={(e) => {
+                                  const next = readFieldValue(e);
+                                  setCustomDataValues((prev) => ({
+                                    ...prev,
+                                    [apiKey]: next,
+                                  }));
+                                }}
+                              >
+                                <s-option value="">—</s-option>
+                                {normalizedVal && !hasKnownCountry ? (
+                                  <s-option value={normalizedVal}>{normalizedVal}</s-option>
+                                ) : null}
+                                {COUNTRY_ENTRIES.map((entry) => (
+                                  <s-option key={entry.code} value={entry.code}>
+                                    {`${entry.name} (${entry.code})`}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-stack>
+                          );
+                        }
+
                         const selectOptions =
                           (fieldType === "dropdown" || fieldType === "radio") &&
                           options &&
@@ -2053,6 +2096,10 @@ export default function CustomerDetailPage() {
                         if (selectOptions) {
                           const v =
                             customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const finalSelectOptions =
+                            v && !selectOptions.some((o) => o.value === v)
+                              ? [...selectOptions, { label: v, value: v }]
+                              : selectOptions;
                           return (
                             <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
                               <input type="hidden" name={`customData.${apiKey}`} value={v} />
@@ -2068,7 +2115,7 @@ export default function CustomerDetailPage() {
                                   }));
                                 }}
                               >
-                                {selectOptions.map((opt) => (
+                                {finalSelectOptions.map((opt) => (
                                   <s-option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </s-option>

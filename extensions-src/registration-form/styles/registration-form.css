@@ -651,6 +651,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   position: fixed !important;
   margin: 0 !important;
   max-width: calc(100vw - 24px);
+  z-index: 2147483000;
 }
 
 .custom-dropdown-search-wrap { flex-shrink: 0; padding: 8px; background: var(--approvefy-input-bg, #ffffff); border-bottom: 1px solid #f1f5f9; }
@@ -695,7 +696,7 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   transition: background-color 120ms ease;
 }
 
-:is(.custom-select-item, .custom-country-select-item):hover { background: var(--approvefy-muted-bg, #f1f5f9); }
+:is(.custom-select-item, .custom-country-select-item):is(:hover, .kb-focus) { background: var(--approvefy-muted-bg, #f1f5f9); }
 :is(.custom-select-item, .custom-country-select-item).active { background: var(--approvefy-muted-bg, #f1f5f9); font-weight: 600; }
 .custom-country-select-item[data-filter-hidden="true"] { display: none; }
 

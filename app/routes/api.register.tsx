@@ -115,9 +115,16 @@ import {
     fieldValidationForPersistence,
 } from "../lib/field-validation";
 import { getCustomFieldSubmitName } from "../lib/custom-field-translations";
+import { resolveCountryCode } from "../lib/country-code";
+import {
+    isPostalCodeOptionalForCountry,
+    isProvinceOptionalForCountry,
+    validateInternationalPostalCode,
+} from "../lib/international-address";
 import {
     asConditionalFields,
     getCoreFieldRequirementsFromConfig,
+    resolveSubmitNameForRegistrationField,
     stripHiddenCustomFieldValues,
 } from "../lib/registration-validation";
 
@@ -362,11 +369,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const companyId = typeof companyIdRaw === "string" ? companyIdRaw.trim() : "";
         const taxIdRaw = formData.get("taxId");
         const taxId = typeof taxIdRaw === "string" ? taxIdRaw.trim() : "";
-        const address = (formData.get("address") as string) || "";
-        const city = (formData.get("city") as string) || "";
-        const state = (formData.get("state") as string) || "";
-        const zipCode = (formData.get("zipCode") as string) || "";
-        const country = (formData.get("country") as string) || "";
+        const address = ((formData.get("address") as string) || "").trim();
+        const address2RawTop = formData.get("address2");
+        const address2 = typeof address2RawTop === "string" ? address2RawTop.trim() : "";
+        const city = ((formData.get("city") as string) || "").trim();
+        const state = ((formData.get("state") as string) || "").trim();
+        const zipCode = ((formData.get("zipCode") as string) || "").trim();
+        const rawCountryInput = ((formData.get("country") as string) || "").trim();
+        const resolvedPrimaryCountry = rawCountryInput ? resolveCountryCode(rawCountryInput) : null;
+        if (rawCountryInput && !resolvedPrimaryCountry) {
+            return new Response(
+                JSON.stringify({
+                    error: "Select a valid country.",
+                    field: "country",
+                }),
+                {
+                    status: 400,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Access-Control-Allow-Origin": "*",
+                    },
+                },
+            );
+        }
+        const country = resolvedPrimaryCountry || "";
         const language = (formData.get("language") as string) || "";
 
         // Per-email durable rate limit (HMAC) — only after shop limit passed.
@@ -760,6 +786,34 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
+        for (let fi = 0; fi < storefrontFields.length; fi++) {
+            const rf = storefrontFields[fi];
+            if (!rf || typeof rf !== "object") continue;
+            const fObj = rf as Record<string, unknown>;
+            if (normalizeFieldTypeKey(fObj.type) !== "country") continue;
+            const sn = resolveSubmitNameForRegistrationField(fObj, fi);
+            if (sn === "country") continue;
+            const rawSecondary = typeof customFields[sn] === "string" ? customFields[sn].trim() : "";
+            if (!rawSecondary) continue;
+            const normSecondary = resolveCountryCode(rawSecondary);
+            if (!normSecondary) {
+                return new Response(
+                    JSON.stringify({
+                        error: "Select a valid country.",
+                        field: sn,
+                    }),
+                    {
+                        status: 400,
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    },
+                );
+            }
+            customFields[sn] = normSecondary;
+        }
+
         const payloadForConditions: Record<string, unknown> = {
             email,
             firstName,
@@ -770,6 +824,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             taxId,
             password,
             address,
+            address2,
             city,
             state,
             zipCode,
@@ -872,8 +927,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
-        // Phase 07: authoritative advanced field validation (ignore client rules / visibility).
+        // Phase 07 + Complete Field Audit: authoritative server-side required, type, and advanced validation.
         {
+            const CORE_VALIDATED_TYPES = new Set([
+                "email",
+                "first_name",
+                "last_name",
+                "phone",
+                "company",
+                "company_id",
+                "tax_id",
+                "password",
+            ]);
             const metas = asConditionalFields(storefrontFields);
             const visibility = evaluateAllVisibility(metas, conditionalValues);
             const builtinSubmit: Record<string, unknown> = {
@@ -885,17 +950,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 companyId,
                 taxId,
                 address,
+                address2,
                 city,
                 state,
                 zipCode,
                 country,
                 ...customFields,
             };
+            const missingNonCoreRequired: string[] = [];
             for (let fi = 0; fi < storefrontFields.length; fi++) {
                 const rawField = storefrontFields[fi];
                 if (!rawField || typeof rawField !== "object") continue;
                 const field = rawField as Record<string, unknown>;
                 const type = normalizeFieldTypeKey(field.type);
+                if (!type || type === "heading" || type === "company_tax_information") continue;
                 const meta = metas.find((m) => resolveFieldKey(m) === resolveFieldKey({
                     type,
                     sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
@@ -907,49 +975,152 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     : field.enabled !== false;
                 if (!applicable) continue;
 
+                const submitName = resolveSubmitNameForRegistrationField(field, fi);
+                const rawVal = builtinSubmit[submitName];
+                const effectiveRequired =
+                    field.required === true &&
+                    !(type === "zip_code" && isPostalCodeOptionalForCountry(country)) &&
+                    !(type === "state" && isProvinceOptionalForCountry(country));
+
+                if (effectiveRequired && !CORE_VALIDATED_TYPES.has(type) && type !== "checkbox") {
+                    if (type === "file" || type === "file_upload") {
+                        const hasUploadedFile =
+                            pendingClaimIntents.some((i) => i.fieldKey === submitName) ||
+                            pendingServerUploadedFiles.some((f) => f.fieldKey === submitName) ||
+                            Boolean(typeof rawVal === "string" && rawVal.trim() && rawVal.trim() !== "[]");
+                        if (!hasUploadedFile) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    } else if (type === "newsletter") {
+                        const rawStr = typeof rawVal === "string" ? rawVal.trim() : "";
+                        let hasSelectedChannel = false;
+                        if (rawStr) {
+                            try {
+                                const parsed = JSON.parse(rawStr) as unknown;
+                                hasSelectedChannel = Array.isArray(parsed)
+                                    ? parsed.some((x) => String(x || "").trim() !== "")
+                                    : true;
+                            } catch {
+                                hasSelectedChannel = true;
+                            }
+                        }
+                        if (!hasSelectedChannel) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    } else {
+                        const isEmpty =
+                            rawVal == null ||
+                            (typeof rawVal === "string" && rawVal.trim() === "") ||
+                            (Array.isArray(rawVal) && rawVal.length === 0);
+                        if (isEmpty) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    }
+                }
+
+                // Authoritative built-in type sanity checks on non-empty values (preserve "0" and "false").
+                const trimmedScalar =
+                    typeof rawVal === "string"
+                        ? rawVal.trim()
+                        : typeof rawVal === "number" || typeof rawVal === "boolean"
+                          ? String(rawVal)
+                          : "";
+                if (trimmedScalar && type === "zip_code") {
+                    const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
+                    if (!zipCheck.ok) {
+                        return new Response(
+                            JSON.stringify({ error: zipCheck.message, field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                }
+                if (trimmedScalar && type === "number") {
+                    if (!/^-?\d+(?:\.\d+)?$/.test(trimmedScalar) || !Number.isFinite(Number(trimmedScalar))) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid number.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                }
+                if (trimmedScalar && type === "date") {
+                    const isoMatch = trimmedScalar.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+                    if (!isoMatch) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid date (YYYY-MM-DD).", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                    const normalizedIso = `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
+                    const dt = new Date(`${normalizedIso}T00:00:00Z`);
+                    if (
+                        Number.isNaN(dt.getTime()) ||
+                        dt.toISOString().slice(0, 10) !== normalizedIso
+                    ) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid date (YYYY-MM-DD).", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                    if (customFields[submitName] && customFields[submitName] !== normalizedIso) {
+                        customFields[submitName] = normalizedIso;
+                    }
+                }
+                if (trimmedScalar && type === "url") {
+                    let validHttpUrl = false;
+                    try {
+                        const parsedUrl = new URL(trimmedScalar);
+                        const proto = parsedUrl.protocol.replace(/:$/, "").toLowerCase();
+                        validHttpUrl = proto === "http" || proto === "https";
+                    } catch {
+                        validHttpUrl = false;
+                    }
+                    if (!validHttpUrl) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid http:// or https:// URL.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Access-Control-Allow-Origin": "*",
+                                },
+                            },
+                        );
+                    }
+                }
+
                 const validation = fieldValidationForPersistence(field.validation);
                 if (!validation && type !== "checkbox") continue;
 
-                const submitName =
-                    type === "email"
-                        ? "email"
-                        : type === "first_name"
-                          ? "firstName"
-                          : type === "last_name"
-                            ? "lastName"
-                            : type === "phone"
-                              ? "phone"
-                              : type === "company"
-                                ? "company"
-                                : type === "company_id"
-                                  ? "companyId"
-                                  : type === "tax_id"
-                                    ? "taxId"
-                                    : type === "address"
-                                      ? "address"
-                                      : type === "city"
-                                        ? "city"
-                                        : type === "state"
-                                          ? "state"
-                                          : type === "zip_code"
-                                            ? "zipCode"
-                                            : type === "country"
-                                              ? "country"
-                                              : getCustomFieldSubmitName(field, fi) ||
-                                                resolveFieldKey({
-                                                  type,
-                                                  sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
-                                                  translationKey:
-                                                    typeof field.translationKey === "string"
-                                                      ? field.translationKey
-                                                      : null,
-                                                  label: typeof field.label === "string" ? field.label : null,
-                                                });
-
-                const rawVal = builtinSubmit[submitName];
                 const result = evaluateFieldValidation(validation, rawVal, {
                     fieldType: type,
-                    required: field.required === true,
+                    required: effectiveRequired,
                     textFormat: typeof field.textFormat === "string" ? field.textFormat : undefined,
                     minRequired:
                         typeof field.minRequired === "number" ? field.minRequired : undefined,
@@ -973,10 +1144,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     );
                 }
             }
+            if (missingNonCoreRequired.length > 0) {
+                return new Response(
+                    JSON.stringify({
+                        error: "Missing required fields",
+                        required: missingNonCoreRequired,
+                    }),
+                    {
+                        status: 400,
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    },
+                );
+            }
         }
 
         // When any address field is filled, country is required
-        const hasAnyAddressField = [address, city, state, zipCode].some((v) => typeof v === "string" && v.trim() !== "");
+        const hasAnyAddressField = [address, address2, city, state, zipCode].some((v) => typeof v === "string" && v.trim() !== "");
         const countryTrimmed = typeof country === "string" ? country.trim() : "";
         if (hasAnyAddressField && !countryTrimmed) {
             return new Response(JSON.stringify({
@@ -1159,6 +1345,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         const mergedCustomData: Record<string, string> = { ...customFields };
         if (address) mergedCustomData.address = address;
+        if (address2) mergedCustomData.address2 = address2;
         if (city) mergedCustomData.city = city;
         if (state) mergedCustomData.state = state;
         if (zipCode) mergedCustomData.zipCode = zipCode;
@@ -1172,8 +1359,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping.
         const ctiConfig = findCompanyTaxConfigInFields(storefrontFields);
         if (ctiConfig) {
-            const address2Raw = formData.get("address2");
-            const address2 = typeof address2Raw === "string" ? address2Raw.trim() : "";
+            if (ctiConfig.address.enabled && zipCode) {
+                const zipCheck = validateInternationalPostalCode(zipCode, country);
+                if (!zipCheck.ok) {
+                    return new Response(
+                        JSON.stringify({ error: zipCheck.message, field: "zipCode" }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Access-Control-Allow-Origin": "*",
+                            },
+                        },
+                    );
+                }
+            }
             const ctiValues: Record<string, string> = {};
             for (const [k, v] of Object.entries(customFields)) {
                 if (k.startsWith("cti_") && typeof v === "string") ctiValues[k] = v;

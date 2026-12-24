@@ -98,10 +98,11 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
     company: "Example Trading Ltd.",
     companyId: "12345678",
     taxId: "GB123456789",
-    address: "100 Example Street",
-    city: "Example City",
-    state: "EX",
-    zipCode: "EX1 1AA",
+    address: "100 High Street",
+    address2: "Suite 200",
+    city: "London",
+    state: "",
+    zipCode: "SW1A 1AA",
     country: "GB",
     customFields: {},
   };
@@ -121,16 +122,25 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
     });
     if (!key) continue;
 
-    if (type === "dropdown" || type === "radio") {
+    if (type === "country") {
+      const tk = typeof f.translationKey === "string" ? f.translationKey.trim() : "";
+      if (tk && /^custom_field_[a-z0-9]+$/i.test(tk) && values.customFields) {
+        values.customFields[tk] = "DE";
+        if (key !== tk) values.customFields[key] = "DE";
+      }
+    } else if (type === "dropdown" || type === "radio") {
       const opts = Array.isArray(f.options) ? f.options : [];
       const first = opts[0];
       const label =
         typeof first === "string"
           ? first
           : first && typeof first === "object"
-            ? String((first as { label?: string; text?: string }).label ||
-                (first as { text?: string }).text ||
-                "")
+            ? String(
+                (first as { label?: string; text?: string; value?: string }).label ??
+                  (first as { text?: string }).text ??
+                  (first as { value?: string }).value ??
+                  "",
+              )
             : "";
       if (label && values.customFields) values.customFields[key] = label;
     } else if (type === "checkbox") {
@@ -141,7 +151,12 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
             typeof o === "string"
               ? o
               : o && typeof o === "object"
-                ? String((o as { label?: string }).label || "")
+                ? String(
+                    (o as { label?: string; text?: string; value?: string }).label ??
+                      (o as { text?: string }).text ??
+                      (o as { value?: string }).value ??
+                      "",
+                  )
                 : "",
           )
           .filter(Boolean);

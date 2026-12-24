@@ -28,6 +28,7 @@ import {
     groupFieldOptionsByCategory,
     type FormFieldCategoryId,
 } from "../lib/form-builder-field-categories";
+import { COUNTRY_DIAL_BY_CODE, COUNTRY_ENTRIES, COUNTRY_NAME_BY_CODE } from "../lib/country-code";
 import { isProtectedCustomerDataFieldType } from "../lib/protected-customer-data-fields";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -133,7 +134,6 @@ import { ConditionalLogicEditor } from "../components/ConditionalLogicEditor";
 import { CountryRequirementsEditor } from "../components/CountryRequirementsEditor";
 import { CustomerMetafieldMappingEditor } from "../components/CustomerMetafieldMappingEditor";
 import { FieldValidationEditor } from "../components/FieldValidationEditor";
-import { COUNTRY_ENTRIES } from "../lib/country-code";
 import {
     applyCountryRequirementsToFields,
     getCountryRequirementPreset,
@@ -296,14 +296,16 @@ function getNativeShopifyDestinationDescription(
                 : "Stored for notes / customer metafield mapping.";
         case "address":
             return "Shopify customer address → address1 (B2B location address when company form).";
+        case "address2":
+            return "Shopify customer address → address2 (B2B location address when company form).";
         case "city":
             return "Shopify customer address → city.";
         case "state":
-            return "Shopify customer address → provinceCode (short codes only).";
+            return "Shopify customer address → provinceCode (normalized ISO region codes).";
         case "zip_code":
             return "Shopify customer address → zip.";
         case "country":
-            return "Shopify customer address → countryCode.";
+            return "Shopify customer address → countryCode (or custom data for additional country fields).";
         case "company_tax_information":
             return "B2B: location tax registration, address, optional company metafields (CTI). Never auto tax-exempt.";
         case "newsletter":
@@ -326,14 +328,14 @@ const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "tax_id",
     "company_tax_information",
     "address",
+    "address2",
     "city",
     "state",
     "zip_code",
-    "country",
     "newsletter",
 ]);
-const ADDRESS_BUNDLE_TYPES = ["address", "city", "state", "zip_code", "country"] as const;
-const ADDRESS_BUNDLE_CHILD_TYPES = new Set(["city", "state", "zip_code", "country"]);
+const ADDRESS_BUNDLE_TYPES = ["address", "address2", "city", "state", "zip_code", "country"] as const;
+const ADDRESS_BUNDLE_CHILD_TYPES = new Set<string>();
 const DEFAULT_REQUIRED_FIELD_TYPES = new Set(["email", "city", "state", "zip_code", "country"]);
 const LOCKED_REQUIRED_FIELD_TYPES = new Set(["email"]);
 /** Storefront visibility: false only when explicitly disabled (handles string booleans from legacy JSON). */
@@ -357,6 +359,7 @@ function normalizeFieldType(value: unknown): string {
     if (raw === "tax_id") return "tax_id";
     if (raw === "company_tax_information") return "company_tax_information";
     if (raw === "address") return "address";
+    if (["address2", "address_2", "address_line_2", "address_line2", "address line 2"].includes(raw)) return "address2";
     if (raw === "city") return "city";
     if (["state", "state_province", "province", "state / province"].includes(raw)) return "state";
     if (["zip_code", "zip", "postal_code", "postcode", "zip / postal code"].includes(raw)) return "zip_code";
@@ -1533,54 +1536,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
 
 // ─── Loader & Action (unchanged) ───
 
-const COUNTRY_TO_DIAL: Record<string, string> = {
-    AF: "+93", AL: "+355", DZ: "+213", AD: "+376", AO: "+244", AG: "+1268", AR: "+54", AM: "+374", AU: "+61", AT: "+43", AZ: "+994",
-    BS: "+1242", BH: "+973", BD: "+880", BB: "+1246", BY: "+375", BE: "+32", BZ: "+501", BJ: "+229", BT: "+975", BO: "+591", BA: "+387",
-    BW: "+267", BR: "+55", BN: "+673", BG: "+359", BF: "+226", BI: "+257", KH: "+855", CM: "+237", CA: "+1", CV: "+238", CF: "+236",
-    TD: "+235", CL: "+56", CN: "+86", CO: "+57", KM: "+269", CG: "+242", CD: "+243", CR: "+506", CI: "+225", HR: "+385", CU: "+53",
-    CY: "+357", CZ: "+420", DK: "+45", DJ: "+253", DM: "+1767", DO: "+1809", EC: "+593", EG: "+20", SV: "+503", GQ: "+240", ER: "+291",
-    EE: "+372", SZ: "+268", ET: "+251", FJ: "+679", FI: "+358", FR: "+33", GA: "+241", GM: "+220", GE: "+995", DE: "+49", GH: "+233",
-    GR: "+30", GD: "+1473", GT: "+502", GN: "+224", GW: "+245", GY: "+592", HT: "+509", HN: "+504", HK: "+852", HU: "+36", IS: "+354",
-    IN: "+91", ID: "+62", IR: "+98", IQ: "+964", IE: "+353", IL: "+972", IT: "+39", JM: "+1876", JP: "+81", JO: "+962", KZ: "+7",
-    KE: "+254", KI: "+686", KP: "+850", KR: "+82", KW: "+965", KG: "+996", LA: "+856", LV: "+371", LB: "+961", LS: "+266", LR: "+231",
-    LY: "+218", LI: "+423", LT: "+370", LU: "+352", MO: "+853", MG: "+261", MW: "+265", MY: "+60", MV: "+960", ML: "+223", MT: "+356",
-    MH: "+692", MR: "+222", MU: "+230", MX: "+52", FM: "+691", MD: "+373", MC: "+377", MN: "+976", ME: "+382", MA: "+212", MZ: "+258",
-    MM: "+95", NA: "+264", NR: "+674", NP: "+977", NL: "+31", NZ: "+64", NI: "+505", NE: "+227", NG: "+234", MK: "+389", NO: "+47",
-    OM: "+968", PK: "+92", PW: "+680", PA: "+507", PG: "+675", PY: "+595", PE: "+51", PH: "+63", PL: "+48", PT: "+351", PR: "+1787",
-    QA: "+974", RO: "+40", RU: "+7", RW: "+250", KN: "+1869", LC: "+1758", VC: "+1784", WS: "+685", SM: "+378", ST: "+239", SA: "+966",
-    SN: "+221", RS: "+381", SC: "+248", SL: "+232", SG: "+65", SK: "+421", SI: "+386", SB: "+677", SO: "+252", ZA: "+27", SS: "+211",
-    ES: "+34", LK: "+94", SD: "+249", SR: "+597", SE: "+46", CH: "+41", SY: "+963", TW: "+886", TJ: "+992", TZ: "+255", TH: "+66",
-    TL: "+670", TG: "+228", TO: "+676", TT: "+1868", TN: "+216", TM: "+993", TV: "+688", UG: "+256", UA: "+380", AE: "+971", GB: "+44",
-    US: "+1", UY: "+598", UZ: "+998", VU: "+678", VA: "+379", VE: "+58", VN: "+84", YE: "+967", ZM: "+260", ZW: "+263", XK: "+383",
-};
-
-const COUNTRY_NAMES: Record<string, string> = {
-    AF: "Afghanistan", AL: "Albania", DZ: "Algeria", AD: "Andorra", AO: "Angola", AG: "Antigua", AR: "Argentina", AM: "Armenia",
-    AU: "Australia", AT: "Austria", AZ: "Azerbaijan", BS: "Bahamas", BH: "Bahrain", BD: "Bangladesh", BB: "Barbados", BY: "Belarus",
-    BE: "Belgium", BZ: "Belize", BJ: "Benin", BT: "Bhutan", BO: "Bolivia", BA: "Bosnia", BW: "Botswana", BR: "Brazil", BN: "Brunei",
-    BG: "Bulgaria", BF: "Burkina Faso", BI: "Burundi", KH: "Cambodia", CM: "Cameroon", CA: "Canada", CV: "Cape Verde", CF: "Central African Rep",
-    TD: "Chad", CL: "Chile", CN: "China", CO: "Colombia", KM: "Comoros", CG: "Congo", CD: "DR Congo", CR: "Costa Rica", CI: "Ivory Coast",
-    HR: "Croatia", CU: "Cuba", CY: "Cyprus", CZ: "Czech Republic", DK: "Denmark", DJ: "Djibouti", DM: "Dominica", DO: "Dominican Rep",
-    EC: "Ecuador", EG: "Egypt", SV: "El Salvador", GQ: "Equatorial Guinea", ER: "Eritrea", EE: "Estonia", SZ: "Eswatini", ET: "Ethiopia",
-    FJ: "Fiji", FI: "Finland", FR: "France", GA: "Gabon", GM: "Gambia", GE: "Georgia", DE: "Germany", GH: "Ghana", GR: "Greece",
-    GD: "Grenada", GT: "Guatemala", GN: "Guinea", GW: "Guinea-Bissau", GY: "Guyana", HT: "Haiti", HN: "Honduras", HK: "Hong Kong",
-    HU: "Hungary", IS: "Iceland", IN: "India", ID: "Indonesia", IR: "Iran", IQ: "Iraq", IE: "Ireland", IL: "Israel", IT: "Italy",
-    JM: "Jamaica", JP: "Japan", JO: "Jordan", KZ: "Kazakhstan", KE: "Kenya", KI: "Kiribati", KP: "North Korea", KR: "South Korea",
-    KW: "Kuwait", KG: "Kyrgyzstan", LA: "Laos", LV: "Latvia", LB: "Lebanon", LS: "Lesotho", LR: "Liberia", LY: "Libya", LI: "Liechtenstein",
-    LT: "Lithuania", LU: "Luxembourg", MO: "Macau", MG: "Madagascar", MW: "Malawi", MY: "Malaysia", MV: "Maldives", ML: "Mali",
-    MT: "Malta", MH: "Marshall Islands", MR: "Mauritania", MU: "Mauritius", MX: "Mexico", FM: "Micronesia", MD: "Moldova", MC: "Monaco",
-    MN: "Mongolia", ME: "Montenegro", MA: "Morocco", MZ: "Mozambique", MM: "Myanmar", NA: "Namibia", NR: "Nauru", NP: "Nepal",
-    NL: "Netherlands", NZ: "New Zealand", NI: "Nicaragua", NE: "Niger", NG: "Nigeria", MK: "North Macedonia", NO: "Norway",
-    OM: "Oman", PK: "Pakistan", PW: "Palau", PA: "Panama", PG: "Papua New Guinea", PY: "Paraguay", PE: "Peru", PH: "Philippines",
-    PL: "Poland", PT: "Portugal", PR: "Puerto Rico", QA: "Qatar", RO: "Romania", RU: "Russia", RW: "Rwanda", KN: "Saint Kitts",
-    LC: "Saint Lucia", VC: "Saint Vincent", WS: "Samoa", SM: "San Marino", ST: "Sao Tome", SA: "Saudi Arabia", SN: "Senegal",
-    RS: "Serbia", SC: "Seychelles", SL: "Sierra Leone", SG: "Singapore", SK: "Slovakia", SI: "Slovenia", SB: "Solomon Islands",
-    SO: "Somalia", ZA: "South Africa", SS: "South Sudan", ES: "Spain", LK: "Sri Lanka", SD: "Sudan", SR: "Suriname", SE: "Sweden",
-    CH: "Switzerland", SY: "Syria", TW: "Taiwan", TJ: "Tajikistan", TZ: "Tanzania", TH: "Thailand", TL: "Timor-Leste", TG: "Togo",
-    TO: "Tonga", TT: "Trinidad", TN: "Tunisia", TR: "Turkey", TM: "Turkmenistan", TV: "Tuvalu", UG: "Uganda", UA: "Ukraine",
-    AE: "UAE", GB: "United Kingdom", US: "United States", UY: "Uruguay", UZ: "Uzbekistan", VU: "Vanuatu", VA: "Vatican", VE: "Venezuela",
-    VN: "Vietnam", YE: "Yemen", ZM: "Zambia", ZW: "Zimbabwe", XK: "Kosovo",
-};
+const COUNTRY_TO_DIAL: Record<string, string> = COUNTRY_DIAL_BY_CODE;
+const COUNTRY_NAMES: Record<string, string> = COUNTRY_NAME_BY_CODE;
 
 const COUNTRY_OPTIONS = Object.entries(COUNTRY_TO_DIAL)
     .sort(([a], [b]) => (COUNTRY_NAMES[a] || a).localeCompare(COUNTRY_NAMES[b] || b))
@@ -3215,7 +3172,7 @@ export default function FormBuilder() {
                 existingTypes.add(bundleType);
             });
         }
-        setFields(newFields);
+        setFields(assignUniqueTranslationKeys(newFields));
         setExpandedSortKey(newField.sortKey || null);
         setAddFieldQuery("");
         addFieldPopoverRef.current?.hideOverlay?.();
@@ -3296,28 +3253,12 @@ export default function FormBuilder() {
         const targetType = normalizeFieldType(fields[index]?.type);
         if (ADDRESS_BUNDLE_CHILD_TYPES.has(targetType)) return;
 
-        let removedIndices: number[] = [index];
-        let newFields = [...fields];
+        const removedKey = fields[index]?.sortKey;
+        const newFields = [...fields];
+        newFields.splice(index, 1);
 
-        if (targetType === "address") {
-            removedIndices = fields
-                .map((field, i) => ({ i, type: normalizeFieldType(field.type) }))
-                .filter(({ type }) => ADDRESS_BUNDLE_TYPES.includes(type as (typeof ADDRESS_BUNDLE_TYPES)[number]))
-                .map(({ i }) => i);
-            newFields = fields.filter(
-                (field) => !ADDRESS_BUNDLE_TYPES.includes(normalizeFieldType(field.type) as (typeof ADDRESS_BUNDLE_TYPES)[number]),
-            );
-        } else {
-            newFields.splice(index, 1);
-        }
-
-        setFields(newFields);
-        const removedKeys = new Set(
-            removedIndices
-                .map((i) => fields[i]?.sortKey)
-                .filter((k): k is string => typeof k === "string" && k.length > 0),
-        );
-        if (expandedSortKey && removedKeys.has(expandedSortKey)) {
+        setFields(assignUniqueTranslationKeys(newFields));
+        if (expandedSortKey && removedKey === expandedSortKey) {
             setExpandedSortKey(null);
         }
     };

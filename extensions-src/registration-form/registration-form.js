@@ -982,100 +982,24 @@
 
   // Map frontend t() keys to backend translation keys (snake_case)
   var UI_KEY_TO_BACKEND = {
-    processing: 'processing',
     previous: 'step_previous',
     next: 'step_next',
     stepOf: 'step_label',
     of: 'step_of',
-    submit: 'submit',
-    createYourAccount: 'create_your_account',
-    formDescription: 'form_description',
-    b2bCompanyHeading: 'b2b_company_heading',
-    b2bCompanyDescription: 'b2b_company_description',
-    formNotConfigured: 'form_not_configured',
-    selectPlaceholder: 'select_placeholder',
-    selectCountry: 'select_country',
-    searchCountry: 'search_country',
-    phonePlaceholder: 'phone_placeholder',
-    addressPlaceholder: 'address_placeholder',
-    uploadClickOrDrag: 'upload_click_or_drag',
-    uploadHint: 'upload_hint',
-    fileRequired: 'file_required',
-    fileTypeError: 'file_type_error',
-    fileSizeError: 'file_size_error',
-    fileCountError: 'file_count_error',
-    uploadProgress: 'upload_progress',
-    uploadComplete: 'upload_complete',
-    uploadVerifying: 'upload_verifying',
-    uploadVerifyFailed: 'upload_verify_failed',
-    uploadRetry: 'upload_retry',
-    uploadRemove: 'upload_remove',
-    uploadIncompleteBlock: 'upload_incomplete_block',
-    selectFile: 'select_file',
-    filesSelected: 'files_selected',
-    registrationSuccess: 'registration_success',
-    success_message: 'success_message',
     registrationFailed: 'error_message',
-    errorOccurred: 'error_occurred',
-    invalidResponse: 'invalid_response',
-    heading: 'heading',
-    phoneAlreadyRegistered: 'phone_already_registered',
-    registrationSaveFailed: 'registration_save_failed',
-    phoneRequired: 'phone_required',
-    invalidPhone: 'invalid_phone',
-    phoneTooLong: 'phone_too_long',
-    openCalendar: 'open_calendar',
-    chooseDate: 'choose_date',
-    invalidDateFormat: 'invalid_date_format',
-    invalidTextFormat: 'invalid_text_format',
-    checkboxMinRequired: 'checkbox_min_required',
-    thisField: 'this_field',
-    uploadHintMax: 'upload_hint_max',
-    fieldRequired: 'field_required',
-    invalidEmailFormat: 'invalid_email_format',
+    uploadHint: 'upload_hint',
     newsletterOptionYes: 'newsletter_option_yes',
     newsletterOptionEmail: 'newsletter_option_email',
     newsletterOptionSms: 'newsletter_option_sms',
     newsletterOptionWhatsapp: 'newsletter_option_whatsapp',
-    approvedAccountHeading: 'approved_account_heading',
-    approvedAccountMessage: 'approved_account_message',
-    registrationPendingHeading: 'registration_pending_heading',
-    registrationPendingMessage: 'registration_pending_message',
-    pendingSubmittedAccountMessage: 'pending_submitted_account_message',
-    myAccount: 'my_account',
-    progressComplete: 'progress_complete',
-    signUpTab: 'sign_up_tab',
-    logInTab: 'log_in_tab',
-    logInHeading: 'log_in_heading',
-    continueToSignIn: 'continue_to_sign_in',
-    loginClassicDescription: 'login_classic_description',
-    loginOtpDescription: 'login_otp_description',
-    emailAddress: 'email_address',
-    loginSecureNote: 'login_secure_note',
-    emailPendingApproval: 'email_pending_approval',
-    emailAlreadyRegistered: 'email_already_registered',
-    emailAlreadyPendingRegistration: 'email_already_pending_registration',
-    emailRegistrationRejected: 'email_registration_rejected',
-    emailRegistrationRejectedLead: 'email_registration_rejected_lead',
-    emailApprovalRemovedContactSupport: 'email_approval_removed_contact_support',
-    emailApprovalRemovedLead: 'email_approval_removed_lead',
-    contactSupport: 'contact_support',
-    contactUs: 'contact_us',
-    continueShopping: 'continue_shopping',
-    checkApplicationStatus: 'check_application_status',
-    applicationProcessingHeading: 'application_processing_heading',
-    applicationProcessingMessage: 'application_processing_message',
-    applicationRejectedHeading: 'application_rejected_heading',
-    statusRefreshChecking: 'status_refresh_checking',
-    statusRefreshError: 'status_refresh_error',
-    statusRefreshUnchanged: 'status_refresh_unchanged'
+    registrationSaveFailed: 'registration_save_failed'
   };
   // Map API field label (English) to backend translation key for field labels
   var LABEL_TO_KEY = {
     'First Name': 'first_name', 'Last Name': 'last_name', 'Email': 'email', 'Password': 'password',
     'Phone Number': 'phone', 'Phone': 'phone', 'Company Name': 'company', 'Company': 'company',
     'Company ID': 'company_id', 'Tax ID': 'tax_id',
-    'Address': 'address', 'City': 'city', 'State / Province': 'state', 'State': 'state',
+    'Address': 'address', 'Address Line 2': 'address2', 'City': 'city', 'State / Province': 'state', 'State': 'state',
     'Country': 'country', 'Zip / Postal Code': 'zip_code', 'Zip Code': 'zip_code',
     'Preferred Language': 'language', 'Street address': 'street_address',
     'Subscribe to newsletter': 'newsletter_label'
@@ -1175,6 +1099,9 @@
       emailAlreadyRegistered: 'This email is already registered. Please log in with your existing account.'
     }
   };
+  Object.keys(TRANSLATIONS.en).forEach(function (k) {
+    if (!UI_KEY_TO_BACKEND[k]) UI_KEY_TO_BACKEND[k] = k.replace(/[A-Z]/g, function (c) { return '_' + c.toLowerCase(); });
+  });
 
   var FIELD_LABEL_BY_LOCALE = {};
   var approvefyI18nModulePromise = null;
@@ -1679,6 +1606,8 @@
       fields: snap.fields,
       formId: snap.formId,
       formType: snap.formType,
+      totalSteps: snap.totalSteps || 1,
+      showProgressBar: snap.showProgressBar !== false,
       storefrontHeading: snap.heading,
       storefrontDescription: snap.description,
       storefrontSubmitButtonText: snap.submitButtonText,
@@ -1714,6 +1643,7 @@
   function isRegistrationFormDirty() {
     var form = getRegistrationFormElement();
     if (!form) return false;
+    if (form._approvefyUserTouched === true) return true;
     try {
       if (document.activeElement && form.contains(document.activeElement)) return true;
     } catch (focusErr) {
@@ -1726,10 +1656,136 @@
       var el = els[i];
       if (el.disabled || el.readOnly) continue;
       if (el.type === 'file') continue;
+      if (el.classList && el.classList.contains('custom-phone-country-select')) continue;
       if (String(el.value || '').trim() !== '') return true;
+    }
+    var hids = form.querySelectorAll('.custom-country-select-dropdown input[type="hidden"], .custom-select-dropdown input[type="hidden"]');
+    for (var h = 0; h < hids.length; h++) {
+      var hid = hids[h];
+      var initVal = hid.getAttribute('data-initial-value');
+      if (initVal != null && String(hid.value || '') !== initVal) return true;
     }
     if (form.querySelector('input[type="checkbox"]:checked, input[type="radio"]:checked')) return true;
     return false;
+  }
+
+  function emitHiddenFieldEvents(hidden, formEl) {
+    if (!hidden) return;
+    if (formEl) formEl._approvefyUserTouched = true;
+    try {
+      hidden.dispatchEvent(new Event('input', { bubbles: true }));
+      hidden.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (eEv) { void eEv; }
+  }
+
+  function isCondSkippedEl(el) {
+    if (!el || el.disabled || el.getAttribute('data-approvefy-cond-skip') === '1') return true;
+    var w = el.closest && el.closest('.custom-form-field');
+    return !!(w && (w.classList.contains('approvefy-cond-hidden') || w.getAttribute('data-approvefy-cond-skip') === '1'));
+  }
+
+  function moveKbListFocus(list, items, delta) {
+    if (!items.length) return;
+    var cur = null;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].classList.contains('kb-focus')) { cur = items[i]; break; }
+      if (!cur && items[i].classList.contains('active')) cur = items[i];
+    }
+    var idx = cur ? items.indexOf(cur) + delta : (delta > 0 ? 0 : items.length - 1);
+    if (idx < 0) idx = items.length - 1;
+    if (idx >= items.length) idx = 0;
+    list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+    items[idx].classList.add('kb-focus');
+    if (items[idx].scrollIntoView) items[idx].scrollIntoView({ block: 'nearest' });
+  }
+
+  function setCustomSelectDropdownUI(dd, val, fireEvents) {
+    if (!dd) return;
+    var hidden = dd.querySelector('input[type="hidden"]');
+    var triggerText = dd.querySelector('.custom-select-trigger-text');
+    var strVal = val == null ? '' : String(val);
+    if (hidden) hidden.value = strVal;
+    var matchedLabel = strVal;
+    dd.querySelectorAll('.custom-select-item').forEach(function (item) {
+      var isMatch = strVal !== '' && item.getAttribute('data-value') === strVal;
+      item.classList.toggle('active', isMatch);
+      item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      if (isMatch) matchedLabel = (item.textContent || strVal).trim();
+    });
+    if (triggerText) {
+      triggerText.textContent = strVal ? matchedLabel : (t('selectPlaceholder') || 'Select…');
+      triggerText.classList.toggle('placeholder', !strVal);
+    }
+    if (fireEvents) emitHiddenFieldEvents(hidden, dd.closest('form'));
+  }
+
+  function bindCountryFlagFallback(img, code) {
+    if (!img || img._approvefyFlagErr) return;
+    img._approvefyFlagErr = true;
+    img.addEventListener('error', function () {
+      var iso = String(img.getAttribute('data-iso') || code || '').toUpperCase();
+      var wrap = img.parentNode;
+      img.style.display = 'none';
+      if (wrap && !wrap.querySelector('.approvefy-flag-fb')) {
+        var fb = document.createElement('span');
+        fb.className = 'approvefy-flag-fb';
+        fb.textContent = isoToFlagEmoji(iso) || iso;
+        wrap.appendChild(fb);
+      }
+    });
+  }
+
+  function setCountrySelectDropdownUI(dd, isoRaw, fireEvents) {
+    if (!dd) return false;
+    var hidden = dd.querySelector('input[type="hidden"]');
+    var trigger = dd.querySelector('.custom-country-select-trigger');
+    var triggerText = trigger && trigger.querySelector('.custom-country-select-trigger-text');
+    var val = String(isoRaw || '').trim().toUpperCase();
+    var matchedItem = null;
+    var allItems = dd.querySelectorAll('.custom-country-select-item');
+    allItems.forEach(function (item) {
+      var isMatch = val !== '' && String(item.getAttribute('data-value') || '').toUpperCase() === val;
+      item.classList.toggle('active', isMatch);
+      item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      if (isMatch) matchedItem = item;
+    });
+    if (val && allItems.length > 0 && !matchedItem) return false;
+    var prevVal = hidden ? String(hidden.value || '').toUpperCase() : '';
+    if (hidden) hidden.value = val;
+    if (triggerText) {
+      triggerText.textContent = val
+        ? ((matchedItem && (matchedItem.getAttribute('data-name') || matchedItem.textContent || '').trim()) || getLocalizedCountryName(val, val))
+        : (t('selectCountry') || 'Select country');
+      triggerText.classList.toggle('placeholder', !val);
+    }
+    if (trigger) {
+      var flagWrap = trigger.querySelector('.custom-country-select-trigger-flag');
+      if (val) {
+        if (!flagWrap) {
+          flagWrap = document.createElement('span');
+          flagWrap.className = 'custom-country-select-trigger-flag';
+          flagWrap.innerHTML = '<img alt="" role="presentation">';
+          trigger.insertBefore(flagWrap, triggerText);
+        }
+        var fbOld = flagWrap.querySelector('.approvefy-flag-fb');
+        if (fbOld) fbOld.remove();
+        var fImg = flagWrap.querySelector('img');
+        if (fImg) {
+          fImg.setAttribute('data-iso', val);
+          fImg.style.display = '';
+          fImg.src = FLAG_CDN + val.toLowerCase() + '.png';
+          bindCountryFlagFallback(fImg, val);
+        }
+      } else if (flagWrap) {
+        flagWrap.style.display = 'none';
+      }
+    }
+    var formEl = dd.closest('form');
+    if (formEl && hidden && hidden.name === 'country') {
+      syncAddressFieldsForCountry(formEl, val, fireEvents && prevVal !== '' && prevVal !== val);
+    }
+    if (fireEvents) emitHiddenFieldEvents(hidden, formEl);
+    return true;
   }
 
   function captureRegistrationFormFieldValues() {
@@ -1764,7 +1820,15 @@
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
         if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'file') continue;
-        el.value = inputs[name];
+        var countryDd = el.closest && el.closest('.custom-country-select-dropdown');
+        var selectDd = !countryDd && el.closest && el.closest('.custom-select-dropdown');
+        if (countryDd) {
+          setCountrySelectDropdownUI(countryDd, inputs[name], false);
+        } else if (selectDd) {
+          setCustomSelectDropdownUI(selectDd, inputs[name], false);
+        } else {
+          el.value = inputs[name];
+        }
         break;
       }
     });
@@ -2246,8 +2310,67 @@
   // Localized path changes via History API (Markets / some language pickers); wrapped once per page.
   approvefyInstance.cleanups.push(approvefyOnHistoryChange(syncStorefrontLocaleFromEnvironment));
 
-  var COUNTRY_PHONES = [{c:'AF',d:'+93'},{c:'AL',d:'+355'},{c:'DZ',d:'+213'},{c:'AD',d:'+376'},{c:'AO',d:'+244'},{c:'AG',d:'+1268'},{c:'AR',d:'+54'},{c:'AM',d:'+374'},{c:'AU',d:'+61'},{c:'AT',d:'+43'},{c:'AZ',d:'+994'},{c:'BS',d:'+1242'},{c:'BH',d:'+973'},{c:'BD',d:'+880'},{c:'BB',d:'+1246'},{c:'BY',d:'+375'},{c:'BE',d:'+32'},{c:'BZ',d:'+501'},{c:'BJ',d:'+229'},{c:'BT',d:'+975'},{c:'BO',d:'+591'},{c:'BA',d:'+387'},{c:'BW',d:'+267'},{c:'BR',d:'+55'},{c:'BN',d:'+673'},{c:'BG',d:'+359'},{c:'BF',d:'+226'},{c:'BI',d:'+257'},{c:'KH',d:'+855'},{c:'CM',d:'+237'},{c:'CA',d:'+1'},{c:'CV',d:'+238'},{c:'CF',d:'+236'},{c:'TD',d:'+235'},{c:'CL',d:'+56'},{c:'CN',d:'+86'},{c:'CO',d:'+57'},{c:'KM',d:'+269'},{c:'CG',d:'+242'},{c:'CD',d:'+243'},{c:'CR',d:'+506'},{c:'CI',d:'+225'},{c:'HR',d:'+385'},{c:'CU',d:'+53'},{c:'CY',d:'+357'},{c:'CZ',d:'+420'},{c:'DK',d:'+45'},{c:'DJ',d:'+253'},{c:'DM',d:'+1767'},{c:'DO',d:'+1809'},{c:'EC',d:'+593'},{c:'EG',d:'+20'},{c:'SV',d:'+503'},{c:'GQ',d:'+240'},{c:'ER',d:'+291'},{c:'EE',d:'+372'},{c:'SZ',d:'+268'},{c:'ET',d:'+251'},{c:'FJ',d:'+679'},{c:'FI',d:'+358'},{c:'FR',d:'+33'},{c:'GA',d:'+241'},{c:'GM',d:'+220'},{c:'GE',d:'+995'},{c:'DE',d:'+49'},{c:'GH',d:'+233'},{c:'GR',d:'+30'},{c:'GD',d:'+1473'},{c:'GT',d:'+502'},{c:'GN',d:'+224'},{c:'GW',d:'+245'},{c:'GY',d:'+592'},{c:'HT',d:'+509'},{c:'HN',d:'+504'},{c:'HK',d:'+852'},{c:'HU',d:'+36'},{c:'IS',d:'+354'},{c:'IN',d:'+91'},{c:'ID',d:'+62'},{c:'IR',d:'+98'},{c:'IQ',d:'+964'},{c:'IE',d:'+353'},{c:'IL',d:'+972'},{c:'IT',d:'+39'},{c:'JM',d:'+1876'},{c:'JP',d:'+81'},{c:'JO',d:'+962'},{c:'KZ',d:'+7'},{c:'KE',d:'+254'},{c:'KI',d:'+686'},{c:'KP',d:'+850'},{c:'KR',d:'+82'},{c:'KW',d:'+965'},{c:'KG',d:'+996'},{c:'LA',d:'+856'},{c:'LV',d:'+371'},{c:'LB',d:'+961'},{c:'LS',d:'+266'},{c:'LR',d:'+231'},{c:'LY',d:'+218'},{c:'LI',d:'+423'},{c:'LT',d:'+370'},{c:'LU',d:'+352'},{c:'MO',d:'+853'},{c:'MG',d:'+261'},{c:'MW',d:'+265'},{c:'MY',d:'+60'},{c:'MV',d:'+960'},{c:'ML',d:'+223'},{c:'MT',d:'+356'},{c:'MH',d:'+692'},{c:'MR',d:'+222'},{c:'MU',d:'+230'},{c:'MX',d:'+52'},{c:'FM',d:'+691'},{c:'MD',d:'+373'},{c:'MC',d:'+377'},{c:'MN',d:'+976'},{c:'ME',d:'+382'},{c:'MA',d:'+212'},{c:'MZ',d:'+258'},{c:'MM',d:'+95'},{c:'NA',d:'+264'},{c:'NR',d:'+674'},{c:'NP',d:'+977'},{c:'NL',d:'+31'},{c:'NZ',d:'+64'},{c:'NI',d:'+505'},{c:'NE',d:'+227'},{c:'NG',d:'+234'},{c:'MK',d:'+389'},{c:'NO',d:'+47'},{c:'OM',d:'+968'},{c:'PK',d:'+92'},{c:'PW',d:'+680'},{c:'PA',d:'+507'},{c:'PG',d:'+675'},{c:'PY',d:'+595'},{c:'PE',d:'+51'},{c:'PH',d:'+63'},{c:'PL',d:'+48'},{c:'PT',d:'+351'},{c:'PR',d:'+1787'},{c:'QA',d:'+974'},{c:'RO',d:'+40'},{c:'RU',d:'+7'},{c:'RW',d:'+250'},{c:'KN',d:'+1869'},{c:'LC',d:'+1758'},{c:'VC',d:'+1784'},{c:'WS',d:'+685'},{c:'SM',d:'+378'},{c:'ST',d:'+239'},{c:'SA',d:'+966'},{c:'SN',d:'+221'},{c:'RS',d:'+381'},{c:'SC',d:'+248'},{c:'SL',d:'+232'},{c:'SG',d:'+65'},{c:'SK',d:'+421'},{c:'SI',d:'+386'},{c:'SB',d:'+677'},{c:'SO',d:'+252'},{c:'ZA',d:'+27'},{c:'SS',d:'+211'},{c:'ES',d:'+34'},{c:'LK',d:'+94'},{c:'SD',d:'+249'},{c:'SR',d:'+597'},{c:'SE',d:'+46'},{c:'CH',d:'+41'},{c:'SY',d:'+963'},{c:'TW',d:'+886'},{c:'TJ',d:'+992'},{c:'TZ',d:'+255'},{c:'TH',d:'+66'},{c:'TL',d:'+670'},{c:'TG',d:'+228'},{c:'TO',d:'+676'},{c:'TT',d:'+1868'},{c:'TN',d:'+216'},{c:'TR',d:'+90'},{c:'TM',d:'+993'},{c:'TV',d:'+688'},{c:'UG',d:'+256'},{c:'UA',d:'+380'},{c:'AE',d:'+971'},{c:'GB',d:'+44'},{c:'US',d:'+1'},{c:'UY',d:'+598'},{c:'UZ',d:'+998'},{c:'VU',d:'+678'},{c:'VA',d:'+379'},{c:'VE',d:'+58'},{c:'VN',d:'+84'},{c:'YE',d:'+967'},{c:'ZM',d:'+260'},{c:'ZW',d:'+263'},{c:'XK',d:'+383'}];
+  var COUNTRY_PHONES = [{c:'AF',d:'+93'},{c:'AX',d:'+358'},{c:'AL',d:'+355'},{c:'DZ',d:'+213'},{c:'AS',d:'+1684'},{c:'AD',d:'+376'},{c:'AO',d:'+244'},{c:'AI',d:'+1264'},{c:'AQ',d:'+672'},{c:'AG',d:'+1268'},{c:'AR',d:'+54'},{c:'AM',d:'+374'},{c:'AW',d:'+297'},{c:'AC',d:'+247'},{c:'AU',d:'+61'},{c:'AT',d:'+43'},{c:'AZ',d:'+994'},{c:'BS',d:'+1242'},{c:'BH',d:'+973'},{c:'BD',d:'+880'},{c:'BB',d:'+1246'},{c:'BY',d:'+375'},{c:'BE',d:'+32'},{c:'BZ',d:'+501'},{c:'BJ',d:'+229'},{c:'BM',d:'+1441'},{c:'BT',d:'+975'},{c:'BO',d:'+591'},{c:'BQ',d:'+599'},{c:'BA',d:'+387'},{c:'BW',d:'+267'},{c:'BV',d:'+47'},{c:'BR',d:'+55'},{c:'IO',d:'+246'},{c:'VG',d:'+1284'},{c:'BN',d:'+673'},{c:'BG',d:'+359'},{c:'BF',d:'+226'},{c:'BI',d:'+257'},{c:'KH',d:'+855'},{c:'CM',d:'+237'},{c:'CA',d:'+1'},{c:'CV',d:'+238'},{c:'KY',d:'+1345'},{c:'CF',d:'+236'},{c:'TD',d:'+235'},{c:'CL',d:'+56'},{c:'CN',d:'+86'},{c:'CX',d:'+61'},{c:'CC',d:'+61'},{c:'CO',d:'+57'},{c:'KM',d:'+269'},{c:'CG',d:'+242'},{c:'CD',d:'+243'},{c:'CK',d:'+682'},{c:'CR',d:'+506'},{c:'CI',d:'+225'},{c:'HR',d:'+385'},{c:'CU',d:'+53'},{c:'CW',d:'+599'},{c:'CY',d:'+357'},{c:'CZ',d:'+420'},{c:'DK',d:'+45'},{c:'DJ',d:'+253'},{c:'DM',d:'+1767'},{c:'DO',d:'+1809'},{c:'EC',d:'+593'},{c:'EG',d:'+20'},{c:'SV',d:'+503'},{c:'GQ',d:'+240'},{c:'ER',d:'+291'},{c:'EE',d:'+372'},{c:'SZ',d:'+268'},{c:'ET',d:'+251'},{c:'FK',d:'+500'},{c:'FO',d:'+298'},{c:'FJ',d:'+679'},{c:'FI',d:'+358'},{c:'FR',d:'+33'},{c:'GF',d:'+594'},{c:'PF',d:'+689'},{c:'TF',d:'+262'},{c:'GA',d:'+241'},{c:'GM',d:'+220'},{c:'GE',d:'+995'},{c:'DE',d:'+49'},{c:'GH',d:'+233'},{c:'GI',d:'+350'},{c:'GR',d:'+30'},{c:'GL',d:'+299'},{c:'GD',d:'+1473'},{c:'GP',d:'+590'},{c:'GU',d:'+1671'},{c:'GT',d:'+502'},{c:'GG',d:'+44'},{c:'GN',d:'+224'},{c:'GW',d:'+245'},{c:'GY',d:'+592'},{c:'HT',d:'+509'},{c:'HM',d:'+672'},{c:'HN',d:'+504'},{c:'HK',d:'+852'},{c:'HU',d:'+36'},{c:'IS',d:'+354'},{c:'IN',d:'+91'},{c:'ID',d:'+62'},{c:'IR',d:'+98'},{c:'IQ',d:'+964'},{c:'IE',d:'+353'},{c:'IM',d:'+44'},{c:'IL',d:'+972'},{c:'IT',d:'+39'},{c:'JM',d:'+1876'},{c:'JP',d:'+81'},{c:'JE',d:'+44'},{c:'JO',d:'+962'},{c:'KZ',d:'+7'},{c:'KE',d:'+254'},{c:'KI',d:'+686'},{c:'KP',d:'+850'},{c:'KR',d:'+82'},{c:'KW',d:'+965'},{c:'KG',d:'+996'},{c:'LA',d:'+856'},{c:'LV',d:'+371'},{c:'LB',d:'+961'},{c:'LS',d:'+266'},{c:'LR',d:'+231'},{c:'LY',d:'+218'},{c:'LI',d:'+423'},{c:'LT',d:'+370'},{c:'LU',d:'+352'},{c:'MO',d:'+853'},{c:'MG',d:'+261'},{c:'MW',d:'+265'},{c:'MY',d:'+60'},{c:'MV',d:'+960'},{c:'ML',d:'+223'},{c:'MT',d:'+356'},{c:'MH',d:'+692'},{c:'MQ',d:'+596'},{c:'MR',d:'+222'},{c:'MU',d:'+230'},{c:'YT',d:'+262'},{c:'MX',d:'+52'},{c:'FM',d:'+691'},{c:'MD',d:'+373'},{c:'MC',d:'+377'},{c:'MN',d:'+976'},{c:'ME',d:'+382'},{c:'MS',d:'+1664'},{c:'MA',d:'+212'},{c:'MZ',d:'+258'},{c:'MM',d:'+95'},{c:'NA',d:'+264'},{c:'NR',d:'+674'},{c:'NP',d:'+977'},{c:'NL',d:'+31'},{c:'NC',d:'+687'},{c:'NZ',d:'+64'},{c:'NI',d:'+505'},{c:'NE',d:'+227'},{c:'NG',d:'+234'},{c:'NU',d:'+683'},{c:'NF',d:'+672'},{c:'MK',d:'+389'},{c:'MP',d:'+1670'},{c:'NO',d:'+47'},{c:'OM',d:'+968'},{c:'PK',d:'+92'},{c:'PW',d:'+680'},{c:'PS',d:'+970'},{c:'PA',d:'+507'},{c:'PG',d:'+675'},{c:'PY',d:'+595'},{c:'PE',d:'+51'},{c:'PH',d:'+63'},{c:'PN',d:'+64'},{c:'PL',d:'+48'},{c:'PT',d:'+351'},{c:'PR',d:'+1787'},{c:'QA',d:'+974'},{c:'RE',d:'+262'},{c:'RO',d:'+40'},{c:'RU',d:'+7'},{c:'RW',d:'+250'},{c:'BL',d:'+590'},{c:'SH',d:'+290'},{c:'KN',d:'+1869'},{c:'LC',d:'+1758'},{c:'MF',d:'+590'},{c:'PM',d:'+508'},{c:'VC',d:'+1784'},{c:'WS',d:'+685'},{c:'SM',d:'+378'},{c:'ST',d:'+239'},{c:'SA',d:'+966'},{c:'SN',d:'+221'},{c:'RS',d:'+381'},{c:'SC',d:'+248'},{c:'SL',d:'+232'},{c:'SG',d:'+65'},{c:'SX',d:'+1721'},{c:'SK',d:'+421'},{c:'SI',d:'+386'},{c:'SB',d:'+677'},{c:'SO',d:'+252'},{c:'ZA',d:'+27'},{c:'GS',d:'+500'},{c:'SS',d:'+211'},{c:'ES',d:'+34'},{c:'LK',d:'+94'},{c:'SD',d:'+249'},{c:'SR',d:'+597'},{c:'SJ',d:'+47'},{c:'SE',d:'+46'},{c:'CH',d:'+41'},{c:'SY',d:'+963'},{c:'TW',d:'+886'},{c:'TJ',d:'+992'},{c:'TZ',d:'+255'},{c:'TH',d:'+66'},{c:'TL',d:'+670'},{c:'TG',d:'+228'},{c:'TK',d:'+690'},{c:'TO',d:'+676'},{c:'TT',d:'+1868'},{c:'TA',d:'+290'},{c:'TN',d:'+216'},{c:'TR',d:'+90'},{c:'TM',d:'+993'},{c:'TC',d:'+1649'},{c:'TV',d:'+688'},{c:'UM',d:'+1'},{c:'VI',d:'+1340'},{c:'UG',d:'+256'},{c:'UA',d:'+380'},{c:'AE',d:'+971'},{c:'GB',d:'+44'},{c:'US',d:'+1'},{c:'UY',d:'+598'},{c:'UZ',d:'+998'},{c:'VU',d:'+678'},{c:'VA',d:'+379'},{c:'VE',d:'+58'},{c:'VN',d:'+84'},{c:'WF',d:'+681'},{c:'EH',d:'+212'},{c:'YE',d:'+967'},{c:'ZM',d:'+260'},{c:'ZW',d:'+263'},{c:'XK',d:'+383'}];
   // Display names: Intl.DisplayNames via getLocalizedCountryName(iso, iso).
+
+  function makeIsoLookup(csv) {
+    var m = Object.create(null);
+    csv.split(',').forEach(function (k) { if (k) m[k] = true; });
+    return m;
+  }
+  var NO_POSTAL_ISO = makeIsoLookup('AE,AG,AN,AO,AW,BF,BI,BJ,BO,BQ,BS,BW,BZ,CD,CF,CG,CI,CK,CM,CW,DJ,DM,ER,FJ,GA,GD,GH,GM,GQ,GY,HK,HM,IE,JM,KE,KI,KM,KN,KP,LC,LY,ML,MO,MR,MS,MW,NA,NR,NU,PA,QA,RW,SB,SC,SL,SO,SR,SS,ST,SX,SY,TD,TG,TK,TL,TO,TT,TV,TZ,UG,VU,WS,YE,ZW');
+  var HAS_PROVINCE_ISO = makeIsoLookup('AE,AR,AU,BR,CA,CL,CN,CO,EG,ES,GT,ID,IE,IN,IT,JP,KR,MY,MX,NG,NZ,PA,PE,PH,PT,RO,RU,TH,TR,US,VE,ZA');
+  var SUBDIVISIONS_BY_ISO = {
+    US: 'AL,AK,AZ,AR,CA,CO,CT,DE,DC,FL,GA,HI,ID,IL,IN,IA,KS,KY,LA,ME,MD,MA,MI,MN,MS,MO,MT,NE,NV,NH,NJ,NM,NY,NC,ND,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VT,VA,WA,WV,WI,WY',
+    CA: 'AB,BC,MB,NB,NL,NT,NS,NU,ON,PE,QC,SK,YT',
+    AU: 'ACT,NSW,NT,QLD,SA,TAS,VIC,WA',
+    BR: 'AC,AL,AP,AM,BA,CE,DF,ES,GO,MA,MT,MS,MG,PA,PB,PR,PE,PI,RJ,RN,RS,RO,RR,SC,SP,SE,TO',
+    IN: 'AN,AP,AR,AS,BR,CH,CT,DN,DD,DL,GA,GJ,HR,HP,JK,JH,KA,KL,LA,LD,MP,MH,MN,ML,MZ,NL,OR,PY,PB,RJ,SK,TN,TG,TR,UP,UT,WB',
+    AE: 'AZ,AJ,DU,FU,RK,SH,UQ'
+  };
+
+  function toggleDynamicRequiredInput(inp, shouldRelax) {
+    if (!inp) return;
+    if (inp.getAttribute('data-orig-required') == null) {
+      inp.setAttribute('data-orig-required', inp.hasAttribute('required') ? '1' : '0');
+    }
+    var wrap = inp.closest('.custom-form-field');
+    if (wrap && wrap.classList.contains('approvefy-cond-hidden')) return;
+    var nextReq = inp.getAttribute('data-orig-required') === '1' && !shouldRelax;
+    inp.required = nextReq;
+    if (nextReq) inp.setAttribute('required', ''); else inp.removeAttribute('required');
+    var star = wrap && wrap.querySelector('label .required');
+    if (star) star.style.display = nextReq ? '' : 'none';
+  }
+
+  function syncAddressFieldsForCountry(formEl, countryCode, isCountrySwitch) {
+    if (!formEl) return;
+    var cc = String(countryCode || '').trim().toUpperCase();
+    var relaxZip = !!(cc && NO_POSTAL_ISO[cc]);
+    var relaxState = !!(cc && !HAS_PROVINCE_ISO[cc]);
+    formEl.querySelectorAll('input[name="zipCode"], input[data-field-type="zip_code"]').forEach(function (z) {
+      toggleDynamicRequiredInput(z, relaxZip);
+    });
+    formEl.querySelectorAll('input[name="state"], input[data-field-type="state"]').forEach(function (st) {
+      toggleDynamicRequiredInput(st, relaxState);
+      var codesCsv = cc && SUBDIVISIONS_BY_ISO[cc];
+      if (isCountrySwitch && st.value) {
+        var curUpper = String(st.value || '').trim().toUpperCase();
+        if (!(codesCsv ? (',' + codesCsv + ',').indexOf(',' + curUpper + ',') !== -1 : !relaxState)) {
+          st.value = '';
+        }
+      }
+      var safeDlId = ((formEl.id || 'afy') + '-state-dl').replace(/[^a-zA-Z0-9_-]/g, '_');
+      var dl = formEl.querySelector('#' + safeDlId);
+      if (codesCsv) {
+        if (!dl) { dl = document.createElement('datalist'); dl.id = safeDlId; formEl.appendChild(dl); }
+        dl.innerHTML = codesCsv.split(',').map(function (c) { return '<option value="' + c + '">'; }).join('');
+        st.setAttribute('list', safeDlId);
+      } else if (st.getAttribute('list') === safeDlId) {
+        st.removeAttribute('list');
+      }
+    });
+  }
 
   var FLAG_CDN = 'https://flagcdn.com/24x18/';
 
@@ -2610,6 +2733,8 @@
   // Map field type to backend API input name
   function getFieldName(field, index) {
     const t = String(field && field.type != null ? field.type : '').trim().toLowerCase();
+    var tk = field && field.translationKey && String(field.translationKey).trim();
+    if (t === 'country' && tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
     const backendMap = {
       first_name: 'firstName',
       last_name: 'lastName',
@@ -2620,6 +2745,9 @@
       tax_id: 'taxId',
       password: 'password',
       address: 'address',
+      address2: 'address2',
+      address_2: 'address2',
+      address_line_2: 'address2',
       zip_code: 'zipCode',
       city: 'city',
       state: 'state',
@@ -2628,7 +2756,6 @@
     if (backendMap[t]) return backendMap[t];
     if (t === 'company_tax_information') return 'companyTaxInformation';
     // Prefer persistent translationKey so reorder/rename/duplicate-label fields stay unique.
-    var tk = field && field.translationKey && String(field.translationKey).trim();
     if (tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
     return 'custom_' + String(field.label || '').toLowerCase().replace(/\s+/g, '_') + '_' + index;
   }
@@ -2764,6 +2891,21 @@
       return matched;
     }
 
+    function restoreCondWrapAttrs(wrap) {
+      wrap.classList.remove('approvefy-cond-hidden');
+      wrap.removeAttribute('aria-hidden');
+      wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
+        if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
+          el.disabled = false;
+          el.removeAttribute('data-approvefy-cond-disabled');
+        }
+        if (el.getAttribute('data-approvefy-cond-required') === '1') {
+          el.required = true;
+          el.removeAttribute('data-approvefy-cond-required');
+        }
+      });
+    }
+
     Array.prototype.forEach.call(wraps, function (wrap) {
       var key = wrap.getAttribute('data-field-key');
       if (!key) return;
@@ -2771,46 +2913,33 @@
       var hasLogic = f && f.conditionalLogic && f.conditionalLogic.enabled === true &&
         Array.isArray(f.conditionalLogic.rules) && f.conditionalLogic.rules.length > 0;
       if (!hasLogic) {
-        wrap.classList.remove('approvefy-cond-hidden');
-        wrap.removeAttribute('aria-hidden');
-        wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
-          if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
-            el.disabled = false;
-            el.removeAttribute('data-approvefy-cond-disabled');
-          }
-          if (el.getAttribute('data-approvefy-cond-required') === '1') {
-            el.required = true;
-            el.removeAttribute('data-approvefy-cond-required');
-          }
-        });
+        restoreCondWrapAttrs(wrap);
         return;
       }
       var show = isVisible(key);
       if (show) {
         if (wrap.classList.contains('approvefy-cond-hidden')) {
-          // restore stashed value if empty
           var stashed = __approvefyCondStash[key];
           if (stashed != null) {
-            var restoreInput = wrap.querySelector('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea');
-            if (restoreInput && !String(restoreInput.value || '').trim() && typeof stashed === 'string') {
-              restoreInput.value = stashed;
+            var cDd = wrap.querySelector('.custom-country-select-dropdown');
+            var sDd = !cDd && wrap.querySelector('.custom-select-dropdown');
+            if (cDd && typeof stashed === 'string') setCountrySelectDropdownUI(cDd, stashed, false);
+            else if (sDd && typeof stashed === 'string') setCustomSelectDropdownUI(sDd, stashed, false);
+            else if (Array.isArray(stashed)) {
+              wrap.querySelectorAll('input[type="checkbox"]').forEach(function (cb) { cb.checked = stashed.indexOf(cb.value) !== -1; });
+            } else {
+              var rads = wrap.querySelectorAll('input[type="radio"]');
+              if (rads.length && typeof stashed === 'string') rads.forEach(function (r) { r.checked = r.value === stashed; });
+              else {
+                var restoreInput = wrap.querySelector('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea');
+                if (restoreInput && !String(restoreInput.value || '').trim() && typeof stashed === 'string') restoreInput.value = stashed;
+              }
             }
           }
         }
-        wrap.classList.remove('approvefy-cond-hidden');
-        wrap.removeAttribute('aria-hidden');
         var zoneShow = wrap.querySelector('.custom-file-upload-zone[data-field-name]');
         if (zoneShow) zoneShow.removeAttribute('data-approvefy-cond-skip');
-        wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
-          if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
-            el.disabled = false;
-            el.removeAttribute('data-approvefy-cond-disabled');
-          }
-          if (el.getAttribute('data-approvefy-cond-required') === '1') {
-            el.required = true;
-            el.removeAttribute('data-approvefy-cond-required');
-          }
-        });
+        restoreCondWrapAttrs(wrap);
       } else {
         if (!wrap.classList.contains('approvefy-cond-hidden')) {
           __approvefyCondStash[key] = readFieldWrapperValue(wrap);
@@ -2964,8 +3093,9 @@
     weekday_full_month_d_yyyy: 'Thursday, March 5, 2026'
   };
 
-  var MONTH_NAMES_SHORT = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
   var MONTH_NAMES_FULL = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  var MONTH_NAMES_SHORT = MONTH_NAMES_FULL.map(function (m) { return m.slice(0, 3); });
+  var CHEVRON_SVG_HTML = '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>';
 
   var TEXT_FORMAT_PATTERNS = {
     numbers: /^[0-9]+$/,
@@ -3104,9 +3234,10 @@
     wrap.classList.add('has-field-error');
     errEl.textContent = msg;
     errEl.style.display = 'block';
+    var focusEl = (input.type === 'hidden' && wrap.querySelector('.custom-select-trigger, .custom-country-select-trigger')) || input;
     try {
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', errId);
+      focusEl.setAttribute('aria-invalid', 'true');
+      focusEl.setAttribute('aria-describedby', errId);
     } catch (ariaErr) { void ariaErr; }
     hideGlobalFormMessage();
     try {
@@ -3115,9 +3246,9 @@
       try { wrap.scrollIntoView(); } catch (e2) { void e2; }
     }
     try {
-      input.focus({ preventScroll: true });
+      focusEl.focus({ preventScroll: true });
     } catch (focusErr) {
-      input.focus();
+      if (focusEl.focus) focusEl.focus();
     }
     return true;
   }
@@ -3347,7 +3478,7 @@
 
   function showAdvancedValidationErrorNearField(formEl, fieldsConfig, stepFilter) {
     if (!formEl || !fieldsConfig || !fieldsConfig.length) return false;
-    var enabled = getEnabledFormFields(fieldsConfig);
+    var enabled = getEnabledFormFields(fieldsConfig, approvefyInstanceGlobals.__approvefyLastConfig);
     for (var i = 0; i < enabled.length; i++) {
       var field = enabled[i];
       if (!field || !field.validation || !field.validation.rules || !field.validation.rules.length) continue;
@@ -3355,10 +3486,7 @@
       if (stepFilter != null && step !== stepFilter) continue;
       // Conditional skip: if input wrapper marked skip
       var input = findFormInputByField(formEl, field, i);
-      if (!input) continue;
-      var wrap = input.closest('.custom-form-field');
-      if (wrap && wrap.getAttribute('data-approvefy-cond-skip') === '1') continue;
-      if (input.getAttribute('data-approvefy-cond-skip') === '1') continue;
+      if (isCondSkippedEl(input)) continue;
       var val = input.value;
       if (field.type === 'checkbox') {
         var name = input.name;
@@ -3386,7 +3514,7 @@
 
   function showTextFormatErrorNearField(formEl, fieldsConfig, messageOverride) {
     if (!formEl) return false;
-    var enabledFields = fieldsConfig ? getEnabledFormFields(fieldsConfig) : [];
+    var enabledFields = fieldsConfig ? getEnabledFormFields(fieldsConfig, approvefyInstanceGlobals.__approvefyLastConfig) : [];
     for (var i = 0; i < enabledFields.length; i++) {
       var field = enabledFields[i];
       var type = String(field.type || '').toLowerCase();
@@ -3394,7 +3522,7 @@
       var fmt = field.textFormat || 'text';
       if (fmt === 'text') continue;
       var input = findFormInputByField(formEl, field, i);
-      if (!input) continue;
+      if (isCondSkippedEl(input)) continue;
       var val = (input.value && input.value.trim()) || '';
       if (!val) continue;
       if (validateTextFormatValue(val, fmt)) continue;
@@ -3553,6 +3681,28 @@
     }
   }
   
+  function buildCountryPanelInnerHtml(countryOptions, selIso) {
+    var listItemsHtml = '';
+    countryOptions.forEach(function (cp) {
+      var isSel = cp.c === selIso;
+      var locName = getLocalizedCountryName(cp.c, cp.c);
+      listItemsHtml += '<div class="custom-country-select-item' + (isSel ? ' active' : '') + '" role="option" aria-selected="' + (isSel ? 'true' : 'false') + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(locName) + '" data-search="' + escapeHtml((cp.c + ' ' + locName).toLowerCase()) + '">' +
+        '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + cp.c.toLowerCase() + '.png" data-iso="' + escapeHtml(cp.c) + '" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
+        '<span class="custom-country-select-item-name">' + escapeHtml(locName) + '</span></div>';
+    });
+    return (countryOptions.length > 20
+      ? '<div class="custom-dropdown-search-wrap"><input type="text" class="custom-country-select-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '"></div>'
+      : '') +
+      '<div class="custom-country-select-no-results custom-dropdown-no-results">No country found</div>' +
+      '<div class="custom-country-select-list-inner custom-dropdown-list-inner">' + listItemsHtml + '</div>';
+  }
+
+  function buildDatePickerTailHtml() {
+    return '<button type="button" class="custom-date-picker-btn" aria-label="' + escapeHtml(t('openCalendar') || 'Choose date') + '" tabindex="-1">' +
+      '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"/></svg></button>' +
+      '<div class="custom-date-picker" role="dialog" aria-label="' + escapeHtml(t('chooseDate') || 'Choose date') + '" style="display:none;"></div>';
+  }
+
   // Build single field HTML (uses translated labels when locale is French)
   function buildFieldHTML(field, index) {
     if (String(field && field.type || '').toLowerCase() === 'company_tax_information') {
@@ -3630,7 +3780,11 @@
     }
 
     if (field.type === 'heading') {
-      return '';
+      var hLvl = field.headingLevel === 'h2' || field.headingLevel === 'h4' ? field.headingLevel : 'h3';
+      return '<div class="custom-form-field custom-form-heading ' + widthClass + '"' + condAttr + ' data-step="' + (field.step || 1) + '">' +
+        '<div class="custom-heading-' + hLvl + '">' + escapeHtml(displayLabel) + '</div>' +
+        helpHtml +
+      '</div>';
     }
 
     if (field.type === 'dropdown') {
@@ -3640,7 +3794,7 @@
       opts.forEach(function(o, oi) {
         var parts = readOptionParts(o, oi);
         var label = translateFieldOption(field, o, oi);
-        listHtml += '<div class="custom-select-item" data-value="' + escapeHtml(parts.text) + '">' + escapeHtml(label) + '</div>';
+        listHtml += '<div class="custom-select-item" role="option" aria-selected="false" data-value="' + escapeHtml(parts.text) + '">' + escapeHtml(label) + '</div>';
       });
       var ddId = 'custom-dd-' + index;
       var reqDataAttr = field.required ? ' data-required="true"' : '';
@@ -3651,10 +3805,10 @@
         '<div class="custom-select-dropdown" id="' + ddId + '" data-field-name="' + name + '" data-field-type="dropdown" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqDataAttr + '>' +
           '<div class="custom-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
             '<span class="custom-select-trigger-text placeholder">' + escapeHtml(placeholder) + '</span>' +
-            '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
+            CHEVRON_SVG_HTML +
           '</div>' +
           '<div class="custom-select-list" role="listbox">' + listHtml + '</div>' +
-          '<input type="hidden" name="' + name + '" value=""' + reqInputAttr + '>' +
+          '<input type="hidden" name="' + name + '" value="" data-initial-value=""' + reqInputAttr + '>' +
         '</div>' +
         '<div class="custom-field-error" style="display:none;"></div>' +
       '</div>';
@@ -3806,45 +3960,21 @@
     if (field.type === 'country') {
       var countryOptions = getCountryOptionsForAddressField(field);
       var selectedCountry = pickDefaultCountryForField(field);
-      var selectCountryLabel = t('selectCountry');
-      var triggerText = selectedCountry
-        ? getLocalizedCountryName(selectedCountry.c, selectedCountry.c)
-        : selectCountryLabel;
-      var triggerPlaceholder = !selectedCountry;
-      var listItemsHtml = '';
-      countryOptions.forEach(function(cp) {
-        var activeClass = cp.c === (selectedCountry && selectedCountry.c) ? ' active' : '';
-        var localizedName = getLocalizedCountryName(cp.c, cp.c);
-        var searchText = (cp.c + ' ' + localizedName).toLowerCase();
-        var codeLower = cp.c.toLowerCase();
-        listItemsHtml += '<div class="custom-country-select-item' + activeClass + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(localizedName) + '" data-search="' + escapeHtml(searchText) + '">' +
-          '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
-          '<span class="custom-country-select-item-name">' + escapeHtml(localizedName) + '</span>' +
-        '</div>';
-      });
+      var selIso = selectedCountry ? selectedCountry.c : '';
+      var triggerText = selectedCountry ? getLocalizedCountryName(selIso, selIso) : t('selectCountry');
       var isSingleCountry = countryOptions.length <= 1;
-      var triggerFlagSrc = selectedCountry ? FLAG_CDN + selectedCountry.c.toLowerCase() + '.png' : '';
+      var triggerFlagSrc = selIso ? FLAG_CDN + selIso.toLowerCase() + '.png' : '';
       return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
         '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
         helpHtml +
-        '<div class="custom-country-select-dropdown" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
+        '<div class="custom-country-select-dropdown" data-field-name="' + escapeHtml(name) + '" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-default-country="' + escapeHtml(field.phoneCountryCode || '') + '" data-show-all-countries="' + (field.showAllCountries === true ? 'true' : 'false') + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
           '<div class="custom-country-select-trigger"' + (isSingleCountry ? '' : ' tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox"') + '>' +
-            (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" alt="" role="presentation"></span>' : '') +
-            '<span class="custom-country-select-trigger-text' + (triggerPlaceholder ? ' placeholder' : '') + '">' + escapeHtml(triggerText) + '</span>' +
-            (isSingleCountry ? '' : '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>') +
+            (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" data-iso="' + escapeHtml(selIso) + '" alt="" role="presentation"></span>' : '') +
+            '<span class="custom-country-select-trigger-text' + (!selectedCountry ? ' placeholder' : '') + '">' + escapeHtml(triggerText) + '</span>' +
+            (isSingleCountry ? '' : CHEVRON_SVG_HTML) +
           '</div>' +
-          (isSingleCountry
-            ? ''
-            : '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' +
-                (countryOptions.length > 20
-                  ? '<div class="custom-dropdown-search-wrap">' +
-                      '<input type="text" class="custom-country-select-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '">' +
-                    '</div>'
-                  : '') +
-                '<div class="custom-country-select-no-results custom-dropdown-no-results">No country found</div>' +
-                '<div class="custom-country-select-list-inner custom-dropdown-list-inner">' + listItemsHtml + '</div>' +
-              '</div>') +
-          '<input type="hidden" name="' + name + '" value="' + escapeHtml(selectedCountry ? selectedCountry.c : '') + '"' + requiredAttr + '>' +
+          (isSingleCountry ? '' : '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' + buildCountryPanelInnerHtml(countryOptions, selIso) + '</div>') +
+          '<input type="hidden" name="' + name + '" value="' + escapeHtml(selIso) + '" data-initial-value="' + escapeHtml(selIso) + '"' + requiredAttr + '>' +
         '</div>' +
         '<div class="custom-field-error" style="display:none;"></div>' +
       '</div>';
@@ -3852,26 +3982,24 @@
 
     if (field.type === 'date' && field.dateFormat) {
       var datePh = translateFieldPlaceholder(field, DATE_FORMAT_PLACEHOLDERS[field.dateFormat] || 'YYYY-MM-DD');
-      var dateWrapId = 'custom-date-wrap-' + index;
       return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
         '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
         helpHtml +
-        '<div class="custom-date-input-wrap" id="' + dateWrapId + '" data-date-format="' + escapeHtml(field.dateFormat) + '">' +
+        '<div class="custom-date-input-wrap" id="custom-date-wrap-' + index + '" data-date-format="' + escapeHtml(field.dateFormat) + '">' +
           '<input type="text" name="' + name + '" data-field-type="date" data-date-format="' + escapeHtml(field.dateFormat) + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(datePh) + '" autocomplete="off">' +
-          '<button type="button" class="custom-date-picker-btn" aria-label="' + escapeHtml(t('openCalendar') || 'Choose date') + '" tabindex="-1">' +
-            '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"/></svg>' +
-          '</button>' +
-          '<div class="custom-date-picker" role="dialog" aria-label="' + escapeHtml(t('chooseDate') || 'Choose date') + '" style="display:none;"></div>' +
+          buildDatePickerTailHtml() +
         '</div>' +
         '<div class="custom-field-error" style="display:none;"></div>' +
       '</div>';
     }
 
     var inputPlaceholder = resolveTextFieldPlaceholder(field, displayLabel);
+    var acMap = { first_name: 'given-name', last_name: 'family-name', email: 'email', company: 'organization', address2: 'address-line2', city: 'address-level2', state: 'address-level1', zip_code: 'postal-code', password: 'new-password' };
+    var acAttr = acMap[field.type] ? ' autocomplete="' + acMap[field.type] + '"' : '';
     return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
       '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
       helpHtml +
-      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
+      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + acAttr + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
       '<div class="custom-field-error" style="display:none;"></div>' +
     '</div>';
   }
@@ -4452,6 +4580,7 @@
     var config = null;
     var liquidEnhanceOnly = false;
 
+    var liquidComplexFieldsUpgrade = false;
     if (liquidFirstMode) {
       config = configFromLiquidSnapshot(liquidSnapshot);
       if (config) {
@@ -4531,6 +4660,7 @@
         }
       }
       if (!config) throw new Error('Approvefy config unavailable');
+      approvefyInstanceGlobals.__approvefyLastConfig = config;
       rememberCollectRegistrationPassword(config);
       var embedFormId = readEmbedFormId();
       if (config.formPlanLocked) {
@@ -4566,6 +4696,18 @@
       }
       if (liquidEnhanceOnly) {
         hasConfig = true;
+        var needsComplexUpgrade = Array.isArray(config.fields) && config.fields.some(function (f) {
+          if (!f || f.enabled === false) return false;
+          return (Number(f.step) || 1) > 1 || String(f.type || '').toLowerCase() === 'company_tax_information';
+        });
+        if (needsComplexUpgrade) {
+          liquidComplexFieldsUpgrade = true;
+          var upgFormType = (config.formType || '').toLowerCase();
+          var upgResult = buildFormFieldsHTML(config.fields, config);
+          formFieldsHTML = upgResult.html;
+          approvefyInstanceGlobals.__registrationFormSteps = upgResult.steps;
+          approvefyInstanceGlobals.__registrationFormType = upgFormType;
+        }
       } else if (
         cfg.customerLoggedIn &&
         resolveAuthoritativeRegistrationState(config, true) !== 'eligible'
@@ -4935,29 +5077,13 @@
     }
 
     function statusIconSvg(kind) {
-      if (kind === 'approved') {
-        return (
-          '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-          '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
-          '</svg>'
-        );
-      }
-      if (kind === 'rejected') {
-        return (
-          '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-          '<path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-          '</svg>'
-        );
-      }
-      // pending / processing — clock
-      return (
-        '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-        '<path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
-        '</svg>'
-      );
+      var p = kind === 'approved'
+        ? '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+        : kind === 'rejected'
+          ? '<path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'
+          : '<path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+      return '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' + p + '</svg>';
     }
 
     function tOr(key, fallback) {
@@ -5720,32 +5846,20 @@
       }
     }
 
-    const formHTML = `
-      <div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">
-        ${authTabsHtml}
-        ${loginPanelHtml}
-        <div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"${!cfg.customerLoggedIn && showAuthTabs && initialTab === 'login' ? ' hidden' : ''}>
-          ${formHeaderHtml}
-          <form id="custom-registration-form" class="custom-registration-form-el" novalidate>
-            <div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">
-              <label for="afy_hp_extra">Company website</label>
-              <input type="text" id="afy_hp_extra" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none" />
-              <input type="hidden" name="afy_form_rendered_at" value="${Date.now()}" />
-            </div>
-            ${formFieldsHTML}
-            ${stepNavHTML}
-            <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ${stepCount > 1 ? 'style="display:none"' : ''}>
-              <span id="btn-text">${escapeHtml(submitLabel)}</span>
-              <span id="btn-loading" class="custom-btn-loading" style="display:none;">
-                <span class="custom-btn-spinner" aria-hidden="true"></span>
-                <span>${escapeHtml(t('processing'))}</span>
-              </span>
-            </button>
-          </form>
-          <div class="custom-message approvefy-form-footer-message" id="custom-message"></div>
-        </div>
-      </div>
-    `;
+    const formHTML = '<div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">' +
+      authTabsHtml + loginPanelHtml +
+      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (!cfg.customerLoggedIn && showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
+      formHeaderHtml +
+      '<form id="custom-registration-form" class="custom-registration-form-el" novalidate>' +
+      '<div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">' +
+      '<label for="afy_hp_extra">Company website</label>' +
+      '<input type="text" id="afy_hp_extra" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none" />' +
+      '<input type="hidden" name="afy_form_rendered_at" value="' + Date.now() + '" /></div>' +
+      formFieldsHTML + stepNavHTML +
+      '<button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ' + (stepCount > 1 ? 'style="display:none"' : '') + '>' +
+      '<span id="btn-text">' + escapeHtml(submitLabel) + '</span>' +
+      '<span id="btn-loading" class="custom-btn-loading" style="display:none;"><span class="custom-btn-spinner" aria-hidden="true"></span><span>' + escapeHtml(t('processing')) + '</span></span>' +
+      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div></div>';
     
     // Apply appearance styles before mount so cold loads do not flash/rescale after first paint.
     // Liquid-first: refresh only when api.config returns the shared root selector contract
@@ -5798,6 +5912,21 @@
 
     if (liquidEnhanceOnly && liquidContainer) {
       // Progressive enhancement: never replace Liquid-rendered form HTML on the normal path.
+      if (liquidComplexFieldsUpgrade && formFieldsHTML) {
+        var liqFormEl = getRegistrationFormElement(liquidContainer);
+        var liqGrid = liqFormEl && liqFormEl.querySelector('.form-fields-grid');
+        if (liqFormEl && liqGrid && !liqFormEl.querySelector('.form-step, .company-tax-information-block')) {
+          var tmpUpg = document.createElement('div');
+          tmpUpg.innerHTML = formFieldsHTML + stepNavHTML;
+          while (tmpUpg.firstChild) liqGrid.parentNode.insertBefore(tmpUpg.firstChild, liqGrid);
+          liqGrid.remove();
+          var liqSubBtn = approvefyFindScopedId(liqFormEl, 'custom-submit-btn') || liqFormEl.querySelector('[data-approvefy-submit]');
+          if (liqSubBtn && stepCount > 1) {
+            liqSubBtn.classList.add('form-final-step');
+            liqSubBtn.style.display = 'none';
+          }
+        }
+      }
       markInlineRegistrationMounted(inlineRoot);
       approvefyEnsureRegistrationRootClass(liquidContainer);
       syncApprovefyCardLayout(
@@ -5901,6 +6030,7 @@
     }
 
     function clearFieldErrorOnEdit(e) {
+      if (e && e.isTrusted) form._approvefyUserTouched = true;
       var wrap = e.target && e.target.closest ? e.target.closest('.custom-form-field') : null;
       if (wrap) {
         wrap.classList.remove('has-field-error');
@@ -5955,15 +6085,50 @@
           clearAllInlineFieldErrors(form);
           // Validate applicable fields on the current step before advancing.
           var stepFields = (config && config.fields) ? config.fields : [];
-          var stepInputs = form.querySelectorAll('[data-step="' + currentStep + '"]');
+          var stepScope = form.querySelector('.form-step[data-step="' + currentStep + '"]') || form;
+          var stepInputs = stepScope === form
+            ? form.querySelectorAll('[data-step="' + currentStep + '"]')
+            : stepScope.querySelectorAll('input, textarea, select');
+          var checkedRadioNames = Object.create(null);
           for (var si = 0; si < stepInputs.length; si++) {
             var sinp = stepInputs[si];
-            if (sinp.getAttribute('data-approvefy-cond-skip') === '1') continue;
-            var swrap = sinp.closest('.custom-form-field');
-            if (swrap && swrap.getAttribute('data-approvefy-cond-skip') === '1') continue;
-            if (sinp.required && !(sinp.value && String(sinp.value).trim()) && sinp.type !== 'checkbox' && sinp.type !== 'radio') {
+            if (isCondSkippedEl(sinp)) continue;
+            if (sinp.type === 'radio' && sinp.required && sinp.name && !checkedRadioNames[sinp.name]) {
+              checkedRadioNames[sinp.name] = true;
+              if (!stepScope.querySelector('input[type="radio"][name="' + sinp.name.replace(/"/g, '\\"') + '"]:checked')) {
+                var rMsg = t('requiredField') || 'This field is required.';
+                if (!displayInlineFieldError(sinp, rMsg)) showMessage(rMsg, 'error');
+                return;
+              }
+            } else if (sinp.required && !(sinp.value && String(sinp.value).trim()) && sinp.type !== 'checkbox' && sinp.type !== 'radio') {
               var reqMsg = t('requiredField') || 'This field is required.';
               if (!displayInlineFieldError(sinp, reqMsg)) showMessage(reqMsg, 'error');
+              return;
+            }
+          }
+          var stepCbGroups = stepScope.querySelectorAll('.custom-options-group[data-min-required]');
+          for (var scg = 0; scg < stepCbGroups.length; scg++) {
+            var sGroup = stepCbGroups[scg];
+            if (isCondSkippedEl(sGroup)) continue;
+            var sMin = parseInt(sGroup.getAttribute('data-min-required'), 10) || 0;
+            if (sMin >= 1 && sGroup.querySelectorAll('input[type="checkbox"]:checked').length < sMin) {
+              var sgWrap = sGroup.closest('.custom-form-field');
+              var sCbErr = sgWrap && sgWrap.querySelector('.custom-checkbox-error');
+              var sCbMsg = (t('checkboxMinRequired') !== 'checkboxMinRequired' ? t('checkboxMinRequired') : 'Please select at least {min} option(s) for "{label}".')
+                .replace('{min}', String(sMin)).replace('{label}', sGroup.getAttribute('data-field-label') || t('thisField'));
+              if (sCbErr) { sCbErr.textContent = sCbMsg; sCbErr.style.display = 'block'; } else showMessage(sCbMsg, 'error');
+              return;
+            }
+          }
+          var stepZones = stepScope.querySelectorAll('.custom-file-upload-zone[data-required="true"]');
+          for (var sz = 0; sz < stepZones.length; sz++) {
+            var zEl = stepZones[sz];
+            if (isCondSkippedEl(zEl)) continue;
+            if (approvefyFileFieldValueEmpty(fileDataMap[zEl.getAttribute('data-field-name')])) {
+              var zWrap = zEl.closest('.custom-form-field');
+              var zErr = document.getElementById(zEl.id + '-error') || (zWrap && zWrap.querySelector('.custom-file-upload-error'));
+              var zMsg = t('fileRequired') !== 'fileRequired' ? t('fileRequired') : 'This file is required.';
+              if (zErr) { zErr.textContent = zMsg; zErr.style.display = 'block'; } else showMessage(zMsg, 'error');
               return;
             }
           }
@@ -6560,28 +6725,16 @@
         spaceBelow >= naturalHeight ||
         (spaceBelow >= minOpen && spaceBelow >= spaceAbove);
       var usable = placeBelow ? spaceBelow : spaceAbove;
-      if (usable < 100) {
-        // Insufficient overlay space — keep panel inline under the trigger.
-        list.classList.add('approvefy-inline-expand');
-        list.style.position = 'absolute';
-        list.style.left = '0px';
-        list.style.top = 'calc(100% + 6px)';
-        list.style.width = Math.min(preferredW, Math.max(rect.width, 240)) + 'px';
-        list.style.minWidth = '';
-        list.style.maxWidth = 'calc(100vw - 24px)';
-        list.style.maxHeight = Math.min(preferredMaxH, Math.max(160, vv.height - 48)) + 'px';
-        list.style.overflowY = 'auto';
-        list.style.visibility = 'visible';
-        return;
-      }
-      var maxH = Math.max(120, Math.floor(Math.min(naturalHeight, usable, preferredMaxH)));
+      var vpSpan = Math.max(140, vv.height - margin * 2);
+      var maxH = Math.max(110, Math.floor(Math.min(naturalHeight, Math.max(usable, Math.min(180, vpSpan)), preferredMaxH, vpSpan)));
       list.style.maxHeight = maxH + 'px';
       list.style.overflowY = 'auto';
-      if (placeBelow) {
-        list.style.top = Math.round(rect.bottom + gap) + 'px';
-      } else {
-        list.style.top = Math.round(Math.max(vv.offsetTop + stickyTop + margin, rect.top - gap - maxH)) + 'px';
-      }
+      var topPx = placeBelow ? Math.round(rect.bottom + gap) : Math.round(rect.top - gap - maxH);
+      var minTop = Math.round(vv.offsetTop + Math.min(stickyTop, vv.height * 0.25) + margin);
+      var maxTop = Math.round(vv.offsetTop + vv.height - maxH - margin);
+      if (topPx > maxTop) topPx = Math.max(minTop, maxTop);
+      if (topPx < minTop) topPx = minTop;
+      list.style.top = topPx + 'px';
       list.style.visibility = 'visible';
     }
     function approvefyBindAnchoredListeners() {
@@ -6968,42 +7121,34 @@
         var zipInput = formEl.querySelector('input[name="zipCode"], input[data-field-type="zip_code"]');
         var countrySelect = formEl.querySelector('select[name="country"]');
         var countryHidden = formEl.querySelector('.custom-country-select-dropdown input[name="country"]');
-        if (addressInput) addressInput.value = street;
-        if (cityInput) cityInput.value = city;
-        if (stateInput) stateInput.value = state;
-        if (zipInput) zipInput.value = postcode;
         if (countryCode) {
           if (countrySelect) {
             var opt = countrySelect.querySelector('option[value="' + countryCode + '"]');
             if (opt) countrySelect.value = countryCode;
           }
           if (countryHidden) {
-            countryHidden.value = countryCode;
             var dd = countryHidden.closest('.custom-country-select-dropdown');
-            var item = dd && dd.querySelector('.custom-country-select-item[data-value="' + countryCode + '"]');
-            if (item && dd) {
-              var triggerTextEl = dd.querySelector('.custom-country-select-trigger-text');
-              if (triggerTextEl) {
-                var itemName = (item.getAttribute('data-name') || item.textContent || '').trim();
-                triggerTextEl.textContent = itemName;
-                triggerTextEl.classList.remove('placeholder');
-              }
-              var triggerFlagWrap = dd.querySelector('.custom-country-select-trigger-flag');
-              if (triggerFlagWrap) {
-                var flagImg = triggerFlagWrap.querySelector('img');
-                if (flagImg && countryCode) {
-                  flagImg.src = FLAG_CDN + countryCode.toLowerCase() + '.png';
-                  flagImg.style.display = '';
-                }
-              }
-              dd.querySelectorAll('.custom-country-select-item').forEach(function(i) { i.classList.remove('active'); });
-              item.classList.add('active');
-            }
+            if (dd) setCountrySelectDropdownUI(dd, countryCode, true);
           }
           if (typeof syncAllCompanyTaxBlocks === 'function') {
             syncAllCompanyTaxBlocks(formEl);
           }
         }
+        [
+          [addressInput, street],
+          [cityInput, city],
+          [stateInput, state],
+          [zipInput, postcode]
+        ].forEach(function (pair) {
+          if (pair[0] && pair[1]) {
+            pair[0].value = pair[1];
+            try {
+              pair[0].dispatchEvent(new Event('input', { bubbles: true }));
+              pair[0].dispatchEvent(new Event('change', { bubbles: true }));
+            } catch (eAc) { void eAc; }
+          }
+        });
+        formEl._approvefyUserTouched = true;
       }
 
       function hideAllLists() {
@@ -7064,11 +7209,10 @@
           fetch(url, {
             signal: currentAbort.signal,
             headers: {
-              'Accept-Language': (typeof locale !== 'undefined' && locale) ? locale : 'en',
-              'User-Agent': 'customer-approval-app'
+              'Accept-Language': (typeof locale !== 'undefined' && locale) ? locale : 'en'
             }
           })
-          .then(function(r) { return r.json(); })
+          .then(function(r) { return r.ok ? r.json() : []; })
           .then(function(data) {
             var features = Array.isArray(data) ? data : (data && data.features) ? data.features : [];
             showSuggestions(features);
@@ -7277,16 +7421,22 @@
         });
       }
       dropdowns.forEach(function(dd) {
+        if (dd.getAttribute('data-approvefy-dd-bound') === '1') return;
         var trigger = dd.querySelector('.custom-select-trigger');
         var list = dd.querySelector('.custom-select-list');
         var hidden = dd.querySelector('input[type="hidden"]');
         var triggerText = trigger && trigger.querySelector('.custom-select-trigger-text');
         if (!trigger || !list || !hidden || !triggerText) return;
+        dd.setAttribute('data-approvefy-dd-bound', '1');
+        if (hidden.value) setCustomSelectDropdownUI(dd, hidden.value, false);
+        function selectItems() { return Array.prototype.slice.call(list.querySelectorAll('.custom-select-item')); }
 
-        function close() {
+        function close(focusTrigger) {
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
           trigger.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
           approvefyUnportDropdown(list);
+          if (focusTrigger) trigger.focus();
         }
 
         function open() {
@@ -7295,33 +7445,40 @@
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
+          var act = list.querySelector('.custom-select-item.active') || list.querySelector('.custom-select-item');
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          if (act) act.classList.add('kb-focus');
         }
 
         trigger.addEventListener('click', function(e) {
           e.preventDefault();
           e.stopPropagation();
-          var isOpen = list.classList.contains('open');
-          if (isOpen) close(); else open();
+          if (list.classList.contains('open')) close(false); else open();
         });
 
         trigger.addEventListener('keydown', function(e) {
-          if (e.key === 'Enter' || e.key === ' ') {
+          var isOpen = list.classList.contains('open');
+          if (e.key === 'Escape') {
+            if (isOpen) { e.preventDefault(); close(true); }
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
-            var isOpen = list.classList.contains('open');
-            if (isOpen) close(); else open();
-          }
+            if (!isOpen) open(); else moveKbListFocus(list, selectItems(), e.key === 'ArrowDown' ? 1 : -1);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (!isOpen) open();
+            else {
+              var kb = list.querySelector('.custom-select-item.kb-focus');
+              if (kb) setCustomSelectDropdownUI(dd, kb.getAttribute('data-value'), true);
+              close(true);
+            }
+          } else if (e.key === 'Tab' && isOpen) close(false);
         });
 
         list.querySelectorAll('.custom-select-item').forEach(function(item) {
           item.addEventListener('click', function(e) {
             e.preventDefault();
-            var val = item.getAttribute('data-value');
-            hidden.value = val;
-            triggerText.textContent = val;
-            triggerText.classList.remove('placeholder');
-            list.querySelectorAll('.custom-select-item').forEach(function(i) { i.classList.remove('active'); });
-            item.classList.add('active');
-            close();
+            setCustomSelectDropdownUI(dd, item.getAttribute('data-value'), true);
+            close(true);
           });
         });
       });
@@ -7358,32 +7515,64 @@
         });
       }
       dropdowns.forEach(function(dd) {
+        if (dd.getAttribute('data-approvefy-dd-bound') === '1') return;
         var trigger = dd.querySelector('.custom-country-select-trigger');
         var list = dd.querySelector('.custom-country-select-list');
         var listInner = dd.querySelector('.custom-country-select-list-inner');
         var searchInput = dd.querySelector('.custom-country-select-search');
         var noResults = dd.querySelector('.custom-country-select-no-results');
         var hidden = dd.querySelector('input[type="hidden"]');
+        if (trigger) {
+          var trigImg = trigger.querySelector('.custom-country-select-trigger-flag img');
+          if (trigImg) bindCountryFlagFallback(trigImg, hidden && hidden.value);
+        }
         if (!trigger || !list || !hidden) return;
+        dd.setAttribute('data-approvefy-dd-bound', '1');
+        list.querySelectorAll('.custom-country-select-flag').forEach(function (img) {
+          bindCountryFlagFallback(img, img.getAttribute('data-iso'));
+        });
+        if (hidden.value) setCountrySelectDropdownUI(dd, hidden.value, false);
+
+        function visibleCountryItems() {
+          return Array.prototype.slice.call((listInner || list).querySelectorAll('.custom-country-select-item')).filter(function (it) {
+            return it.getAttribute('data-filter-hidden') !== 'true';
+          });
+        }
 
         function filterList(query) {
           var q = (query || '').toLowerCase().trim();
           var items = listInner ? listInner.querySelectorAll('.custom-country-select-item') : list.querySelectorAll('.custom-country-select-item');
           var visibleCount = 0;
+          var firstVis = null;
           items.forEach(function(item) {
+            item.classList.remove('kb-focus');
             var searchText = item.getAttribute('data-search') || '';
             var show = !q || searchText.indexOf(q) !== -1;
             item.setAttribute('data-filter-hidden', show ? 'false' : 'true');
-            if (show) visibleCount++;
+            if (show) {
+              visibleCount++;
+              if (!firstVis) firstVis = item;
+            }
           });
+          if (q && firstVis) firstVis.classList.add('kb-focus');
           if (noResults) noResults.classList.toggle('visible', visibleCount === 0);
         }
 
-        function close() {
+        function close(focusTrigger) {
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
           trigger.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
           approvefyUnportDropdown(list);
           if (searchInput) { searchInput.value = ''; filterList(''); }
+          if (focusTrigger) trigger.focus();
+        }
+
+        function selectCountryItem(item) {
+          if (!item || item.getAttribute('data-filter-hidden') === 'true') return;
+          var val = item.getAttribute('data-value');
+          setCountrySelectDropdownUI(dd, val, true);
+          close(true);
+          syncAllCompanyTaxBlocks(form);
         }
 
         function open() {
@@ -7393,6 +7582,11 @@
           trigger.setAttribute('aria-expanded', 'true');
           if (searchInput) { searchInput.value = ''; filterList(''); }
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
+          var act = list.querySelector('.custom-country-select-item.active') || list.querySelector('.custom-country-select-item');
+          if (act) {
+            act.classList.add('kb-focus');
+            if (act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+          }
           // Autofocus opens the mobile keyboard and scrolls/resizes → instant close.
           if (searchInput && !approvefyIsCoarsePointer()) searchInput.focus();
         }
@@ -7400,8 +7594,23 @@
         trigger.addEventListener('click', function(e) {
           e.preventDefault();
           e.stopPropagation();
+          if (list.classList.contains('open')) close(false); else open();
+        });
+
+        trigger.addEventListener('keydown', function(e) {
           var isOpen = list.classList.contains('open');
-          if (isOpen) close(); else open();
+          if (e.key === 'Escape') {
+            if (isOpen) { e.preventDefault(); close(true); }
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!isOpen) open(); else moveKbListFocus(list, visibleCountryItems(), e.key === 'ArrowDown' ? 1 : -1);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (!isOpen) open();
+            else selectCountryItem(list.querySelector('.custom-country-select-item.kb-focus:not([data-filter-hidden="true"])') || visibleCountryItems()[0]);
+          } else if (e.key === 'Tab' && isOpen && !searchInput) {
+            close(false);
+          }
         });
 
         if (searchInput) {
@@ -7419,7 +7628,16 @@
           });
           searchInput.addEventListener('input', function() { filterList(this.value); });
           searchInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') { close(); e.preventDefault(); }
+            if (e.key === 'Escape') { close(true); e.preventDefault(); }
+            else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              moveKbListFocus(list, visibleCountryItems(), e.key === 'ArrowDown' ? 1 : -1);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              selectCountryItem(list.querySelector('.custom-country-select-item.kb-focus:not([data-filter-hidden="true"])') || visibleCountryItems()[0]);
+            } else if (e.key === 'Tab') {
+              close(false);
+            }
           });
         }
 
@@ -7432,36 +7650,7 @@
         itemsContainer.querySelectorAll('.custom-country-select-item').forEach(function(item) {
           item.addEventListener('click', function(e) {
             e.preventDefault();
-            if (item.getAttribute('data-filter-hidden') === 'true') return;
-            var val = item.getAttribute('data-value');
-            var text = (item.getAttribute('data-name') || item.textContent || '').trim();
-            hidden.value = val || '';
-            var triggerTextEl = trigger.querySelector('.custom-country-select-trigger-text');
-            if (triggerTextEl) {
-              triggerTextEl.textContent = text || (t('selectCountry') || 'Select country');
-              triggerTextEl.classList.toggle('placeholder', !val);
-            }
-            var triggerFlagWrap = trigger.querySelector('.custom-country-select-trigger-flag');
-            if (triggerFlagWrap) {
-              var flagImg = triggerFlagWrap.querySelector('img');
-              if (flagImg && val) {
-                flagImg.src = FLAG_CDN + val.toLowerCase() + '.png';
-                flagImg.style.display = '';
-              } else if (flagImg) flagImg.style.display = 'none';
-            } else if (val) {
-              var wrap = document.createElement('span');
-              wrap.className = 'custom-country-select-trigger-flag';
-              var img = document.createElement('img');
-              img.src = FLAG_CDN + val.toLowerCase() + '.png';
-              img.alt = '';
-              img.setAttribute('role', 'presentation');
-              wrap.appendChild(img);
-              trigger.insertBefore(wrap, triggerTextEl);
-            }
-            list.querySelectorAll('.custom-country-select-item').forEach(function(i) { i.classList.remove('active'); });
-            item.classList.add('active');
-            close();
-            syncAllCompanyTaxBlocks(form);
+            selectCountryItem(item);
           });
         });
       });
@@ -7486,7 +7675,12 @@
         cfg = { countries: [] };
       }
       var formEl = block.closest('form') || form;
-      var selected = readSelectedCountryCode(formEl);
+      var ctiCountryHid = block.querySelector('.company-tax-country-field input[type="hidden"]');
+      var selected = ctiCountryHid && ctiCountryHid.value
+        ? String(ctiCountryHid.value).trim().toUpperCase()
+        : readSelectedCountryCode(formEl);
+      var ctiZip = block.querySelector('input[name="zipCode"]');
+      if (ctiZip) toggleDynamicRequiredInput(ctiZip, !!(selected && NO_POSTAL_ISO[selected]));
       var countries = Array.isArray(cfg.countries) ? cfg.countries : [];
       var match = null;
       for (var i = 0; i < countries.length; i++) {
@@ -7563,7 +7757,7 @@
     function initDatePickers() {
       var wraps = form.querySelectorAll('.custom-date-input-wrap');
       if (!wraps.length) return;
-      var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      var monthNames = MONTH_NAMES_FULL.map(function (m) { return m.charAt(0).toUpperCase() + m.slice(1); });
       var openPicker = null;
 
       function closeAllPickers() {
@@ -7723,6 +7917,69 @@
       });
     }
 
+    function findMatchingCfgField(cfgFields, type, fKey, name) {
+      for (var i = 0; i < cfgFields.length; i++) {
+        var cf = cfgFields[i];
+        if (cf && String(cf.type || '').toLowerCase() === type && (getConditionalFieldKey(cf) === fKey || getFieldName(cf, i) === name)) return cf;
+      }
+      return null;
+    }
+
+    function hydrateLiquidCountrySelects() {
+      var cfgFields = (config && Array.isArray(config.fields)) ? config.fields : [];
+      form.querySelectorAll('.custom-country-select-dropdown').forEach(function (dd) {
+        if (dd.querySelector('.custom-country-select-list') || dd.getAttribute('data-single-option') === 'true') return;
+        var hidden = dd.querySelector('input[type="hidden"]');
+        var trigger = dd.querySelector('.custom-country-select-trigger');
+        if (!hidden || !trigger) return;
+        var wrap = dd.closest('.custom-form-field');
+        var fieldSpec = findMatchingCfgField(cfgFields, 'country', wrap && wrap.getAttribute('data-field-key'), hidden.name) || {
+          type: 'country',
+          showAllCountries: dd.getAttribute('data-show-all-countries') === 'true',
+          phoneCountryCode: dd.getAttribute('data-default-country') || ''
+        };
+        var opts = getCountryOptionsForAddressField(fieldSpec);
+        var curVal = String(hidden.value || '').trim().toUpperCase();
+        var selCp = curVal ? { c: curVal } : (!form._approvefyUserTouched ? pickDefaultCountryForField(fieldSpec) : null);
+        var selIso = selCp ? selCp.c : '';
+        if (opts.length <= 1) {
+          dd.setAttribute('data-single-option', 'true');
+          ['tabindex', 'role', 'aria-expanded', 'aria-haspopup'].forEach(function (a) { trigger.removeAttribute(a); });
+          var chev = trigger.querySelector('.custom-dropdown-chevron');
+          if (chev) chev.remove();
+        } else {
+          var panel = document.createElement('div');
+          panel.className = 'custom-country-select-list custom-dropdown-panel';
+          panel.setAttribute('role', 'listbox');
+          panel.innerHTML = buildCountryPanelInnerHtml(opts, selIso);
+          dd.insertBefore(panel, hidden);
+        }
+        if (!curVal && selIso) hidden.setAttribute('data-initial-value', selIso);
+        if (curVal || selIso) setCountrySelectDropdownUI(dd, curVal || selIso, false);
+      });
+    }
+
+    function hydrateLiquidDateFields() {
+      var cfgFields = (config && Array.isArray(config.fields)) ? config.fields : [];
+      if (!cfgFields.length) return;
+      form.querySelectorAll('input[data-field-type="date"]:not([data-date-format])').forEach(function (inp, dIdx) {
+        var wrap = inp.closest('.custom-form-field');
+        var matched = findMatchingCfgField(cfgFields, 'date', wrap && wrap.getAttribute('data-field-key'), inp.name);
+        if (!matched || !matched.dateFormat || inp.closest('.custom-date-input-wrap')) return;
+        var fmt = matched.dateFormat;
+        inp.setAttribute('data-date-format', fmt);
+        inp.setAttribute('autocomplete', 'off');
+        if (!matched.placeholderEmpty && !matched.placeholder) inp.placeholder = DATE_FORMAT_PLACEHOLDERS[fmt] || 'YYYY-MM-DD';
+        var dWrap = document.createElement('div');
+        dWrap.className = 'custom-date-input-wrap';
+        dWrap.id = (form.id || 'afy') + '-dw-' + dIdx;
+        dWrap.setAttribute('data-date-format', fmt);
+        inp.parentNode.insertBefore(dWrap, inp);
+        dWrap.appendChild(inp);
+        dWrap.insertAdjacentHTML('beforeend', buildDatePickerTailHtml());
+      });
+    }
+
     function runApprovefyFieldEnhancements() {
       if (typeof form._approvefyPhoneCleanup === 'function') {
         try { form._approvefyPhoneCleanup(); } catch (ePhoneClean) { void ePhoneClean; }
@@ -7736,11 +7993,18 @@
         initPhoneInputSyncCountryCode();
         initPhoneAlreadyRegisteredCheck();
       }
+      hydrateLiquidCountrySelects();
+      hydrateLiquidDateFields();
       initAddressAutocomplete(form);
       initCustomSelectDropdowns();
       initCountrySelectDropdowns();
       initDatePickers();
       initCompanyTaxInformation(form);
+      var initCountry = readSelectedCountryCode(form);
+      if (initCountry) syncAddressFieldsForCountry(form, initCountry, false);
+      try {
+        if (config && Array.isArray(config.fields)) applyConditionalVisibility(form, config.fields);
+      } catch (eCondSync) { void eCondSync; }
     }
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
@@ -7890,93 +8154,69 @@
       var dateFormatInputsCheck = form.querySelectorAll('input[data-date-format]');
       for (var di = 0; di < dateFormatInputsCheck.length; di++) {
         var dateInp = dateFormatInputsCheck[di];
+        if (isCondSkippedEl(dateInp)) continue;
         var rawVal = (dateInp.value && dateInp.value.trim()) || '';
-        if (rawVal) {
-          var fmt = dateInp.getAttribute('data-date-format');
-          if (!parseDateByFormat(rawVal, fmt)) {
-            var dateErrMsg = t('invalidDateFormat');
-            if (!dateErrMsg || dateErrMsg === 'invalidDateFormat') dateErrMsg = 'Please enter the date in the correct format.';
-            if (!displayInlineFieldError(dateInp, dateErrMsg)) {
-              showMessage(dateErrMsg, 'error');
-            }
-            return;
-          }
+        if (rawVal && !parseDateByFormat(rawVal, dateInp.getAttribute('data-date-format'))) {
+          var dateErrMsg = t('invalidDateFormat');
+          if (!dateErrMsg || dateErrMsg === 'invalidDateFormat') dateErrMsg = 'Please enter the date in the correct format.';
+          if (!displayInlineFieldError(dateInp, dateErrMsg)) showMessage(dateErrMsg, 'error');
+          return;
         }
       }
 
-      if (showTextFormatErrorNearField(form, config && config.fields, null)) {
-        return;
-      }
-
-      if (showAdvancedValidationErrorNearField(form, config && config.fields, null)) {
-        return;
-      }
+      if (showTextFormatErrorNearField(form, config && config.fields, null)) return;
+      if (showAdvancedValidationErrorNearField(form, config && config.fields, null)) return;
 
       form.querySelectorAll('.custom-checkbox-error').forEach(function(el) { el.style.display = 'none'; el.textContent = ''; });
       var checkboxGroups = form.querySelectorAll('.custom-options-group[data-min-required]');
       for (var cg = 0; cg < checkboxGroups.length; cg++) {
         var group = checkboxGroups[cg];
+        if (isCondSkippedEl(group)) continue;
         var minRequired = parseInt(group.getAttribute('data-min-required'), 10) || 0;
         if (minRequired < 1) continue;
-        var checkedCount = group.querySelectorAll('input[type="checkbox"]:checked').length;
-        if (checkedCount < minRequired) {
+        if (group.querySelectorAll('input[type="checkbox"]:checked').length < minRequired) {
+          var fieldWrap = group.closest('.custom-form-field');
           var label = group.getAttribute('data-field-label') || t('thisField');
           var msgKey = t('checkboxMinRequired');
-          var cbMsg = (msgKey && msgKey !== 'checkboxMinRequired') ? msgKey : 'Please select at least {min} option(s) for "{label}".';
-          cbMsg = cbMsg.replace('{min}', String(minRequired)).replace('{label}', label);
-          var fieldWrap = group.closest('.custom-form-field');
+          var cbMsg = ((msgKey && msgKey !== 'checkboxMinRequired') ? msgKey : 'Please select at least {min} option(s) for "{label}".')
+            .replace('{min}', String(minRequired)).replace('{label}', label);
           var cbErrEl = fieldWrap ? fieldWrap.querySelector('.custom-checkbox-error') : null;
-          if (cbErrEl) {
-            cbErrEl.textContent = cbMsg;
-            cbErrEl.style.display = 'block';
-          } else {
-            showMessage(cbMsg, 'error');
-          }
+          if (cbErrEl) { cbErrEl.textContent = cbMsg; cbErrEl.style.display = 'block'; } else showMessage(cbMsg, 'error');
           var firstCb = group.querySelector('input[type="checkbox"]');
           if (firstCb) firstCb.focus();
           return;
         }
       }
 
-      // Zip / Postal Code validation (country-specific)
       var zipInput = form.querySelector('input[name="zipCode"]');
-      if (zipInput) {
+      if (zipInput && !isCondSkippedEl(zipInput)) {
         var rawZip = (zipInput.value && zipInput.value.trim()) || '';
         if (rawZip) {
-          var countrySelectEl = form.querySelector('select[name="country"]');
-          var countryHiddenEl = form.querySelector('.custom-country-select-dropdown input[name="country"]');
-          var countryCode = (countryHiddenEl && countryHiddenEl.value) || (countrySelectEl && countrySelectEl.value) || (typeof shopCountryCode !== 'undefined' ? shopCountryCode : '');
-          countryCode = (countryCode || '').toUpperCase();
-
-          // For Sri Lanka (LK) require exactly 5 numeric digits
-          if (countryCode === 'LK') {
-            var zipDigits = rawZip.replace(/\D/g, '');
-            if (zipDigits.length !== 5) {
-              var zipMsg = 'Postal code must be 5 digits.';
-              if (!displayInlineFieldError(zipInput, zipMsg)) {
-                showMessage(zipMsg, 'error');
-              }
-              return;
-            }
+          var countryCode = readSelectedCountryCode(form) || String(shopCountryCode || '').toUpperCase();
+          var zipErrMsg = '';
+          if (countryCode === 'LK' && rawZip.replace(/\D/g, '').length !== 5) zipErrMsg = 'Postal code must be 5 digits.';
+          else if (countryCode === 'US' && !/^\d{5}(-\d{4})?$/.test(rawZip)) zipErrMsg = 'Enter a valid US ZIP code (e.g. 90210).';
+          else if (countryCode === 'CA' && !/^[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d$/.test(rawZip)) zipErrMsg = 'Enter a valid Canadian postal code.';
+          else if (!advMatchFormat(rawZip, 'postal_code')) zipErrMsg = 'Enter a valid postal code.';
+          if (zipErrMsg) {
+            if (!displayInlineFieldError(zipInput, zipErrMsg)) showMessage(zipErrMsg, 'error');
+            return;
           }
         }
       }
 
       var phoneInput = form.querySelector('input[name="phone"], input[data-field-type="phone"]');
-      if (phoneInput) {
-        var phoneIsRequired = phoneInput.hasAttribute('required');
-        var phoneFmtErr = validatePhoneInputRequired(phoneInput, phoneIsRequired);
-        if (phoneFmtErr) {
-          showPhoneValidationError(phoneInput, phoneFmtErr);
+      if (phoneInput && !isCondSkippedEl(phoneInput)) {
+        var phoneFmtErr = validatePhoneInputRequired(phoneInput, phoneInput.hasAttribute('required'));
+        if (phoneFmtErr) { showPhoneValidationError(phoneInput, phoneFmtErr); return; }
+        if (phoneInput.getAttribute('data-phone-taken') === 'true') {
+          var phWrap = phoneInput.closest('.custom-form-field');
+          var phoneErr = document.getElementById('phone-field-error') || (phWrap && phWrap.querySelector('.custom-phone-error'));
+          var phoneMsg = t('phoneAlreadyRegistered');
+          if (phoneErr) { phoneErr.style.display = 'block'; phoneErr.textContent = (phoneMsg && phoneMsg !== 'phoneAlreadyRegistered') ? phoneMsg : 'This phone number is already registered. Please use a different number.'; }
+          phoneInput.focus();
           return;
         }
-      }
-      if (phoneInput && phoneInput.getAttribute('data-phone-taken') === 'true') {
-        var phoneErr = document.getElementById('phone-field-error');
-        var phoneMsg = t('phoneAlreadyRegistered');
-        if (phoneErr) { phoneErr.style.display = 'block'; phoneErr.textContent = (phoneMsg && phoneMsg !== 'phoneAlreadyRegistered') ? phoneMsg : 'This phone number is already registered. Please use a different number.'; }
-        phoneInput.focus();
-        return;
       }
       
       if (form._approvefySubmitInFlight) return;

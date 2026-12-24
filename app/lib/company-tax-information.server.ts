@@ -6,6 +6,7 @@
  */
 
 import { resolveCountryCode } from "./country-code";
+import { normalizeAddressRegionForShopify } from "./international-address";
 import {
   findCompanyTaxConfigInFields,
   getCompanyTaxFieldSubmitName,
@@ -24,15 +25,19 @@ function readCd(customData: unknown, key: string): string {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-function buildCompanyAddressInputFromCustomData(customData: unknown): Record<string, string> | null {
+export function buildCompanyAddressInputFromCustomData(customData: unknown): Record<string, string> | null {
   const address1 = readCd(customData, "address") || readCd(customData, "address1");
-  const address2 = readCd(customData, "address2");
+  const address2 =
+    readCd(customData, "address2") ||
+    readCd(customData, "address_2") ||
+    readCd(customData, "addressLine2") ||
+    readCd(customData, "address_line_2");
   const city = readCd(customData, "city");
   const zip = readCd(customData, "zipCode") || readCd(customData, "zip_code") || readCd(customData, "zip");
   const countryRaw = readCd(customData, "country");
-  const zoneRaw = readCd(customData, "state") || readCd(customData, "province");
-  const countryCode = resolveCountryCode(countryRaw) || normalizeCountryCode(countryRaw);
-  if (!address1 && !city && !zip && !countryCode) return null;
+  const zoneRaw = readCd(customData, "state") || readCd(customData, "province") || readCd(customData, "region");
+  const { countryCode, provinceCode } = normalizeAddressRegionForShopify(countryRaw, zoneRaw);
+  if (!address1 && !address2 && !city && !zip && !countryCode) return null;
 
   const input: Record<string, string> = {};
   if (address1) input.address1 = address1;
@@ -40,11 +45,7 @@ function buildCompanyAddressInputFromCustomData(customData: unknown): Record<str
   if (city) input.city = city;
   if (zip) input.zip = zip;
   if (countryCode) input.countryCode = countryCode;
-  if (zoneRaw) {
-    if (zoneRaw.length <= 3 && /^[A-Za-z0-9]+$/.test(zoneRaw)) {
-      input.zoneCode = zoneRaw.toUpperCase();
-    }
-  }
+  if (provinceCode) input.zoneCode = provinceCode;
   return input;
 }
 
@@ -58,36 +59,50 @@ export async function assignCompanyLocationAddressFromRegistration(
   const address = buildCompanyAddressInputFromCustomData(customData);
   if (!address || !address.countryCode) return;
 
-  const res = await admin.graphql(
-    `#graphql
-    mutation CompanyLocationAssignAddress(
-      $locationId: ID!
-      $address: CompanyAddressInput!
-      $addressTypes: [CompanyAddressType!]!
-    ) {
-      companyLocationAssignAddress(
-        locationId: $locationId
-        address: $address
-        addressTypes: $addressTypes
+  const runAssign = async (addrPayload: Record<string, string>) => {
+    const res = await admin.graphql(
+      `#graphql
+      mutation CompanyLocationAssignAddress(
+        $locationId: ID!
+        $address: CompanyAddressInput!
+        $addressTypes: [CompanyAddressType!]!
       ) {
-        addresses { id countryCode }
-        userErrors { field message }
-      }
-    }`,
-    {
-      variables: {
-        locationId,
-        address,
-        addressTypes: ["BILLING", "SHIPPING"],
+        companyLocationAssignAddress(
+          locationId: $locationId
+          address: $address
+          addressTypes: $addressTypes
+        ) {
+          addresses { id countryCode }
+          userErrors { field message }
+        }
+      }`,
+      {
+        variables: {
+          locationId,
+          address: addrPayload,
+          addressTypes: ["BILLING", "SHIPPING"],
+        },
       },
-    },
-  );
-  const data = await res.json();
+    );
+    return res.json();
+  };
+
+  const data = await runAssign(address);
   if (data.errors?.length) {
     console.warn("[Approvefy] companyLocationAssignAddress errors:", data.errors);
     return;
   }
   const userErrors = data.data?.companyLocationAssignAddress?.userErrors ?? [];
+  if (userErrors.length > 0 && address.zoneCode) {
+    const withoutZone = { ...address };
+    delete withoutZone.zoneCode;
+    const retryData = await runAssign(withoutZone);
+    const retryErrors = retryData.data?.companyLocationAssignAddress?.userErrors ?? [];
+    if (retryData.errors?.length || retryErrors.length > 0) {
+      console.warn("[Approvefy] companyLocationAssignAddress retry userErrors:", retryData.errors || retryErrors);
+    }
+    return;
+  }
   if (userErrors.length > 0) {
     console.warn("[Approvefy] companyLocationAssignAddress userErrors:", userErrors);
   }

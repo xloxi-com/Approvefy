@@ -4,7 +4,9 @@ import {
   type TestRegistrationRunResult,
   type TestResultCategory,
 } from "../lib/test-registration-mode";
+import { COUNTRY_ENTRIES } from "../lib/country-code";
 import { normalizeFieldTypeKey, resolveFieldKey } from "../lib/conditional-logic";
+import { isCustomFieldTranslationKey } from "../lib/custom-field-translations";
 import { formSupportsMultiStepSettings } from "../lib/default-form-config";
 import { getFormBuilderAdminUiStrings } from "../lib/form-builder-admin-ui-i18n";
 
@@ -76,10 +78,15 @@ function fieldSubmitKey(field: Record<string, unknown>): string {
   if (type === "company_id") return "companyId";
   if (type === "tax_id") return "taxId";
   if (type === "address") return "address";
+  if (type === "address2") return "address2";
   if (type === "city") return "city";
   if (type === "state") return "state";
   if (type === "zip_code") return "zipCode";
-  if (type === "country") return "country";
+  if (type === "country") {
+    const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
+    if (tk && isCustomFieldTranslationKey(tk)) return tk;
+    return "country";
+  }
   return resolveFieldKey({
     type,
     sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
@@ -141,6 +148,7 @@ export function TestRegistrationModal({
       companyId: samples.companyId || "",
       taxId: samples.taxId || "",
       address: samples.address || "",
+      address2: samples.address2 || "",
       city: samples.city || "",
       state: samples.state || "",
       zipCode: samples.zipCode || "",
@@ -301,6 +309,7 @@ export function TestRegistrationModal({
             {visibleFields.map((field) => {
               const type = normalizeFieldTypeKey(field.type);
               const key = fieldSubmitKey(field);
+              const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
               const isBuiltin = [
                 "email",
                 "firstName",
@@ -310,14 +319,39 @@ export function TestRegistrationModal({
                 "companyId",
                 "taxId",
                 "address",
+                "address2",
                 "city",
                 "state",
                 "zipCode",
                 "country",
               ].includes(key);
-              const value = isBuiltin ? values[key] || "" : customFields[key] || "";
+              const value = isBuiltin ? values[key] || "" : customFields[key] || (tk ? customFields[tk] || "" : "");
               const label = String(field.label || key);
-              const issue = result?.issues.find((i) => i.field === key);
+              const issue = result?.issues.find(
+                (i) => i.field === key || i.fieldKey === key || (tk !== "" && i.field === tk),
+              );
+              if (type === "country") {
+                return (
+                  <s-stack key={key} gap="small-200">
+                    <s-select
+                      label={`${label}${field.required ? " *" : ""}`}
+                      value={value}
+                      error={issue?.message}
+                      onChange={(e: Event) => {
+                        const t = e.currentTarget as HTMLSelectElement;
+                        setFieldValue(key, t.value, !isBuiltin);
+                      }}
+                    >
+                      <s-option value="">Select…</s-option>
+                      {COUNTRY_ENTRIES.map((c) => (
+                        <s-option key={`${key}-${c.code}`} value={c.code}>
+                          {`${c.name} (${c.code})`}
+                        </s-option>
+                      ))}
+                    </s-select>
+                  </s-stack>
+                );
+              }
               if (type === "dropdown" || type === "radio") {
                 const opts = Array.isArray(field.options) ? field.options : [];
                 return (
@@ -336,7 +370,12 @@ export function TestRegistrationModal({
                         const optLabel =
                           typeof opt === "string"
                             ? opt
-                            : String((opt as { label?: string }).label || "");
+                            : String(
+                                (opt as { label?: string; text?: string; value?: string }).label ??
+                                  (opt as { text?: string }).text ??
+                                  (opt as { value?: string }).value ??
+                                  "",
+                              );
                         return (
                           <s-option key={`${key}-${idx}`} value={optLabel}>
                             {optLabel}
@@ -344,6 +383,51 @@ export function TestRegistrationModal({
                         );
                       })}
                     </s-select>
+                  </s-stack>
+                );
+              }
+              if (type === "checkbox") {
+                const opts = Array.isArray(field.options) ? field.options : [];
+                let selectedList: string[] = [];
+                if (value.trim()) {
+                  try {
+                    const parsed = JSON.parse(value) as unknown;
+                    if (Array.isArray(parsed)) selectedList = parsed.map((x) => String(x));
+                    else selectedList = [value];
+                  } catch {
+                    selectedList = value.split(",").map((s) => s.trim()).filter(Boolean);
+                  }
+                }
+                return (
+                  <s-stack key={key} gap="small-200">
+                    <s-text type="strong">{`${label}${field.required ? " *" : ""}`}</s-text>
+                    {opts.map((opt, idx) => {
+                      const optLabel =
+                        typeof opt === "string"
+                          ? opt
+                          : String(
+                              (opt as { label?: string; text?: string; value?: string }).label ??
+                                (opt as { text?: string }).text ??
+                                (opt as { value?: string }).value ??
+                                "",
+                            );
+                      const isChecked = selectedList.includes(optLabel);
+                      return (
+                        <s-checkbox
+                          key={`${key}-${idx}`}
+                          label={optLabel}
+                          checked={isChecked}
+                          onChange={(e: Event) => {
+                            const checked = Boolean((e.currentTarget as HTMLInputElement).checked);
+                            const next = checked
+                              ? [...selectedList.filter((x) => x !== optLabel), optLabel]
+                              : selectedList.filter((x) => x !== optLabel);
+                            setFieldValue(key, next.length ? JSON.stringify(next) : "", !isBuiltin);
+                          }}
+                        />
+                      );
+                    })}
+                    {issue?.message ? <s-text tone="critical">{issue.message}</s-text> : null}
                   </s-stack>
                 );
               }

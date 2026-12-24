@@ -29,6 +29,7 @@ const TYPE_TO_CATEGORY: Record<string, FormFieldCategoryId> = {
   tax_id: "company",
   company_tax_information: "company",
   address: "address",
+  address2: "address",
   city: "address",
   state: "address",
   zip_code: "address",

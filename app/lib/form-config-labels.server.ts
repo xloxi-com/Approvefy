@@ -5,7 +5,12 @@
  */
 
 import prisma from "../db.server";
-import { extractFormTypeFromCustomData } from "./form-customer-tags";
+import {
+  extractFormIdFromCustomData,
+  extractFormTypeFromCustomData,
+} from "./form-customer-tags";
+import { optionsToPlainLabels } from "./translation-option-identity";
+import { normalizeFormFieldType } from "./default-form-config";
 import {
   collectCompanyTaxCustomDataLabels,
   collectCompanyTaxNoteEligibleKeys,
@@ -31,6 +36,7 @@ export const SHOPIFY_NATIVE_REGISTRATION_FIELD_TYPES = new Set([
   "company_tax_information",
   "password",
   "address",
+  "address2",
   "zip_code",
   "city",
   "state",
@@ -52,6 +58,10 @@ export const SHOPIFY_NATIVE_CUSTOM_DATA_KEYS = new Set([
   "tax_id",
   "password",
   "address",
+  "address2",
+  "address_2",
+  "addressLine2",
+  "address_line_2",
   "zipCode",
   "city",
   "state",
@@ -105,12 +115,37 @@ async function loadRegistrationFormFieldsByType(
   return [];
 }
 
-/** Form fields for a specific registration row (uses `_approvefyFormType` in customData). */
+async function loadRegistrationFormFieldsById(
+  shop: string,
+  formId: string | null | undefined,
+): Promise<FormFieldForLayout[]> {
+  const id = String(formId ?? "").trim();
+  if (!id) return [];
+  try {
+    const config = (await prisma.formConfig.findFirst({
+      where: { id, shop },
+      select: { fields: true },
+    } as never)) as { fields?: unknown } | null;
+    if (config?.fields && Array.isArray(config.fields)) {
+      return config.fields as FormFieldForLayout[];
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+/** Form fields for a specific registration row (prefers `_approvefyFormId`, then `_approvefyFormType`). */
 export async function getRegistrationFormFieldsForRegistration(
   shop: string,
   customData: unknown,
   admin?: AdminWithGraphql | null,
 ): Promise<FormFieldForLayout[]> {
+  const formId = extractFormIdFromCustomData(customData);
+  if (formId) {
+    const byId = await loadRegistrationFormFieldsById(shop, formId);
+    if (byId.length > 0) return byId;
+  }
   const formType = extractFormTypeFromCustomData(customData) ?? "wholesale";
   const typedFields = await loadRegistrationFormFieldsByType(shop, formType);
   if (typedFields.length > 0) return typedFields;
@@ -121,6 +156,11 @@ export async function getRegistrationFormFieldsForNote(
   shop: string,
   customData: unknown,
 ): Promise<FormFieldForLayout[]> {
+  const formId = extractFormIdFromCustomData(customData);
+  if (formId) {
+    const byId = await loadRegistrationFormFieldsById(shop, formId);
+    if (byId.length > 0) return byId;
+  }
   const formType = extractFormTypeFromCustomData(customData) ?? "wholesale";
   const typedFields = await loadRegistrationFormFieldsByType(shop, formType);
   if (typedFields.length > 0) return typedFields;
@@ -138,6 +178,7 @@ const BACKEND_MAP: Record<string, string> = {
   tax_id: "taxId",
   password: "password",
   address: "address",
+  address2: "address2",
   zip_code: "zipCode",
   city: "city",
   state: "state",
@@ -153,10 +194,15 @@ export function getRegistrationInputName(
   field: { type: string; label?: string; translationKey?: string },
   index: number,
 ): string {
-  const t = field.type;
+  const t = normalizeFormFieldType(field.type);
+  if (t === "country") {
+    const secondary = getCustomFieldSubmitName({ ...field, type: "country" }, index);
+    if (secondary) return secondary;
+    return "country";
+  }
   if (t && BACKEND_MAP[t]) return BACKEND_MAP[t];
   if (isCustomTranslatableFieldType(t)) {
-    const stable = getCustomFieldSubmitName(field, index);
+    const stable = getCustomFieldSubmitName({ ...field, type: t }, index);
     if (stable) return stable;
   }
   const label = (field.label && String(field.label).trim()) || "field";
@@ -174,7 +220,7 @@ export interface FormFieldForLabels {
 
 export interface FormFieldForLayout extends FormFieldForLabels {
   helpText?: string;
-  options?: string[];
+  options?: Array<string | { id?: string; label?: string; text?: string; value?: string }>;
   newsletterChannels?: unknown;
   newsletterChannelOrder?: unknown;
 }
@@ -276,20 +322,22 @@ export function buildRegistrationAdminLayout(
       return;
     }
 
-    // Avoid duplicate Company / Country / address rows when CTI already renders them.
+    // Avoid duplicate Company / primary Country / address rows when CTI already renders them.
+    const normFieldType = normalizeFormFieldType(field.type);
     if (enabled.some((f) => isCompanyTaxInformationType(f.type))) {
       const ctiField = enabled.find((f) => isCompanyTaxInformationType(f.type));
       const ctiCfg = sanitizeCompanyTaxInformationConfig(
         ctiField?.companyTaxInformation ?? ctiField,
       );
-      if (field.type === "country") return;
-      if (ctiCfg.showCompany !== false && field.type === "company") return;
+      if (normFieldType === "country" && !field.translationKey) return;
+      if (ctiCfg.showCompany !== false && normFieldType === "company") return;
       if (
         ctiCfg.address.enabled &&
-        (field.type === "address" ||
-          field.type === "city" ||
-          field.type === "zip_code" ||
-          field.type === "state")
+        (normFieldType === "address" ||
+          normFieldType === "address2" ||
+          normFieldType === "city" ||
+          normFieldType === "zip_code" ||
+          normFieldType === "state")
       ) {
         return;
       }
@@ -297,11 +345,11 @@ export function buildRegistrationAdminLayout(
 
     const apiKey = getRegistrationInputName(field, index);
     const opts = Array.isArray(field.options)
-      ? field.options.map((x) => String(x).trim()).filter(Boolean)
+      ? optionsToPlainLabels(field.options)
       : undefined;
     out.push({
       kind: "field",
-      fieldType: field.type,
+      fieldType: normFieldType || field.type,
       label: label || apiKey,
       helpText: field.helpText,
       apiKey,
@@ -309,6 +357,18 @@ export function buildRegistrationAdminLayout(
       newsletterChannels: field.newsletterChannels,
       newsletterChannelOrder: field.newsletterChannelOrder,
     });
+    if (
+      normFieldType === "address" &&
+      !enabled.some((f) => normalizeFormFieldType(f.type) === "address2") &&
+      Boolean(String(cd?.address2 ?? cd?.address_2 ?? "").trim())
+    ) {
+      out.push({
+        kind: "field",
+        fieldType: "address2",
+        label: "Address Line 2",
+        apiKey: "address2",
+      });
+    }
   });
   return out;
 }

@@ -148,9 +148,9 @@ test("workspace and preview do not send approval/rejection lifecycle", () => {
 test("storefront assets unchanged", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  // Legacy cleanup & listener lifecycle refactor: 191,143 -> 185,227 B (-5,916 B raw; gzip 54,762 -> 53,511 B).
-  assert.equal(js.length, 185227);
-  // Dead V1 status/dropzone/duplicate media-block removal: 50,824 -> 49,255 B (-1,569 B).
-  assert.equal(css.length, 49255);
-  assert.equal(zlib.gzipSync(js).length, 53511);
+  // Phase 20 complete form field audit: 252-ISO country dataset + Liquid-first country/date hydration + international address/keyboard a11y (194,417 B raw; 57,060 B gzip).
+  assert.equal(js.length, 194417);
+  // Portaled dropdown z-index + keyboard focus styling: 49,255 -> 49,294 B (+39 B).
+  assert.equal(css.length, 49294);
+  assert.equal(zlib.gzipSync(js).length, 57060);
 });

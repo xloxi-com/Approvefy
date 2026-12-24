@@ -6,6 +6,8 @@
  * No eval / dynamic code. No DB migration — stored on FormConfig.fields JSON.
  */
 
+import { resolveCountryCode } from "./country-code";
+
 export const CONDITIONAL_LOGIC_VERSION = 1 as const;
 
 export const CONDITIONAL_MAX_RULES_PER_FIELD = 10;
@@ -124,10 +126,14 @@ function clip(s: string, max: number): string {
 }
 
 export function normalizeFieldTypeKey(type: unknown): string {
-  return String(type || "")
+  const key = String(type || "")
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
+  if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
+  if (key === "state_province" || key === "province") return "state";
+  if (key === "zip" || key === "postal_code" || key === "postcode") return "zip_code";
+  return key;
 }
 
 /**
@@ -407,7 +413,9 @@ export function normalizeCompareValue(
       .join("\u0001");
   }
   let s = String(raw).trim();
-  if (t === "country") s = s.toUpperCase();
+  if (t === "country") {
+    s = s ? (resolveCountryCode(s) || s.toUpperCase()) : "";
+  }
   if (t === "email") s = s.toLowerCase();
   return s;
 }
@@ -625,6 +633,7 @@ export const BUILTIN_SUBMIT_NAME_BY_TYPE: Record<string, string> = {
   tax_id: "taxId",
   password: "password",
   address: "address",
+  address2: "address2",
   zip_code: "zipCode",
   city: "city",
   state: "state",
@@ -640,22 +649,33 @@ export function buildConditionalValueMap(
   payload: Record<string, unknown>,
 ): ValueMap {
   const values: ValueMap = {};
+  let seenPrimaryCountry = false;
   for (const f of fields) {
     const key = resolveFieldKey(f);
     const type = normalizeFieldTypeKey(f.type);
-    const submit =
-      BUILTIN_SUBMIT_NAME_BY_TYPE[type] ||
-      (String(f.translationKey || "").trim() &&
-      /^custom_field_[a-z0-9]+$/i.test(String(f.translationKey).trim())
-        ? String(f.translationKey).trim()
-        : null);
+    const tk = String(f.translationKey || "").trim();
+    const hasCustomKey = tk && /^custom_field_[a-z0-9]+$/i.test(tk);
+    let submit: string | null = null;
+    if (type === "country") {
+      if (!seenPrimaryCountry && !hasCustomKey) {
+        seenPrimaryCountry = true;
+        submit = "country";
+      } else if (!seenPrimaryCountry && hasCustomKey) {
+        seenPrimaryCountry = true;
+        submit = Object.prototype.hasOwnProperty.call(payload, tk) ? tk : "country";
+      } else {
+        submit = hasCustomKey ? tk : `custom_country_${key}`;
+      }
+    } else {
+      submit = BUILTIN_SUBMIT_NAME_BY_TYPE[type] || (hasCustomKey ? tk : null);
+    }
     let raw: unknown = undefined;
     if (submit && Object.prototype.hasOwnProperty.call(payload, submit)) {
       raw = payload[submit];
     } else if (Object.prototype.hasOwnProperty.call(payload, key)) {
       raw = payload[key];
-    } else if (f.translationKey && Object.prototype.hasOwnProperty.call(payload, f.translationKey)) {
-      raw = payload[f.translationKey];
+    } else if (tk && Object.prototype.hasOwnProperty.call(payload, tk)) {
+      raw = payload[tk];
     }
     values[key] = raw;
   }

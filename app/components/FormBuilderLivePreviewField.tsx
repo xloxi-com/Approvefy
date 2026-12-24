@@ -9,6 +9,7 @@ import {
   type CompanyTaxInformationConfig,
   type CompanyTaxCustomField,
 } from "../lib/company-tax-information";
+import { isPostalCodeOptionalForCountry } from "../lib/international-address";
 import { getTextFormatPlaceholder } from "../lib/text-format";
 import {
   normalizeNewsletterChannelEnabled,
@@ -486,7 +487,7 @@ function PreviewCompanyTaxInformation({
             <input type="text" placeholder="City" style={theme.inputStyle} />
           </s-grid-item>
           <s-grid-item gridColumn="span 6">
-            <FieldLabel label="Postal Code" required theme={theme} />
+            <FieldLabel label="Postal Code" required={!isPostalCodeOptionalForCountry(country)} theme={theme} />
             <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
           </s-grid-item>
         </s-grid>
@@ -641,7 +642,11 @@ export function FormBuilderLivePreviewField({
       ) : type === "country" ? (
         <select
           className="custom-country-select"
-          defaultValue=""
+          key={`preview-country-${field.phoneCountryCode || shopCountryCode || "none"}`}
+          defaultValue={(() => {
+            const preferred = String(field.phoneCountryCode || shopCountryCode || "").trim().toUpperCase();
+            return countryOptions.some((o) => o.value === preferred) ? preferred : "";
+          })()}
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
         >

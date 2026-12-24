@@ -122,6 +122,7 @@ const TEXTISH = new Set([
   "company_id",
   "tax_id",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",

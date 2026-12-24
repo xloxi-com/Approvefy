@@ -35,7 +35,7 @@ import {
   extractFormTypeFromCustomData,
   mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags";
-import { resolveCountryCode } from "../lib/country-code";
+import { normalizeAddressRegionForShopify } from "../lib/international-address";
 import {
   getMarketingOptIns,
   WHATSAPP_MARKETING_TAG,
@@ -222,6 +222,7 @@ function readRegistrationCustomDataString(
 
 type RegistrationAddressFields = {
   address1: string;
+  address2: string;
   city: string;
   province: string;
   zip: string;
@@ -232,7 +233,7 @@ type RegistrationAddressFields = {
   last_name: string;
 };
 
-function extractRegistrationAddressFields(reg: {
+export function extractRegistrationAddressFields(reg: {
   firstName: string;
   lastName: string;
   phone: string | null;
@@ -244,17 +245,19 @@ function extractRegistrationAddressFields(reg: {
       ? (reg.customData as Record<string, unknown>)
       : {};
   const address1 = readRegistrationCustomDataString(cd, ["address", "address1"]);
+  const address2 = readRegistrationCustomDataString(cd, ["address2", "address_2", "addressLine2", "address_line_2"]);
   const city = readRegistrationCustomDataString(cd, ["city"]);
   const province = readRegistrationCustomDataString(cd, ["state", "province", "region"]);
   const zip = readRegistrationCustomDataString(cd, ["zipCode", "zip_code", "zip", "postalCode", "postal_code"]);
   const country = readRegistrationCustomDataString(cd, ["country"]);
   const company = (reg.company?.trim() || readRegistrationCustomDataString(cd, ["company"])) || "";
   const phone = reg.phone?.trim() || readRegistrationCustomDataString(cd, ["phone"]) || "";
-  const hasStreetOrLocation = Boolean(address1 || city || province || zip || country);
+  const hasStreetOrLocation = Boolean(address1 || address2 || city || province || zip || country);
   const hasAny = hasStreetOrLocation || company || phone;
   if (!hasAny) return null;
   return {
     address1,
+    address2,
     city,
     province,
     zip,
@@ -268,34 +271,33 @@ function extractRegistrationAddressFields(reg: {
 
 /**
  * Build Admin GraphQL MailingAddressInput from registration fields.
- * Schema (2026-04+): provinceCode + countryCode only — never send legacy `province` / `country`.
+ * Schema (2026-04+): MailingAddressInput accepts provinceCode only + countryCode — never send legacy `province` / `country`.
  */
-function buildMailingAddressInputFromRegistrationFields(
+export function buildMailingAddressInputFromRegistrationFields(
   fields: RegistrationAddressFields,
 ): Record<string, string> {
-  const countryCode = resolveCountryCode(fields.country);
-  const province = fields.province.trim();
+  const { countryCode, provinceCode } = normalizeAddressRegionForShopify(
+    fields.country,
+    fields.province,
+  );
   const addressInput: Record<string, string> = {
     firstName: fields.first_name,
     lastName: fields.last_name,
     ...(fields.address1 && { address1: fields.address1 }),
+    ...(fields.address2 && { address2: fields.address2 }),
     ...(fields.city && { city: fields.city }),
     ...(fields.zip && { zip: fields.zip }),
     ...(countryCode && { countryCode }),
     ...(fields.company && { company: fields.company }),
     ...(fields.phone && { phone: fields.phone }),
+    ...(provinceCode && { provinceCode }),
   };
-  // MailingAddressInput accepts provinceCode only. Short codes (e.g. CA, TN) map cleanly;
-  // free-text province names are omitted so Shopify does not reject the address write.
-  if (province && province.length <= 3 && /^[A-Za-z0-9]+$/.test(province)) {
-    addressInput.provinceCode = province.toUpperCase();
-  }
   return addressInput;
 }
 
 function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
   const hasStreetData = Boolean(
-    addressInput.address1 || addressInput.city || addressInput.zip || addressInput.provinceCode,
+    addressInput.address1 || addressInput.address2 || addressInput.city || addressInput.zip || addressInput.provinceCode,
   );
   const variants: Record<string, string>[] = [addressInput];
 
