@@ -106,6 +106,8 @@ export type FieldValidationConfig = {
 export type ValidationIssue = {
   ruleType: string;
   message: string;
+  /** "required" = missing value / field minimum selections; "advanced" = merchant validation rule. */
+  category: "required" | "advanced";
 };
 
 export type ValidateFieldResult =
@@ -696,7 +698,7 @@ export function domainMatchesPolicy(
   return d.endsWith("." + p);
 }
 
-function asStringList(raw: unknown): string[] {
+export function asStringList(raw: unknown): string[] {
   if (Array.isArray(raw)) return raw.map((x) => String(x));
   if (typeof raw === "string") {
     const t = raw.trim();
@@ -741,10 +743,15 @@ export function evaluateFieldValidation(
   const issues: ValidationIssue[] = [];
   const customMsg = config?.errorMessage ? escapeValidationMessage(config.errorMessage) : "";
 
-  const push = (ruleType: string, msg?: string) => {
+  const push = (
+    ruleType: string,
+    msg?: string,
+    category: ValidationIssue["category"] = "advanced",
+  ) => {
     issues.push({
       ruleType,
       message: customMsg || msg || defaultMessage(ruleType),
+      category,
     });
   };
 
@@ -753,9 +760,9 @@ export function evaluateFieldValidation(
     const selected = asStringList(rawValue).map((s) => s.trim()).filter(Boolean);
     const minReq = opts.minRequired ?? 0;
     if (opts.required && selected.length === 0) {
-      push("minSelections", "This field is required.");
+      push("minSelections", "This field is required.", "required");
     } else if (minReq > 0 && selected.length < minReq) {
-      push("minSelections");
+      push("minSelections", undefined, "required");
     }
     const rules = config?.rules || [];
     for (const r of rules) {
@@ -785,7 +792,7 @@ export function evaluateFieldValidation(
   if (fieldType === "radio" || fieldType === "dropdown") {
     const s = rawValue == null ? "" : String(rawValue).trim();
     if (!s) {
-      if (opts.required) push("minLength", "This field is required.");
+      if (opts.required) push("minLength", "This field is required.", "required");
       return issues.length ? { ok: false, issues } : { ok: true };
     }
     if (config?.rules.some((r) => r.type === "allowedOptions") && opts.options?.length) {
@@ -822,7 +829,7 @@ export function evaluateFieldValidation(
   // Empty optional → skip advanced (false/0 already stringified above and are non-empty)
   const trimmed = str.trim();
   if (!trimmed) {
-    if (opts.required) push("minLength", "This field is required.");
+    if (opts.required) push("minLength", "This field is required.", "required");
     return issues.length ? { ok: false, issues } : { ok: true };
   }
 

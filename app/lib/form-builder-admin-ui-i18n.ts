@@ -78,6 +78,7 @@ export type FormBuilderAdminUiStrings = {
   testStatusSimulated: string;
   testStatusNotTested: string;
   testStatusNotApplicable: string;
+  testSimulateFileUpload: string;
   testStepOf: string;
   formHealth: string;
   healthCheck: string;
@@ -255,6 +256,7 @@ const EN_CHROME = {
   "testStatusSimulated": "Simulated",
   "testStatusNotTested": "Not tested",
   "testStatusNotApplicable": "Not applicable",
+  "testSimulateFileUpload": "Simulate an attached file (metadata only, nothing is uploaded)",
   "testStepOf": "Step {step} of {max}",
   "formHealth": "Form health",
   "healthCheck": "Check form health",
@@ -390,6 +392,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Simulé",
   "testStatusNotTested": "Non testé",
   "testStatusNotApplicable": "Non applicable",
+  "testSimulateFileUpload": "Simuler un fichier joint (métadonnées uniquement, aucun envoi)",
   "testStepOf": "Étape {step} sur {max}",
   "formHealth": "Santé du formulaire",
   "healthCheck": "Vérifier la santé du formulaire",
@@ -562,6 +565,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Simuliert",
   "testStatusNotTested": "Nicht getestet",
   "testStatusNotApplicable": "Nicht zutreffend",
+  "testSimulateFileUpload": "Angehängte Datei simulieren (nur Metadaten, kein Upload)",
   "testStepOf": "Schritt {step} von {max}",
   "formHealth": "Formulargesundheit",
   "healthCheck": "Formulargesundheit prüfen",
@@ -734,6 +738,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Simulado",
   "testStatusNotTested": "No probado",
   "testStatusNotApplicable": "No aplicable",
+  "testSimulateFileUpload": "Simular un archivo adjunto (solo metadatos, no se sube nada)",
   "testStepOf": "Paso {step} de {max}",
   "formHealth": "Salud del formulario",
   "healthCheck": "Comprobar salud del formulario",
@@ -906,6 +911,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Simulato",
   "testStatusNotTested": "Non testato",
   "testStatusNotApplicable": "Non applicabile",
+  "testSimulateFileUpload": "Simula un file allegato (solo metadati, nessun caricamento)",
   "testStepOf": "Passaggio {step} di {max}",
   "formHealth": "Stato del modulo",
   "healthCheck": "Controlla lo stato del modulo",
@@ -1078,6 +1084,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Gesimuleerd",
   "testStatusNotTested": "Niet getest",
   "testStatusNotApplicable": "Niet van toepassing",
+  "testSimulateFileUpload": "Bijgevoegd bestand simuleren (alleen metadata, er wordt niets geüpload)",
   "testStepOf": "Stap {step} van {max}",
   "formHealth": "Formuliergezondheid",
   "healthCheck": "Formuliergezondheid controleren",
@@ -1250,6 +1257,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Symulacja",
   "testStatusNotTested": "Nie testowano",
   "testStatusNotApplicable": "Nie dotyczy",
+  "testSimulateFileUpload": "Symuluj załączony plik (tylko metadane, nic nie jest przesyłane)",
   "testStepOf": "Krok {step} z {max}",
   "formHealth": "Stan formularza",
   "healthCheck": "Sprawdź stan formularza",
@@ -1422,6 +1430,7 @@ const BY_LANG: Record<Lang, FormBuilderAdminUiStrings> = {
   "testStatusSimulated": "Simulado",
   "testStatusNotTested": "Não testado",
   "testStatusNotApplicable": "Não aplicável",
+  "testSimulateFileUpload": "Simular um arquivo anexado (apenas metadados, nada é enviado)",
   "testStepOf": "Passo {step} de {max}",
   "formHealth": "Saúde do formulário",
   "healthCheck": "Verificar saúde do formulário",

@@ -14,6 +14,7 @@ import {
 } from "./conditional-logic";
 import { getCustomFieldSubmitName } from "./custom-field-translations";
 import {
+  asStringList,
   evaluateFieldValidation,
   fieldValidationForPersistence,
 } from "./field-validation";
@@ -261,6 +262,13 @@ export type PureRegistrationValidationResult = {
   applicableValues: Record<string, unknown>;
   visibility: Record<string, boolean>;
   coreRequirements: CoreFieldRequirements;
+  /** How many checks actually ran, so summaries never report unevaluated categories as passed. */
+  checks: {
+    required: number;
+    advanced: number;
+    /** Applicable fields whose advanced checks were skipped because a required value was missing. */
+    advancedBlocked: number;
+  };
 };
 
 /**
@@ -273,6 +281,7 @@ export function validateRegistrationSubmissionPure(
   opts?: { allowPassword?: boolean },
 ): PureRegistrationValidationResult {
   const issues: RegistrationFieldIssue[] = [];
+  const checks = { required: 0, advanced: 0, advancedBlocked: 0 };
   const email = String(values.email || "").trim();
   const firstName = String(values.firstName || "").trim();
   const lastName = String(values.lastName || "").trim();
@@ -288,6 +297,7 @@ export function validateRegistrationSubmissionPure(
   const zipCode = String(values.zipCode || "").trim();
   const rawCountry = String(values.country || "").trim();
   const resolvedCountry = rawCountry ? resolveCountryCode(rawCountry) : null;
+  if (rawCountry) checks.advanced++;
   if (rawCountry && !resolvedCountry) {
     issues.push({
       field: "country",
@@ -316,6 +326,7 @@ export function validateRegistrationSubmissionPure(
     });
     const rawSecondary = String(customFields[sn] ?? (fk ? customFields[fk] : "") ?? "").trim();
     if (!rawSecondary) continue;
+    checks.advanced++;
     const normSecondary = resolveCountryCode(rawSecondary);
     if (!normSecondary) {
       issues.push({
@@ -362,6 +373,12 @@ export function validateRegistrationSubmissionPure(
   }
 
   const coreReq = getCoreFieldRequirementsFromConfig(fields, conditionalValues);
+  for (const [coreKey, isRequired] of Object.entries(coreReq)) {
+    if (isRequired && (coreKey !== "password" || opts?.allowPassword !== false)) checks.required++;
+  }
+  if (email) checks.advanced++;
+  if (phone) checks.advanced++;
+  if (password && opts?.allowPassword !== false) checks.advanced++;
   if (coreReq.email && !email) {
     issues.push({
       field: "email",
@@ -471,6 +488,7 @@ export function validateRegistrationSubmissionPure(
     if (typeof rawValue !== "string") continue;
     const trimmed = rawValue.trim();
     if (!trimmed) continue;
+    checks.advanced++;
     if (!validateTextFormatValue(trimmed, formatKey)) {
       issues.push({
         field: fieldKey,
@@ -556,8 +574,11 @@ export function validateRegistrationSubmissionPure(
       type === "password";
     const effectiveRequired =
       field.required === true && !shouldRelaxAddressFieldRequired(field, type, country);
+    const hasAdvancedRules = Boolean(validation && validation.rules.length > 0);
 
     if (effectiveRequired && !isCoreField && type !== "checkbox") {
+      checks.required++;
+      let missing: boolean;
       if (type === "newsletter") {
         const rawStr = typeof rawVal === "string" ? rawVal.trim() : "";
         let hasChan = false;
@@ -573,30 +594,26 @@ export function validateRegistrationSubmissionPure(
         } else if (Array.isArray(rawVal)) {
           hasChan = rawVal.some((x) => String(x || "").trim() !== "");
         }
-        if (!hasChan) {
-          issues.push({
-            field: submitName,
-            fieldKey: fieldKeyForIssue,
-            message: `${String(field.label || submitName)} is required.`,
-            category: "required",
-          });
-          continue;
-        }
+        missing = !hasChan;
       } else {
-        const empty =
+        missing =
           rawVal == null ||
           (typeof rawVal === "string" && !rawVal.trim()) ||
           (Array.isArray(rawVal) && rawVal.length === 0);
-        if (empty) {
-          issues.push({
-            field: submitName,
-            fieldKey: fieldKeyForIssue,
-            message: `${String(field.label || submitName)} is required.`,
-            category: "required",
-          });
-          continue;
-        }
       }
+      if (missing) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: `${String(field.label || submitName)} is required.`,
+          category: "required",
+        });
+        if (hasAdvancedRules) checks.advancedBlocked++;
+        continue;
+      }
+    }
+    if (type === "checkbox" && (effectiveRequired || Number(field.minRequired) > 0)) {
+      checks.required++;
     }
 
     const trimmedScalar =
@@ -605,6 +622,7 @@ export function validateRegistrationSubmissionPure(
         : typeof rawVal === "number" || typeof rawVal === "boolean"
           ? String(rawVal)
           : "";
+    if (trimmedScalar && hasBuiltinTypeCheck) checks.advanced++;
 
     if (trimmedScalar && type === "zip_code") {
       const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
@@ -696,6 +714,32 @@ export function validateRegistrationSubmissionPure(
       options: Array.isArray(field.options) ? field.options : undefined,
       applicable: true,
     });
+    const requiredIssue = result.ok
+      ? undefined
+      : result.issues.find((i) => i.category === "required");
+    if (requiredIssue) {
+      if (hasAdvancedRules) checks.advancedBlocked++;
+      // Core fields already reported their own required issue above.
+      const alreadyReported = issues.some(
+        (i) =>
+          i.category === "required" && (i.field === submitName || i.fieldKey === fieldKeyForIssue),
+      );
+      if (!alreadyReported) {
+        const selectedCount = asStringList(rawVal).filter((s) => s.trim()).length;
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message:
+            selectedCount === 0
+              ? `${String(field.label || submitName)} is required.`
+              : requiredIssue.message,
+          ruleType: requiredIssue.ruleType,
+          category: "required",
+        });
+      }
+      continue;
+    }
+    if (hasAdvancedRules && (type === "checkbox" || trimmedScalar)) checks.advanced++;
     if (!result.ok) {
       issues.push({
         field: submitName,
@@ -727,12 +771,13 @@ export function validateRegistrationSubmissionPure(
     const ctiConfig = ctiApplicable ? findCompanyTaxConfigInFields([ctiRaw]) : null;
     if (ctiConfig) {
       if (ctiConfig.address.enabled && zipCode) {
+        checks.advanced++;
         const zipCheck = validateInternationalPostalCode(zipCode, country);
         if (!zipCheck.ok && !issues.some((i) => i.field === "zipCode")) {
           issues.push({
             field: "zipCode",
             message: zipCheck.message,
-            category: "address",
+            category: "format",
           });
         }
       }
@@ -740,6 +785,7 @@ export function validateRegistrationSubmissionPure(
       if (cc) {
         for (const subField of getCompanyTaxFieldsForCountry(ctiConfig, cc)) {
           if (!subField.required) continue;
+          checks.required++;
           const subKey = getCompanyTaxFieldSubmitName(subField.key, cc);
           const subVal = customFields[subKey];
           if (!subVal || !String(subVal).trim()) {
@@ -757,11 +803,12 @@ export function validateRegistrationSubmissionPure(
 
   const effectiveAddress2 = String(customFields.address2 || address2 || "").trim();
   const hasAnyAddressField = [address, effectiveAddress2, city, state, zipCode].some((v) => v !== "");
+  if (hasAnyAddressField) checks.required++;
   if (hasAnyAddressField && !country) {
     issues.push({
       field: "country",
       message: "Country is required when address is provided.",
-      category: "address",
+      category: "required",
     });
   }
 
@@ -786,5 +833,6 @@ export function validateRegistrationSubmissionPure(
     },
     visibility,
     coreRequirements: coreReq,
+    checks,
   };
 }

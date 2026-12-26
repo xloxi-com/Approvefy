@@ -4562,10 +4562,7 @@
         var v = String(text || '').trim();
         if (v) map[v] = val;
       }
-      addMap(BUILTIN_HEADING_TO_KEY, TRANSLATIONS.en.createYourAccount, 'createYourAccount');
-      addMap(BUILTIN_HEADING_TO_KEY, TRANSLATIONS.en.b2bCompanyHeading, 'b2bCompanyHeading');
       addMap(BUILTIN_DESC_TO_KEY, 'Please fill out the information below to create your account. Your registration will be reviewed by our team.', 'formDescription');
-      addMap(BUILTIN_DESC_TO_KEY, TRANSLATIONS.en.b2bCompanyDescription, 'b2bCompanyDescription');
       addMap(BUILTIN_DESC_TO_KEY, 'Complete the form below to register your company.', 'b2bCompanyDescription');
       addMap(BUILTIN_DESC_TO_KEY, 'Remplissez le formulaire ci-dessous pour enregistrer votre entreprise.', 'b2bCompanyDescription');
       Object.keys(TRANSLATIONS).forEach(function (lang) {

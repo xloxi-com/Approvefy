@@ -62,13 +62,7 @@ function statusLabel(
       return ui.testStatusSimulated;
     case "not_tested":
       // Blocked by prior failure = genuinely untested; otherwise feature not configured.
-      if (
-        (cat.id === "approval" || cat.id === "flow") &&
-        /validation failed/i.test(cat.detail || "")
-      ) {
-        return ui.testStatusNotTested;
-      }
-      return ui.testStatusNotApplicable;
+      return cat.reason === "blocked" ? ui.testStatusNotTested : ui.testStatusNotApplicable;
     default:
       return ui.testStatusNotApplicable;
   }
@@ -78,6 +72,40 @@ function statusLabel(
 function visibleResultCategories(categories: TestResultCategory[]): TestResultCategory[] {
   return categories.filter((cat) => cat.id !== "idem");
 }
+
+export function TestRegistrationResultSummary({
+  result,
+  ui,
+}: {
+  result: TestRegistrationRunResult;
+  ui: ReturnType<typeof getFormBuilderAdminUiStrings>;
+}) {
+  return (
+    <s-box border="small base solid" borderRadius="base" padding="small">
+      <div role="status" aria-live="polite">
+        <s-stack gap="small-200">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-heading>{ui.testResults}</s-heading>
+            <s-badge tone={result.ok ? "success" : "critical"}>
+              {result.ok ? ui.testPassed : ui.testFailed}
+            </s-badge>
+          </s-stack>
+          {visibleResultCategories(result.categories).map((cat) => (
+            <s-stack key={cat.id} gap="none">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-badge tone={statusTone(cat.status)}>{statusLabel(cat, ui)}</s-badge>
+                <s-text type="strong">{cat.label}</s-text>
+              </s-stack>
+              {cat.detail ? <s-paragraph color="subdued">{cat.detail}</s-paragraph> : null}
+            </s-stack>
+          ))}
+        </s-stack>
+      </div>
+    </s-box>
+  );
+}
+
+const SIMULATED_TEST_FILE = { name: "test-document.pdf", size: 1024, type: "application/pdf" };
 
 function fieldSubmitKey(field: Record<string, unknown>, index: number): string {
   const type = normalizeFieldTypeKey(field.type);
@@ -103,6 +131,7 @@ export function TestRegistrationModal({
   const modalRef = useRef<OverlayModalElement | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [simulatedFiles, setSimulatedFiles] = useState<Record<string, boolean>>({});
   const [source, setSource] = useState<"draft" | "saved">(isDirty ? "draft" : "saved");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +155,7 @@ export function TestRegistrationModal({
   const resetData = useCallback(() => {
     setValues({});
     setCustomFields({});
+    setSimulatedFiles({});
     setResult(null);
     setError(null);
     setStep(1);
@@ -187,6 +217,9 @@ export function TestRegistrationModal({
           ...values,
           customFields,
         },
+        fileMeta: Object.keys(simulatedFiles)
+          .filter((fieldKey) => simulatedFiles[fieldKey])
+          .map((fieldKey) => ({ fieldKey, files: [SIMULATED_TEST_FILE] })),
       };
       if (source === "draft") {
         payload.fields = draftFields;
@@ -247,7 +280,6 @@ export function TestRegistrationModal({
         if (
           type === "heading" ||
           type === "password" ||
-          type === "file_upload" ||
           type === "company_tax_information"
         ) {
           return false;
@@ -374,6 +406,23 @@ export function TestRegistrationModal({
                   (condKey !== "" && (i.field === condKey || i.fieldKey === condKey)) ||
                   (tk !== "" && i.field === tk),
               );
+              if (type === "file_upload") {
+                const fileKey = condKey || key;
+                return (
+                  <s-stack key={fileKey} gap="small-200">
+                    <s-text type="strong">{`${label}${field.required ? " *" : ""}`}</s-text>
+                    <s-checkbox
+                      label={ui.testSimulateFileUpload}
+                      checked={simulatedFiles[fileKey] === true}
+                      onChange={(e: Event) => {
+                        const checked = readPolarisCheckboxChecked(e);
+                        setSimulatedFiles((prev) => ({ ...prev, [fileKey]: checked }));
+                      }}
+                    />
+                    {issue?.message ? <s-text tone="critical">{issue.message}</s-text> : null}
+                  </s-stack>
+                );
+              }
               if (type === "country") {
                 return (
                   <s-stack key={condKey || key} gap="small-200">
@@ -498,31 +547,7 @@ export function TestRegistrationModal({
           </s-banner>
         ) : null}
 
-        {result ? (
-          <s-box border="small base solid" borderRadius="base" padding="small">
-            <div role="status" aria-live="polite">
-              <s-stack gap="small-200">
-                <s-stack direction="inline" gap="small-200" alignItems="center">
-                  <s-heading>{ui.testResults}</s-heading>
-                  <s-badge tone={result.ok ? "success" : "critical"}>
-                    {result.ok ? ui.testPassed : ui.testFailed}
-                  </s-badge>
-                </s-stack>
-                {visibleResultCategories(result.categories).map((cat) => (
-                  <s-stack key={cat.id} gap="none">
-                    <s-stack direction="inline" gap="small-200" alignItems="center">
-                      <s-badge tone={statusTone(cat.status)}>{statusLabel(cat, ui)}</s-badge>
-                      <s-text type="strong">{cat.label}</s-text>
-                    </s-stack>
-                    {cat.detail ? (
-                      <s-paragraph color="subdued">{cat.detail}</s-paragraph>
-                    ) : null}
-                  </s-stack>
-                ))}
-              </s-stack>
-            </div>
-          </s-box>
-        ) : null}
+        {result ? <TestRegistrationResultSummary result={result} ui={ui} /> : null}
       </s-stack>
 
       <s-button
