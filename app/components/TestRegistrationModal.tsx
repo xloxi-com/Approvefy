@@ -16,6 +16,14 @@ import { isCustomFieldTranslationKey } from "../lib/custom-field-translations";
 import { formSupportsMultiStepSettings } from "../lib/default-form-config";
 import { getFormBuilderAdminUiStrings } from "../lib/form-builder-admin-ui-i18n";
 import {
+  getTestRegistrationUiStrings,
+  isTestRegistrationCategoryId,
+  testRegistrationDetailText,
+  testRegistrationErrorMessage,
+  testRegistrationIssueMessage,
+  type TestRegistrationUiStrings,
+} from "../lib/test-registration-ui-i18n";
+import {
   readPolarisCheckboxChecked,
   readPolarisFieldValue,
 } from "../lib/polaris-field-events";
@@ -70,15 +78,25 @@ function statusLabel(
 
 /** Hide internal create-idempotency noise; keep real failures/warnings. */
 function visibleResultCategories(categories: TestResultCategory[]): TestResultCategory[] {
-  return categories.filter((cat) => cat.id !== "idem");
+  return categories.filter((cat: { id: string }) => cat.id !== "idem");
+}
+
+function categoryTitle(cat: TestResultCategory, tr: TestRegistrationUiStrings): string {
+  return isTestRegistrationCategoryId(cat.id) ? tr.categories[cat.id] : cat.label;
+}
+
+function categoryDetail(cat: TestResultCategory, tr: TestRegistrationUiStrings): string {
+  return cat.detailKey ? testRegistrationDetailText(tr, cat.detailKey, cat.detailParams) : cat.detail;
 }
 
 export function TestRegistrationResultSummary({
   result,
   ui,
+  tr,
 }: {
   result: TestRegistrationRunResult;
   ui: ReturnType<typeof getFormBuilderAdminUiStrings>;
+  tr: TestRegistrationUiStrings;
 }) {
   return (
     <s-box border="small base solid" borderRadius="base" padding="small">
@@ -90,15 +108,18 @@ export function TestRegistrationResultSummary({
               {result.ok ? ui.testPassed : ui.testFailed}
             </s-badge>
           </s-stack>
-          {visibleResultCategories(result.categories).map((cat) => (
-            <s-stack key={cat.id} gap="none">
-              <s-stack direction="inline" gap="small-200" alignItems="center">
-                <s-badge tone={statusTone(cat.status)}>{statusLabel(cat, ui)}</s-badge>
-                <s-text type="strong">{cat.label}</s-text>
+          {visibleResultCategories(result.categories).map((cat) => {
+            const detail = categoryDetail(cat, tr);
+            return (
+              <s-stack key={cat.id} gap="none">
+                <s-stack direction="inline" gap="small-200" alignItems="center">
+                  <s-badge tone={statusTone(cat.status)}>{statusLabel(cat, ui)}</s-badge>
+                  <s-text type="strong">{categoryTitle(cat, tr)}</s-text>
+                </s-stack>
+                {detail ? <s-paragraph color="subdued">{detail}</s-paragraph> : null}
               </s-stack>
-              {cat.detail ? <s-paragraph color="subdued">{cat.detail}</s-paragraph> : null}
-            </s-stack>
-          ))}
+            );
+          })}
         </s-stack>
       </div>
     </s-box>
@@ -138,6 +159,7 @@ export function TestRegistrationModal({
   const [result, setResult] = useState<TestRegistrationRunResult | null>(null);
   const [step, setStep] = useState(1);
   const ui = useMemo(() => getFormBuilderAdminUiStrings(adminUiLanguage), [adminUiLanguage]);
+  const tr = useMemo(() => getTestRegistrationUiStrings(adminUiLanguage), [adminUiLanguage]);
 
   const fields = useMemo(
     () =>
@@ -230,17 +252,17 @@ export function TestRegistrationModal({
         body: JSON.stringify(payload),
       });
       const data = (await res.json()) as {
-        error?: string;
+        code?: string;
         result?: TestRegistrationRunResult;
       };
       if (!res.ok || !data.result) {
-        setError(data.error || "Test registration failed.");
+        setError(testRegistrationErrorMessage(tr, data.code));
         setResult(null);
       } else {
         setResult(data.result);
       }
     } catch {
-      setError("Could not run test registration.");
+      setError(tr.modal.runUnreachable);
       setResult(null);
     } finally {
       setRunning(false);
@@ -350,14 +372,14 @@ export function TestRegistrationModal({
               disabled={step <= 1 || running}
               onClick={() => setStep((s) => Math.max(1, s - 1))}
             >
-              Previous
+              {tr.modal.previous}
             </s-button>
             <s-button
               variant="tertiary"
               disabled={step >= maxStep || running}
               onClick={() => setStep((s) => Math.min(maxStep, s + 1))}
             >
-              Next
+              {tr.modal.next}
             </s-button>
             {showProgressBar ? (
               <s-badge tone="info">{ui.showProgressBar}</s-badge>
@@ -406,6 +428,7 @@ export function TestRegistrationModal({
                   (condKey !== "" && (i.field === condKey || i.fieldKey === condKey)) ||
                   (tk !== "" && i.field === tk),
               );
+              const issueMessage = issue ? testRegistrationIssueMessage(tr, issue) : undefined;
               if (type === "file_upload") {
                 const fileKey = condKey || key;
                 return (
@@ -419,7 +442,7 @@ export function TestRegistrationModal({
                         setSimulatedFiles((prev) => ({ ...prev, [fileKey]: checked }));
                       }}
                     />
-                    {issue?.message ? <s-text tone="critical">{issue.message}</s-text> : null}
+                    {issueMessage ? <s-text tone="critical">{issueMessage}</s-text> : null}
                   </s-stack>
                 );
               }
@@ -429,12 +452,12 @@ export function TestRegistrationModal({
                     <s-select
                       label={`${label}${field.required ? " *" : ""}`}
                       value={value}
-                      error={issue?.message}
+                      error={issueMessage}
                       onChange={(e: Event) => {
                         setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
                       }}
                     >
-                      <s-option value="">Select…</s-option>
+                      <s-option value="">{tr.modal.selectPlaceholder}</s-option>
                       {COUNTRY_ENTRIES.map((c) => (
                         <s-option key={`${key}-${c.code}`} value={c.code}>
                           {`${c.name} (${c.code})`}
@@ -451,12 +474,12 @@ export function TestRegistrationModal({
                     <s-select
                       label={`${label}${field.required ? " *" : ""}`}
                       value={value}
-                      error={issue?.message}
+                      error={issueMessage}
                       onChange={(e: Event) => {
                         setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
                       }}
                     >
-                      <s-option value="">Select…</s-option>
+                      <s-option value="">{tr.modal.selectPlaceholder}</s-option>
                       {opts.map((opt, idx) => {
                         const optLabel =
                           typeof opt === "string"
@@ -518,7 +541,7 @@ export function TestRegistrationModal({
                         />
                       );
                     })}
-                    {issue?.message ? <s-text tone="critical">{issue.message}</s-text> : null}
+                    {issueMessage ? <s-text tone="critical">{issueMessage}</s-text> : null}
                   </s-stack>
                 );
               }
@@ -527,7 +550,7 @@ export function TestRegistrationModal({
                   key={condKey || key}
                   label={`${label}${field.required ? " *" : ""}`}
                   value={value}
-                  error={issue?.message}
+                  error={issueMessage}
                   autocomplete="off"
                   onInput={(e: Event) => {
                     setFieldValue(key, readPolarisFieldValue(e), !isBuiltin);
@@ -536,7 +559,7 @@ export function TestRegistrationModal({
               );
             })}
             {!indexedVisibleFields.length ? (
-              <s-paragraph color="subdued">No fields on this step.</s-paragraph>
+              <s-paragraph color="subdued">{tr.modal.noFieldsOnStep}</s-paragraph>
             ) : null}
           </s-stack>
         </s-box>
@@ -547,7 +570,7 @@ export function TestRegistrationModal({
           </s-banner>
         ) : null}
 
-        {result ? <TestRegistrationResultSummary result={result} ui={ui} /> : null}
+        {result ? <TestRegistrationResultSummary result={result} ui={ui} tr={tr} /> : null}
       </s-stack>
 
       <s-button
@@ -557,7 +580,7 @@ export function TestRegistrationModal({
         disabled={running}
         onClick={onClose}
       >
-        Close
+        {tr.modal.close}
       </s-button>
       <s-button
         slot="primary-action"

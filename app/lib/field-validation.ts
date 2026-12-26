@@ -108,7 +108,19 @@ export type ValidationIssue = {
   message: string;
   /** "required" = missing value / field minimum selections; "advanced" = merchant validation rule. */
   category: "required" | "advanced";
+  /** Stable message id for localized display: the rule type, or a built-in check id. */
+  code: string;
+  /** True when `message` is the merchant's own error text rather than a built-in message. */
+  custom: boolean;
 };
+
+const BUILTIN_ISSUE_MESSAGES = {
+  required: "This field is required.",
+  inputTooLong: "Value exceeds maximum allowed size.",
+  invalidNumber: "Enter a valid number.",
+  invalidDate: "Enter a valid date (YYYY-MM-DD).",
+  invalidEmail: "Enter a valid email address.",
+} as const;
 
 export type ValidateFieldResult =
   | { ok: true }
@@ -745,13 +757,15 @@ export function evaluateFieldValidation(
 
   const push = (
     ruleType: string,
-    msg?: string,
+    builtin?: keyof typeof BUILTIN_ISSUE_MESSAGES,
     category: ValidationIssue["category"] = "advanced",
   ) => {
     issues.push({
       ruleType,
-      message: customMsg || msg || defaultMessage(ruleType),
+      message: customMsg || (builtin ? BUILTIN_ISSUE_MESSAGES[builtin] : defaultMessage(ruleType)),
       category,
+      code: builtin || ruleType,
+      custom: Boolean(customMsg),
     });
   };
 
@@ -760,7 +774,7 @@ export function evaluateFieldValidation(
     const selected = asStringList(rawValue).map((s) => s.trim()).filter(Boolean);
     const minReq = opts.minRequired ?? 0;
     if (opts.required && selected.length === 0) {
-      push("minSelections", "This field is required.", "required");
+      push("minSelections", "required", "required");
     } else if (minReq > 0 && selected.length < minReq) {
       push("minSelections", undefined, "required");
     }
@@ -792,7 +806,7 @@ export function evaluateFieldValidation(
   if (fieldType === "radio" || fieldType === "dropdown") {
     const s = rawValue == null ? "" : String(rawValue).trim();
     if (!s) {
-      if (opts.required) push("minLength", "This field is required.", "required");
+      if (opts.required) push("minLength", "required", "required");
       return issues.length ? { ok: false, issues } : { ok: true };
     }
     if (config?.rules.some((r) => r.type === "allowedOptions") && opts.options?.length) {
@@ -822,14 +836,14 @@ export function evaluateFieldValidation(
         ? String(rawValue)
         : String(rawValue);
   if (str.length > FIELD_VALIDATION_MAX_INPUT_CHARS) {
-    push("maxLength", "Value exceeds maximum allowed size.");
+    push("maxLength", "inputTooLong");
     return { ok: false, issues };
   }
 
   // Empty optional → skip advanced (false/0 already stringified above and are non-empty)
   const trimmed = str.trim();
   if (!trimmed) {
-    if (opts.required) push("minLength", "This field is required.", "required");
+    if (opts.required) push("minLength", "required", "required");
     return issues.length ? { ok: false, issues } : { ok: true };
   }
 
@@ -892,7 +906,7 @@ export function evaluateFieldValidation(
         if (fieldType !== "number" && fieldType !== "text") break;
         const n = parseNumberStrict(trimmed);
         if (n == null) {
-          push(r.type === "integerOnly" ? "integerOnly" : "minValue", "Enter a valid number.");
+          push(r.type === "integerOnly" ? "integerOnly" : "minValue", "invalidNumber");
           break;
         }
         if (r.type === "minValue" && n < r.value) push("minValue");
@@ -913,7 +927,7 @@ export function evaluateFieldValidation(
       case "futureOnly": {
         const iso = parseIsoDateOnly(trimmed) || tryParseLooseDate(trimmed);
         if (!iso) {
-          push(r.type, "Enter a valid date (YYYY-MM-DD).");
+          push(r.type, "invalidDate");
           break;
         }
         const today = todayUtcDateOnly();
@@ -945,7 +959,7 @@ export function evaluateFieldValidation(
         if (fieldType !== "email" && fieldType !== "text") break;
         const domain = extractEmailDomain(trimmed);
         if (!domain) {
-          push(r.type, "Enter a valid email address.");
+          push(r.type, "invalidEmail");
           break;
         }
         if (r.type === "emailAllowDomains") {

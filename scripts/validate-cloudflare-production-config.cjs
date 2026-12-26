@@ -88,6 +88,13 @@ function validateProductionWranglerConfig(wrangler) {
   if (/APPROVEFY_PREVIEW_ALLOWED_SHOP/.test(stripJsoncComments(productionBlock))) {
     return "approvefy-production cannot inherit the preview shop allowlist.";
   }
+  if (
+    /SKIP_APP_SUBSCRIPTION_REQUIREMENT|MERCHANT_PLAN_OVERRIDE|SHOPIFY_APP_SUBSCRIPTION_TEST/.test(
+      stripJsoncComments(productionBlock),
+    )
+  ) {
+    return "approvefy-production cannot set billing or plan override flags.";
+  }
   if (stripJsoncComments(productionBlock).includes(PREVIEW_HYPERDRIVE_ID)) {
     return "approvefy-production cannot reuse the preview Hyperdrive binding.";
   }

@@ -133,6 +133,13 @@ export function cloudflareIsolationFailure(
   if (normalize(env.APPROVEFY_PREVIEW_ALLOWED_SHOP)) {
     return "production-preview-allowlist";
   }
+  if (
+    normalize(env.SKIP_APP_SUBSCRIPTION_REQUIREMENT) ||
+    normalize(env.MERCHANT_PLAN_OVERRIDE) ||
+    normalize(env.SHOPIFY_APP_SUBSCRIPTION_TEST)
+  ) {
+    return "production-billing-override";
+  }
   if (envFlagTrue(env.APPROVEFY_PREVIEW_BUILD) || normalize(env.APPROVEFY_PREVIEW_BUILD_TARGET) === "preview") {
     return "production-preview-build";
   }

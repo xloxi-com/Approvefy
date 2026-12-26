@@ -60,6 +60,7 @@ const regValMod = await loadTsModule("app/lib/registration-validation.ts");
 const condMod = await loadTsModule("app/lib/conditional-logic.ts");
 const fieldValMod = await loadTsModule("app/lib/field-validation.ts");
 const uiMod = await loadTsModule("app/lib/form-builder-admin-ui-i18n.ts");
+const trMod = await loadTsModule("app/lib/test-registration-ui-i18n.ts");
 const modalMod = await loadReactTsxModule("app/components/TestRegistrationModal.tsx");
 
 const LANGS = ["en", "fr", "de", "es", "it", "nl", "pl", "pt"];
@@ -168,17 +169,26 @@ function run(fields, values, extra = {}) {
 const cat = (result, id) => result.categories.find((c) => c.id === id);
 const statusOf = (result, id) => cat(result, id)?.status;
 
-/** Renders the real Test Registration summary and returns `{ label -> { tone, text } }`. */
+/**
+ * Renders the real Test Registration summary in `lang` and returns `{ categoryId -> { tone, text } }`.
+ * Rows are matched by their localized title, so an untranslated title fails the lookup.
+ */
 function renderSummaryRows(result, lang = "en") {
   const Summary = modalMod.TestRegistrationResultSummary;
   assert.equal(typeof Summary, "function", "TestRegistrationResultSummary must be exported for summary rendering");
   const ui = uiMod.getFormBuilderAdminUiStrings(lang);
-  const html = renderToStaticMarkup(React.createElement(Summary, { result, ui }));
+  const tr = trMod.getTestRegistrationUiStrings(lang);
+  const idByTitle = Object.fromEntries(Object.entries(tr.categories).map(([id, title]) => [title, id]));
+  const html = renderToStaticMarkup(React.createElement(Summary, { result, ui, tr }));
   const rows = {};
   const re = /<s-badge tone="([a-z]+)">([^<]*)<\/s-badge><s-text type="strong">([^<]*)<\/s-text>/g;
   let m;
-  while ((m = re.exec(html))) rows[m[3]] = { tone: m[1], text: m[2] };
-  return { rows, html, ui };
+  while ((m = re.exec(html))) {
+    const id = idByTitle[m[3]];
+    assert.ok(id, `unlocalized category title "${m[3]}" for ${lang}`);
+    rows[id] = { tone: m[1], text: m[2] };
+  }
+  return { rows, html, ui, tr };
 }
 
 /* -------------------------------------------------------------- scenarios */
@@ -197,8 +207,8 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.match(cat(result, "required").detail, /Product interests/);
 
     const { rows, ui } = renderSummaryRows(result);
-    assert.deepEqual(rows["Required fields"], { tone: "critical", text: ui.testStatusFailed });
-    assert.notEqual(rows["Advanced validation"].text, ui.testStatusFailed);
+    assert.deepEqual(rows.required, { tone: "critical", text: ui.testStatusFailed });
+    assert.notEqual(rows.advanced.text, ui.testStatusFailed);
   });
 
   test("22.2 empty visible required Radio and required Dropdown report Required fields", () => {
@@ -368,8 +378,8 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.equal(statusOf(result, "required"), "passed", JSON.stringify(result.categories));
     assert.equal(statusOf(result, "advanced"), "failed", JSON.stringify(result.categories));
     const { rows, ui } = renderSummaryRows(result);
-    assert.equal(rows["Required fields"].text, ui.testStatusPassed);
-    assert.equal(rows["Advanced validation"].text, ui.testStatusFailed);
+    assert.equal(rows.required.text, ui.testStatusPassed);
+    assert.equal(rows.advanced.text, ui.testStatusFailed);
   });
 
   test("22.9 required and advanced failures together report both as Failed", () => {
@@ -378,8 +388,8 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.equal(statusOf(result, "required"), "failed", JSON.stringify(result.categories));
     assert.equal(statusOf(result, "advanced"), "failed", JSON.stringify(result.categories));
     const { rows, ui } = renderSummaryRows(result);
-    assert.equal(rows["Required fields"].text, ui.testStatusFailed);
-    assert.equal(rows["Advanced validation"].text, ui.testStatusFailed);
+    assert.equal(rows.required.text, ui.testStatusFailed);
+    assert.equal(rows.advanced.text, ui.testStatusFailed);
   });
 
   test("22.10 successful validation reports Passed for both, and the summary updates after correction", () => {
@@ -394,9 +404,9 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.equal(statusOf(corrected, "advanced"), "passed");
     const before = renderSummaryRows(failing);
     const after = renderSummaryRows(corrected);
-    assert.equal(before.rows["Required fields"].text, before.ui.testStatusFailed);
-    assert.equal(after.rows["Required fields"].text, after.ui.testStatusPassed);
-    assert.equal(after.rows["Advanced validation"].text, after.ui.testStatusPassed);
+    assert.equal(before.rows.required.text, before.ui.testStatusFailed);
+    assert.equal(after.rows.required.text, after.ui.testStatusPassed);
+    assert.equal(after.rows.advanced.text, after.ui.testStatusPassed);
     assert.match(after.html, new RegExp(`>${after.ui.testPassed}</s-badge>`));
   });
 
@@ -411,8 +421,8 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.equal(statusOf(result, "required"), "not_tested", JSON.stringify(result.categories));
     assert.equal(statusOf(result, "advanced"), "not_tested", JSON.stringify(result.categories));
     let { rows, ui } = renderSummaryRows(result);
-    assert.equal(rows["Required fields"].text, ui.testStatusNotApplicable);
-    assert.equal(rows["Advanced validation"].text, ui.testStatusNotApplicable);
+    assert.equal(rows.required.text, ui.testStatusNotApplicable);
+    assert.equal(rows.advanced.text, ui.testStatusNotApplicable);
 
     // Advanced rules on a field whose required value is missing were skipped → Not tested.
     const fields = conditionalForm().map((f) =>
@@ -425,12 +435,12 @@ describe("Phase 22 — Test Registration summary classification", () => {
     assert.equal(statusOf(result, "advanced"), "not_tested", JSON.stringify(result.categories));
     assert.equal(cat(result, "advanced").reason, "blocked");
     ({ rows, ui } = renderSummaryRows(result));
-    assert.equal(rows["Advanced validation"].text, ui.testStatusNotTested);
+    assert.equal(rows.advanced.text, ui.testStatusNotTested);
 
     // Approval / Flow blocked by failed validation use a structured reason, not message text.
     assert.equal(cat(result, "approval").reason, "blocked");
     assert.equal(cat(result, "flow").reason, "blocked");
-    assert.equal(rows["Approval prediction"].text, ui.testStatusNotTested);
+    assert.equal(rows.approval.text, ui.testStatusNotTested);
     const modalSrc = read("app/components/TestRegistrationModal.tsx");
     assert.doesNotMatch(modalSrc, /validation failed\/i/);
   });
@@ -469,11 +479,11 @@ describe("Phase 22 — Test Registration summary classification", () => {
       assert.equal(statusOf(advOnly, "advanced"), "failed", `${lang}: ${JSON.stringify(advOnly.categories)}`);
 
       const r1 = renderSummaryRows(reqOnly, lang);
-      assert.deepEqual(r1.rows["Required fields"], { tone: "critical", text: ui.testStatusFailed }, lang);
-      assert.notEqual(r1.rows["Advanced validation"].text, ui.testStatusFailed, lang);
+      assert.deepEqual(r1.rows.required, { tone: "critical", text: ui.testStatusFailed }, lang);
+      assert.notEqual(r1.rows.advanced.text, ui.testStatusFailed, lang);
       const r2 = renderSummaryRows(advOnly, lang);
-      assert.deepEqual(r2.rows["Required fields"], { tone: "success", text: ui.testStatusPassed }, lang);
-      assert.deepEqual(r2.rows["Advanced validation"], { tone: "critical", text: ui.testStatusFailed }, lang);
+      assert.deepEqual(r2.rows.required, { tone: "success", text: ui.testStatusPassed }, lang);
+      assert.deepEqual(r2.rows.advanced, { tone: "critical", text: ui.testStatusFailed }, lang);
       assert.ok(ui.testSimulateFileUpload && ui.testSimulateFileUpload.trim(), `${lang}: testSimulateFileUpload`);
     }
   });
@@ -643,5 +653,110 @@ describe("Phase 22 — Test Registration summary classification", () => {
     }
     const modalSrc = read("app/components/TestRegistrationModal.tsx");
     assert.match(modalSrc, /fileMeta/);
+  });
+
+  test("22.16 summary titles and details render in all eight languages without English fallback", () => {
+    const en = trMod.getTestRegistrationUiStrings("en");
+    const fields = [
+      ...conditionalForm([ADV_TEXT]),
+      { type: "file_upload", label: "Resale certificate", required: true, enabled: true, step: 1, sortKey: "sk_cert", translationKey: "custom_field_resalecert4" },
+    ];
+    const scenarios = [
+      run(fields, valuesFor(fields, { sk_biz: "Option 2", sk_interests: "", sk_code: "ab" })),
+      run(
+        fields,
+        valuesFor(fields, { sk_biz: "Option 2", sk_interests: JSON.stringify(["Hardware"]), sk_code: "ACCT-99" }),
+        { fileMeta: [{ fieldKey: "sk_cert", files: [{ name: "test-document.pdf", size: 1024, type: "application/pdf" }] }], approvalMode: "auto" },
+      ),
+    ];
+    for (const result of scenarios) {
+      for (const c of result.categories) {
+        assert.ok(c.detailKey in en.details, `${c.id}: unknown detailKey ${c.detailKey}`);
+        assert.equal(c.label, en.categories[c.id], `${c.id}: English label comes from the dictionary`);
+        assert.equal(c.detail, trMod.testRegistrationDetailText(en, c.detailKey, c.detailParams), c.id);
+      }
+    }
+    assert.deepEqual(cat(scenarios[0], "required").detailParams, { fields: ["Product interests", "Resale certificate"] });
+    assert.deepEqual(cat(scenarios[0], "advanced").detailParams, { fields: ["Account code"] });
+
+    for (const lang of LANGS) {
+      const tr = trMod.getTestRegistrationUiStrings(lang);
+      for (const result of scenarios) {
+        const { rows, html } = renderSummaryRows(result, lang);
+        assert.equal(Object.keys(rows).length, result.categories.length, lang);
+        for (const c of result.categories) {
+          const localized = trMod.testRegistrationDetailText(tr, c.detailKey, c.detailParams);
+          assert.ok(html.includes(localized.replace(/&/g, "&amp;")), `${lang}/${c.id}: localized detail missing`);
+          if (lang !== "en") {
+            assert.notEqual(tr.details[c.detailKey], en.details[c.detailKey], `${lang}/${c.detailKey} untranslated`);
+            assert.ok(!html.includes(`>${c.label}<`), `${lang}/${c.id}: English title rendered`);
+            assert.ok(!html.includes(c.detail), `${lang}/${c.id}: English detail rendered`);
+          }
+        }
+        assert.match(html, /Product interests|Resale certificate|registration_submitted/, lang);
+      }
+    }
+  });
+
+  test("22.17 inline field errors, route errors and modal chrome are localized by code", () => {
+    const en = trMod.getTestRegistrationUiStrings("en");
+    const fields = conditionalForm([ADV_TEXT]);
+    const result = run(fields, valuesFor(fields, { sk_biz: "Option 2", sk_interests: "", sk_code: "ab" }));
+    const reqIssue = result.issues.find((i) => i.fieldKey === "sk_interests");
+    const advIssue = result.issues.find((i) => i.fieldKey === "sk_code");
+    assert.equal(reqIssue.code, "required");
+    assert.equal(advIssue.code, "minLength");
+    assert.equal(advIssue.custom, false);
+
+    const custom = run(
+      [...coreFields(), { ...ADV_TEXT, validation: { ...ADV_TEXT.validation, errorMessage: "Use your 5-digit code" } }],
+      valuesFor([...coreFields(), ADV_TEXT], { sk_code: "ab" }),
+    ).issues.find((i) => i.fieldKey === "sk_code");
+    assert.equal(custom.custom, true);
+
+    const modalSrc = read("app/components/TestRegistrationModal.tsx");
+    for (const literal of ["Previous", "Next", "Close", "Select…", "No fields on this step.", "Test registration failed.", "Could not run test registration."]) {
+      assert.ok(!modalSrc.includes(`>${literal}<`) && !modalSrc.includes(`\n              ${literal}\n`) && !modalSrc.includes(`"${literal}"`), `modal hardcodes "${literal}"`);
+    }
+    const route = read("app/routes/app.api.test-registration.tsx");
+    const routeCodes = [...route.matchAll(/code: "([a-zA-Z]+)"/g)].map((m) => m[1]);
+    assert.ok(routeCodes.length >= 10, `route error codes: ${routeCodes}`);
+
+    for (const lang of LANGS) {
+      const tr = trMod.getTestRegistrationUiStrings(lang);
+      assert.equal(trMod.testRegistrationIssueMessage(tr, reqIssue), tr.issues.required, lang);
+      assert.equal(trMod.testRegistrationIssueMessage(tr, advIssue), tr.issues.minLength, lang);
+      assert.equal(trMod.testRegistrationIssueMessage(tr, { code: "safePattern" }), tr.issues.format, lang);
+      assert.equal(trMod.testRegistrationIssueMessage(tr, { code: "unknownRule" }), tr.issues.invalidValue, lang);
+      assert.equal(trMod.testRegistrationIssueMessage(tr, custom), "Use your 5-digit code", `${lang}: merchant text stays verbatim`);
+      for (const code of routeCodes) {
+        assert.ok(code in tr.errors, `${lang}: missing route error ${code}`);
+        assert.equal(trMod.testRegistrationErrorMessage(tr, code), tr.errors[code]);
+      }
+      assert.equal(trMod.testRegistrationErrorMessage(tr, undefined), tr.modal.runFailed);
+      if (lang !== "en") {
+        for (const group of ["categories", "details", "issues", "errors", "modal"]) {
+          for (const [key, text] of Object.entries(tr[group])) {
+            assert.ok(text.trim(), `${lang}.${group}.${key} empty`);
+            assert.notEqual(text, en[group][key], `${lang}.${group}.${key} untranslated`);
+          }
+        }
+      }
+      const html = renderToStaticMarkup(
+        React.createElement(modalMod.TestRegistrationModal, {
+          open: true,
+          onClose: () => {},
+          formId: null,
+          formType: "wholesale",
+          showProgressBar: false,
+          draftFields: [...coreFields(), RADIO],
+          isDirty: true,
+          customerTags: "",
+          adminUiLanguage: lang,
+        }),
+      );
+      assert.ok(html.includes(tr.modal.close), `${lang}: close button`);
+      assert.ok(html.includes(tr.modal.selectPlaceholder), `${lang}: select placeholder`);
+    }
   });
 });

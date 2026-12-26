@@ -50,6 +50,12 @@ export type RegistrationFieldIssue = {
   field: string;
   fieldKey?: string;
   message: string;
+  /** Stable message id for localized display (see `test-registration-ui-i18n`). */
+  code?: string;
+  /** True when `message` is merchant-authored validation text. */
+  custom?: boolean;
+  /** Label for sub-fields that are not top-level form fields (company tax inputs). */
+  fieldLabel?: string;
   ruleType?: string;
   category:
     | "required"
@@ -302,6 +308,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "country",
       message: "Select a valid country.",
+      code: "invalidCountry",
       category: "option",
     });
   }
@@ -333,6 +340,7 @@ export function validateRegistrationSubmissionPure(
         field: sn,
         fieldKey: fk,
         message: "Select a valid country.",
+        code: "invalidCountry",
         category: "option",
       });
     } else {
@@ -383,6 +391,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "email",
       message: "Email is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -390,6 +399,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "firstName",
       message: "First name is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -397,6 +407,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "lastName",
       message: "Last name is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -404,6 +415,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "phone",
       message: "Phone number is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -411,6 +423,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "company",
       message: "Company is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -418,6 +431,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "companyId",
       message: "Company ID is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -425,6 +439,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "taxId",
       message: "Tax ID is required.",
+      code: "required",
       category: "required",
     });
   }
@@ -432,6 +447,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "password",
       message: "Password is required.",
+      code: "required",
       category: "required",
     });
   } else if (
@@ -442,6 +458,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "password",
       message: "Password must be between 8 and 256 characters.",
+      code: "passwordLength",
       category: "format",
     });
   }
@@ -450,6 +467,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "email",
       message: "Enter a valid email address.",
+      code: "invalidEmail",
       category: "format",
     });
   }
@@ -459,6 +477,7 @@ export function validateRegistrationSubmissionPure(
       issues.push({
         field: "phone",
         message: phoneError,
+        code: "invalidPhone",
         category: "format",
       });
     }
@@ -494,6 +513,7 @@ export function validateRegistrationSubmissionPure(
         field: fieldKey,
         fieldKey: resolvedKeyForIssue,
         message: getTextFormatErrorMessage(formatKey),
+        code: "textFormat",
         category: "format",
       });
     }
@@ -606,6 +626,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: `${String(field.label || submitName)} is required.`,
+          code: "required",
           category: "required",
         });
         if (hasAdvancedRules) checks.advancedBlocked++;
@@ -631,6 +652,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: zipCheck.message,
+          code: "invalidPostalCode",
           category: "format",
         });
         continue;
@@ -642,6 +664,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: "Enter a valid number.",
+          code: "invalidNumber",
           category: "format",
         });
         continue;
@@ -658,6 +681,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: "Enter a valid date (YYYY-MM-DD).",
+          code: "invalidDate",
           category: "format",
         });
         continue;
@@ -677,6 +701,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: "Enter a valid http:// or https:// URL.",
+          code: "invalidUrl",
           category: "format",
         });
         continue;
@@ -698,6 +723,7 @@ export function validateRegistrationSubmissionPure(
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: "Select a valid option.",
+          code: "invalidOption",
           category: "option",
         });
         continue;
@@ -733,6 +759,8 @@ export function validateRegistrationSubmissionPure(
             selectedCount === 0
               ? `${String(field.label || submitName)} is required.`
               : requiredIssue.message,
+          code: selectedCount === 0 ? "required" : requiredIssue.code,
+          custom: selectedCount === 0 ? false : requiredIssue.custom,
           ruleType: requiredIssue.ruleType,
           category: "required",
         });
@@ -745,6 +773,8 @@ export function validateRegistrationSubmissionPure(
         field: submitName,
         fieldKey: fieldKeyForIssue,
         message: result.issues[0]?.message || "Validation failed",
+        code: result.issues[0]?.code,
+        custom: result.issues[0]?.custom,
         ruleType: result.issues[0]?.ruleType,
         category: "validation",
       });
@@ -777,6 +807,7 @@ export function validateRegistrationSubmissionPure(
           issues.push({
             field: "zipCode",
             message: zipCheck.message,
+            code: "invalidPostalCode",
             category: "format",
           });
         }
@@ -793,6 +824,8 @@ export function validateRegistrationSubmissionPure(
               field: subKey,
               fieldKey: subKey,
               message: `${subField.label || subKey} is required.`,
+              code: "required",
+              fieldLabel: subField.label || subKey,
               category: "required",
             });
           }
@@ -808,6 +841,7 @@ export function validateRegistrationSubmissionPure(
     issues.push({
       field: "country",
       message: "Country is required when address is provided.",
+      code: "countryRequiredForAddress",
       category: "required",
     });
   }

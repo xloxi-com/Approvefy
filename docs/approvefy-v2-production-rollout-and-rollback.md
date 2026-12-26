@@ -152,6 +152,55 @@ Optional until live email is verified: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `D
 
 Production `SUPABASE_URL` must be the production project. Preview storage, preview allowlists, and preview billing flags must stay unset.
 
+## Production configuration readiness audit (2026-12-26)
+
+Status: **NOT READY**. Nothing below was changed in Cloudflare, DNS, Shopify, or Supabase.
+
+### `npm run validate:cloudflare:production` blockers
+
+The validator stops at the first failure. Against the committed `wrangler.jsonc`:
+
+| Order | Failure | Cause | Owner action |
+|---|---|---|---|
+| 1 | `approvefy-production hostname is missing, unresolved, or invalid` | `env.production.vars.SHOPIFY_APP_URL` is `https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME` | Choose an HTTPS origin on an owned zone (not `workers.dev`, not `approvefy-preview`, not `approvefy.vercel.app`), attach it to `approvefy-production`, set it without a trailing slash |
+| 2 | `approvefy-production Hyperdrive binding is missing or invalid` | `env.production.hyperdrive[0].id` is `REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID` (hidden until 1 is fixed) | Create `approvefy-production-db` against the production direct origin (`:5432`, `--caching-disabled --sslmode require`) and set its 32-hex ID |
+
+With a synthetic hostname and a synthetic 32-hex ID substituted in memory, the validator passes, so there are no other file-level blockers. Keep both placeholders until the owner supplies real values.
+
+### Runtime guard (`app/lib/cloudflare-production-guard.server.ts`)
+
+The production Worker returns 403 for every request unless all of these hold:
+
+- `APPROVEFY_RUNTIME=cloudflare`, `APPROVEFY_WORKER_NAME=approvefy-production`, `APPROVEFY_PREVIEW_BUILD` not true, `APPROVEFY_PREVIEW_BUILD_TARGET` not `preview`
+- `SHOPIFY_APP_URL` is a real HTTPS origin (no placeholder, no `workers.dev`, no preview or Vercel host)
+- `SHOPIFY_API_KEY` is the production client `d915bdc3b1b08393f68636970989c5e8`
+- `SUPABASE_URL` is the production project `yxdupqvjaubmqrolppkx`
+- The `HYPERDRIVE` connection is not preview, local staging, the `:6543` pooler, or the placeholder
+- `APPROVEFY_PREVIEW_TEST_BILLING` and `APPROVEFY_PREVIEW_ALLOWED_SHOP` are unset
+- `SKIP_APP_SUBSCRIPTION_REQUIREMENT`, `MERCHANT_PLAN_OVERRIDE`, and `SHOPIFY_APP_SUBSCRIPTION_TEST` are unset (each bypasses or fakes billing; the validator also rejects them in `wrangler.jsonc`)
+
+### Environment by category
+
+Committed Worker vars (`wrangler.jsonc` `env.production.vars`): `APPROVEFY_RUNTIME`, `NODE_ENV`, `SUPABASE_UPLOAD_BUCKET`, `SHOPIFY_APP_URL`, `SCOPES`, `APPROVEFY_DURABLE_RATE_LIMIT`, `APPROVEFY_WORKER_NAME`, `APPROVEFY_PREVIEW_BUILD`, `APPROVEFY_PREVIEW_BUILD_TARGET`. Binding: `HYPERDRIVE`.
+
+Required secrets (values from the existing production deployment; do not rotate):
+
+- `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`
+- `APPROVEFY_ENCRYPTION_KEY` (at least 32 chars; must equal the current production key or stored ciphertext becomes unreadable)
+- `APPROVEFY_RATE_LIMIT_PEPPER` (at least 32 chars; production-like runtimes do not derive it, so durable rate limiting fails closed without it)
+- `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (legacy `SUPABASE_SERVICE_ROLE_KEY` is still read as a fallback)
+
+Recommended dedicated peppers (otherwise derived from `APPROVEFY_RATE_LIMIT_PEPPER`, domain-separated): `APPROVEFY_ANALYTICS_PEPPER`, `APPROVEFY_UPLOAD_ATTEMPT_PEPPER`.
+
+Feature-gated, off unless set: `RESEND_API_KEY` + `RESEND_FROM_EMAIL` (email), `DEEPL_AUTH_KEY` (translation), `CRON_SECRET` or `APPROVEFY_FLOW_OUTBOX_DRAIN_TOKEN` (only with `APPROVEFY_FLOW_OUTBOX_CRON_ENABLED=1` after Vercel is idle), `APPROVEFY_DIRECT_UPLOAD`, `APPROVEFY_OFFLINE_REFRESH_COORDINATOR` (requires its migration first). `SHOPIFY_REGISTRATION_EXTENSION_UID` and `CRISP_WEBSITE_ID` have built-in defaults.
+
+Must stay unset in production: `SKIP_APP_SUBSCRIPTION_REQUIREMENT`, `MERCHANT_PLAN_OVERRIDE`, `SHOPIFY_APP_SUBSCRIPTION_TEST`, `APPROVEFY_PREVIEW_TEST_BILLING`, `APPROVEFY_PREVIEW_ALLOWED_SHOP`, `APPROVEFY_PREVIEW_DEVELOPER_IDS`, `APPROVEFY_DEV_ENV`, `APPROVEFY_DEV_ALLOWED_SHOP`, `APPROVEFY_DEV_RECOVERY_TOKEN`, `APPROVEFY_ISOLATED_TEST`, `APPROVEFY_LOCAL_STORAGE_DIR`, `APPROVEFY_DISABLE_OUTBOUND_EMAIL` (unless email is intentionally off). Do not set `DATABASE_URL` on the Worker; the `HYPERDRIVE` binding supplies the connection.
+
+### Shopify configuration at cutover
+
+- `shopify.app.toml` keeps `application_url`, auth redirects, webhooks, and app proxy on `https://approvefy.vercel.app` until the cutover release switches them to the new origin in one app version.
+- Production `SCOPES` intentionally omit `read_validations`/`write_validations` and online-store navigation scopes (see `app/lib/app-scopes.server.ts`). Checkout Protection and native menu links stay "missing permission" in production until an owner-authorized scope expansion and merchant re-auth.
+
 ## Rollback
 
 Keep the current Vercel production deployment available for the entire cutover window.

@@ -230,6 +230,17 @@ describe("Cloudflare dual-runtime compatibility", () => {
       }),
       "production-preview-billing",
     );
+    for (const [name, value] of [
+      ["SKIP_APP_SUBSCRIPTION_REQUIREMENT", "1"],
+      ["MERCHANT_PLAN_OVERRIDE", "premium"],
+      ["SHOPIFY_APP_SUBSCRIPTION_TEST", "true"],
+    ]) {
+      assert.equal(
+        guard.cloudflareIsolationFailure({ ...productionFixture, [name]: value }),
+        "production-billing-override",
+        name,
+      );
+    }
     assert.equal(
       guard.cloudflareIsolationFailure({
         ...productionFixture,
@@ -383,6 +394,19 @@ describe("Cloudflare dual-runtime compatibility", () => {
       ),
       "approvefy-production workers_dev must remain false.",
     );
+    for (const flag of [
+      "SKIP_APP_SUBSCRIPTION_REQUIREMENT",
+      "MERCHANT_PLAN_OVERRIDE",
+      "SHOPIFY_APP_SUBSCRIPTION_TEST",
+    ]) {
+      assert.equal(
+        validateProductionWranglerConfig(
+          validSynthetic.replace('"APPROVEFY_PREVIEW_BUILD": "0"', `"APPROVEFY_PREVIEW_BUILD": "0", "${flag}": "1"`),
+        ),
+        "approvefy-production cannot set billing or plan override flags.",
+        flag,
+      );
+    }
     assert.match(
       validateProductionWranglerConfig(wrangler) || "",
       /hostname is missing, unresolved, or invalid/,

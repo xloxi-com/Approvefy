@@ -82,6 +82,7 @@ const ADMIN_GETTERS = [
   { file: "app/lib/settings-checkout-ui-i18n.ts", fn: "getSettingsCheckoutUiStrings" },
   { file: "app/lib/settings-legal-ui-i18n.ts", fn: "getSettingsLegalUiStrings" },
   { file: "app/lib/registration-form-template-ui-i18n.ts", fn: "getTemplateGalleryUiStrings" },
+  { file: "app/lib/test-registration-ui-i18n.ts", fn: "getTestRegistrationUiStrings" },
 ];
 
 async function loadGetter(rel, fnName) {

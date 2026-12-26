@@ -4,11 +4,12 @@
  */
 
 import {
-  describeConditionalIssues,
+  CONDITIONAL_MAX_FIELDS_WITH_RULES,
   normalizeFieldTypeKey,
   resolveFieldKey,
   sanitizeConditionalLogic,
   validateConditionalGraph,
+  type ConditionalGraphIssue,
 } from "./conditional-logic";
 import {
   canMapFieldType,
@@ -36,6 +37,16 @@ import {
   evaluateAutomaticApprovalRules,
   type AutomaticApprovalDecision,
 } from "./automatic-approval-rules";
+import {
+  getTestRegistrationUiStrings,
+  testRegistrationDetailText,
+  type TestRegistrationCategoryId,
+  type TestRegistrationDetailKey,
+  type TestRegistrationDetailParams,
+} from "./test-registration-ui-i18n";
+
+/** English copy for API consumers; the admin modal re-renders from `detailKey` in the merchant's language. */
+const EN_UI = getTestRegistrationUiStrings("en");
 
 export const TEST_REGISTRATION_MAX_JSON_BYTES = 400_000;
 export const TEST_REGISTRATION_MAX_FIELDS = 80;
@@ -51,10 +62,12 @@ export type TestResultStatus =
 export type TestResultNotTestedReason = "blocked" | "not_applicable";
 
 export type TestResultCategory = {
-  id: string;
+  id: TestRegistrationCategoryId;
   label: string;
   status: TestResultStatus;
   detail: string;
+  detailKey: TestRegistrationDetailKey;
+  detailParams?: TestRegistrationDetailParams;
   reason?: TestResultNotTestedReason;
 };
 
@@ -198,13 +211,85 @@ function sampleHintsFromFields(fields: unknown[]): Record<string, string> {
 
 function pushCategory(
   categories: TestResultCategory[],
-  id: string,
-  label: string,
+  id: TestRegistrationCategoryId,
   status: TestResultStatus,
-  detail: string,
+  detailKey: TestRegistrationDetailKey,
+  detailParams?: TestRegistrationDetailParams,
   reason?: TestResultNotTestedReason,
 ) {
-  categories.push(reason ? { id, label, status, detail, reason } : { id, label, status, detail });
+  const category: TestResultCategory = {
+    id,
+    label: EN_UI.categories[id],
+    status,
+    detail: testRegistrationDetailText(EN_UI, detailKey, detailParams),
+    detailKey,
+  };
+  if (detailParams) category.detailParams = detailParams;
+  if (reason) category.reason = reason;
+  categories.push(category);
+}
+
+/** Merchant field labels by every key an issue or graph check may reference. */
+function fieldLabelsByKey(fields: unknown[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  fields.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") return;
+    const f = raw as Record<string, unknown>;
+    const label = typeof f.label === "string" ? f.label.trim() : "";
+    if (!label) return;
+    const keys = [
+      resolveSubmitNameForRegistrationField(f, index),
+      resolveFieldKey({
+        type: normalizeFieldTypeKey(f.type),
+        sortKey: typeof f.sortKey === "string" ? f.sortKey : null,
+        translationKey: typeof f.translationKey === "string" ? f.translationKey : null,
+        label,
+      }),
+      typeof f.translationKey === "string" ? f.translationKey.trim() : "",
+    ];
+    for (const key of keys) if (key && !labels.has(key)) labels.set(key, label);
+  });
+  return labels;
+}
+
+function issueFieldLabels(issues: RegistrationFieldIssue[], labels: Map<string, string>): string[] {
+  const out: string[] = [];
+  for (const issue of issues) {
+    const label =
+      labels.get(issue.field) ||
+      (issue.fieldKey ? labels.get(issue.fieldKey) : undefined) ||
+      issue.fieldLabel ||
+      issue.field;
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
+function conditionalIssueDetail(
+  issue: ConditionalGraphIssue,
+  labels: Map<string, string>,
+): { key: TestRegistrationDetailKey; params?: TestRegistrationDetailParams } {
+  const field = "fieldKey" in issue ? labels.get(issue.fieldKey) || issue.fieldKey : "";
+  switch (issue.code) {
+    case "SELF_REFERENCE":
+      return { key: "conditionalSelfReference", params: { field } };
+    case "MISSING_SOURCE":
+      return { key: "conditionalMissingSource", params: { field } };
+    case "UNSUPPORTED_SOURCE":
+      return { key: "conditionalUnsupportedSource", params: { field, sourceType: issue.sourceType } };
+    case "PROTECTED_TARGET":
+      return { key: "conditionalProtectedTarget", params: { type: issue.type } };
+    case "INVALID_OPERATOR":
+      return { key: "conditionalInvalidOperator", params: { field, operator: issue.operator } };
+    case "FORWARD_REFERENCE":
+      return { key: "conditionalForwardReference", params: { field } };
+    case "CROSS_STEP_FORWARD":
+      return { key: "conditionalCrossStepForward", params: { field } };
+    case "CYCLE":
+      return { key: "conditionalCycle" };
+    case "TOO_MANY_RULED_FIELDS":
+      return { key: "conditionalTooManyRuled", params: { max: CONDITIONAL_MAX_FIELDS_WITH_RULES } };
+  }
 }
 
 /** Test mode never uploads: simulated file metadata stands in for the uploaded-file value. */
@@ -254,20 +339,17 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
   const formType = String(input.formType || "wholesale");
   let fields = Array.isArray(input.fields) ? input.fields : [];
   if (fields.length > TEST_REGISTRATION_MAX_FIELDS) {
-    pushCategory(
-      categories,
-      "config",
-      "Form configuration",
-      "failed",
-      `Too many fields (max ${TEST_REGISTRATION_MAX_FIELDS}).`,
-    );
+    pushCategory(categories, "config", "failed", "tooManyFields", {
+      max: TEST_REGISTRATION_MAX_FIELDS,
+    });
     return {
       ok: false,
       source: input.source,
       issues: [
         {
           field: "config",
-          message: "Too many fields.",
+          message: EN_UI.issues.tooManyFields,
+          code: "tooManyFields",
           category: "config",
         },
       ],
@@ -300,33 +382,20 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       };
     }),
   );
-  if (!graph.ok) {
-    pushCategory(
-      categories,
-      "conditional",
-      "Conditional logic",
-      "failed",
-      describeConditionalIssues(graph.issues)[0] || "Invalid conditional configuration.",
-    );
+  const labels = fieldLabelsByKey(fields);
+  const firstGraphIssue = graph.ok ? undefined : graph.issues[0];
+  if (firstGraphIssue) {
+    const { key, params } = conditionalIssueDetail(firstGraphIssue, labels);
+    pushCategory(categories, "conditional", "failed", key, params);
   } else {
-    pushCategory(
-      categories,
-      "conditional",
-      "Conditional logic",
-      "passed",
-      "Conditional graph is valid for this configuration.",
-    );
+    pushCategory(categories, "conditional", "passed", "conditionalValid");
   }
 
   const valCfgErrors = validateFieldValidationConfigs(fields as never[]);
   if (valCfgErrors.length) {
-    pushCategory(
-      categories,
-      "validationConfig",
-      "Advanced validation",
-      "failed",
-      valCfgErrors[0],
-    );
+    pushCategory(categories, "validationConfig", "failed", "validationConfigInvalid", {
+      count: valCfgErrors.length,
+    });
   }
 
   if (
@@ -334,26 +403,14 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       fields.some((f) => Number((f as { step?: number })?.step) > 1)) &&
     !planAllowsMultiStepForm(input.merchantPlan)
   ) {
-    pushCategory(
-      categories,
-      "plan",
-      "Form configuration",
-      "failed",
-      "Multi-step forms require Standard or higher.",
-    );
+    pushCategory(categories, "plan", "failed", "planMultiStep");
   }
 
   const hasFile = fields.some(
     (f) => normalizeFieldTypeKey((f as { type?: string })?.type) === "file_upload",
   );
   if (hasFile && !planAllowsFileUpload(input.merchantPlan)) {
-    pushCategory(
-      categories,
-      "planFile",
-      "File upload configuration",
-      "failed",
-      "Document upload fields require Premium.",
-    );
+    pushCategory(categories, "planFile", "failed", "planFileUpload");
   }
 
   // Create-idempotency markers may exist on FormConfig for durable concurrency.
@@ -372,65 +429,35 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
   );
   const { checks } = validation;
   if (reqIssues.length) {
-    pushCategory(
-      categories,
-      "required",
-      "Required fields",
-      "failed",
-      reqIssues.map((i) => i.message).join(" "),
-    );
+    pushCategory(categories, "required", "failed", "requiredFailed", {
+      fields: issueFieldLabels(reqIssues, labels),
+    });
   } else if (checks.required > 0) {
-    pushCategory(
-      categories,
-      "required",
-      "Required fields",
-      "passed",
-      "All applicable required fields are satisfied.",
-    );
+    pushCategory(categories, "required", "passed", "requiredPassed");
   } else {
-    pushCategory(
-      categories,
-      "required",
-      "Required fields",
-      "not_tested",
-      "No applicable required fields in this configuration.",
-      "not_applicable",
-    );
+    pushCategory(categories, "required", "not_tested", "requiredNotApplicable", undefined, "not_applicable");
   }
-  if (advIssues.length || valCfgErrors.length) {
-    pushCategory(
-      categories,
-      "advanced",
-      "Advanced validation",
-      "failed",
-      advIssues.map((i) => i.message).join(" ") || valCfgErrors[0],
-    );
+  if (advIssues.length) {
+    pushCategory(categories, "advanced", "failed", "advancedFailed", {
+      fields: issueFieldLabels(advIssues, labels),
+    });
+  } else if (valCfgErrors.length) {
+    pushCategory(categories, "advanced", "failed", "advancedConfigInvalid", {
+      count: valCfgErrors.length,
+    });
   } else if (checks.advancedBlocked > 0) {
     pushCategory(
       categories,
       "advanced",
-      "Advanced validation",
       "not_tested",
-      `Advanced rules on ${checks.advancedBlocked} field(s) were not evaluated because required values are missing.`,
+      "advancedBlocked",
+      { count: checks.advancedBlocked },
       "blocked",
     );
   } else if (checks.advanced > 0) {
-    pushCategory(
-      categories,
-      "advanced",
-      "Advanced validation",
-      "passed",
-      "Field values passed advanced validation rules.",
-    );
+    pushCategory(categories, "advanced", "passed", "advancedPassed");
   } else {
-    pushCategory(
-      categories,
-      "advanced",
-      "Advanced validation",
-      "not_tested",
-      "No advanced validation rules applied to the submitted values.",
-      "not_applicable",
-    );
+    pushCategory(categories, "advanced", "not_tested", "advancedNotApplicable", undefined, "not_applicable");
   }
 
   // Multi-step
@@ -441,19 +468,12 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
     pushCategory(
       categories,
       "multistep",
-      "Multi-step configuration",
       "simulated",
-      `Configuration uses ${steps.size} steps` +
-        (input.showProgressBar !== false ? " with progress bar enabled." : "."),
+      input.showProgressBar !== false ? "multistepWithProgress" : "multistepSteps",
+      { steps: steps.size },
     );
   } else {
-    pushCategory(
-      categories,
-      "multistep",
-      "Multi-step configuration",
-      "not_tested",
-      "Single-step form.",
-    );
+    pushCategory(categories, "multistep", "not_tested", "multistepSingle");
   }
 
   // Metafield simulation (local compatibility only — no Shopify writes/reads)
@@ -500,19 +520,16 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
   );
   if (dupes.length) mappingWarnings += dupes.length;
 
-  pushCategory(
-    categories,
-    "metafields",
-    "Customer metafield compatibility",
-    unresolved || mappingWarnings ? "warning" : mapped ? "simulated" : "not_tested",
-    unresolved
-      ? `${unresolved} mapping(s) unresolved on destination; no metafield writes performed.`
-      : mapped
-        ? `${mapped} applicable mapping(s) are locally compatible. Overwrite conflicts were not checked against live customer values. No metafield writes performed.`
-        : mappingWarnings
-          ? "Mapping configuration has compatibility warnings. No metafield writes performed."
-          : "No enabled customer metafield mappings on applicable fields.",
-  );
+  const metafieldStatus = unresolved || mappingWarnings ? "warning" : mapped ? "simulated" : "not_tested";
+  if (unresolved) {
+    pushCategory(categories, "metafields", metafieldStatus, "metafieldsUnresolved", { count: unresolved });
+  } else if (mapped) {
+    pushCategory(categories, "metafields", metafieldStatus, "metafieldsMapped", { count: mapped });
+  } else if (mappingWarnings) {
+    pushCategory(categories, "metafields", metafieldStatus, "metafieldsWarnings");
+  } else {
+    pushCategory(categories, "metafields", metafieldStatus, "metafieldsNone");
+  }
 
   // Approval prediction (local settings only — same evaluator as live registration)
   const mode =
@@ -523,23 +540,10 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
         : "manual";
   let simulatedDecision: AutomaticApprovalDecision | null = null;
   if (!validation.ok) {
-    pushCategory(
-      categories,
-      "approval",
-      "Approval prediction",
-      "not_tested",
-      "Approval outcome not evaluated because validation failed.",
-      "blocked",
-    );
+    pushCategory(categories, "approval", "not_tested", "approvalBlocked", undefined, "blocked");
   } else if (mode === "auto") {
     simulatedDecision = evaluateAutomaticApprovalRules(null, { valuesByFieldKey: {} }, { approvalMode: "auto" });
-    pushCategory(
-      categories,
-      "approval",
-      "Approval prediction",
-      "simulated",
-      "Eligible for automatic approval based on shop approval mode. External business verification was not performed. Approval was not executed.",
-    );
+    pushCategory(categories, "approval", "simulated", "approvalAuto");
   } else if (mode === "conditional") {
     const fieldsByKey: Record<string, { type: string; enabled?: boolean | null }> = {};
     for (const f of fields) {
@@ -576,59 +580,35 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
     );
     const matched = simulatedDecision.details.filter((d) => d.matched).map((d) => d.sourceKey);
     const unmatched = simulatedDecision.details.filter((d) => !d.matched).map((d) => `${d.sourceKey}:${d.reasonCode}`);
-    const outcomeLabel =
-      simulatedDecision.outcome === "approve"
-        ? "Predicted automatic approval (simulation only)"
-        : "Predicted pending manual review (simulation only)";
     pushCategory(
       categories,
       "approval",
-      "Approval prediction",
       "simulated",
-      `${outcomeLabel}. Match mode evaluated. Matched: ${matched.length ? matched.join(", ") : "none"}. Unmatched/missing: ${unmatched.length ? unmatched.join(", ") : "none"}. Reason: ${simulatedDecision.reasonCode}. External business verification was not performed. Approval was not executed.`,
+      simulatedDecision.outcome === "approve" ? "approvalConditionalApprove" : "approvalConditionalPending",
+      { matched, unmatched, reason: simulatedDecision.reasonCode },
     );
   } else {
     simulatedDecision = evaluateAutomaticApprovalRules(null, { valuesByFieldKey: {} }, { approvalMode: "manual" });
-    pushCategory(
-      categories,
-      "approval",
-      "Approval prediction",
-      "simulated",
-      "Would remain pending manual approval. Approval/rejection was not executed.",
-    );
+    pushCategory(categories, "approval", "simulated", "approvalManual");
   }
 
   // Flow eligibility simulation (no delivery)
   if (!validation.ok) {
-    pushCategory(
-      categories,
-      "flow",
-      "Flow eligibility",
-      "not_tested",
-      "Flow eligibility not evaluated because validation failed. No FlowOutbox rows or live triggers were created.",
-      "blocked",
-    );
+    pushCategory(categories, "flow", "not_tested", "flowBlocked", undefined, "blocked");
   } else {
     const wouldAuto =
       mode === "auto" ||
       (mode === "conditional" && simulatedDecision?.outcome === "approve");
-    const events = wouldAuto
-      ? "registration_submitted (then registration_approved if auto-approve succeeds — submitted before approved)"
-      : "registration_submitted";
-    pushCategory(
-      categories,
-      "flow",
-      "Flow eligibility",
-      "simulated",
-      `Predicted eligible events: ${events}. Shopify Flow was not executed and no FlowOutbox records were inserted.`,
-    );
+    pushCategory(categories, "flow", "simulated", wouldAuto ? "flowSubmittedThenApproved" : "flowSubmitted");
   }
 
   // File metadata simulation
   if (hasFile) {
     const metas = input.fileMeta || [];
     let fileOk = true;
-    let detail = "File upload fields present. Metadata-only simulation — signatures/malware not verified. No uploads performed.";
+    let fileDetail: { key: TestRegistrationDetailKey; params?: TestRegistrationDetailParams } = {
+      key: "filesSimulated",
+    };
     for (const raw of fields) {
       if (!raw || typeof raw !== "object") continue;
       const f = raw as Record<string, unknown>;
@@ -644,53 +624,35 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       const maxCount = typeof f.maxFileCount === "number" ? f.maxFileCount : 1;
       const maxMb = typeof f.maxFileSizeMb === "number" ? f.maxFileSizeMb : 5;
       const files = entry?.files || [];
+      const field = String(f.label || key);
       if (f.required === true && files.length === 0) {
         fileOk = false;
-        detail = `Missing simulated files for required upload field "${String(f.label || key)}".`;
+        fileDetail = { key: "filesMissing", params: { field } };
         break;
       }
       if (files.length > maxCount) {
         fileOk = false;
-        detail = `Too many simulated files for "${String(f.label || key)}" (max ${maxCount}).`;
+        fileDetail = { key: "filesTooMany", params: { field, max: maxCount } };
         break;
       }
       if (files.some((file) => file.size > maxMb * 1024 * 1024)) {
         fileOk = false;
-        detail = `Simulated file exceeds max size for "${String(f.label || key)}" (${maxMb} MB).`;
+        fileDetail = { key: "filesTooLarge", params: { field, maxMb } };
         break;
       }
     }
-    pushCategory(
-      categories,
-      "files",
-      "File upload configuration",
-      fileOk ? "simulated" : "failed",
-      detail,
-    );
+    pushCategory(categories, "files", fileOk ? "simulated" : "failed", fileDetail.key, fileDetail.params);
   } else {
-    pushCategory(
-      categories,
-      "files",
-      "File upload configuration",
-      "not_tested",
-      "No file upload fields configured.",
-    );
+    pushCategory(categories, "files", "not_tested", "filesNone");
   }
 
-  pushCategory(
-    categories,
-    "isolation",
-    "External side-effect isolation",
-    "passed",
-    "Test path did not create customers, registrations, metafields, emails, Flow events, uploads, or snapshots.",
-  );
+  pushCategory(categories, "isolation", "passed", "isolationPassed");
 
   pushCategory(
     categories,
     "config",
-    "Form configuration",
     graph.ok && !valCfgErrors.length ? "passed" : "failed",
-    `Testing ${input.source === "draft" ? "unsaved draft" : "saved"} configuration. No save or publish was performed.`,
+    input.source === "draft" ? "configDraft" : "configSaved",
   );
 
   const ok =

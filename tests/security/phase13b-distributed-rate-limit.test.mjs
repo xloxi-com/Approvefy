@@ -204,6 +204,28 @@ async function waitForDurableWindowRoom(db, windowSeconds, minRemainingMs) {
   }
 }
 
+/**
+ * Durable checks sample `Math.random()` to schedule an un-awaited, shop-scoped cleanup of expired
+ * buckets (~2% of calls). Pin the sample so that background delete cannot race explicit cleanup
+ * assertions: 0 forces the cleanup in, 0.999 keeps it out.
+ */
+async function withOpportunisticCleanupSample(sample, fn) {
+  const realRandom = Math.random;
+  Math.random = () => sample;
+  try {
+    return await fn();
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+async function countExpiredBuckets(db, shop) {
+  const rows = await db.$queryRaw`
+    SELECT count(*)::int AS n FROM "RateLimitBucket" WHERE shop = ${shop} AND "expiresAt" < NOW()
+  `;
+  return Number(rows[0].n);
+}
+
 test(
   "isolated staging PG: atomic concurrent increments, threshold, cleanup, tenant isolation",
   { skip: !stagingReady },
@@ -300,7 +322,9 @@ test(
       `;
       assert.ok(Number(updatedToLimit) >= 1, `expected seeded bucket update, got ${updatedToLimit}`);
 
-      const shopCheck = await durable.checkRegisterShopRateLimit({ shop: shopA, db });
+      const shopCheck = await withOpportunisticCleanupSample(0.999, () =>
+        durable.checkRegisterShopRateLimit({ shop: shopA, db }),
+      );
       assert.equal(shopCheck.allowed, false);
       assert.equal(shopCheck.reason, "limited");
       assert.ok(shopCheck.retryAfterSeconds >= 1);
@@ -311,17 +335,25 @@ test(
         WHERE shop = ${shopA}
       `;
       assert.ok(Number(expired) >= 1, `expected expired rows for cleanup, got ${expired}`);
+      assert.equal(await countExpiredBuckets(db, shopA), Number(expired));
       const cleaned = await durable.runRateLimitBucketCleanup({ shop: shopA, batchSize: 500, db });
-      assert.ok(cleaned.deleted >= 1, `expected cleanup deletes, got ${cleaned.deleted}`);
+      assert.equal(
+        cleaned.deleted,
+        Number(expired),
+        `expected cleanup to delete all ${expired} expired rows, got ${cleaned.deleted}`,
+      );
+      assert.equal(await countExpiredBuckets(db, shopA), 0);
 
       await durable.deleteRateLimitBucketsForShop(shopA, db);
       await durable.deleteRateLimitBucketsForShop(shopB, db);
 
-      const em = await durable.checkRegisterEmailRateLimit({
-        shop: emailShop,
-        email: "Unique.Buyer+tag@Synthetic.TEST",
-        db,
-      });
+      const em = await withOpportunisticCleanupSample(0.999, () =>
+        durable.checkRegisterEmailRateLimit({
+          shop: emailShop,
+          email: "Unique.Buyer+tag@Synthetic.TEST",
+          db,
+        }),
+      );
       assert.equal(em.allowed, true);
       const rows = await db.$queryRaw`SELECT "keyHash" FROM "RateLimitBucket" WHERE shop = ${emailShop}`;
       for (const row of rows) {
@@ -333,6 +365,58 @@ test(
       await durable.deleteRateLimitBucketsForShop(shopA, db).catch(() => {});
       await durable.deleteRateLimitBucketsForShop(shopB, db).catch(() => {});
       await durable.deleteRateLimitBucketsForShop(emailShop, db).catch(() => {});
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  "isolated staging PG: sampled opportunistic cleanup deletes only the checked shop's expired buckets in the background",
+  { skip: !stagingReady },
+  async () => {
+    process.env.APPROVEFY_DURABLE_RATE_LIMIT = "1";
+    process.env.APPROVEFY_RATE_LIMIT_PEPPER = "local-test-rate-limit-pepper-0123456789abcdef";
+    process.env.APPROVEFY_DEV_ENV = "local";
+    process.env.NODE_ENV = "development";
+
+    const db = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const runId = `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const shop = `rl-bg-${runId}.myshopify.com`.toLowerCase();
+    const otherShop = `rl-bg-other-${runId}.myshopify.com`.toLowerCase();
+    try {
+      const pepper = durable.resolveRateLimitPepper(process.env);
+      for (const s of [shop, otherShop]) {
+        const keyHash = durable.hmacRateLimitKey({ pepper: pepper.pepper, shop: s, scope: "register_shop", material: "old" });
+        const r = await durable.incrementDurableRateLimits(
+          [{ scope: "register_shop", keyHash, limit: 60, windowSeconds: 60 }],
+          { shop: s, db },
+        );
+        assert.equal(r.ok, true);
+      }
+      await db.$executeRaw`
+        UPDATE "RateLimitBucket" SET "expiresAt" = NOW() - interval '1 minute'
+        WHERE shop IN (${shop}, ${otherShop})
+      `;
+      assert.equal(await countExpiredBuckets(db, shop), 1);
+
+      // Sampled in: the check returns before its cleanup settles, so the delete races later queries.
+      const check = await withOpportunisticCleanupSample(0, () =>
+        durable.checkRegisterShopRateLimit({ shop, db }),
+      );
+      assert.equal(check.allowed, true);
+      const deadline = Date.now() + 10_000;
+      while ((await countExpiredBuckets(db, shop)) > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(await countExpiredBuckets(db, shop), 0, "background cleanup must remove expired buckets");
+      assert.equal(await countExpiredBuckets(db, otherShop), 1, "cleanup must stay shop-scoped");
+
+      // A later explicit cleanup therefore finds nothing — the race the main test now pins out.
+      const cleaned = await durable.runRateLimitBucketCleanup({ shop, batchSize: 500, db });
+      assert.equal(cleaned.deleted, 0);
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await durable.deleteRateLimitBucketsForShop(otherShop, db).catch(() => {});
       await db.$disconnect();
     }
   },
