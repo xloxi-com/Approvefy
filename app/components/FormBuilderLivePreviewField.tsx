@@ -334,7 +334,7 @@ function PreviewPhone({
 
   return (
     <div className="custom-phone-field approvefy-preview-phone">
-      <style>{PREVIEW_PHONE_CSS}</style>
+      <style dangerouslySetInnerHTML={{ __html: PREVIEW_PHONE_CSS }} />
       <div className="custom-phone-wrapper" style={phoneWrapperStyle}>
         <div className="custom-phone-country">
           <div className="custom-phone-country-face" aria-hidden="true">

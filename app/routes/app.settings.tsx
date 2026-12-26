@@ -2578,16 +2578,13 @@ type SettingsPageLoaderData = {
 };
 
 function SettingsRouteSkeleton() {
-    const adminUi = useAdminUiStrings();
     return (
-        <s-page heading={adminUi.settings} inlineSize="base">
-            <s-section>
-                <s-stack direction="inline" gap="small" alignItems="center">
-                    <s-spinner accessibilityLabel="Loading settings" />
-                    <s-text color="subdued">Loading settings...</s-text>
-                </s-stack>
-            </s-section>
-        </s-page>
+        <s-section>
+            <s-stack direction="inline" gap="small" alignItems="center">
+                <s-spinner accessibilityLabel="Loading settings" />
+                <s-text color="subdued">Loading settings...</s-text>
+            </s-stack>
+        </s-section>
     );
 }
 
@@ -2596,14 +2593,20 @@ export default function Settings() {
     // so React Router Single Fetch always has parent routeId `routes/app.settings`.
     const outlet = useOutlet();
     const raw = useLoaderData<typeof loader>();
+    const adminUi = useAdminUiStrings();
     if (outlet) return outlet;
     const { shopMeta, ...staticPart } = raw;
+    // One s-page outside the boundary: streamed content is parked in a hidden node before it
+    // replaces the fallback, so a page inside both would briefly mount two Page components.
     return (
-        <Suspense fallback={<SettingsRouteSkeleton />}>
-            <Await resolve={shopMeta}>
-                {(meta) => <SettingsPage data={{ ...staticPart, ...meta } as SettingsPageLoaderData} />}
-            </Await>
-        </Suspense>
+        <s-page heading={adminUi.settings} inlineSize="base">
+            <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
+            <Suspense fallback={<SettingsRouteSkeleton />}>
+                <Await resolve={shopMeta}>
+                    {(meta) => <SettingsPage data={{ ...staticPart, ...meta } as SettingsPageLoaderData} />}
+                </Await>
+            </Suspense>
+        </s-page>
     );
 }
 
@@ -3667,8 +3670,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     });
                 }}
             />
-            <s-page heading={adminUi.settings} inlineSize="base">
-                <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
                 <form
                     id={SETTINGS_FORM_ID}
                     ref={settingsFormRef}
@@ -4220,7 +4221,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     </s-query-container>
                 </s-stack>
                 </form>
-            </s-page>
         </>
     );
 }

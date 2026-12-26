@@ -18,7 +18,7 @@ function readPreviewCss() {
 test("1. Form Builder phone preview injects scoped unified phone stylesheet", () => {
   const { src } = readPreviewCss();
   assert.match(src, /className="custom-phone-field approvefy-preview-phone"/);
-  assert.match(src, /<style>\{PREVIEW_PHONE_CSS\}<\/style>/);
+  assert.match(src, /<style dangerouslySetInnerHTML=\{\{ __html: PREVIEW_PHONE_CSS \}\} \/>/);
   assert.match(src, /custom-phone-country-face/);
   assert.match(src, /custom-phone-country-select/);
   assert.match(src, /data-approvefy-phone-dial-display|custom-phone-country-dial/);

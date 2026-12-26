@@ -719,7 +719,7 @@ export function EmailCustomizerWorkspace({
       {planLocked ? <s-banner tone="warning">{ecUi.upgradeSmtpRequired}</s-banner> : null}
       <s-query-container>
         {/* Polaris has no sticky prop. Keep the live preview in view on wide layouts. */}
-        <style>{`
+        <style dangerouslySetInnerHTML={{ __html: `
           .email-customizer-preview-sticky {
             min-width: 0;
             max-width: 100%;
@@ -740,7 +740,7 @@ export function EmailCustomizerWorkspace({
               align-self: start;
             }
           }
-        `}</style>
+        ` }} />
         <s-grid gridTemplateColumns="@container (inline-size > 800px) 1fr 1fr, 1fr" gap="small" alignItems="start">
           {editor}
           <div className="email-customizer-preview-sticky">{preview}</div>

@@ -3631,7 +3631,7 @@ export default function FormBuilder() {
                           branch (e.g. minmax(0, 1fr) breaks parsing into 1fr).
                           Retained CSS: sticky preview rail (Polaris has no sticky prop).
                         */}
-                        <style>{`
+                        <style dangerouslySetInnerHTML={{ __html: `
                           @media (min-width: 641px) {
                             .fb-preview-sticky {
                               position: sticky;
@@ -3645,7 +3645,7 @@ export default function FormBuilder() {
                             min-width: 0;
                             max-width: 100%;
                           }
-                        `}</style>
+                        ` }} />
                         <s-stack gap="base">
                             {/*
                               Two independent Polaris buttons (not s-button-group):

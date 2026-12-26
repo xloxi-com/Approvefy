@@ -404,4 +404,14 @@ describe("embedded Form Builder navigation and auth recovery", () => {
     assert.doesNotMatch(formConfig, /href=\{`\/app\/form-builder/);
     assert.match(formConfig, /mergeEmbedParamsForAppHref/);
   });
+
+  test("customer detail: unknown or deleted id renders not-found instead of a 500", () => {
+    const src = read("app/routes/app.customers.$id.tsx");
+    // The loader reports failures as { errorKey }; guards written for { error } let the page read
+    // registration fields off the error payload during render.
+    assert.match(src, /\| \{ errorKey: "missingIdOrShop" \| "customerNotFound" \| "loadDetailsFailed" \}/);
+    assert.doesNotMatch(src, /"error" in data/);
+    assert.doesNotMatch(src, /return \{ error:/);
+    assert.match(src, /if \(!data \|\| "errorKey" in data\) \{/);
+  });
 });

@@ -909,7 +909,7 @@ function RichTextEditorInner(
 
       {helpText ? (typeof helpText === "string" ? <s-text color="subdued">{helpText}</s-text> : helpText) : null}
 
-      <style>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         .approvefy-rte-shell {
           border: 1px solid var(--p-color-border, #c9cccf);
           border-radius: var(--p-border-radius-200, 8px);
@@ -1023,7 +1023,7 @@ function RichTextEditorInner(
         .approvefy-rte .approvefy-rte__content h2 { font-size: 1.25rem; }
         .approvefy-rte .tiptap h3,
         .approvefy-rte .approvefy-rte__content h3 { font-size: 1.1rem; }
-      `}</style>
+      ` }} />
     </s-stack>
   );
 }

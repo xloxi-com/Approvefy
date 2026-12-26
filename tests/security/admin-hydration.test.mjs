@@ -58,6 +58,14 @@ describe("Admin SSR/hydration stability (React #418/#425/#423)", () => {
     }
   });
 
+  test("style elements never take CSS as a text child", () => {
+    // SSR HTML-escapes text children (`"` → `&quot;`, `>` → `&gt;`) but <style> is raw text, so the
+    // browser keeps the entities and hydration sees different text.
+    for (const rel of adminTsx) {
+      assert.doesNotMatch(read(rel), /<style>\s*\{/, rel);
+    }
+  });
+
   test("form builder row ids come from the loader, not from render", () => {
     const src = read("app/routes/app.form-builder.tsx");
     const loaderStart = src.indexOf("export const loader");

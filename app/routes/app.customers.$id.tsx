@@ -130,7 +130,7 @@ type AuditLogItem = {
 };
 
 type LoaderData =
-  | { error: string }
+  | { errorKey: "missingIdOrShop" | "customerNotFound" | "loadDetailsFailed" }
   | (Omit<RegistrationLite, "createdAt" | "reviewedAt" | "approvalVerifiedAt" | "approvalLeaseExpiresAt"> & {
       id: string;
       createdAt: string;
@@ -356,7 +356,7 @@ type RegistrationFormState = {
 };
 
 function buildCustomDataValuesFromLoader(
-  data: Exclude<LoaderData, { error: string }>,
+  data: Exclude<LoaderData, { errorKey: string }>,
 ): Record<string, string> {
   const cd =
     data.customData && typeof data.customData === "object" && !Array.isArray(data.customData)
@@ -404,7 +404,7 @@ function buildCustomDataValuesFromLoader(
 }
 
 function resolveNewsletterAdminField(
-  data: Exclude<LoaderData, { error: string }>,
+  data: Exclude<LoaderData, { errorKey: string }>,
 ): Extract<RegistrationDetailLayoutItem, { kind: "field" }> {
   const fromLayout = data.registrationLayout.find(
     (item) => item.kind === "field" && item.fieldType === "newsletter",
@@ -439,7 +439,7 @@ function resolveNewsletterAdminField(
 }
 
 function registrationFormStateFromLoader(data: LoaderData): RegistrationFormState {
-  if ("error" in data) {
+  if ("errorKey" in data) {
     return {
       firstName: "",
       lastName: "",
@@ -464,7 +464,7 @@ function registrationFormStateFromLoader(data: LoaderData): RegistrationFormStat
 }
 
 function registrationLoaderRevision(data: LoaderData): string {
-  if ("error" in data) return "";
+  if ("errorKey" in data) return "";
   return [
     data.id,
     data.firstName ?? "",
@@ -1113,7 +1113,7 @@ export default function CustomerDetailPage() {
     const errMsg = mapActionMessage(actionData as Parameters<typeof mapActionMessage>[0]);
     if (errMsg) {
       setSaveBanner({ tone: "critical", message: errMsg });
-      if (!("error" in data)) {
+      if (!("errorKey" in data)) {
         setStatus(data.status ?? "pending");
       }
     }
@@ -1125,7 +1125,7 @@ export default function CustomerDetailPage() {
     return () => window.clearTimeout(timer);
   }, [saveBanner]);
 
-  const activeRegistrationParamId = !("error" in data) && typeof data.id === "string" ? data.id : "";
+  const activeRegistrationParamId = !("errorKey" in data) && typeof data.id === "string" ? data.id : "";
 
   const buildAuthenticatedFileProxyUrl = useCallback(
     (rawUrl: string, fileName: string, inline = false) => {
@@ -1173,7 +1173,7 @@ export default function CustomerDetailPage() {
   const [customDataValues, setCustomDataValues] = useState<Record<string, string>>(
     initialFormState.customDataValues,
   );
-  const initialB2b = !("error" in data) && data.b2bCompanySettings ? data.b2bCompanySettings : null;
+  const initialB2b = !("errorKey" in data) && data.b2bCompanySettings ? data.b2bCompanySettings : null;
   const [b2bPaymentTerms, setB2bPaymentTerms] = useState(initialB2b?.paymentTermsTemplateId ?? "");
   const [b2bEditableShipping, setB2bEditableShipping] = useState(
     initialB2b?.editableShippingAddress ?? false,
@@ -1192,34 +1192,34 @@ export default function CustomerDetailPage() {
   const [selectedCompanyOption, setSelectedCompanyOption] = useState<string>("create_separate");
   const [activeSubmitAction, setActiveSubmitAction] = useState<"save" | "approve" | "reject" | null>(null);
   const lastSyncedLoaderRevisionRef = useRef<string | null>(
-    "error" in data ? null : registrationLoaderRevision(data),
+    "errorKey" in data ? null : registrationLoaderRevision(data),
   );
   const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
-    if ("error" in data) return;
+    if ("errorKey" in data) return;
     const registrationId = data.id;
     if (!registrationId) return;
     activityFetcher.load(`/app/api/customer-activity?id=${encodeURIComponent(registrationId)}`);
     // Load audit history after the essential registration payload is on screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, ["error" in data ? "" : data.id]);
+  }, ["errorKey" in data ? "" : data.id]);
 
   useEffect(() => {
-    if ("error" in data || !data.isCompanyRegistration) return;
+    if ("errorKey" in data || !data.isCompanyRegistration) return;
     paymentTermsFetcher.load("/app/api/payment-terms");
     // Payment terms templates are only required for company registrations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, ["error" in data ? false : data.isCompanyRegistration]);
+  }, ["errorKey" in data ? false : data.isCompanyRegistration]);
 
   const activityLogs =
-    "error" in data
+    "errorKey" in data
       ? []
       : activityFetcher.data?.ok
         ? activityFetcher.data.logs || []
         : data.recentAuditLogs || [];
   const paymentTermsOptions = (() => {
-    if ("error" in data) return [];
+    if ("errorKey" in data) return [];
     const loaded = paymentTermsFetcher.data?.ok ? paymentTermsFetcher.data.options || [] : data.paymentTermsOptions;
     const saved = data.b2bCompanySettings?.paymentTermsTemplateId || "";
     if (saved && !loaded.some((opt) => opt.value === saved)) {
@@ -1256,7 +1256,7 @@ export default function CustomerDetailPage() {
   }, [navigation.state]);
 
   useEffect(() => {
-    if ("error" in data) return;
+    if ("errorKey" in data) return;
 
     const revision = registrationLoaderRevision(data);
     if (lastSyncedLoaderRevisionRef.current === revision) return;
@@ -1282,7 +1282,7 @@ export default function CustomerDetailPage() {
   }, [data]);
 
   const hasUnsavedChanges = useMemo(() => {
-    if (!lastSyncedLoaderRevisionRef.current || "error" in data) return false;
+    if (!lastSyncedLoaderRevisionRef.current || "errorKey" in data) return false;
 
     const baseEqual =
       firstName === (data.firstName ?? "") &&
@@ -1341,7 +1341,7 @@ export default function CustomerDetailPage() {
   ]);
 
   const handleDiscard = useCallback(() => {
-    if ("error" in data) return;
+    if ("errorKey" in data) return;
     const next = registrationFormStateFromLoader(data);
     setFirstName(next.firstName);
     setLastName(next.lastName);
@@ -1368,7 +1368,7 @@ export default function CustomerDetailPage() {
   };
 
   const registrationValidationError = useMemo(() => {
-    if ("error" in data) return null;
+    if ("errorKey" in data) return null;
     return validateRegistrationFormFields({
       firstName,
       lastName,
@@ -1396,9 +1396,9 @@ export default function CustomerDetailPage() {
     [isSaving, registrationValidationError, phone],
   );
 
-  const persistedStatus = "error" in data ? "pending" : (data.status ?? "pending");
+  const persistedStatus = "errorKey" in data ? "pending" : (data.status ?? "pending");
   const approvalStatusDesc = useMemo(() => {
-    if ("error" in data) {
+    if ("errorKey" in data) {
       return describeApprovalStatusForAdmin({
         status: "pending",
         approvalState: "pending",
@@ -1422,7 +1422,7 @@ export default function CustomerDetailPage() {
   );
   const isActionLocked = isSaving || isWorkflowBusy || approvalStatusDesc.isOperationActive;
   const detailRowActions = useMemo(() => {
-    if ("error" in data) return [];
+    if ("errorKey" in data) return [];
     return planCustomerListRowActions({
       canApprove: approvalStatusDesc.canApprove,
       canRejectOrRevoke: approvalStatusDesc.canRejectOrRevoke,
@@ -1446,7 +1446,7 @@ export default function CustomerDetailPage() {
   }, []);
 
   const useLegacyRegistrationLayout = useMemo(() => {
-    if (!data || "error" in data) return true;
+    if (!data || "errorKey" in data) return true;
     return data.registrationLayout.length === 0;
   }, [data]);
 
@@ -1454,7 +1454,7 @@ export default function CustomerDetailPage() {
     RegistrationDetailLayoutItem,
     { kind: "field" }
   > | null => {
-    if (!data || "error" in data) return null;
+    if (!data || "errorKey" in data) return null;
     return resolveNewsletterAdminField(data);
   }, [data]);
 
@@ -1621,7 +1621,7 @@ export default function CustomerDetailPage() {
   };
 
   const renderOneCustomDataEntry = (key: string, value: unknown) => {
-    if (!data || "error" in data) return null;
+    if (!data || "errorKey" in data) return null;
     const { fileList, isFileField, plainText } = parseCustomDataValueForAdmin(value);
     const label = data.customDataLabels?.[key] ?? key.replace(/_/g, " ");
 
@@ -1745,7 +1745,7 @@ export default function CustomerDetailPage() {
     );
   };
 
-  if (!data || "error" in data || "errorKey" in data) {
+  if (!data || "errorKey" in data) {
     return (
       <CustomerPageFrame>
         <s-page heading={adminUi.customerDetails} inlineSize="base">
