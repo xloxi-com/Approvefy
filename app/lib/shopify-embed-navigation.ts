@@ -161,6 +161,9 @@ export function mergeEmbedParamsPreservingBilling(
     return qs ? `${pathname}?${qs}` : pathname;
 }
 
+/** Session tokens expire within a minute; never copy them onto in-app URLs. */
+const CLIENT_NAV_SEARCH_PARAM_DROP = new Set(["id_token", "shopify-reload"]);
+
 /**
  * Builds a relative path (`/app/...`) with the same embed context as the current page.
  * Use with React Router `navigate()`, not `<a href="/app/foo">`.
@@ -168,7 +171,9 @@ export function mergeEmbedParamsPreservingBilling(
 export function mergeEmbedParamsForAppPath(pathname: string, currentSearchParams: URLSearchParams): string {
     const next = new URLSearchParams();
     currentSearchParams.forEach((value, key) => {
-        if (!APP_NAV_SEARCH_PARAM_DROP.has(key)) next.append(key, value);
+        if (!APP_NAV_SEARCH_PARAM_DROP.has(key) && !CLIENT_NAV_SEARCH_PARAM_DROP.has(key)) {
+            next.append(key, value);
+        }
     });
     try {
         if (!next.get("host") && typeof sessionStorage !== "undefined") {
@@ -184,4 +189,66 @@ export function mergeEmbedParamsForAppPath(pathname: string, currentSearchParams
     }
     const qs = next.toString();
     return qs ? `${pathname}?${qs}` : pathname;
+}
+
+/** Same as mergeEmbedParamsForAppPath, but keeps route params already present in `target`. */
+export function mergeEmbedParamsForAppHref(target: string, currentSearchParams: URLSearchParams): string {
+    const qIndex = target.indexOf("?");
+    const pathname = qIndex >= 0 ? target.slice(0, qIndex) : target;
+    const embedded = mergeEmbedParamsForAppPath(pathname, currentSearchParams);
+    if (qIndex < 0) return embedded;
+    const eq = embedded.indexOf("?");
+    const merged = new URLSearchParams(eq >= 0 ? embedded.slice(eq + 1) : "");
+    new URLSearchParams(target.slice(qIndex + 1)).forEach((value, key) => {
+        merged.set(key, value);
+    });
+    const qs = merged.toString();
+    return qs ? `${pathname}?${qs}` : pathname;
+}
+
+/**
+ * Document URL that re-enters Shopify's embedded auth (bounce page → fresh `id_token`).
+ * Returns null when the shop is unknown; the App Bridge script then owns recovery.
+ */
+export function buildEmbeddedReloadUrl(input: {
+    pathname: string;
+    search: string;
+    bridgeShop?: string | null;
+    bridgeHost?: string | null;
+    storedHost?: string | null;
+}): string | null {
+    const params = new URLSearchParams(input.search);
+    CLIENT_NAV_SEARCH_PARAM_DROP.forEach((key) => params.delete(key));
+    const shop = (params.get("shop") || input.bridgeShop || "").trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
+    const host = resolveEmbedHost({
+        fromUrl: params.get("host"),
+        fromBridge: input.bridgeHost,
+        fromStorage: input.storedHost,
+        shop,
+    });
+    params.set("shop", shop);
+    if (host) params.set("host", host);
+    params.set("embedded", "1");
+    return `${input.pathname}?${params.toString()}`;
+}
+
+export const EMBED_RECOVERY_STORAGE_KEY = "approvefy_embed_session_recovery";
+/** One automatic reload per URL within this window prevents reload loops. */
+export const EMBED_RECOVERY_WINDOW_MS = 30_000;
+
+export function shouldAttemptEmbeddedRecovery(
+    target: string,
+    previous: string | null,
+    now: number,
+): boolean {
+    if (!previous) return true;
+    try {
+        const parsed = JSON.parse(previous) as { target?: unknown; at?: unknown };
+        if (parsed.target !== target) return true;
+        const at = typeof parsed.at === "number" ? parsed.at : 0;
+        return now - at > EMBED_RECOVERY_WINDOW_MS;
+    } catch {
+        return true;
+    }
 }

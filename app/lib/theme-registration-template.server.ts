@@ -6,6 +6,8 @@ import { WORKERS_REGISTRATION_PAGE_TEMPLATE } from "./workers-bundled-assets.gen
 import { REGISTRATION_PAGE_HANDLE } from "./registration-page.constants";
 import {
   blockTypeMatchesApprovefyBlock,
+  currentThemeAppIdentity,
+  parseAppBlockType,
   REGISTRATION_FORM_BLOCK_HANDLE,
   THEME_EXTENSION_HANDLE,
 } from "./theme-extension-setup-status";
@@ -77,12 +79,13 @@ function registrationFormBlockType(explicitType?: string | null): string {
   if (fromTheme && blockTypeMatchesApprovefyBlock(fromTheme, REGISTRATION_FORM_BLOCK_HANDLE)) {
     return fromTheme;
   }
-  const apiKey = (process.env.SHOPIFY_API_KEY || "").trim();
+  const { appHandle, apiKey } = currentThemeAppIdentity();
+  const appSegment = appHandle || apiKey || "";
   const extensionUid =
     (process.env.SHOPIFY_REGISTRATION_EXTENSION_UID || "").trim() ||
     DEFAULT_REGISTRATION_EXTENSION_UID;
-  if (apiKey && extensionUid) {
-    return `shopify://apps/${apiKey}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}/${extensionUid}`;
+  if (appSegment && extensionUid) {
+    return `shopify://apps/${appSegment}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}/${extensionUid}`;
   }
   return `shopify://apps/${THEME_EXTENSION_HANDLE}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}`;
 }
@@ -247,8 +250,8 @@ function removeRegistrationFormBlocksFromSections(
       const blockType =
         block && typeof block === "object" ? (block as { type?: string }).type : undefined;
       if (
-        blockId === REGISTRATION_FORM_BLOCK_ID ||
-        (typeof blockType === "string" && blockType.includes(REGISTRATION_FORM_BLOCK_HANDLE))
+        blockTypeMatchesApprovefyBlock(blockType, REGISTRATION_FORM_BLOCK_HANDLE) ||
+        (blockId === REGISTRATION_FORM_BLOCK_ID && !parseAppBlockType(blockType))
       ) {
         removeIds.push(blockId);
       }
@@ -509,8 +512,7 @@ function registrationFormBlockPlacement(raw: string): "apps" | "main" | "none" {
     for (const [sectionKey, section] of Object.entries(sections)) {
       if (!section?.blocks) continue;
       const hasBlock = Object.values(section.blocks).some(
-        (block) =>
-          typeof block?.type === "string" && block.type.includes(REGISTRATION_FORM_BLOCK_HANDLE),
+        (block) => blockTypeMatchesApprovefyBlock(block?.type, REGISTRATION_FORM_BLOCK_HANDLE),
       );
       if (!hasBlock) continue;
       if (section.type === "apps") {
@@ -546,7 +548,7 @@ function stripRegistrationFormBlocksFromTemplate(pageJsonRaw: string): string | 
       if (!section?.blocks) continue;
       const removeIds: string[] = [];
       for (const [blockId, block] of Object.entries(section.blocks)) {
-        if (typeof block?.type === "string" && block.type.includes(REGISTRATION_FORM_BLOCK_HANDLE)) {
+        if (blockTypeMatchesApprovefyBlock(block?.type, REGISTRATION_FORM_BLOCK_HANDLE)) {
           removeIds.push(blockId);
         }
       }

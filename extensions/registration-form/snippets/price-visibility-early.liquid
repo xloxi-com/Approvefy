@@ -1,17 +1,19 @@
 {% liquid
 assign pv = nil
-if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.price_visibility != blank
-assign pv = shop.metafields.approvefy.price_visibility.value
-if pv == blank
-assign pv = shop.metafields.approvefy.price_visibility
-endif
-endif
-if pv == blank and app and app.metafields
+assign pv_app_owned = false
+if app and app.metafields
 if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].price_visibility != blank
+assign pv_app_owned = true
 assign pv = app.metafields['$app:approvefy'].price_visibility.value
 if pv == blank
 assign pv = app.metafields['$app:approvefy'].price_visibility
 endif
+endif
+endif
+if pv_app_owned == false and shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.price_visibility != blank
+assign pv = shop.metafields.approvefy.price_visibility.value
+if pv == blank
+assign pv = shop.metafields.approvefy.price_visibility
 endif
 endif
 assign pv_enabled = false

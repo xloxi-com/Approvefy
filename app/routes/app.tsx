@@ -27,6 +27,7 @@ import { authenticate } from "../shopify.server";
 import { timeAsync } from "../lib/request-timing.server";
 
 import { AppErrorPage } from "../components/AppErrorPage";
+import { ShopifyAuthBoundary } from "../components/ShopifyAuthBoundary";
 import { CrispChatWidget } from "../components/CrispChatWidget";
 import { shouldUseShopifyBoundary } from "../lib/route-error";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
@@ -252,7 +253,7 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    return boundary.error(error);
+    return <ShopifyAuthBoundary error={error} />;
   }
 
   return <AppErrorPage error={error} />;

@@ -1,8 +1,8 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { useLoaderData, useActionData, useNavigation, useNavigate, Form, useFetcher, redirect, useRouteError } from "react-router";
 import { AppErrorPage } from "../components/AppErrorPage";
+import { ShopifyAuthBoundary } from "../components/ShopifyAuthBoundary";
 import { shouldUseShopifyBoundary } from "../lib/route-error";
-import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
@@ -2953,7 +2953,7 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    return boundary.error(error);
+    return <ShopifyAuthBoundary error={error} />;
   }
 
   return <CustomerDetailErrorPage error={error} />;

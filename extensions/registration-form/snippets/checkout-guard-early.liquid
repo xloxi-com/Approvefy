@@ -2,14 +2,18 @@
 assign intercept_guests = false
 assign intercept_logged_in = false
 assign guard = nil
-if shop and shop.metafields and shop.metafields.approvefy
-assign guard = shop.metafields.approvefy.checkout_guard.value
-endif
-if guard == blank and app and app.metafields
+assign guard_app_owned = false
+if app and app.metafields
+if app.metafields["$app:approvefy"] != blank and app.metafields["$app:approvefy"].checkout_guard != blank
+assign guard_app_owned = true
 assign guard = app.metafields["$app:approvefy"].checkout_guard.value
-if guard == blank
+elsif app.metafields.approvefy != blank and app.metafields.approvefy.checkout_guard != blank
+assign guard_app_owned = true
 assign guard = app.metafields.approvefy.checkout_guard.value
 endif
+endif
+if guard_app_owned == false and shop and shop.metafields and shop.metafields.approvefy
+assign guard = shop.metafields.approvefy.checkout_guard.value
 endif
 # Admin checkout_guard metafield is authoritative when present (including explicit false).
 # Legacy theme embed flags apply only when no metafield snapshot exists yet.

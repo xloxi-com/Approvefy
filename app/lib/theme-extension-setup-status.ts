@@ -63,19 +63,66 @@ export function parseThemeExtensionSetupStatus(extensions: unknown[]): ThemeExte
   return result;
 }
 
-export function blockTypeMatchesApprovefyBlock(type: unknown, blockHandle: string): boolean {
-  if (typeof type !== "string") return false;
-  const t = type.toLowerCase();
-  const handle = blockHandle.toLowerCase();
-  const ext = THEME_EXTENSION_HANDLE.toLowerCase();
+/**
+ * Theme JSON stores app blocks as `shopify://apps/{app-handle}/blocks/{block-handle}/{extension-uid}`.
+ * Several Approvefy apps (production/local `approvefy`, hosted `approvefy-preview`) can be installed
+ * on one store with identical block handles, so only the app segment identifies the owner.
+ */
+export type ThemeAppIdentity = {
+  appHandle?: string | null;
+  apiKey?: string | null;
+};
 
-  if (t.includes(`apps/${ext}/blocks/${handle}`)) return true;
+export type ParsedAppBlockType = {
+  appSegment: string;
+  blockHandle: string;
+  extensionUid: string | null;
+};
 
-  const apiKey = (typeof process !== "undefined" ? process.env.SHOPIFY_API_KEY : "") || "";
-  if (apiKey && t.includes(`apps/${apiKey.toLowerCase()}/blocks/${handle}`)) return true;
+const APP_BLOCK_TYPE_RE = /^shopify:\/\/apps\/([^/]+)\/blocks\/([^/]+)(?:\/([^/]+))?\/?$/i;
 
-  if (t.startsWith("shopify://apps/") && t.includes(`/blocks/${handle}`)) return true;
+export function parseAppBlockType(type: unknown): ParsedAppBlockType | null {
+  if (typeof type !== "string") return null;
+  const match = APP_BLOCK_TYPE_RE.exec(type.trim());
+  if (!match) return null;
+  return {
+    appSegment: match[1].toLowerCase(),
+    blockHandle: match[2].toLowerCase(),
+    extensionUid: match[3] ? match[3].toLowerCase() : null,
+  };
+}
 
+let resolvedAppHandle: string | null = null;
+
+/** Records `currentAppInstallation.app.handle` (constant for a deployment's API key). */
+export function setResolvedThemeAppHandle(handle: unknown): void {
+  const normalized = normalizeHandle(handle);
+  if (normalized) resolvedAppHandle = normalized;
+}
+
+export function resetResolvedThemeAppHandleForTests(): void {
+  resolvedAppHandle = null;
+}
+
+export function currentThemeAppIdentity(): ThemeAppIdentity {
+  const env = typeof process !== "undefined" ? process.env : undefined;
+  return {
+    appHandle: resolvedAppHandle || normalizeHandle(env?.SHOPIFY_APP_HANDLE) || null,
+    apiKey: normalizeHandle(env?.SHOPIFY_API_KEY) || null,
+  };
+}
+
+export function blockTypeMatchesApprovefyBlock(
+  type: unknown,
+  blockHandle: string,
+  identity: ThemeAppIdentity = currentThemeAppIdentity(),
+): boolean {
+  const parsed = parseAppBlockType(type);
+  if (!parsed || parsed.blockHandle !== blockHandle.toLowerCase()) return false;
+  const appHandle = normalizeHandle(identity.appHandle);
+  const apiKey = normalizeHandle(identity.apiKey);
+  if (appHandle && parsed.appSegment === appHandle) return true;
+  if (apiKey && parsed.appSegment === apiKey) return true;
   return false;
 }
 

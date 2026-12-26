@@ -3,6 +3,7 @@ import {
   APP_EMBED_BLOCK_HANDLE,
   blockTypeMatchesApprovefyBlock,
   REGISTRATION_FORM_BLOCK_HANDLE,
+  setResolvedThemeAppHandle,
 } from "./theme-extension-setup-status";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
 import {
@@ -113,6 +114,11 @@ function hasActiveAppEmbed(settingsData: Record<string, unknown> | null): boolea
 
 const MAIN_THEME_SETUP_FILES_QUERY = `#graphql
   query ApprovefyMainThemeSetupFiles {
+    currentAppInstallation {
+      app {
+        handle
+      }
+    }
     themes(first: 1, roles: [MAIN]) {
       nodes {
         id
@@ -173,6 +179,7 @@ export function invalidateThemeSetupStatusCache(shop: string): void {
   if (!key) return;
   invalidateCache(shopKey(key, "themeSetupStatus"));
   invalidateCache(shopKey(key, "themeSetupStatus:v2"));
+  invalidateCache(shopKey(key, "themeSetupStatus:v3"));
   clearRequestInflight("theme-setup", key);
   clearRequestInflight("theme-setup", "__session__");
 }
@@ -187,7 +194,7 @@ export async function getThemeSetupStatus(
 ): Promise<ThemeSetupStatus> {
   const shopKeyNorm = (shop || "").trim().toLowerCase();
   if (shopKeyNorm) {
-    const cached = getCache<ThemeSetupStatus>(shopKey(shopKeyNorm, "themeSetupStatus:v2"));
+    const cached = getCache<ThemeSetupStatus>(shopKey(shopKeyNorm, "themeSetupStatus:v3"));
     if (cached) return cached;
   }
 
@@ -196,7 +203,7 @@ export async function getThemeSetupStatus(
   return dedupeRequestInflight("theme-setup", inflightKey, async () => {
     const status = await fetchThemeSetupStatus(admin);
     if (shopKeyNorm) {
-      setCache(shopKey(shopKeyNorm, "themeSetupStatus:v2"), status, CACHE_TTL.themeSetupStatus);
+      setCache(shopKey(shopKeyNorm, "themeSetupStatus:v3"), status, CACHE_TTL.themeSetupStatus);
     }
     return status;
   });
@@ -218,6 +225,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
     const res = await admin.graphql(MAIN_THEME_SETUP_FILES_QUERY);
     const json = (await res.json()) as {
       data?: {
+        currentAppInstallation?: { app?: { handle?: string } };
         themes?: {
           nodes?: Array<{
             id?: string;
@@ -240,6 +248,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
       return denied ? fallback : { ...fallback, themeCheckAvailable: true };
     }
 
+    setResolvedThemeAppHandle(json.data?.currentAppInstallation?.app?.handle);
     const themeNodes = json.data?.themes?.nodes ?? [];
     if (!themeNodes.length) {
       return { ...fallback, themeCheckAvailable: true };

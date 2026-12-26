@@ -1,15 +1,18 @@
 {%- liquid
 assign href = ''
 assign guard = nil
-if shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.checkout_guard != blank
-assign guard = shop.metafields.approvefy.checkout_guard.value
-endif
-if guard == blank and app and app.metafields
+assign guard_app_owned = false
+if app and app.metafields
 if app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].checkout_guard != blank
+assign guard_app_owned = true
 assign guard = app.metafields['$app:approvefy'].checkout_guard.value
 elsif app.metafields.approvefy != blank and app.metafields.approvefy.checkout_guard != blank
+assign guard_app_owned = true
 assign guard = app.metafields.approvefy.checkout_guard.value
 endif
+endif
+if guard_app_owned == false and shop and shop.metafields and shop.metafields.approvefy and shop.metafields.approvefy.checkout_guard != blank
+assign guard = shop.metafields.approvefy.checkout_guard.value
 endif
 if guard != blank and guard.guestCheckoutRedirectUrl != blank
 assign href = guard.guestCheckoutRedirectUrl | strip

@@ -6,7 +6,8 @@ import {
     getFormConfigUiStrings,
 } from "../lib/form-config-ui-i18n";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation, useFetcher } from "react-router";
+import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation, useFetcher, useSearchParams } from "react-router";
+import { mergeEmbedParamsForAppHref } from "../lib/shopify-embed-navigation";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -479,6 +480,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return { success: false };
 };
 
+function formBuilderPath(formId: string, searchParams: URLSearchParams): string {
+    return mergeEmbedParamsForAppHref(
+        `/app/form-builder?formId=${encodeURIComponent(formId)}`,
+        searchParams,
+    );
+}
+
 function FormUpgradeBanner({
     requiredPlan,
     message,
@@ -558,6 +566,11 @@ function FormConfigDataView({
     ui,
     ioUi,
 }: FormConfigDataViewProps) {
+    const [searchParams] = useSearchParams();
+    const formBuilderHref = useCallback(
+        (formId: string) => formBuilderPath(formId, searchParams),
+        [searchParams],
+    );
     const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
     const selectableIds = useMemo(
         () => forms.filter((f) => !f.lockedByPlan).map((f) => f.id),
@@ -769,12 +782,10 @@ function FormConfigDataView({
                                                     <s-text>{form.name}</s-text>
                                                 ) : (
                                                     <s-link
-                                                        href={`/app/form-builder?formId=${encodeURIComponent(form.id)}`}
+                                                        href={formBuilderHref(form.id)}
                                                         onClick={(e) => {
                                                             e.preventDefault();
-                                                            navigate(
-                                                                `/app/form-builder?formId=${encodeURIComponent(form.id)}`,
-                                                            );
+                                                            navigate(formBuilderHref(form.id));
                                                         }}
                                                     >
                                                         {form.name}
@@ -834,11 +845,7 @@ function FormConfigDataView({
                                                             : ui.editFormAria
                                                     }
                                                     disabled={form.lockedByPlan}
-                                                    onClick={() =>
-                                                        navigate(
-                                                            `/app/form-builder?formId=${encodeURIComponent(form.id)}`,
-                                                        )
-                                                    }
+                                                    onClick={() => navigate(formBuilderHref(form.id))}
                                                 />
                                                 <s-button
                                                     variant="tertiary"
@@ -922,6 +929,9 @@ export default function FormConfig() {
         code?: string;
     }>();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const searchParamsRef = useRef(searchParams);
+    searchParamsRef.current = searchParams;
     const submit = useSubmit();
     const navigation = useNavigation();
     const revalidator = useRevalidator();
@@ -1066,7 +1076,7 @@ export default function FormConfig() {
             setSelectedTemplateId("blank");
             setPreviewTemplateId(null);
             shopify.toast.show(templateUi.formCreatedToast);
-            navigate(`/app/form-builder?formId=${encodeURIComponent(actionData.createdFormId)}`);
+            navigate(formBuilderPath(actionData.createdFormId, searchParamsRef.current));
         } else if (actionData?.success && actionData?.importedFormId) {
             importInFlightRef.current = false;
             lastImportIdempotencyKeyRef.current = null;
@@ -1077,7 +1087,7 @@ export default function FormConfig() {
             setImportFileSizeBytes(null);
             setImportErrors([]);
             shopify.toast.show(ioUi.importSuccessToast);
-            navigate(`/app/form-builder?formId=${encodeURIComponent(actionData.importedFormId)}`);
+            navigate(formBuilderPath(actionData.importedFormId, searchParamsRef.current));
         } else if (actionData?.success && actionData?.exported && actionData.exportJson) {
             try {
                 const blob = new Blob([actionData.exportJson], { type: "application/json" });

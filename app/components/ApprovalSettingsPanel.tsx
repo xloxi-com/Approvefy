@@ -1,4 +1,6 @@
 import { useMemo, useState, type Dispatch, type SetStateAction, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
+import { mergeEmbedParamsForAppHref } from "../lib/shopify-embed-navigation";
 import type { CustomerApprovalSettings } from "../routes/app.settings";
 import {
   getApprovalCustomerMessageMeta,
@@ -187,6 +189,7 @@ export function ApprovalSettingsPanel({
 }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [searchParams] = useSearchParams();
 
   const ui = useMemo(
     () => getSettingsApprovalUiStrings(adminUiLanguage || "en"),
@@ -472,7 +475,9 @@ export function ApprovalSettingsPanel({
                 <s-button type="button" variant="secondary" onClick={onResetCustomerMessages}>
                   {ui.resetDefaultsLabel}
                 </s-button>
-                <s-link href={`/app/settings?section=language`}>{ui.languageSettingsLink}</s-link>
+                <s-link href={mergeEmbedParamsForAppHref("/app/settings?section=language", searchParams)}>
+                  {ui.languageSettingsLink}
+                </s-link>
               </s-stack>
             </s-stack>
           </ExpandableRow>

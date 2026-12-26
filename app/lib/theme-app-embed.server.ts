@@ -1,6 +1,8 @@
 import {
   APP_EMBED_BLOCK_HANDLE,
   blockTypeMatchesApprovefyBlock,
+  currentThemeAppIdentity,
+  setResolvedThemeAppHandle,
 } from "./theme-extension-setup-status";
 import {
   isThemeFileWriteCurrentlyDenied,
@@ -36,12 +38,13 @@ function decodeThemeFileBody(body: { content?: string; contentBase64?: string } 
 }
 
 function appEmbedBlockType(): string {
-  const apiKey = (process.env.SHOPIFY_API_KEY || "").trim();
+  const { appHandle, apiKey } = currentThemeAppIdentity();
+  const appSegment = appHandle || apiKey || "";
   const extensionUid =
     (process.env.SHOPIFY_REGISTRATION_EXTENSION_UID || "").trim() ||
     DEFAULT_EXTENSION_UID;
-  if (apiKey && extensionUid) {
-    return `shopify://apps/${apiKey}/blocks/${APP_EMBED_BLOCK_HANDLE}/${extensionUid}`;
+  if (appSegment && extensionUid) {
+    return `shopify://apps/${appSegment}/blocks/${APP_EMBED_BLOCK_HANDLE}/${extensionUid}`;
   }
   return `shopify://apps/registration-form/blocks/${APP_EMBED_BLOCK_HANDLE}`;
 }
@@ -120,6 +123,7 @@ function mergeAppEmbedIntoSettingsData(settingsRaw: string): string | null {
       blocks[existingKey] = {
         ...existing,
         ...payload,
+        type: typeof existing.type === "string" ? existing.type : payload.type,
         settings: {
           ...(typeof existing.settings === "object" && existing.settings
             ? (existing.settings as Record<string, unknown>)
@@ -146,6 +150,11 @@ async function readMainThemeSettingsData(
   const res = await admin.graphql(
     `#graphql
     query ApprovefyMainThemeSettingsData($filenames: [String!]!) {
+      currentAppInstallation {
+        app {
+          handle
+        }
+      }
       themes(first: 1, roles: [MAIN]) {
         nodes {
           id
@@ -169,6 +178,7 @@ async function readMainThemeSettingsData(
   );
   const json = (await res.json()) as {
     data?: {
+      currentAppInstallation?: { app?: { handle?: string } };
       themes?: {
         nodes?: Array<{
           id?: string;
@@ -187,6 +197,7 @@ async function readMainThemeSettingsData(
     console.warn("[ThemeAppEmbed] main theme settings read failed:", json.errors);
     return null;
   }
+  setResolvedThemeAppHandle(json.data?.currentAppInstallation?.app?.handle);
   const theme = json.data?.themes?.nodes?.[0];
   const themeId = theme?.id;
   if (!themeId) return null;

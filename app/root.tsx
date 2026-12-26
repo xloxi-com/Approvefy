@@ -1,5 +1,6 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, useRouteError } from "react-router";
 import { AppErrorPage } from "./components/AppErrorPage";
+import { ShopifyAuthBoundary } from "./components/ShopifyAuthBoundary";
 import { shouldUseShopifyBoundary } from "./lib/route-error";
 import { POLARIS_URL } from "./polaris";
 
@@ -31,7 +32,20 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    throw error;
+    return (
+      <html lang="en">
+        <head>
+          <meta charSet="utf-8" />
+          <meta name="viewport" content="width=device-width,initial-scale=1" />
+          <Meta />
+          <Links />
+        </head>
+        <body>
+          <ShopifyAuthBoundary error={error} />
+          <Scripts />
+        </body>
+      </html>
+    );
   }
 
   return (

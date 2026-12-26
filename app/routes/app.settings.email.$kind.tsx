@@ -10,6 +10,7 @@ import {
 } from "../lib/plan-limits";
 import { EmailCustomizerWorkspace } from "../components/email-templates/EmailCustomizerWorkspace";
 import { AppErrorPage } from "../components/AppErrorPage";
+import { ShopifyAuthBoundary } from "../components/ShopifyAuthBoundary";
 import {
   loadEmailCustomizerContext,
   parseEmailCustomizerKind,
@@ -252,7 +253,7 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    return boundary.error(error);
+    return <ShopifyAuthBoundary error={error} />;
   }
 
   return (
