@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_MEDIUM, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation, useFetcher, useOutlet } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -2576,8 +2578,9 @@ type SettingsPageLoaderData = {
 };
 
 function SettingsRouteSkeleton() {
+    const adminUi = useAdminUiStrings();
     return (
-        <s-page heading="Settings" inlineSize="base">
+        <s-page heading={adminUi.settings} inlineSize="base">
             <s-section>
                 <s-stack direction="inline" gap="small" alignItems="center">
                     <s-spinner accessibilityLabel="Loading settings" />
@@ -2740,13 +2743,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     );
     const [newLangCode, setNewLangCode] = useState("");
     const [newLangName, setNewLangName] = useState("");
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app");
-        }
-    }, [navigate]);
     const [customerApprovalSettings, setCustomerApprovalSettings] = useState<CustomerApprovalSettings>(
         initialCustomerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS
     );
@@ -2759,6 +2755,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [smtpFromName, setSmtpFromName] = useState(initialSmtpSettings?.fromName ?? "");
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
+    const hydrated = useHydrated();
     const buildTranslationsFromLoader = useCallback(() => {
         const init: Record<string, Record<string, string>> = {};
         const langs = new Set(["en", ...languageOptions.map((l) => l.code), ...Object.keys(formTranslations || {})]);
@@ -3654,16 +3651,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
     }, [initialAppSettingsUpdatedAt]);
 
+    const lastSavedAt = formatDateForRender(lastSavedAtDisplay, hydrated, DATE_TIME_MEDIUM);
     const lastSavedSubtitle =
-        lastSavedAtDisplay != null
-            ? adminUi.lastSaved.replace(
-                  "{datetime}",
-                  new Date(lastSavedAtDisplay).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                  }),
-              )
-            : undefined;
+        lastSavedAt != null ? adminUi.lastSaved.replace("{datetime}", lastSavedAt) : undefined;
 
     return (
         <>
@@ -3678,9 +3668,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 }}
             />
             <s-page heading={adminUi.settings} inlineSize="base">
-                <s-button slot="breadcrumb-actions" onClick={handleBack}>
-                    {adminUi.back}
-                </s-button>
+                <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
                 <form
                     id={SETTINGS_FORM_ID}
                     ref={settingsFormRef}

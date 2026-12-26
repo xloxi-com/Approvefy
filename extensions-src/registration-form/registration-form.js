@@ -216,6 +216,21 @@
     return basePath + '?' + params.toString();
   }
 
+  // Liquid-first forms keep their server HTML, so the Log in / Sign up tabs must be added around it.
+  function mountLiquidAuthTabs(rootEl, tabsHtml, loginPanelHtml, startOnLogin) {
+    if (!rootEl || !tabsHtml || rootEl.querySelector('.approvefy-auth-tabs')) return;
+    if (loginPanelHtml) {
+      var registerPanel = document.createElement('div');
+      registerPanel.id = 'approvefy-panel-register';
+      registerPanel.setAttribute('role', 'tabpanel');
+      registerPanel.setAttribute('aria-labelledby', 'approvefy-tab-register');
+      if (startOnLogin) registerPanel.hidden = true;
+      while (rootEl.firstChild) registerPanel.appendChild(rootEl.firstChild);
+      rootEl.appendChild(registerPanel);
+    }
+    rootEl.insertAdjacentHTML('afterbegin', tabsHtml + (loginPanelHtml || ''));
+  }
+
   function bindApprovefyAuthTabsAndLogin(rootEl, authOpts) {
     if (!rootEl || rootEl.getAttribute('data-approvefy-auth-tabs-bound') === '1') return;
     rootEl.setAttribute('data-approvefy-auth-tabs-bound', '1');
@@ -5449,6 +5464,12 @@
           }
         }
       }
+      mountLiquidAuthTabs(
+        liquidContainer,
+        authTabsHtml,
+        loginPanelHtml,
+        !cfg.customerLoggedIn && showAuthTabs && initialTab === 'login',
+      );
       markInlineRegistrationMounted(inlineRoot);
       approvefyEnsureRegistrationRootClass(liquidContainer);
       syncApprovefyCardLayout(

@@ -14,6 +14,8 @@ import {
 } from "../lib/customer-action-ui-i18n";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_DEFAULT, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import { authenticate } from "../shopify.server";
 import {
   getRegistrationDetails,
@@ -1007,6 +1009,7 @@ export default function CustomerDetailPage() {
   const adminUiLanguage = useAdminUiLanguage();
   const cdUi = useMemo(() => getCustomerDetailUiStrings(adminUiLanguage), [adminUiLanguage]);
   const data = useLoaderData<LoaderData>();
+  const hydrated = useHydrated();
   const actionData = useActionData<Awaited<ReturnType<typeof action>>>();
   const navigation = useNavigation();
   const navigate = useNavigate();
@@ -1393,10 +1396,6 @@ export default function CustomerDetailPage() {
     [isSaving, registrationValidationError, phone],
   );
 
-  const handleBack = useCallback(() => {
-    navigate("/app/customers");
-  }, [navigate]);
-
   const persistedStatus = "error" in data ? "pending" : (data.status ?? "pending");
   const approvalStatusDesc = useMemo(() => {
     if ("error" in data) {
@@ -1750,9 +1749,7 @@ export default function CustomerDetailPage() {
     return (
       <CustomerPageFrame>
         <s-page heading={adminUi.customerDetails} inlineSize="base">
-          <s-button slot="breadcrumb-actions" onClick={handleBack}>
-            Back
-          </s-button>
+          <PageBreadcrumbLink to="/app/customers">{adminUi.customers}</PageBreadcrumbLink>
           <s-section>
             <s-paragraph tone="critical">{cdUi.customerNotFound}</s-paragraph>
           </s-section>
@@ -1775,9 +1772,7 @@ export default function CustomerDetailPage() {
       heading={`${data.firstName} ${data.lastName}`}
       inlineSize="base"
     >
-      <s-button slot="breadcrumb-actions" onClick={handleBack}>
-        {adminUi.back}
-      </s-button>
+      <PageBreadcrumbLink to="/app/customers">{adminUi.customers}</PageBreadcrumbLink>
       {hasUnsavedChanges ? (
         <s-button
           slot="primary-action"
@@ -2601,19 +2596,21 @@ export default function CustomerDetailPage() {
                     <s-stack gap="small-300">
                       <s-text color="subdued">{cdUi.dateJoined}</s-text>
                       <s-text>
-                        {data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}
+                        {formatDateForRender(data.createdAt, hydrated, DATE_TIME_DEFAULT) ?? "—"}
                       </s-text>
                     </s-stack>
                     {data.approvalVerifiedAt && (
                       <s-stack gap="small-300">
                         <s-text color="subdued">{cdUi.verifiedAt}</s-text>
-                        <s-text>{new Date(data.approvalVerifiedAt).toLocaleString()}</s-text>
+                        <s-text>
+                          {formatDateForRender(data.approvalVerifiedAt, hydrated, DATE_TIME_DEFAULT)}
+                        </s-text>
                       </s-stack>
                     )}
                     {data.reviewedAt && (
                       <s-stack gap="small-300">
                         <s-text color="subdued">{cdUi.reviewedAt}</s-text>
-                        <s-text>{new Date(data.reviewedAt).toLocaleString()}</s-text>
+                        <s-text>{formatDateForRender(data.reviewedAt, hydrated, DATE_TIME_DEFAULT)}</s-text>
                       </s-stack>
                     )}
                     {data.reviewedBy && (

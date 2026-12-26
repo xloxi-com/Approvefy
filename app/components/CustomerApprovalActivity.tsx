@@ -8,6 +8,7 @@ import {
   type ApprovalActivityPersistedState,
   type MeaningfulActivityKind,
 } from "../lib/customer-approval-activity";
+import { DATE_TIME_DEFAULT, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
 
 function labelForKind(kind: MeaningfulActivityKind, ui: CustomerDetailUiStrings): string {
   switch (kind) {
@@ -36,14 +37,8 @@ function labelForKind(kind: MeaningfulActivityKind, ui: CustomerDetailUiStrings)
   }
 }
 
-function formatActivityTimestamp(iso: string, language: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  try {
-    return date.toLocaleString(language || undefined);
-  } catch {
-    return date.toLocaleString();
-  }
+function formatActivityTimestamp(iso: string, language: string, hydrated: boolean): string {
+  return formatDateForRender(iso, hydrated, DATE_TIME_DEFAULT, language || undefined) ?? iso;
 }
 
 function diagnosticLine(log: ApprovalActivityLog): string {
@@ -69,6 +64,7 @@ export function CustomerApprovalActivity({
   language: string;
   persisted: ApprovalActivityPersistedState;
 }) {
+  const hydrated = useHydrated();
   const [showAllMeaningful, setShowAllMeaningful] = useState(false);
   const [showTechnical, setShowTechnical] = useState(false);
   const meaningful = useMemo(
@@ -101,7 +97,7 @@ export function CustomerApprovalActivity({
                 <s-stack gap="small-400">
                   <s-text type="strong">{labelForKind(event.kind, ui)}</s-text>
                   <s-text color="subdued">
-                    {formatActivityTimestamp(event.createdAt, language)}
+                    {formatActivityTimestamp(event.createdAt, language, hydrated)}
                   </s-text>
                 </s-stack>
               </s-stack>
@@ -133,7 +129,7 @@ export function CustomerApprovalActivity({
                 <s-text type="strong">{log.eventType.replace(/[._]/g, " ")}</s-text>
                 <s-text color="subdued">{diagnosticLine(log)}</s-text>
                 <s-text color="subdued">
-                  {formatActivityTimestamp(log.createdAt, language)}
+                  {formatActivityTimestamp(log.createdAt, language, hydrated)}
                 </s-text>
               </s-stack>
             ))}

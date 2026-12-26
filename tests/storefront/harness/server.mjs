@@ -9,7 +9,8 @@
  *          [--latency <ms>] [--kbps <kilobits/s>] [--config-latency <ms>]
  *
  * Per-request scenario flags (query string, persisted in a cookie by /__scenario):
- *   customer=guest|approved|pending, design=1, formOff=1, embedOff=1
+ *   customer=guest|approved|pending, design=1, formOff=1, embedOff=1,
+ *   liquidSnap=1 (publish the storefront_form snapshot → Liquid-first form), authTabs=0
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -17,6 +18,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { Liquid } from "liquidjs";
+import { loadTsModule } from "../../lib/load-ts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,6 +36,32 @@ const themeCssKb = Number(arg("--theme-css-kb", "0"));
 
 const SHOP = "approvefy-harness.myshopify.com";
 const mockConfig = JSON.parse(fs.readFileSync(path.join(here, "mock-config.json"), "utf8"));
+const { buildPublicStorefrontFormSnapshot } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
+
+/** The `storefront_form` metafield the app publishes, built from the mock form by the app's own builder. */
+function storefrontFormSnapshot(showAuthTabs) {
+  const built = buildPublicStorefrontFormSnapshot({
+    revision: "1700000000000",
+    formId: mockConfig.id,
+    formType: mockConfig.formType,
+    heading: mockConfig.storefrontHeading,
+    description: mockConfig.storefrontDescription,
+    submitButtonText: mockConfig.storefrontSubmitButtonText,
+    fields: mockConfig.fields,
+    appearanceMode: "default",
+    appearanceCss: "",
+    defaultLanguage: "en",
+    languages: ["en"],
+    formTranslations: { en: {} },
+    catalogEn: mockConfig.translations,
+    catalogByLang: {},
+    messages: { pendingTitle: "", pendingMessage: "", successMessage: "" },
+    showAuthTabs,
+    shopCountryCode: "US",
+  });
+  if ("error" in built) throw new Error(`harness snapshot: ${built.error}`);
+  return built.snapshot;
+}
 
 const engine = new Liquid({
   root: [path.join(extDir, "snippets")],
@@ -135,6 +163,8 @@ function parseScenario(req, url) {
     hideBuy: pick("hideBuy", "0") === "1",
     b2b: pick("b2b", "0") === "1",
     locale: pick("locale", "en"),
+    liquidSnap: pick("liquidSnap", "0") === "1",
+    authTabs: pick("authTabs", "1") === "1",
   };
 }
 
@@ -223,9 +253,17 @@ async function renderPage(pathname, scenario) {
     shop: {
       permanent_domain: SHOP,
       address: { country_code: "US" },
-      metafields: priceVisibility
-        ? { approvefy: { price_visibility: { value: priceVisibility } } }
-        : {},
+      metafields:
+        priceVisibility || scenario.liquidSnap
+          ? {
+              approvefy: {
+                ...(priceVisibility ? { price_visibility: { value: priceVisibility } } : {}),
+                ...(scenario.liquidSnap
+                  ? { storefront_form: { value: storefrontFormSnapshot(scenario.authTabs) } }
+                  : {}),
+              },
+            }
+          : {},
     },
     localization: {
       country: { iso_code: "US" },
@@ -384,7 +422,12 @@ const server = http.createServer(async (req, res) => {
     if (p === "/apps/customer-approval/config") {
       const customerId = url.searchParams.get("customerShopifyId");
       const payload = { ...mockConfig };
-      if (parseScenario(req, url).countryField) payload.fields = [...mockConfig.fields, COUNTRY_FIELD];
+      const configScenario = parseScenario(req, url);
+      if (configScenario.countryField) payload.fields = [...mockConfig.fields, COUNTRY_FIELD];
+      payload.customerApprovalSettings = {
+        ...mockConfig.customerApprovalSettings,
+        showAuthTabsOnRegistration: configScenario.authTabs,
+      };
       if (customerId) {
         payload.loggedInCustomerHasPendingRegistration = customerId === "9001002";
         payload.storefrontCustomerTags = customerId === "9001001" ? ["status:approved"] : ["status:pending"];

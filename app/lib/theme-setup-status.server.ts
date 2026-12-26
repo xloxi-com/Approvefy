@@ -3,6 +3,7 @@ import {
   APP_EMBED_BLOCK_HANDLE,
   blockTypeMatchesApprovefyBlock,
   REGISTRATION_FORM_BLOCK_HANDLE,
+  scanRegistrationTemplateBlocks,
   setResolvedThemeAppHandle,
 } from "./theme-extension-setup-status";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
@@ -278,18 +279,8 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
       }
       if (parsed.dedicatedPageTemplate) {
         registrationPageTemplateExists = true;
-        const dedicatedSections = parsed.dedicatedPageTemplate.sections as
-          | Record<string, { type?: string; blocks?: Record<string, unknown> }>
-          | undefined;
-        if (dedicatedSections) {
-          const appsSections = Object.fromEntries(
-            Object.entries(dedicatedSections).filter(([, section]) => section?.type === "apps"),
-          );
-          registrationFormBlockOnPage = hasActiveBlockInJson(
-            { sections: appsSections },
-            REGISTRATION_FORM_BLOCK_HANDLE,
-          );
-        }
+        registrationFormBlockOnPage =
+          scanRegistrationTemplateBlocks(parsed.dedicatedPageTemplate).activeBlocks > 0;
       }
       if (hasActiveBlockInJson(parsed.defaultPageTemplate, REGISTRATION_FORM_BLOCK_HANDLE)) {
         registrationFormOnDefaultPage = true;

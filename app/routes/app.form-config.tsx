@@ -42,6 +42,7 @@ import {
 import { getTemplateGalleryUiStrings } from "../lib/registration-form-template-ui-i18n";
 import { RegistrationFormTemplateGallery } from "../components/RegistrationFormTemplateGallery";
 import { ImportFormModal } from "../components/ImportFormModal";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { ImportPreviewSummary } from "../lib/form-config-portable";
 
 type OverlayModalElement = HTMLElement & {
@@ -995,14 +996,6 @@ export default function FormConfig() {
         else el.hideOverlay?.();
     }, [deleteModalOpen]);
 
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app/customers");
-        }
-    }, [navigate]);
-
     const handleCopyFormId = useCallback(
         (formId: string) => {
             void navigator.clipboard.writeText(formId).then(() => {
@@ -1287,9 +1280,7 @@ export default function FormConfig() {
 
     return (
         <s-page heading={fcUi.pageTitle} inlineSize="base">
-            <s-button slot="breadcrumb-actions" onClick={handleBack}>
-                {adminUi.back}
-            </s-button>
+            <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
             <s-button
                 slot="secondary-actions"
                 variant="secondary"

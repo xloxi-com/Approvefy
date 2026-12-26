@@ -10,6 +10,7 @@ import type { LegalDocumentView } from "../lib/legal-document-types";
 import type { MerchantDpaAcceptanceStatus } from "../lib/merchant-agreement";
 import { getSettingsLegalUiStrings } from "../lib/settings-legal-ui-i18n";
 import { useAdminUiLanguage } from "../lib/use-admin-ui";
+import { DATE_SHORT, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
 
 type DsarDeliveryRow = {
   id: string;
@@ -31,17 +32,8 @@ export type SettingsLegalActionFlash = {
 
 const DOCUMENT_MODAL_ID = "approvefy-legal-document-modal";
 
-function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return String(iso).slice(0, 10);
-  }
+function formatShortDate(iso: string | null | undefined, hydrated: boolean): string {
+  return formatDateForRender(iso, hydrated, DATE_SHORT) ?? "—";
 }
 
 function dsarStatusTone(status: string): "success" | "info" | "warning" | "critical" | "neutral" {
@@ -78,6 +70,7 @@ export function SettingsLegalSection({
   const ui = useMemo(() => getSettingsLegalUiStrings(language), [language]);
   const busy = navigation.state !== "idle";
   const effectiveDpa = actionFlash?.dpa || dpa;
+  const hydrated = useHydrated();
   const [dpaConfirmed, setDpaConfirmed] = useState(false);
   const [openDocument, setOpenDocument] = useState<LegalDocumentView | null>(null);
 
@@ -154,7 +147,7 @@ export function SettingsLegalSection({
               {effectiveDpa.accepted ? (
                 <>
                   {" "}
-                  · {ui.acceptedOnLabel} {formatShortDate(effectiveDpa.acceptedAt)}
+                  · {ui.acceptedOnLabel} {formatShortDate(effectiveDpa.acceptedAt, hydrated)}
                   {effectiveDpa.acceptedVersion
                     ? ` (${ui.acceptedVersionLabel} ${effectiveDpa.acceptedVersion})`
                     : null}
@@ -273,8 +266,10 @@ export function SettingsLegalSection({
                         <s-stack gap="small-200">
                           <s-text type="strong">{ui.dsarRequestTitle}</s-text>
                           <s-paragraph color="subdued">
-                            {ui.requestedLabel} {formatShortDate(d.createdAt)}
-                            {d.expiresAt ? ` · ${ui.expiresLabel} ${formatShortDate(d.expiresAt)}` : ""}
+                            {ui.requestedLabel} {formatShortDate(d.createdAt, hydrated)}
+                            {d.expiresAt
+                              ? ` · ${ui.expiresLabel} ${formatShortDate(d.expiresAt, hydrated)}`
+                              : ""}
                           </s-paragraph>
                         </s-stack>
                         <s-badge tone={dsarStatusTone(d.status)}>

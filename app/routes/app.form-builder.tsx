@@ -10,6 +10,9 @@ import {
     type FormEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_MEDIUM, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { getSettingsAppNavUiStrings } from "../lib/settings-app-nav-ui-i18n";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import type { Prisma } from "@prisma/client";
 import { useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useBlocker, useRevalidator, redirect } from "react-router";
@@ -1979,6 +1982,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
     }
 
+    // Row ids generated during render would differ between SSR and hydration (React #418/#425).
+    config.fields = assignSortKeys(config.fields as FormField[]);
+
     return {
         config,
         shopCountryCode,
@@ -2810,6 +2816,7 @@ export default function FormBuilder() {
         formUpdatedAt: loaderFormUpdatedAt ?? null,
     }));
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(loaderFormUpdatedAt ?? null);
+    const hydrated = useHydrated();
     const lastSyncedLoaderRevisionRef = useRef<string | null>(null);
     /** Prevents the post-save effect from re-running when `fields`/other state change while actionData.success is still set. */
     const lastHandledSaveRevisionRef = useRef<string | null>(null);
@@ -2911,14 +2918,6 @@ export default function FormBuilder() {
             ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
             : STOREFRONT_FORM_DEFAULTS_EN.form_description;
     const formRef = useRef<HTMLFormElement>(null);
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app");
-        }
-    }, [navigate]);
-
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
@@ -3531,16 +3530,9 @@ export default function FormBuilder() {
         else el.hideOverlay?.();
     }, [leaveStayModal]);
 
+    const formLastSavedAt = formatDateForRender(lastSavedAtDisplay, hydrated, DATE_TIME_MEDIUM);
     const formLastSavedSubtitle =
-        lastSavedAtDisplay != null
-            ? fbUi.lastSavedLabel.replace(
-                  "{date}",
-                  new Date(lastSavedAtDisplay).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                  }),
-              )
-            : undefined;
+        formLastSavedAt != null ? fbUi.lastSavedLabel.replace("{date}", formLastSavedAt) : undefined;
 
     const errorBannerMarkup = showErrorBanner && actionData?.success === false ? (
         <s-banner
@@ -3617,9 +3609,9 @@ export default function FormBuilder() {
                 heading={name || adminUi.formBuilder}
                 inlineSize="base"
             >
-                <s-button slot="breadcrumb-actions" type="button" onClick={handleBack}>
-                    {adminUi.back}
-                </s-button>
+                <PageBreadcrumbLink to="/app/form-config">
+                    {getSettingsAppNavUiStrings(adminUiLanguage).formBuilder}
+                </PageBreadcrumbLink>
                 <s-button
                     slot="secondary-actions"
                     type="button"

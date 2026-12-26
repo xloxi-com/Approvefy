@@ -49,6 +49,29 @@ const observedRegistrationTemplate = {
   order: ["main", "approvefy_apps"],
 };
 
+const PREVIEW_REG_BLOCK =
+  "shopify://apps/approvefy-preview/blocks/registration-form/01a2939f-0d7f-7126-a918-0f77848ad58e";
+
+/** TEST theme after switching to Preview: merchant added the block inside Horizon's main section. */
+const previewOnlySettingsData = {
+  current: {
+    blocks: {
+      preview_embed: { ...observedSettingsData.current.blocks.preview_embed, disabled: false },
+      local_embed: { ...observedSettingsData.current.blocks.local_embed, disabled: true },
+    },
+  },
+};
+const horizonMainSectionTemplate = {
+  sections: {
+    main: {
+      type: "main-page",
+      blocks: { approvefy_preview_registration_form_t3bgVD: { type: PREVIEW_REG_BLOCK } },
+      block_order: ["approvefy_preview_registration_form_t3bgVD"],
+    },
+  },
+  order: ["main"],
+};
+
 function themeAdmin({ appHandle, settingsData, dedicatedTemplate }) {
   return {
     async graphql(query) {
@@ -154,6 +177,105 @@ describe("theme app identity (Preview vs local Approvefy)", () => {
       );
       assert.equal(status.appEmbedEnabled, true);
       assert.equal(status.registrationFormBlockOnPage, true);
+    } finally {
+      process.env.SHOPIFY_API_KEY = prevKey;
+      extStatus.resetResolvedThemeAppHandleForTests();
+    }
+  });
+
+  test("Preview Home: Preview block inside Horizon main-page section counts as added", async () => {
+    const prevKey = process.env.SHOPIFY_API_KEY;
+    process.env.SHOPIFY_API_KEY = PREVIEW_API_KEY;
+    try {
+      const shop = "identity-preview-main.myshopify.com";
+      themeSetup.invalidateThemeSetupStatusCache(shop);
+      const status = await themeSetup.getThemeSetupStatus(
+        themeAdmin({
+          appHandle: "approvefy-preview",
+          settingsData: previewOnlySettingsData,
+          dedicatedTemplate: horizonMainSectionTemplate,
+        }),
+        shop,
+      );
+      assert.equal(status.appEmbedEnabled, true);
+      assert.equal(status.registrationPageTemplateExists, true);
+      assert.equal(status.registrationFormBlockOnPage, true);
+    } finally {
+      process.env.SHOPIFY_API_KEY = prevKey;
+      extStatus.resetResolvedThemeAppHandleForTests();
+    }
+  });
+
+  test("template scan ignores disabled blocks, disabled sections and other apps' blocks", () => {
+    const preview = { appHandle: "approvefy-preview", apiKey: PREVIEW_API_KEY };
+    const scan = (template) => extStatus.scanRegistrationTemplateBlocks(template, preview);
+    const withBlock = (sectionPatch, blockPatch = {}) => ({
+      sections: {
+        main: {
+          type: "main-page",
+          ...sectionPatch,
+          blocks: { b: { type: PREVIEW_REG_BLOCK, ...blockPatch } },
+        },
+      },
+    });
+
+    assert.deepEqual(scan(horizonMainSectionTemplate), {
+      activeBlocks: 1,
+      inAppsSection: false,
+      inOtherSection: true,
+    });
+    assert.equal(scan(withBlock({}, { disabled: true })).activeBlocks, 0);
+    assert.equal(scan(withBlock({ disabled: true })).activeBlocks, 0);
+    assert.equal(scan(observedRegistrationTemplate).activeBlocks, 0, "local block is not Preview's");
+    assert.equal(
+      scan({
+        sections: {
+          main: { type: "main-page", blocks: { a: { type: PREVIEW_REG_BLOCK } } },
+          apps: { type: "apps", blocks: { b: { type: PREVIEW_REG_BLOCK } } },
+        },
+      }).activeBlocks,
+      2,
+    );
+    assert.equal(scan(null).activeBlocks, 0);
+    assert.equal(scan({ sections: "x" }).activeBlocks, 0);
+  });
+
+  test("template writer keeps a main-section block and never adds a duplicate", async () => {
+    const prevKey = process.env.SHOPIFY_API_KEY;
+    process.env.SHOPIFY_API_KEY = PREVIEW_API_KEY;
+    const writer = await loadTsModule("app/lib/theme-registration-template.server.ts");
+    const queries = [];
+    const admin = {
+      async graphql(query) {
+        const q = String(query);
+        queries.push(q);
+        assert.doesNotMatch(q, /mutation/i, "no theme write when the block already exists");
+        const data = /ApprovefyMainThemeId/.test(q)
+          ? {
+              currentAppInstallation: { app: { handle: "approvefy-preview" } },
+              themes: { nodes: [{ id: "gid://shopify/OnlineStoreTheme/1" }] },
+            }
+          : {
+              theme: {
+                files: {
+                  nodes: [
+                    {
+                      filename: "templates/page.customer-registration.json",
+                      body: { content: JSON.stringify(horizonMainSectionTemplate) },
+                    },
+                  ],
+                },
+              },
+            };
+        return { ok: true, status: 200, async json() { return { data }; } };
+      },
+    };
+    try {
+      const status = await writer.ensureRegistrationPageThemeTemplate(admin, { quick: true });
+      assert.equal(status.templateExists, true);
+      assert.equal(status.blockOnTemplate, true);
+      assert.equal(status.created, false);
+      assert.match(queries[0], /currentAppInstallation/, "app handle resolved before matching");
     } finally {
       process.env.SHOPIFY_API_KEY = prevKey;
       extStatus.resetResolvedThemeAppHandleForTests();

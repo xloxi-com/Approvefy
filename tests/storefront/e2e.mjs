@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { connect, evaluate, sleep, startBrowser } from "../lib/cdp.mjs";
+import { connect, evaluate, sleep, startBrowser, waitFor } from "../lib/cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -54,6 +54,8 @@ async function setScenario(cdp, scenario) {
     formOff: scenario.formOff ? "1" : "0",
     embedOff: scenario.embedOff ? "1" : "0",
     countryField: scenario.countryField ? "1" : "0",
+    liquidSnap: scenario.liquidSnap ? "1" : "0",
+    authTabs: scenario.authTabs === false ? "0" : "1",
   });
   await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
   await cdp.send("Network.clearBrowserCache");
@@ -118,7 +120,11 @@ const STATE_JS = `(() => ({
   regScriptRan: !!window.__approvefyRegistrationScriptLoaded,
   guardRan: !!window.__approvefyGuestCheckoutGuardLoaded,
   earlyGuard: !!window.__approvefyEarlyCheckoutGuard,
-  signInRedirect: window.__approvefySignInRedirectEnabled
+  signInRedirect: window.__approvefySignInRedirectEnabled,
+  liquidRendered: !!document.querySelector('[data-approvefy-liquid-rendered="1"] form[data-approvefy-liquid-form]'),
+  authTabs: document.querySelectorAll('.approvefy-auth-tabs').length,
+  loginPanelShown: [...document.querySelectorAll('[id^="approvefy-panel-login"]')].some((el) => !el.hidden),
+  registerPanelShown: [...document.querySelectorAll('[id^="approvefy-panel-register"]')].some((el) => !el.hidden && el.querySelector('form'))
 }))()`;
 
 /** Flags in the visible part of the open dropdown list, and how many of them have loaded. */
@@ -139,10 +145,15 @@ const COUNTRY_LIST_JS = `(() => {
   const scroller = [list, ...list.querySelectorAll('*')].find((el) => el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible');
   const r = (scroller || list).getBoundingClientRect();
   const items = [...list.querySelectorAll('.custom-country-select-item')].filter((i) => i.getAttribute('data-filter-hidden') !== 'true');
+  const active = list.querySelector('.custom-country-select-item.active');
+  const ar = active && active.getBoundingClientRect();
   return {
     open: true,
     items: items.length,
     scrollTop: scroller ? Math.round(scroller.scrollTop) : null,
+    maxScrollTop: scroller ? Math.round(scroller.scrollHeight - scroller.clientHeight) : null,
+    activeValue: active ? active.dataset.value : null,
+    activeVisible: !!ar && ar.top >= r.top - 1 && ar.bottom <= r.bottom + 1,
     center: { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 120) },
     firstVisible: (items.find((i) => i.getBoundingClientRect().bottom > r.top + 2) || {}).dataset?.value || null,
     pageScrollY: Math.round(window.scrollY),
@@ -158,9 +169,11 @@ async function exerciseCountryDropdown(cdp) {
   const opened = await listState();
   const openFlags = await flags();
   const scrolls = [];
+  // The list opens at the selected country, so wheel towards whichever end has more room.
+  const direction = opened.open && opened.scrollTop > opened.maxScrollTop / 2 ? -1 : 1;
   for (let i = 0; i < 2 && opened.open; i++) {
     const before = await listState();
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: before.center.x, y: before.center.y, deltaX: 0, deltaY: 1200 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: before.center.x, y: before.center.y, deltaX: 0, deltaY: 1200 * direction });
     await sleep(1500);
     scrolls.push({ ...(await listState()), flags: await flags() });
   }
@@ -180,7 +193,7 @@ async function exerciseCountryDropdown(cdp) {
       text: (dd.querySelector('.custom-country-select-trigger-text') || {}).textContent,
       open: !!document.querySelector('.custom-country-select-list.open') }; })()`,
   );
-  return { opened, openFlags, scrolls, searchFocused: search, searched, picked, selection };
+  return { opened, openFlags, direction, scrolls, searchFocused: search, searched, picked, selection };
 }
 
 const SCENARIOS = [
@@ -210,13 +223,40 @@ const SCENARIOS = [
     countryField: true,
     country: true,
   },
+  {
+    name: "liquid-first registration tabs / guest",
+    customer: "guest",
+    path: "/pages/customer-registration",
+    liquidSnap: true,
+    click: '[data-approvefy-tab="login"]',
+  },
+  {
+    name: "liquid-first registration ?tab=login / guest",
+    customer: "guest",
+    path: "/pages/customer-registration?tab=login",
+    liquidSnap: true,
+  },
+  {
+    name: "liquid-first registration tabs off / guest",
+    customer: "guest",
+    path: "/pages/customer-registration",
+    liquidSnap: true,
+    authTabs: false,
+  },
   { name: "block on custom page / guest", customer: "guest", path: "/pages/wholesale" },
   { name: "block on custom page / approved", customer: "approved", path: "/pages/wholesale" },
   { name: "block on custom page / form disabled", customer: "guest", path: "/pages/wholesale", formOff: true },
   { name: "block on custom page / theme editor", customer: "guest", path: "/pages/wholesale", design: true },
   { name: "account register / guest", customer: "guest", path: "/account/register" },
   { name: "registration page / form disabled", customer: "guest", path: "/pages/customer-registration", formOff: true },
-  { name: "registration page / embed disabled", customer: "guest", path: "/pages/customer-registration", embedOff: true },
+  // The block polls for the embed for ~2 s of timers, which 4x CPU throttling stretches past the settle time.
+  {
+    name: "registration page / embed disabled",
+    customer: "guest",
+    path: "/pages/customer-registration",
+    embedOff: true,
+    waitFor: "!!document.querySelector('.approvefy-embed-required-notice')",
+  },
   { name: "home / theme editor", customer: "guest", path: "/", design: true },
   { name: "registration page / theme editor", customer: "guest", path: "/pages/customer-registration", design: true },
 ];
@@ -235,14 +275,16 @@ const EXPECT = {
   // Flag images in closed dropdown lists are lazy; opening a list must still show its flags (needs internet: flagcdn.com).
   "registration page phone dropdown / guest": (s) =>
     !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,
-  // Scrolling inside the open list keeps it open, moves the list (not the page) and loads newly visible flags.
+  // The list opens on the selected country; scrolling inside it keeps it open, moves the list (not the
+  // page) and loads newly visible flags.
   "registration page country dropdown / guest": (s, e) => {
     const c = s.country;
     if (!c || !c.opened || !c.opened.open || c.opened.items < 100) return false;
+    if (c.opened.activeValue && !c.opened.activeVisible) return false;
     if (c.openFlags.visible === 0 || c.openFlags.loaded !== c.openFlags.visible) return false;
     let top = c.opened.scrollTop;
     for (const step of c.scrolls) {
-      if (!step.open || !(step.scrollTop > top) || step.pageScrollY !== c.opened.pageScrollY) return false;
+      if (!step.open || !((step.scrollTop - top) * c.direction > 0) || step.pageScrollY !== c.opened.pageScrollY) return false;
       if (step.flags.visible === 0 || step.flags.loaded !== step.flags.visible) return false;
       top = step.scrollTop;
     }
@@ -254,6 +296,14 @@ const EXPECT = {
     );
   },
   "registration page reload / guest": (s, e) => s.state.formRendered && e.configRequests <= 3,
+  // Log in / Sign up setting must also apply when the form is painted from the Liquid snapshot.
+  "liquid-first registration tabs / guest": (s) =>
+    s.state.liquidRendered && s.state.authTabs === 1 && s.state.registerPanelShown && !s.state.loginPanelShown &&
+    s.after.authTabs === 1 && s.after.loginPanelShown && !s.after.registerPanelShown,
+  "liquid-first registration ?tab=login / guest": (s) =>
+    s.state.liquidRendered && s.state.authTabs === 1 && s.state.loginPanelShown && !s.state.registerPanelShown,
+  "liquid-first registration tabs off / guest": (s) =>
+    s.state.liquidRendered && s.state.authTabs === 0 && !s.state.loginPanelShown,
   "block on custom page / guest": (s) => s.state.formRendered && s.state.formInputs > 0,
   "block on custom page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
   "account register / guest": (s) => s.state.container,
@@ -332,6 +382,7 @@ async function main() {
         }
         samples.push(summarizeRequests(perf));
         if (i === 0) {
+          if (sc.waitFor) await waitFor(cdp, sc.waitFor, 15000);
           const state = await evaluate(cdp, STATE_JS);
           let after = null;
           let dropdown = null;

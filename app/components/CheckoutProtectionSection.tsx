@@ -19,6 +19,7 @@ import {
 import type { ExtendedCustomerAccountsVersion } from "../lib/storefront-auth";
 import { getSettingsStoreUiStrings } from "../lib/settings-ui-i18n";
 import { getSettingsCheckoutUiStrings } from "../lib/settings-checkout-ui-i18n";
+import { DATE_TIME_DEFAULT, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
 import type { CustomerApprovalSettings } from "../routes/app.settings";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 import {
@@ -148,6 +149,7 @@ export function CheckoutProtectionSection({
     [adminUiLanguage],
   );
   const fetcher = useFetcher<ActionResponse>();
+  const hydrated = useHydrated();
   const [data, setData] = useState<CheckoutProtectionUiData>(initialData);
 
   const [mode, setMode] = useState<CheckoutProtectionMode>(initialData.desiredMode);
@@ -391,9 +393,9 @@ export function CheckoutProtectionSection({
           (data.remote.remoteConfigRevision !== null &&
             data.remote.remoteConfigRevision >= data.configRevision));
 
-  const lastVerifiedLabel = data.remote.lastVerifiedAt
-    ? new Date(data.remote.lastVerifiedAt).toLocaleString()
-    : ui.neverVerified;
+  const lastVerifiedLabel =
+    formatDateForRender(data.remote.lastVerifiedAt, hydrated, DATE_TIME_DEFAULT) ??
+    ui.neverVerified;
 
   const planLabel = `${data.capabilities.planDisplayName || ui.unknownPlan}${
     data.capabilities.isShopifyPlus ? " · Plus" : ""

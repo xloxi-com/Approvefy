@@ -126,6 +126,48 @@ export function blockTypeMatchesApprovefyBlock(
   return false;
 }
 
+export type RegistrationTemplateBlockScan = {
+  /** Enabled Registration Form blocks of this app in enabled sections. */
+  activeBlocks: number;
+  inAppsSection: boolean;
+  /** e.g. Horizon `main-page`, which accepts `@app` blocks. */
+  inOtherSection: boolean;
+};
+
+/**
+ * Shopify validates template JSON on save, so an app block stored in any section is one the
+ * section accepts — not only dedicated `apps` sections.
+ */
+export function scanRegistrationTemplateBlocks(
+  template: unknown,
+  identity: ThemeAppIdentity = currentThemeAppIdentity(),
+): RegistrationTemplateBlockScan {
+  const scan: RegistrationTemplateBlockScan = {
+    activeBlocks: 0,
+    inAppsSection: false,
+    inOtherSection: false,
+  };
+  if (!template || typeof template !== "object") return scan;
+  const sections = (template as { sections?: unknown }).sections;
+  if (!sections || typeof sections !== "object") return scan;
+
+  for (const section of Object.values(sections as Record<string, unknown>)) {
+    if (!section || typeof section !== "object") continue;
+    const s = section as { type?: unknown; disabled?: unknown; blocks?: unknown };
+    if (s.disabled === true || !s.blocks || typeof s.blocks !== "object") continue;
+    for (const block of Object.values(s.blocks as Record<string, unknown>)) {
+      if (!block || typeof block !== "object") continue;
+      const b = block as { type?: unknown; disabled?: unknown };
+      if (b.disabled === true) continue;
+      if (!blockTypeMatchesApprovefyBlock(b.type, REGISTRATION_FORM_BLOCK_HANDLE, identity)) continue;
+      scan.activeBlocks += 1;
+      if (s.type === "apps") scan.inAppsSection = true;
+      else scan.inOtherSection = true;
+    }
+  }
+  return scan;
+}
+
 export type RegistrationPageSetupVerificationInput = {
   pageExists: boolean;
   pageUsesDedicatedTemplate: boolean;
