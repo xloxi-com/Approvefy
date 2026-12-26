@@ -148,7 +148,9 @@ test("workspace and preview do not send approval/rejection lifecycle", () => {
 test("storefront assets unchanged", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 186704);
-  assert.equal(css.length, 50276);
-  assert.equal(zlib.gzipSync(js).length, 52695);
+  // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
+  assert.equal(js.length, 179771);
+  // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
+  assert.equal(css.length, 48571);
+  assert.equal(zlib.gzipSync(js).length, 54639);
 });

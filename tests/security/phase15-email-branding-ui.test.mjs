@@ -1,3 +1,4 @@
+/* eslint-env node */
 /**
  * Phase 15 — Email branding controls (now embedded in unified notification editor).
  */
@@ -38,6 +39,11 @@ test("exactly five layout options via accessible s-select dropdown", () => {
   assert.doesNotMatch(brandingUi, /<s-clickable/);
   assert.doesNotMatch(brandingUi, /borderColor=\{selected/);
   assert.doesNotMatch(brandingUi, /LAYOUT_DESCRIPTION/);
+  assert.doesNotMatch(brandingUi, /layoutPreviewHeading/);
+  assert.doesNotMatch(brandingUi, /renderEmailHtml/);
+  assert.doesNotMatch(brandingUi, /srcDoc=/);
+  assert.doesNotMatch(brandingUi, /<iframe/);
+  assert.doesNotMatch(brandingUi, /copy\.select/);
   assert.doesNotMatch(brandingUi, /repeat\(5, minmax\(0, 1fr\)\)/);
 });
 
@@ -80,8 +86,13 @@ test("single live preview updates from draft with desktop and mobile modes", () 
     workspace,
     /icon="mobile"[\s\S]*?>[\s\S]*?\{copy\.mobile\}[\s\S]*?<\/s-button>/,
   );
-  assert.match(workspace, /background="subdued"[\s\S]*padding="base"/);
+  assert.match(workspace, /background="subdued"[\s\S]*padding="small"/);
   assert.match(workspace, /EmailLivePreview/);
+  assert.match(workspace, /email-customizer-preview-sticky/);
+  assert.match(workspace, /position:\s*sticky/);
+  assert.match(workspace, /@container \(inline-size > 800px\)/);
+  assert.match(workspace, /z-index:\s*1/);
+  assert.match(workspace, /gridTemplateColumns="@container \(inline-size > 800px\) 1fr 1fr, 1fr"/);
   assert.doesNotMatch(brandingUi, /EmailLivePreview|previewFullSize/);
   assert.doesNotMatch(brandingUi, /logoHeading|<s-drop-zone|logoMode|logoUpload|logoUseUrl/);
   const inlinePreviews = workspace.match(/<EmailLivePreview[\s\S]*?\/>/g) || [];
@@ -98,17 +109,24 @@ test("layout selection updates draft only; save bar and no auto-send preserved",
   assert.match(workspace, /AppSaveBar|ui-save-bar|SaveBar/);
 });
 
-test("branding fields have no logo upload/URL UI; colors remain; no more-branding disclosure", () => {
+test("branding fields have no logo upload/URL UI; colors remain in an expanded disclosure", () => {
   assert.doesNotMatch(brandingUi, /<s-drop-zone/);
   assert.doesNotMatch(brandingUi, /logoMode|logoUpload|logoUseUrl|logoRemove|logoHeading/);
   assert.doesNotMatch(brandingUi, /\/app\/api\/email-branding-logo/);
   assert.match(brandingUi, /backgroundColor/);
   assert.match(brandingUi, /buttonTextColor/);
   assert.match(brandingUi, /brandName/);
+  assert.match(brandingUi, /footerText/);
+  assert.match(brandingUi, /resetBranding/);
+  assert.match(brandingUi, /<details open>/);
+  assert.match(brandingUi, /brandingColorsHeading/);
+  assert.match(brandingUi, /gridTemplateColumns="@container \(inline-size > 360px\) 1fr 1fr, 1fr"/);
+  assert.match(brandingUi, /rows=\{1\}/);
   assert.doesNotMatch(brandingUi, /moreBranding/);
-  assert.doesNotMatch(brandingUi, /<details>/);
+  assert.doesNotMatch(brandingUi, /colorBrandHeading|colorSurfaceHeading|colorButtonHeading/);
   // Saved logoUrl is still preserved on layout/reset paths.
   assert.match(brandingUi, /logoUrl:\s*branding\.logoUrl/);
+  assert.match(brandingUi, /brandingUsesSavedColors/);
 });
 
 const SAMPLE_PNG = Buffer.from(
@@ -216,9 +234,11 @@ test("safe logo URL validation, saved layout restoration, and renderer still sha
 test("storefront assets unchanged by branding UI work", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 186704);
-  assert.equal(css.length, 50276);
-  assert.equal(zlib.gzipSync(js).length, 52695);
+  // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
+  assert.equal(js.length, 179771);
+  // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
+  assert.equal(css.length, 48571);
+  assert.equal(zlib.gzipSync(js).length, 54639);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

@@ -4,6 +4,10 @@ import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation, useFetcher, useOutlet } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import {
+    sanitizeSettingsSectionFormId,
+    shouldApplySettingsSectionPayload,
+} from "../lib/settings-section-request";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
 import prisma from "../db.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
@@ -103,11 +107,15 @@ import {
     type PrivacyPolicyLink,
 } from "../lib/privacy-policy-links";
 import {
+    loadAcceptedDpaDocument,
+    loadLegalDocuments,
+} from "../lib/legal-documents";
+import type { LegalDocumentView } from "../lib/legal-document-types";
+import {
     ensureRegistrationStorefrontPage,
     inspectRegistrationPageDestination,
     shouldSkipEnsureRegistrationStorefront,
 } from "../lib/registration-page.server";
-import { getThemeSetupStatus } from "../lib/theme-setup-status.server";
 import {
     CHECKOUT_APPROVAL_POPUP_DEFAULTS,
     readCheckoutApprovalPopupSettings,
@@ -143,6 +151,11 @@ import {
     BUILTIN_EN_LOGGED_IN_BLOCKED_MESSAGE,
     getSettingsStoreUiStrings,
 } from "../lib/settings-ui-i18n";
+import {
+    PRICE_VISIBILITY_DEFAULTS,
+    readPriceVisibilitySettings,
+} from "../lib/price-visibility";
+import { schedulePriceVisibilityStorefrontSync } from "../lib/price-visibility.server";
 import { getSettingsNavUiStrings } from "../lib/settings-nav-ui-i18n";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getSettingsChromeUiStrings } from "../lib/settings-chrome-i18n";
@@ -406,6 +419,16 @@ export type CustomerApprovalSettings = {
      * instead of sending guests to a missing/unpublished registration page.
      */
     registrationDestinationAvailable?: boolean;
+    /** Storefront price hiding. Off by default. UX only — not confidential pricing. */
+    priceRestrictionEnabled: boolean;
+    priceVisibilityMode: "logged_in" | "shopify_b2b" | "approvefy_approved";
+    hidePurchaseButtons: boolean;
+    priceLoginButtonText: string;
+    priceRegisterButtonText: string;
+    pricePendingApprovalMessage: string;
+    priceCustomPriceSelectors: string;
+    priceCustomCardSelectors: string;
+    priceCustomPurchaseSelectors: string;
 };
 
 const CUSTOMER_APPROVAL_DEFAULTS: CustomerApprovalSettings = {
@@ -493,6 +516,7 @@ const CUSTOMER_APPROVAL_DEFAULTS: CustomerApprovalSettings = {
         redirectSignInLinksToFormPage: STOREFRONT_REDIRECT_DEFAULTS.redirectSignInLinksToFormPage,
     }),
     redirectSignInLinksToFormPage: STOREFRONT_REDIRECT_DEFAULTS.redirectSignInLinksToFormPage,
+    ...PRICE_VISIBILITY_DEFAULTS,
 };
 
 type ShopMetaCacheEntry = {
@@ -638,7 +662,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             shopCountryCode: string | null;
         };
         let settings: SettingsLoaderRow | null = null;
-        let smtp: Awaited<ReturnType<typeof getSmtpSettings>> = null;
         let rejectionTemplate: EmailTemplateRecord | null = null;
         let approvalTemplate: EmailTemplateRecord | null = null;
         const cachedShopMeta = getCachedShopMeta(shop);
@@ -647,7 +670,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 "../lib/shop-default-language.server"
             );
 
-            const [settingsResult, smtpResult, emailTemplatesBySlug] = await Promise.all([
+            const [settingsResult, emailTemplatesBySlug] = await Promise.all([
                 (async () => {
                     const row = await getCachedAppSettings(shop);
                     const opts = row?.languageOptions;
@@ -656,14 +679,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     invalidateCache(shopKey(shop, "appSettings"));
                     return getCachedAppSettings(shop);
                 })(),
-                getSmtpSettings(shop),
                 getEmailTemplatesBySlugs(shop, ["rejection", "approval"]),
             ]);
             settings = settingsResult;
-            smtp = smtpResult;
             rejectionTemplate = emailTemplatesBySlug.get("rejection") ?? null;
             approvalTemplate = emailTemplatesBySlug.get("approval") ?? null;
-            smtpSettings = smtp;
+            smtpSettings = null;
             if (!shouldSkipEnsureRegistrationStorefront(shop)) {
                 scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                     console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
@@ -769,6 +790,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                             o,
                             "redirectSignInLinksToFormPage",
                         ),
+                        ...readPriceVisibilitySettings(o),
                         emailOnReject: o.emailOnReject === true,
                         rejectionEmailPresetId: typeof o.rejectionEmailPresetId === "string" ? o.rejectionEmailPresetId.trim() : "",
                         // Prefer email_template table for subject/body so reload always shows last-saved template
@@ -1008,124 +1030,24 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         );
     }
 
-    let checkoutProtection: CheckoutProtectionUiData;
-    try {
-        const readiness = await inspectCheckoutValidationReadiness(admin, shop, {
-            persistSnapshot: false,
-        });
-        checkoutProtection = mapCheckoutReadinessToUi(readiness);
-    } catch (err) {
-        console.warn("[Settings] Checkout validation readiness check failed:", err);
-        checkoutProtection = {
-            desiredMode: "off",
-            requireAuthentication: true,
-            approvedTags: ["status:approved"],
-            requireCompanyContact: true,
-            blockedGuestMessage: DEFAULT_CHECKOUT_MESSAGES.blockedGuestMessage,
-            blockedUnapprovedMessage: DEFAULT_CHECKOUT_MESSAGES.blockedUnapprovedMessage,
-            blockedStrictB2bMessage: DEFAULT_CHECKOUT_MESSAGES.blockedStrictB2bMessage,
-            configRevision: 0,
-            capabilities: {
-                isShopifyPlus: false,
-                hasCompaniesAccess: false,
-                customerAccountsVersion: "unknown",
-                supportedForStrictB2bMode: false,
-                planDisplayName: null,
-            },
-            scopes: {
-                hasRequiredScopes: false,
-                missingScopes: ["read_validations", "write_validations"],
-            },
-            functionInfo: {
-                installed: false,
-                title: null,
-                apiVersion: null,
-            },
-            remote: {
-                shopifyValidationId: null,
-                functionId: null,
-                functionInstalled: false,
-                duplicateValidationIds: [],
-                remoteEnabled: false,
-                remoteBlockOnFailure: false,
-                remoteMode: null,
-                remoteConfigRevision: null,
-                remoteConfigValid: false,
-                hasRequiredScopes: false,
-                missingScopes: ["read_validations", "write_validations"],
-                activationStatus: "not_configured",
-                lastVerifiedAt: null,
-                lastError: null,
-            },
-            eligibility: {
-                legacyTagSupported: false,
-                strictB2bSupported: false,
-                legacyTagBlockers: ["Could not inspect Shopify validation capabilities right now."],
-                strictB2bBlockers: ["Could not inspect Shopify validation capabilities right now."],
-                functionAvailabilityNote:
-                    "Public Shopify App Store apps with Cart & Checkout Validation Functions work on all Shopify plans (for Legacy Tag mode). Custom apps with Functions require Shopify Plus. Strict B2B Mode requires Shopify Plus + New Customer Accounts.",
-            },
-        };
-    }
+    const { loadPersistedCheckoutProtectionUi } = await import(
+        "../lib/settings-section-diagnostics.server"
+    );
+    let checkoutProtection: CheckoutProtectionUiData = shop
+        ? await loadPersistedCheckoutProtectionUi(shop)
+        : await loadPersistedCheckoutProtectionUi("__missing__");
 
-    let destinationWarning: string | null = null;
-    let destinationOk = true;
-    let registrationPageDestination: RegistrationPageDestinationUi = {
+    const destinationWarning: string | null = null;
+    const destinationOk = true;
+    const registrationPageDestination: RegistrationPageDestinationUi = {
         ok: true,
         warning: null,
         pageExists: false,
         pagePublished: false,
         targetsRegistrationPage: false,
     };
-    let appEmbedEnabled = false;
-    let themeSetupCheckAvailable = false;
-    try {
-        const themeSetup = await getThemeSetupStatus(admin, shop);
-        appEmbedEnabled = themeSetup.appEmbedEnabled === true;
-        themeSetupCheckAvailable = themeSetup.themeCheckAvailable === true;
-    } catch (themeErr) {
-        console.warn("[Settings] theme setup status failed:", themeErr);
-    }
-    try {
-        const guestRedirectPath =
-            customerApprovalSettings.guestCheckoutRedirectUrl || "/pages/customer-registration";
-        let guestDest = await inspectRegistrationPageDestination(admin, guestRedirectPath, shop);
-        let destStatus = await inspectRegistrationPageDestination(admin, postLoginRedirectPath, shop);
-        destinationWarning = destStatus.warning;
-        destinationOk = destStatus.ok;
-        const needsHeal =
-            (!guestDest.ok &&
-                guestDest.targetsRegistrationPage &&
-                guestDest.pageExists &&
-                !guestDest.pagePublished) ||
-            (!destStatus.ok &&
-                destStatus.targetsRegistrationPage &&
-                destStatus.pageExists &&
-                !destStatus.pagePublished);
-        if (needsHeal) {
-            // Heal legacy unpublish caused by account-icon redirect=false (does not touch other pages).
-            await ensureRegistrationStorefrontPage(admin, shop);
-            guestDest = await inspectRegistrationPageDestination(admin, guestRedirectPath, shop);
-            destStatus = await inspectRegistrationPageDestination(admin, postLoginRedirectPath, shop);
-            destinationWarning = destStatus.warning;
-            destinationOk = destStatus.ok;
-        }
-        registrationPageDestination = {
-            ok: guestDest.ok,
-            warning: guestDest.warning,
-            pageExists: guestDest.pageExists,
-            pagePublished: guestDest.pagePublished,
-            targetsRegistrationPage: guestDest.targetsRegistrationPage,
-        };
-        // In-memory only for Admin warnings / next Save payload; never write AppSettings on load.
-        customerApprovalSettings = {
-            ...customerApprovalSettings,
-            registrationDestinationAvailable:
-                !guestDest.targetsRegistrationPage || guestDest.ok,
-        };
-    } catch (destErr) {
-        console.warn("[Settings] registration destination inspection failed:", destErr);
-    }
+    const appEmbedEnabled = false;
+    const themeSetupCheckAvailable = false;
 
     checkoutProtection = {
         ...checkoutProtection,
@@ -1147,27 +1069,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         },
     ) as CustomerApprovalSettings;
 
-    const translationFeatures = {
-        showAuthTabs: customerApprovalSettings.showAuthTabsOnRegistration !== false,
-        showCheckoutApprovalPopup: customerApprovalSettings.showCheckoutApprovalPopup !== false,
-        passwordCollectionAllowed: shouldCollectRegistrationPassword(
-            checkoutProtection.capabilities.customerAccountsVersion,
-        ),
-    };
-    const discovered = await discoverShopTranslationContent(shop, {
-        formId: translationFormIdParam,
-        features: translationFeatures,
-        formTranslations,
-    });
-    // In-memory only — persist migrations on Save (never write on Settings load).
-    const migratedPacks = migrateLegacyOptionKeysInPacks(
-        formTranslations,
-        discovered.legacyOptionMigrations,
-    );
-    formTranslations = migratedPacks.formTranslations;
     const defaultTranslationsEnMerged = {
-        ...discovered.sourceDefaultsEn,
+        ...DEFAULT_TRANSLATIONS_EN,
         ...(formTranslations.en || {}),
+    };
+    const discovered = {
+        keys: [] as string[],
+        entries: [] as DiscoveredTranslationEntry[],
+        sections: [] as Array<{ id: TranslationSectionId; heading: string; entryKeys: string[] }>,
+        forms: [] as TranslationFormSummary[],
+        selectedFormId: translationFormIdParam,
+        catalogKeyCount: 0,
+        identityIssues: [] as CustomFieldIdentityIssue[],
     };
 
     const { durableRateLimitStatusForAdmin } = await import("../lib/rate-limit-durable.server");
@@ -1211,31 +1124,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
     }
 
-    let customerAccountMenuIntegration: CustomerAccountMenuIntegrationUi | null = null;
-    try {
-        const inspection = await inspectCustomerAccountMenuIntegration(admin, {
-            shop,
-            registrationPath: customerApprovalSettings.guestCheckoutRedirectUrl,
-        });
-        customerAccountMenuIntegration = {
-            ok: inspection.ok,
-            status: inspection.status,
-            requiredScopes: [...inspection.requiredScopes],
-            missingScopes: inspection.missingScopes,
-            hasNavigationScopes: inspection.hasNavigationScopes,
-            menuHandle: inspection.menuHandle,
-            menus: inspection.menus,
-            selectedMenu: inspection.selectedMenu,
-            registrationPath: inspection.registrationPath,
-            registrationPagePublished: inspection.registrationPagePublished,
-            message: inspection.message,
-            manualSetupSteps: inspection.manualSetupSteps,
-        };
-    } catch (menuErr) {
-        console.warn("[Settings] customer account menu inspection failed:", menuErr);
-    }
+    const customerAccountMenuIntegration: CustomerAccountMenuIntegrationUi | null = null;
 
     const policyLinks = buildPrivacyPolicyLinks(process.cwd());
+    const legalDocuments = loadLegalDocuments(process.cwd());
+    const acceptedDpaDocument = loadAcceptedDpaDocument(process.cwd());
     let legalDpa: MerchantDpaAcceptanceStatus = {
         shop,
         currentVersion: CURRENT_DPA_VERSION,
@@ -1288,7 +1181,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         legalDpa,
         legalDeliveries,
         policyLinks,
-        dpaReviewUrl: policyLinks.find((p: PrivacyPolicyLink) => p.id === "dpa")?.url || null,
+        legalDocuments,
+        acceptedDpaDocument,
         /** Resolved after DB work — stream first paint via `<Await>` + `<Suspense>`. */
         shopMeta: shopMetaPromise,
     };
@@ -1760,6 +1654,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
                     showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
                     passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
+                    showPriceVisibility: cas.priceRestrictionEnabled === true,
                 },
                 formTranslations,
             });
@@ -1955,6 +1850,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
                     showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
                     passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
+                    showPriceVisibility: cas.priceRestrictionEnabled === true,
                 },
                 formTranslations,
             });
@@ -2153,6 +2049,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         o,
                         "redirectSignInLinksToFormPage",
                     ),
+                    ...readPriceVisibilitySettings(o),
                     emailOnReject: o.emailOnReject === true,
                     rejectionEmailPresetId: typeof o.rejectionEmailPresetId === "string" ? o.rejectionEmailPresetId.trim() : "",
                     rejectEmailSubject: typeof o.rejectEmailSubject === "string" ? o.rejectEmailSubject : DEFAULT_REJECT_SUBJECT,
@@ -2198,6 +2095,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
     let settingsToPersist = {
         ...(customerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS),
+        ...readPriceVisibilitySettings(customerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS),
     };
     {
         const mode = settingsToPersist.approvalMode;
@@ -2450,6 +2348,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         invalidateCache(shopKey(shop, "approvalMode"));
         invalidateCache(shopKey(shop, "approvedTags"));
         try {
+            schedulePriceVisibilityStorefrontSync(admin, shop, settingsToPersist);
+        } catch (priceVisErr) {
+            console.warn("[Settings] price visibility sync failed:", priceVisErr);
+        }
+        try {
             const guardSync = await syncCheckoutGuardMetafield(admin, settingsToPersist, {
                 shop,
                 source: "settings_main_save",
@@ -2486,7 +2389,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             console.warn("[Settings] registration page visibility sync failed:", visibilityErr);
         }
         if (merchantPlan !== "basic") {
-            if (smtpHost && smtpFromEmail) {
+            const smtpDeferred = formData.get("smtpDeferred") === "1";
+            if (!smtpDeferred && smtpHost && smtpFromEmail) {
                 await upsertSmtpSettings(shop, {
                     host: smtpHost,
                     port: smtpPort,
@@ -2590,6 +2494,7 @@ function coerceApprovalSettingsUiDefaults(cas: CustomerApprovalSettings): Custom
         approveEmailButtonAlign: cas.approveEmailButtonAlign ?? "left",
         approveEmailFooterText: cas.approveEmailFooterText ?? "",
         approveEmailShowPoweredBy: cas.approveEmailShowPoweredBy ?? true,
+        ...readPriceVisibilitySettings(cas),
     };
 }
 
@@ -2666,7 +2571,8 @@ type SettingsPageLoaderData = {
         createdAt: string;
     }>;
     policyLinks: PrivacyPolicyLink[];
-    dpaReviewUrl: string | null;
+    legalDocuments: LegalDocumentView[];
+    acceptedDpaDocument: LegalDocumentView;
 };
 
 function SettingsRouteSkeleton() {
@@ -2703,26 +2609,26 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         defaultLanguage,
         languageOptions,
         allLanguages,
-        formTranslations,
-        translationEntries,
-        translationSections,
-        translationForms,
-        selectedTranslationFormId,
-        translationIdentityIssues: initialIdentityIssues,
-        defaultTranslationsEn,
+        formTranslations: loaderFormTranslations,
+        translationEntries: loaderTranslationEntries,
+        translationSections: loaderTranslationSections,
+        translationForms: loaderTranslationForms,
+        selectedTranslationFormId: loaderSelectedTranslationFormId,
+        translationIdentityIssues: loaderIdentityIssues,
+        defaultTranslationsEn: loaderDefaultTranslationsEn,
         defaultTranslationsByLang,
         translationProvider,
         customerApprovalSettings: initialCustomerApprovalSettings,
-        smtpSettings: initialSmtpSettings,
+        smtpSettings: loaderSmtpSettings,
         appSettingsUpdatedAt: initialAppSettingsUpdatedAt,
-        registrationPageDestination,
-        appEmbedEnabled = false,
-        themeSetupCheckAvailable = false,
-        customerAccountMenuIntegration = null,
+        registrationPageDestination: loaderRegistrationPageDestination,
+        appEmbedEnabled: loaderAppEmbedEnabled = false,
+        themeSetupCheckAvailable: loaderThemeSetupCheckAvailable = false,
+        customerAccountMenuIntegration: loaderCustomerAccountMenuIntegration = null,
         storeName: initialStoreName,
         storeDomain: initialStoreDomain,
         merchantPlan,
-        checkoutProtection,
+        checkoutProtection: loaderCheckoutProtection,
         spamProtection,
         approvalRuleSourceFields = [],
         legalDpa = {
@@ -2734,9 +2640,69 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             actorId: null,
         },
         legalDeliveries = [],
-        policyLinks = [],
-        dpaReviewUrl = null,
+        legalDocuments = [],
+        acceptedDpaDocument = {
+            id: "dpa-accepted",
+            title: "Merchant Data Processing Agreement",
+            version: CURRENT_DPA_VERSION,
+            effectiveDate: "pending publication",
+            reviewStatus: "pending_review",
+            reviewStatusLabel: "Draft — pending review",
+            markdown: "",
+            publicUrl: null,
+        },
     } = data;
+    const [formTranslations, setFormTranslations] = useState(loaderFormTranslations);
+    const [translationEntries, setTranslationEntries] = useState(loaderTranslationEntries);
+    const [translationSections, setTranslationSections] = useState(loaderTranslationSections);
+    const [translationForms, setTranslationForms] = useState(loaderTranslationForms);
+    const [selectedTranslationFormId, setSelectedTranslationFormId] = useState(
+        loaderSelectedTranslationFormId,
+    );
+    const [initialIdentityIssues, setInitialIdentityIssues] = useState(loaderIdentityIssues);
+    const [defaultTranslationsEn, setDefaultTranslationsEn] = useState(loaderDefaultTranslationsEn);
+    const [languageSectionReady, setLanguageSectionReady] = useState(
+        loaderTranslationEntries.length > 0,
+    );
+    const [checkoutProtection, setCheckoutProtection] = useState(loaderCheckoutProtection);
+    const [checkoutSectionReady, setCheckoutSectionReady] = useState(false);
+    const [registrationPageDestination, setRegistrationPageDestination] = useState(
+        loaderRegistrationPageDestination,
+    );
+    const [appEmbedEnabled, setAppEmbedEnabled] = useState(loaderAppEmbedEnabled);
+    const [themeSetupCheckAvailable, setThemeSetupCheckAvailable] = useState(
+        loaderThemeSetupCheckAvailable,
+    );
+    const [publishedThemeName, setPublishedThemeName] = useState<string | null>(null);
+    const [customerAccountMenuIntegration, setCustomerAccountMenuIntegration] = useState(
+        loaderCustomerAccountMenuIntegration,
+    );
+    const [initialSmtpSettings, setInitialSmtpSettings] = useState(loaderSmtpSettings);
+    const [smtpLoaded, setSmtpLoaded] = useState(loaderSmtpSettings != null);
+    const sectionRequestSeqRef = useRef(0);
+    const expectedSectionRequestRef = useRef({ rid: "", part: "", tf: "" });
+    const sectionFetcher = useFetcher<{
+        ok?: boolean;
+        part?: string;
+        rid?: string;
+        tf?: string;
+        smtpSettings?: SettingsPageLoaderData["smtpSettings"];
+        checkoutProtection?: CheckoutProtectionUiData;
+        registrationPageDestination?: RegistrationPageDestinationUi;
+        destinationWarning?: string | null;
+        destinationOk?: boolean;
+        appEmbedEnabled?: boolean;
+        themeSetupCheckAvailable?: boolean;
+        publishedThemeName?: string | null;
+        customerAccountMenuIntegration?: CustomerAccountMenuIntegrationUi | null;
+        translationEntries?: DiscoveredTranslationEntry[];
+        translationSections?: Array<{ id: TranslationSectionId; heading: string; entryKeys: string[] }>;
+        translationForms?: TranslationFormSummary[];
+        selectedTranslationFormId?: string | null;
+        translationIdentityIssues?: CustomFieldIdentityIssue[];
+        defaultTranslationsEn?: Record<string, string>;
+        formTranslations?: Record<string, Record<string, string>>;
+    }>();
     const planBasic = merchantPlan === "basic";
     const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
     const planCustomLanguageLocked = !planAllowsCustomManualLanguages(merchantPlan);
@@ -2793,7 +2759,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [smtpFromName, setSmtpFromName] = useState(initialSmtpSettings?.fromName ?? "");
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
-    /** Must match loader `customerApprovalSettings` (includes inferred preset ids). Do not re-fetch from `/app/api/template-selection` on mount — that API reads raw JSON and can disagree with the loader, which falsely triggers the Save Bar. */
     const buildTranslationsFromLoader = useCallback(() => {
         const init: Record<string, Record<string, string>> = {};
         const langs = new Set(["en", ...languageOptions.map((l) => l.code), ...Object.keys(formTranslations || {})]);
@@ -2842,6 +2807,13 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         const next = buildTranslationsFromLoader();
         setTranslations((prev) => (serializedSettingsEqual(prev, next) ? prev : next));
     }, [buildTranslationsFromLoader, initialAppSettingsUpdatedAt]);
+
+    useEffect(() => {
+        if (!languageSectionReady) return;
+        if (hasUnsavedChangesRef.current) return;
+        const next = buildTranslationsFromLoader();
+        setTranslations((prev) => (serializedSettingsEqual(prev, next) ? prev : next));
+    }, [languageSectionReady, buildTranslationsFromLoader]);
 
     useEffect(() => {
         if (!enabledCodesList.includes(selectedLangTab)) {
@@ -3358,13 +3330,17 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 ...customerApprovalSettings,
             })
         );
-        formData.set("smtpHost", smtpHost);
-        formData.set("smtpPort", smtpPort);
-        formData.set("smtpSecure", smtpSecure ? "true" : "false");
-        formData.set("smtpUser", smtpUser);
-        formData.set("smtpPassword", smtpPassword);
-        formData.set("smtpFromEmail", smtpFromEmail);
-        formData.set("smtpFromName", smtpFromName);
+        if (!smtpLoaded) {
+            formData.set("smtpDeferred", "1");
+        } else {
+            formData.set("smtpHost", smtpHost);
+            formData.set("smtpPort", smtpPort);
+            formData.set("smtpSecure", smtpSecure ? "true" : "false");
+            formData.set("smtpUser", smtpUser);
+            formData.set("smtpPassword", smtpPassword);
+            formData.set("smtpFromEmail", smtpFromEmail);
+            formData.set("smtpFromName", smtpFromName);
+        }
         enabledCodes.forEach((code) => formData.append("languageEnabled[]", code));
         customLanguages.filter((l) => enabledCodes.has(l.code)).forEach((l) => {
             formData.append("customLangCode[]", l.code);
@@ -3387,6 +3363,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpPort,
         smtpSecure,
         smtpUser,
+        smtpLoaded,
         submit,
         translations,
     ]);
@@ -3436,6 +3413,106 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         () => resolveSettingsSectionFromSearch(location.search),
         [location.search],
     );
+
+    useEffect(() => {
+        const part =
+            activeMainSectionId === "email-setting"
+                ? "email"
+                : activeMainSectionId === "checkout-protection"
+                  ? "checkout"
+                  : activeMainSectionId === "language"
+                    ? "language"
+                    : activeMainSectionId === "store-setting"
+                      ? "store"
+                      : null;
+        if (!part) return;
+        const params = new URLSearchParams({ part });
+        const tf =
+            part === "language"
+                ? sanitizeSettingsSectionFormId(new URLSearchParams(location.search).get("tf"))
+                : "";
+        const rid = String(++sectionRequestSeqRef.current);
+        expectedSectionRequestRef.current = { rid, part, tf };
+        params.set("rid", rid);
+        if (part === "language" && tf) params.set("tf", tf);
+        sectionFetcher.load(`/app/api/settings-section?${params.toString()}`);
+        // Load Shopify/SMTP/translation diagnostics only for the visible section.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeMainSectionId, location.search]);
+
+    useEffect(() => {
+        const payload = sectionFetcher.data;
+        if (!payload?.ok || !payload.part) return;
+        const expected = expectedSectionRequestRef.current;
+        if (
+            !shouldApplySettingsSectionPayload({
+                payloadRid: payload.rid,
+                payloadPart: payload.part,
+                payloadTf: payload.tf,
+                expectedRid: expected.rid,
+                expectedPart: expected.part,
+                expectedTf: expected.tf,
+            })
+        ) {
+            return;
+        }
+        if (payload.part === "email") {
+            const smtp = payload.smtpSettings ?? null;
+            setInitialSmtpSettings(smtp);
+            setSmtpLoaded(true);
+            if (!hasUnsavedChangesRef.current) {
+                setSmtpHost(smtp?.host ?? "");
+                setSmtpPort(String(smtp?.port ?? 587));
+                setSmtpSecure(smtp?.secure ?? false);
+                setSmtpUser(smtp?.user ?? "");
+                setSmtpFromEmail(smtp?.fromEmail ?? "");
+                setSmtpFromName(smtp?.fromName ?? "");
+            }
+        }
+        if (payload.part === "checkout" && payload.checkoutProtection) {
+            setCheckoutProtection(payload.checkoutProtection);
+            setCheckoutSectionReady(true);
+        }
+        if (payload.part === "store") {
+            if (payload.registrationPageDestination) {
+                setRegistrationPageDestination(payload.registrationPageDestination);
+            }
+            setAppEmbedEnabled(payload.appEmbedEnabled === true);
+            setThemeSetupCheckAvailable(payload.themeSetupCheckAvailable === true);
+            setPublishedThemeName(
+                typeof payload.publishedThemeName === "string" ? payload.publishedThemeName : null,
+            );
+            setCustomerAccountMenuIntegration(payload.customerAccountMenuIntegration ?? null);
+            setCheckoutProtection((current) => ({
+                ...current,
+                capabilities: payload.checkoutProtection?.capabilities ?? current.capabilities,
+                authSettings: {
+                    postLoginRedirectPath:
+                        current.authSettings?.postLoginRedirectPath || "/",
+                    showAuthTabsOnRegistration:
+                        current.authSettings?.showAuthTabsOnRegistration !== false,
+                    destinationWarning: payload.destinationWarning ?? null,
+                    destinationOk: payload.destinationOk !== false,
+                },
+            }));
+        }
+        if (payload.part === "language") {
+            if (payload.formTranslations && !hasUnsavedChangesRef.current) {
+                setFormTranslations(payload.formTranslations);
+            }
+            if (payload.defaultTranslationsEn) setDefaultTranslationsEn(payload.defaultTranslationsEn);
+            if (payload.translationEntries) setTranslationEntries(payload.translationEntries);
+            if (payload.translationSections) setTranslationSections(payload.translationSections);
+            if (payload.translationForms) setTranslationForms(payload.translationForms);
+            if (payload.selectedTranslationFormId !== undefined) {
+                setSelectedTranslationFormId(payload.selectedTranslationFormId);
+            }
+            if (payload.translationIdentityIssues) {
+                setInitialIdentityIssues(payload.translationIdentityIssues);
+            }
+            setLanguageSectionReady(true);
+        }
+    }, [sectionFetcher.data]);
 
     // Legacy Email → Branding bookmarks open the unified notification editor Branding tab.
     useEffect(() => {
@@ -3653,15 +3730,31 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 />
                             </s-box>
                             <s-box>
-                        {activeMainSectionId === "checkout-protection" && (
+                        {activeMainSectionId === "checkout-protection" &&
+                            (checkoutSectionReady ? (
                             <CheckoutProtectionSection
                                 initialData={checkoutProtection}
                                 settings={customerApprovalSettings}
                                 setSettings={setCustomerApprovalSettings}
                                 adminUiLanguage={adminUiLanguage}
                             />
+                            ) : (
+                            <s-section>
+                                <s-stack direction="inline" gap="small" alignItems="center">
+                                    <s-spinner accessibilityLabel="Loading checkout protection" />
+                                    <s-text color="subdued">Loading checkout protection...</s-text>
+                                </s-stack>
+                            </s-section>
+                            ))}
+                        {activeMainSectionId === "language" && !languageSectionReady && (
+                            <s-section>
+                                <s-stack direction="inline" gap="small" alignItems="center">
+                                    <s-spinner accessibilityLabel="Loading translations" />
+                                    <s-text color="subdued">Loading translations...</s-text>
+                                </s-stack>
+                            </s-section>
                         )}
-                        {activeMainSectionId === "language" && (
+                        {activeMainSectionId === "language" && languageSectionReady && (
                             <s-stack gap="base">
                                 {planLanguageLocked && (
                                     <PlanUpgradeBanner
@@ -4111,6 +4204,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 }
                                 appEmbedEnabled={appEmbedEnabled}
                                 themeSetupCheckAvailable={themeSetupCheckAvailable}
+                                publishedThemeName={publishedThemeName}
                                 customerAccountMenuIntegration={customerAccountMenuIntegration}
                                 registerMenuLabel={
                                     (formTranslations[defaultLanguage] || {})
@@ -4127,8 +4221,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 shop={legalDpa?.shop || initialStoreDomain || ""}
                                 dpa={legalDpa}
                                 deliveries={legalDeliveries}
-                                policyLinks={policyLinks}
-                                dpaReviewUrl={dpaReviewUrl}
+                                documents={legalDocuments}
+                                acceptedDpaDocument={acceptedDpaDocument}
                                 actionFlash={actionData as SettingsLegalActionFlash | null}
                             />
                         )}

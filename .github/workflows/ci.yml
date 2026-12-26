@@ -21,7 +21,7 @@ jobs:
   verify-app-and-postgres:
     name: Node 22, Prisma, Lint, Security & Ephemeral PostgreSQL 17
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -70,6 +70,12 @@ jobs:
           node-version: "22"
           cache: npm
 
+      - name: Reserve isolated PostgreSQL host ports
+        # 55433/55439/55440 sit inside the Linux ephemeral range (32768-60999).
+        # Reserve them so outbound runner connections cannot occupy a port that
+        # staging or isolated recovery PostgreSQL must bind explicitly.
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=55433,55439,55440
+
       - name: Install dependencies from lockfile
         run: npm ci
 
@@ -78,6 +84,15 @@ jobs:
 
       - name: Generate Prisma client
         run: npx prisma generate
+
+      - name: Install PostgreSQL 17 binaries for isolated recovery tests
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-17
+          sudo pg_ctlcluster 17 main stop || true
+          echo "APPROVEFY_PG_BIN_DIR=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
 
       - name: Apply Prisma migrations to isolated ephemeral PostgreSQL
         run: npx prisma migrate deploy
@@ -96,6 +111,41 @@ jobs:
 
       - name: Run ESLint
         run: npm run lint
+
+      - name: Install Rust stable toolchain with wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: extensions/checkout-validation
+
+      - name: Build checkout-validation WASM for function-runner tests
+        run: cargo build --manifest-path extensions/checkout-validation/Cargo.toml --target wasm32-unknown-unknown --release --locked
+
+      - name: Trampoline checkout-validation WASM for Shopify Function API imports
+        run: |
+          mkdir -p "$RUNNER_TEMP/shopify-function-trampoline"
+          curl -fsSL -o "$RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" \
+            "https://github.com/Shopify/shopify-function-wasm-api/releases/download/shopify_function_trampoline/v2.0.1/shopify-function-trampoline-x86_64-linux-v2.0.1.gz"
+          echo "f4206dd7cbddc06b7e7996fdb7c7d93c79d8f01f35c5f5f34935f04feb9b519e  $RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" | sha256sum -c -
+          gunzip -c "$RUNNER_TEMP/shopify-function-trampoline/trampoline.gz" > "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline"
+          chmod +x "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline"
+          WASM="extensions/checkout-validation/target/wasm32-unknown-unknown/release/checkout-validation.wasm"
+          "$RUNNER_TEMP/shopify-function-trampoline/shopify-function-trampoline" --input "$WASM" --output "$WASM.trampolined"
+          mv "$WASM.trampolined" "$WASM"
+
+      - name: Install Shopify function-runner for WASM tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/function-runner"
+          curl -fsSL -o "$RUNNER_TEMP/function-runner/function-runner.gz" \
+            "https://github.com/Shopify/function-runner/releases/download/v9.2.4/function-runner-x86_64-linux-v9.2.4.gz"
+          echo "d2ec87aee3d79673331ef1111d1ebbdc1187212a2d539235a04d3dc80b2d1fbe  $RUNNER_TEMP/function-runner/function-runner.gz" | sha256sum -c -
+          gunzip -c "$RUNNER_TEMP/function-runner/function-runner.gz" > "$RUNNER_TEMP/function-runner/function-runner"
+          chmod +x "$RUNNER_TEMP/function-runner/function-runner"
+          echo "FUNCTION_RUNNER_BIN=$RUNNER_TEMP/function-runner/function-runner" >> "$GITHUB_ENV"
 
       - name: Run Phase 2 security, caching, Storage, and PostgreSQL concurrency suites
         run: >-
@@ -119,6 +169,21 @@ jobs:
           tests/security/db-backup-guards.test.mjs
           tests/security/dev-safety-guards.test.mjs
 
+      - name: Prepare isolated Preview package for security tests
+        # The ignored tmp/ workspaces do not exist in a fresh checkout.
+        # Generate from tracked Preview sources; never invoke Shopify deployment.
+        run: |
+          mkdir -p tmp/shopify-preview-config tmp/shopify-preview-app/approvefy-preview
+          cp tests/fixtures/shopify-preview/shopify.app.toml tmp/shopify-preview-config/shopify.app.toml
+          cp tests/fixtures/shopify-preview/shopify.app.toml tmp/shopify-preview-app/approvefy-preview/shopify.app.toml
+          node scripts/package-preview-storefront.mjs
+
+      - name: Install pinned Shopify CLI for store-isolation verification
+        # Read the actual installed CLI's source markers, without login or app dev.
+        run: |
+          npm install --global --ignore-scripts --prefix "$(dirname "$(dirname "$(node -p 'process.execPath')")")" @shopify/cli@5.2.0
+          node scripts/staging/verify-cli-store-isolation.cjs
+
       - name: Run full repository unit, security, and integration test suite
         # Shared ephemeral staging DB: keep file-level execution serial so phase03b
         # session assertions cannot race with phase13j7e* Session inserts.
@@ -128,6 +193,11 @@ jobs:
         env:
           NODE_ENV: production
         run: npm run build
+
+      - name: Build Cloudflare Workers production bundle
+        env:
+          NODE_ENV: production
+        run: npm run build:cloudflare:production
 
   verify-rust-checkout-wasm:
     name: Shopify Checkout Validation Rust & WASM

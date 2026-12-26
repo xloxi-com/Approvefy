@@ -1,6 +1,7 @@
 # Non-Production Development Preview Config — Approvefy V2 (Isolated Dev Preview)
 # Owner-authorized store-isolated Shopify Next-Gen Dev Platform preview on test-kqnmlfaz.myshopify.com ONLY.
-# Production TOML files (shopify.app.toml, shopify.app.approvefy.toml, shopify.app.customer-b2b.toml) remain UNCHANGED.
+# Uses the existing production Approvefy client. Shopify CLI rewrites app/webhook/proxy URLs
+# in the chosen-store preview only; production TOML files remain UNCHANGED.
 # NEVER run `shopify app deploy` or `shopify app release` with this file.
 
 client_id = "d915bdc3b1b08393f68636970989c5e8"
@@ -9,7 +10,10 @@ application_url = "https://dev-placeholder.example.invalid/app"
 embedded = true
 
 [build]
+# CLI 5.x applies tunnel URLs only to the selected store preview.
+# Relative webhook URIs are resolved against that preview application_url.
 automatically_update_urls_on_dev = true
+dev_store_url = "test-kqnmlfaz.myshopify.com"
 
 [webhooks]
 api_version = "2026-10"

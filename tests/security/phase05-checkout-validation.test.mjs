@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { after, before, describe, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { findFunctionRunnerBinary as locateFunctionRunner } from "../lib/find-function-runner.mjs";
 import { loadTsModule } from "../lib/load-ts.mjs";
 
 const require = createRequire(import.meta.url);
@@ -67,23 +68,7 @@ const WASM_PATH = path.join(
   "checkout-validation.wasm",
 );
 
-function findFunctionRunnerBinary() {
-  const searchDirs = [
-    path.join(process.env.APPDATA || "", "npm", "node_modules", "@shopify", "cli", "bin"),
-    path.join(repoRoot, "node_modules", "@shopify", "cli", "bin"),
-    path.join(process.env.LOCALAPPDATA || "", "shopify-cli-nodejs", "Cache", "function-runner"),
-  ];
-  for (const dir of searchDirs) {
-    if (!dir || !fs.existsSync(dir)) continue;
-    const found = fs
-      .readdirSync(dir)
-      .find((f) => /^function-runner.*(\.exe)?$/i.test(f));
-    if (found) return path.join(dir, found);
-  }
-  return null;
-}
-
-const FUNCTION_RUNNER_BIN = findFunctionRunnerBinary();
+const FUNCTION_RUNNER_BIN = locateFunctionRunner(repoRoot);
 
 /**
  * Executes the compiled Rust WASM binary directly via Shopify's official `function-runner`
@@ -1089,6 +1074,34 @@ describe("Phase 05 Tier 2 — Real Local Staging PostgreSQL + Mocked Shopify Adm
     assert.equal(res.activationStatus, "missing_permission");
     assert.equal(res.errorCode, "MISSING_VALIDATION_SCOPES");
     assert.equal(state.validationCreateCount, 0);
+  });
+
+  test("Missing validation scopes still report an installed Checkout Validation Function", async () => {
+    const { admin } = createPhase05MockShopifyAdmin({
+      grantedScopes: ["read_customers", "write_customers"],
+      functionInstalled: true,
+    });
+    const readiness = await lifecycleMod.inspectCheckoutValidationReadiness(admin, SHOP_B, {
+      persistSnapshot: false,
+      db,
+    });
+    assert.equal(readiness.scopes.hasRequiredScopes, false);
+    assert.deepEqual(readiness.scopes.missingScopes, ["read_validations", "write_validations"]);
+    assert.equal(readiness.functionInfo.installed, true);
+    assert.equal(readiness.remote.functionInstalled, true);
+    assert.equal(readiness.remote.activationStatus, "missing_permission");
+    assert.equal(
+      readiness.eligibility.legacyTagBlockers.some((blocker) =>
+        blocker.includes("not yet deployed/installed"),
+      ),
+      false,
+    );
+    assert.equal(
+      readiness.eligibility.legacyTagBlockers.some((blocker) =>
+        blocker.includes("read_validations"),
+      ),
+      true,
+    );
   });
 
   test("Unsupported merchant capabilities block Strict B2B while allowing Legacy Tag mode", async () => {

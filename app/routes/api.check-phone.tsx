@@ -66,7 +66,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       });
     }
 
-    const taken = await checkPhoneExists(session.shop, phone, admin);
+    // Identity comes only from the signed App Proxy customer id — never from client fields.
+    const signedLoggedInCustomerId = (url.searchParams.get("logged_in_customer_id") || "").trim();
+    const owningCustomerGid = /^\d{1,20}$/.test(signedLoggedInCustomerId)
+      ? `gid://shopify/Customer/${signedLoggedInCustomerId}`
+      : null;
+
+    const taken = await checkPhoneExists(session.shop, phone, admin, {
+      owningCustomerGid,
+    });
     return new Response(JSON.stringify({ taken }), {
       status: 200,
       headers: noCacheHeaders,

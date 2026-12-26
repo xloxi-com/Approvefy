@@ -73,6 +73,7 @@ export async function loadConversionAnalyticsReport(input: {
   endDate?: string | null;
   formId?: string | null;
   now?: Date;
+  forms?: Array<{ id: string; name: string; enabled: boolean }>;
 }): Promise<{ ok: true; report: ConversionAnalyticsReport } | { ok: false; error: string }> {
   const shop = String(input.shop || "").trim();
   if (!shop) return { ok: false, error: "Unauthorized shop." };
@@ -90,7 +91,6 @@ export async function loadConversionAnalyticsReport(input: {
 
   // Bounded parallel query set (fixed count — no unbounded fan-out).
   const [
-    cohortRows,
     dailyRows,
     formRows,
     countryRows,
@@ -101,15 +101,6 @@ export async function loadConversionAnalyticsReport(input: {
     formConfigs,
     sessionFunnel,
   ] = await Promise.all([
-    prisma.$queryRaw<StatusCountRow[]>`
-      SELECT status, COUNT(*)::bigint AS count
-      FROM "Registration"
-      WHERE shop = ${shop}
-        AND "createdAt" >= ${range.start}
-        AND "createdAt" < ${range.end}
-        ${formFilterSql(filterFormId)}
-      GROUP BY status
-    `,
     prisma.$queryRaw<DayCountRow[]>`
       SELECT date_trunc('day', "createdAt" AT TIME ZONE 'UTC') AS day,
              COUNT(*)::bigint AS count
@@ -192,12 +183,14 @@ export async function loadConversionAnalyticsReport(input: {
       where: { shop },
       _count: { status: true },
     }),
-    prisma.formConfig.findMany({
-      where: { shop },
-      select: { id: true, name: true, enabled: true },
-      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-      take: 200,
-    }),
+    input.forms
+      ? Promise.resolve(input.forms)
+      : prisma.formConfig.findMany({
+          where: { shop },
+          select: { id: true, name: true, enabled: true },
+          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+          take: 200,
+        }),
     loadSessionFunnelMetrics({
       shop,
       rangeStart: range.start,
@@ -207,7 +200,7 @@ export async function loadConversionAnalyticsReport(input: {
   ]);
 
   const cohort = emptyStatusBreakdown();
-  for (const row of cohortRows) {
+  for (const row of formRows) {
     accumulateStatus(cohort, row.status, asInt(row.count));
   }
 

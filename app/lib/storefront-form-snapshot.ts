@@ -3,6 +3,7 @@
  * Explicit allowlist only — never serialize full AppSettings / secrets.
  */
 
+import { sanitizeCompanyTaxInformationConfig } from "./company-tax-information";
 import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-logic";
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
 
@@ -21,6 +22,8 @@ export const PUBLIC_STOREFRONT_FIELD_TYPE_KEYS = [
   "company_id",
   "tax_id",
   "address",
+  "address2",
+  "address_line_2",
   "city",
   "state",
   "country",
@@ -76,9 +79,16 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
   "status_refresh_checking",
   "status_refresh_error",
   "status_refresh_unchanged",
+  "price_login_to_see",
+  "price_register_to_see",
+  "price_pending_approval",
+  "price_access_restricted",
   "my_account",
   "approved_account_heading",
   "approved_account_message",
+  "loading_form",
+  "error_occurred",
+  "upload_retry",
   "pending_submitted_account_message",
   "newsletterOptionEmail",
   "newsletterOptionSms",
@@ -111,6 +121,7 @@ export type PublicStorefrontField = {
   textFormat?: string;
   dateFormat?: string;
   phoneCountryCode?: string;
+  showAllCountries?: boolean;
   options?: string[];
   maxFileCount?: number;
   maxFileSizeMb?: number;
@@ -222,7 +233,14 @@ function num(v: unknown): number | undefined {
 function sanitizeOptions(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out = raw
-    .map((o) => (typeof o === "string" ? o : o != null ? String((o as { text?: string }).text ?? o) : ""))
+    .map((o) => {
+      if (typeof o === "string") return o;
+      if (o && typeof o === "object") {
+        const rec = o as { label?: unknown; text?: unknown; value?: unknown };
+        return String(rec.label ?? rec.text ?? rec.value ?? "");
+      }
+      return o != null ? String(o) : "";
+    })
     .map((s) => s.trim().slice(0, 200))
     .filter(Boolean)
     .slice(0, 100);
@@ -271,6 +289,8 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
   if (dateFormat) field.dateFormat = dateFormat;
   const phoneCountryCode = str(o.phoneCountryCode, 8).toUpperCase();
   if (phoneCountryCode) field.phoneCountryCode = phoneCountryCode;
+  const showAllCountries = bool(o.showAllCountries);
+  if (showAllCountries != null) field.showAllCountries = showAllCountries;
   const options = sanitizeOptions(o.options);
   if (options) field.options = options;
   const maxFileCount = num(o.maxFileCount);
@@ -294,11 +314,33 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
       .slice(0, 3);
   }
   if (type === "company_tax_information") {
-    const cti = asRecord(o.companyTaxInformation) || asRecord(o);
-    if (cti) {
+    const ctiRaw = asRecord(o.companyTaxInformation) || asRecord(o);
+    if (ctiRaw) {
+      const sanitizedCti = sanitizeCompanyTaxInformationConfig(ctiRaw);
       field.companyTaxInformation = {
-        showCompany: cti.showCompany === true,
-        showCountry: cti.showCountry !== false,
+        showCompany: sanitizedCti.showCompany,
+        showCountry: true,
+        address: {
+          enabled: sanitizedCti.address.enabled,
+          countrySource: "internal",
+          ...(sanitizedCti.address.showAllCountries === true ? { showAllCountries: true } : {}),
+        },
+        countries: sanitizedCti.countries.map((cc) => ({
+          countryCode: cc.countryCode,
+          fields: cc.fields.map((cf) => ({
+            id: cf.id,
+            key: cf.key,
+            label: cf.label,
+            type: cf.type,
+            required: cf.required,
+            ...(cf.placeholder ? { placeholder: cf.placeholder } : {}),
+            ...(cf.helpText ? { helpText: cf.helpText } : {}),
+            ...(cf.textFormat ? { textFormat: cf.textFormat } : {}),
+            ...(cf.translationKey && !SECRET_KEY_RE.test(cf.translationKey)
+              ? { translationKey: cf.translationKey }
+              : {}),
+          })),
+        })),
       };
     }
   }

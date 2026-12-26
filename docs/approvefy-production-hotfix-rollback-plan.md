@@ -1,6 +1,6 @@
 # Approvefy — Phase 08B Production Security Hotfix Rollback & Safe Emergency Fallback Plan
 
-> **Status:** PREPARED — **NOT EXECUTED**  
+> **Status:** HISTORICAL HOTFIX PLAN — superseded for Cloudflare cutover by `docs/approvefy-v2-production-rollout-and-rollback.md`.  
 > **Core Safety Rule:** **NEVER** restore unrestricted public `INSERT`, `UPDATE`, `DELETE`, or bucket-listing policies on `b2b-uploads` as an emergency rollback!
 
 ---

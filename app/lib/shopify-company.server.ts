@@ -10,6 +10,7 @@ import {
     isVerifiedOrderingRoleName,
     selectExplicitOrderingRole,
 } from "./b2b-approval-engine.server";
+import { toShopifyCompanyExternalId } from "./b2b-approval-state";
 import type { AuditActorType } from "./approval-audit.server";
 import {
     applyMarketingConsentToShopifyCustomer,
@@ -419,7 +420,7 @@ async function syncCompanyProfileToShopify(
 ): Promise<void> {
     const settings = readB2bCompanyAdminSettings(customData);
     const companyName = registration.companyName.trim();
-    const companyExternalId = registration.companyExternalId?.trim() || null;
+    const companyExternalId = toShopifyCompanyExternalId(registration.companyExternalId);
 
     if (settings.shopifyCompanyId && companyName) {
         const companyRes = await admin.graphql(
@@ -442,7 +443,7 @@ async function syncCompanyProfileToShopify(
                     companyId: settings.shopifyCompanyId,
                     input: {
                         name: companyName,
-                        externalId: companyExternalId,
+                        ...(companyExternalId ? { externalId: companyExternalId } : {}),
                     },
                 },
             },
@@ -669,10 +670,11 @@ async function createShopifyCompanyRecord(
     const buyerExperienceConfiguration = buildBuyerExperienceConfiguration(b2bSettings);
     const includeContact = options?.includeContact !== false;
 
+    const sanitizedCompanyExternalId = toShopifyCompanyExternalId(payload.companyId);
     const input: Record<string, unknown> = {
         company: {
             name: companyName,
-            ...(payload.companyId?.trim() ? { externalId: payload.companyId.trim() } : {}),
+            ...(sanitizedCompanyExternalId ? { externalId: sanitizedCompanyExternalId } : {}),
             ...(note ? { note } : {}),
         },
         companyLocation: {

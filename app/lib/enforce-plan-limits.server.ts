@@ -34,7 +34,7 @@ export function isFormIdAllowedForPlan(
   return id === allowedFormId;
 }
 
-function invalidateFormConfigCaches(shop: string, formIds: string[]): void {
+export function invalidateFormConfigCaches(shop: string, formIds: string[]): void {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return;
   invalidateCache(shopKey(key, "formConfig"));

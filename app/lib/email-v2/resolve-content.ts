@@ -5,10 +5,11 @@
 import type { EmailTemplateRecord } from "../../models/email-template.server";
 import { APP_DISPLAY_NAME, APP_URL } from "../app-constants";
 import { resolveEmailBranding } from "./branding";
+import { builtinEmailStatusLabel } from "./default-copy";
 import { resolveEffectiveCopyField } from "./effective-content";
 import { isIntentionalEmptyEmailCopy } from "./empty-copy";
 import { resolveEmailBodyMode } from "./full-html";
-import { resolveLayoutId } from "./layouts";
+import { EMAIL_DEFAULT_PALETTE, isDefaultEmailBodyColor, resolveLayoutId } from "./layouts";
 import { escapeHtml, sanitizeMerchantHtml } from "./sanitize";
 import { sanitizeFullEmailHtml } from "./sanitize-full-email";
 import type { EmailKind, EmailRenderModel, StoreBrandSnapshot } from "./types";
@@ -111,12 +112,16 @@ export function resolveEmailRenderModel(
       showCta: false,
       showPoweredBy: false,
       emailBg: branding.backgroundColor,
-      contentBg: "#ffffff",
+      contentBg: EMAIL_DEFAULT_PALETTE.contentBg,
       textColor: branding.textColor,
-      headingColor: branding.textColor,
+      headingColor: isDefaultEmailBodyColor(branding.textColor)
+        ? EMAIL_DEFAULT_PALETTE.heading
+        : branding.textColor,
       accentColor: branding.primaryColor,
       poweredByAppName: APP_DISPLAY_NAME,
       poweredByAppUrl: APP_URL,
+      statusLabel: "",
+      statusTone: "",
     };
   }
 
@@ -158,12 +163,16 @@ export function resolveEmailRenderModel(
     showCta,
     showPoweredBy,
     emailBg: branding.backgroundColor,
-    contentBg: "#ffffff",
+    contentBg: EMAIL_DEFAULT_PALETTE.contentBg,
     textColor: branding.textColor,
-    headingColor: branding.textColor,
+    headingColor: isDefaultEmailBodyColor(branding.textColor)
+      ? EMAIL_DEFAULT_PALETTE.heading
+      : branding.textColor,
     accentColor: branding.primaryColor,
     poweredByAppName: APP_DISPLAY_NAME,
     poweredByAppUrl: APP_URL,
+    statusLabel: builtinEmailStatusLabel(kind, locale),
+    statusTone: kind === "approval" ? "approved" : "rejected",
   };
 }
 

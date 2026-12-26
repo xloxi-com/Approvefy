@@ -89,16 +89,27 @@ function writePassphrase(dir) {
   return file;
 }
 
+function readClusterLog(logFile) {
+  try {
+    return fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 function createSourceCluster(root) {
   const dataDir = path.join(root, "source-pgdata");
   const logFile = path.join(root, "source.log");
   const init = run(tool("initdb"), ["-D", dataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
   assert.equal(init.status, 0, init.stderr || init.stdout);
+  workspace.confineClusterUnixSockets(dataDir);
+  rehearsal.assertRecoveryPortFreeSync(SOURCE_PORT);
   const start = spawnSync(tool("pg_ctl"), ["-D", dataDir, "-l", logFile, "-o", `-h 127.0.0.1 -p ${SOURCE_PORT}`, "start"], {
     encoding: "utf8",
     stdio: "ignore",
   });
-  assert.equal(start.status, 0, "source pg_ctl start failed");
+  const log = readClusterLog(logFile);
+  assert.equal(start.status, 0, log ? `source pg_ctl start failed\n${log}` : "source pg_ctl start failed");
   waitReady(SOURCE_PORT);
   return { dataDir, logFile };
 }
@@ -547,7 +558,7 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       assert.notEqual(dup.status, 0, "idempotent unique event id must still reject duplicates");
 
       const tracked = fs.readdirSync(path.join(repoRoot, "prisma", "migrations")).filter((n) => fs.statSync(path.join(repoRoot, "prisma", "migrations", n)).isDirectory());
-      assert.equal(tracked.length, 35);
+      assert.equal(tracked.length, 36);
       assert.equal(tracked.includes("20261206163000_phase04c_flow_outbox"), true);
 
       const after = stagingSnapshot();
@@ -567,11 +578,13 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       const logFile = path.join(fixtureRoot, "occupied.log");
       const init = run(tool("initdb"), ["-D", dataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
       assert.equal(init.status, 0, init.stderr || init.stdout);
+      workspace.confineClusterUnixSockets(dataDir);
       const start = spawnSync(tool("pg_ctl"), ["-D", dataDir, "-l", logFile, "-o", `-h 127.0.0.1 -p ${RECOVERY_PORT}`, "start"], {
         encoding: "utf8",
         stdio: "ignore",
       });
-      assert.equal(start.status, 0, "occupied-port fixture failed to start");
+      const occupiedLog = readClusterLog(logFile);
+      assert.equal(start.status, 0, occupiedLog ? `occupied-port fixture failed to start\n${occupiedLog}` : "occupied-port fixture failed to start");
       waitReady(RECOVERY_PORT);
       source = { dataDir };
       assert.throws(() => rehearsal.assertRecoveryPortFreeSync(RECOVERY_PORT), /occupied/);

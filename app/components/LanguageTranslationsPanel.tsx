@@ -81,6 +81,7 @@ export function LanguageTranslationsPanel({
     approval: false,
     auth: false,
     checkout_popup: false,
+    price_visibility: false,
   });
 
   const entryByKey = useMemo(() => {

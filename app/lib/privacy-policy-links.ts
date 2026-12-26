@@ -90,8 +90,14 @@ export function buildPrivacyPolicyLinks(repoRoot: string = process.cwd()): Priva
         const bundled = WORKERS_LEGAL_PUBLICATION_FILES[def.sourceRel];
         incomplete = bundled ? isIncompleteDraft(bundled) : true;
       } else {
-        const abs = path.join(repoRoot, def.sourceRel);
-        if (fs.existsSync(abs)) {
+        const allowed = CONFIGURED_PRIVACY_POLICY_DEFS.some((item) => item.sourceRel === def.sourceRel);
+        const abs = path.resolve(repoRoot, def.sourceRel);
+        const allowedRoot = path.resolve(repoRoot, "docs", "legal-publication");
+        if (
+          allowed &&
+          abs.startsWith(allowedRoot + path.sep) &&
+          fs.existsSync(abs)
+        ) {
           incomplete = isIncompleteDraft(fs.readFileSync(abs, "utf8"));
         } else {
           incomplete = true;
@@ -105,7 +111,7 @@ export function buildPrivacyPolicyLinks(repoRoot: string = process.cwd()): Priva
     let statusLabel = "Available";
     if (incomplete) {
       status = "incomplete";
-      statusLabel = "Incomplete — pending review";
+      statusLabel = "Draft — pending review";
     } else if (def.url) {
       // Pages exist on the public site; treat as available when draft markers cleared.
       status = "ready";

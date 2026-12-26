@@ -17,6 +17,21 @@ import { deleteSupabaseFilesFromCustomData, type StorageOwnershipDb } from "./su
 import { fulfillCustomerDataRequest } from "./gdpr-data-request.server";
 import { isShopAllowedForPreview } from "./preview-shop-allowlist.server";
 
+async function runComplianceDbWork<T>(
+  db: typeof prisma,
+  fn: (client: typeof prisma) => Promise<T>,
+): Promise<T> {
+  if (typeof db.$transaction !== "function") {
+    return fn(db);
+  }
+  return db.$transaction(async (tx) => {
+    const client = tx && typeof (tx as { registration?: { deleteMany?: unknown } }).registration?.deleteMany === "function"
+      ? (tx as typeof prisma)
+      : db;
+    return fn(client);
+  });
+}
+
 export type ComplianceTopic =
   | "customers/data_request"
   | "customers/redact"
@@ -197,33 +212,55 @@ export async function processComplianceWebhook(
           ).catch(() => {})
         )
       );
-      if (fileRows.length > 0) {
-        const delFiles = await db.registrationFile.deleteMany({
-          where: { shop, id: { in: fileRows.map((f) => f.id) } },
+      deletedFileMeta = fileRows.length;
+    }
+
+    const erased = await runComplianceDbWork(db, async (client) => {
+      let deletedAuditLogs = 0;
+      if (client.approvalAuditLog) {
+        const delLogs = await client.approvalAuditLog.deleteMany({
+          where: { shop, registrationId: { in: rowIds } },
+        });
+        deletedAuditLogs = delLogs.count;
+      }
+
+      let deletedUploadIntents = 0;
+      if (client.registrationUploadIntent) {
+        const delIntents = await client.registrationUploadIntent.deleteMany({
+          where: { shop, claimRegistrationId: { in: rowIds } },
+        });
+        deletedUploadIntents = delIntents.count;
+      }
+
+      // FlowOutbox uses ON DELETE RESTRICT; remove those rows before Registration.
+      if (client.flowOutbox) {
+        await client.flowOutbox.deleteMany({
+          where: { shop, registrationId: { in: rowIds } },
+        });
+      }
+
+      if (client.registrationFile && deletedFileMeta > 0) {
+        const delFiles = await client.registrationFile.deleteMany({
+          where: { shop, registrationId: { in: rowIds } },
         });
         deletedFileMeta = delFiles.count;
       }
-    }
 
-    let deletedAuditLogs = 0;
-    if (db.approvalAuditLog) {
-      const delLogs = await db.approvalAuditLog.deleteMany({
-        where: { shop, registrationId: { in: rowIds } },
+      const deleted = await client.registration.deleteMany({
+        where: { shop, id: { in: rowIds } },
       });
-      deletedAuditLogs = delLogs.count;
-    }
-
-    let deletedUploadIntents = 0;
-    if (db.registrationUploadIntent) {
-      const delIntents = await db.registrationUploadIntent.deleteMany({
-        where: { shop, claimRegistrationId: { in: rowIds } },
+      const remaining = await client.registration.count({
+        where: { shop, id: { in: rowIds } },
       });
-      deletedUploadIntents = delIntents.count;
-    }
-
-    const deleted = await db.registration.deleteMany({
-      where: { shop, id: { in: rowIds } },
+      if (remaining > 0) {
+        throw new Error("GDPR customer redaction could not delete every matched registration.");
+      }
+      return { deleted, deletedAuditLogs, deletedUploadIntents, deletedFileMeta };
     });
+    const deleted = erased.deleted;
+    deletedFileMeta = erased.deletedFileMeta;
+    const deletedAuditLogs = erased.deletedAuditLogs;
+    const deletedUploadIntents = erased.deletedUploadIntents;
 
     try {
       const { appendPersonalDataAccessLog } = await import("./personal-data-access-log.server");
@@ -297,14 +334,8 @@ export async function processComplianceWebhook(
     }
 
     // FlowOutbox references Registration via composite FK (ON DELETE RESTRICT).
-    // Delete outbox rows before Registration (raw SQL — works before Prisma client regen).
+    // Delete outbox rows in the same transaction as Registration.
     let delFlowOutbox = 0;
-    try {
-      const { deleteFlowOutboxForShop } = await import("./shopify-flow-outbox.server");
-      delFlowOutbox = await deleteFlowOutboxForShop(shop, db);
-    } catch {
-      delFlowOutbox = 0;
-    }
 
     // FormConfigRevision CASCADE-deletes with FormConfig; also delete explicitly first for
     // older clients / clearer GDPR accounting before FormConfig rows are removed.
@@ -417,30 +448,45 @@ export async function processComplianceWebhook(
       delAgreementAcceptances = 0;
     }
 
-    // Delete RegistrationFile BEFORE Registration inside the transaction to satisfy ON DELETE RESTRICT
-    const txOps = [
-      ...(db.registrationFile ? [db.registrationFile.deleteMany({ where: { shop } })] : []),
-      ...(db.approvalAuditLog ? [db.approvalAuditLog.deleteMany({ where: { shop } })] : []),
-      db.registration.deleteMany({ where: { shop } }),
-      db.formConfig.deleteMany({ where: { shop } }),
-      db.appSettings.deleteMany({ where: { shop } }),
-      db.b2BSettings.deleteMany({ where: { shop } }),
-      db.smtpSettings.deleteMany({ where: { shop } }),
-      db.emailTemplate.deleteMany({ where: { shop } }),
-      db.session.deleteMany({ where: { shop } }),
-    ];
-
-    const txRes = await db.$transaction(txOps);
-    let idx = 0;
-    const delFileMeta = db.registrationFile ? txRes[idx++] : { count: 0 };
-    const delAudit = db.approvalAuditLog ? txRes[idx++] : { count: 0 };
-    const delReg = txRes[idx++];
-    const delForm = txRes[idx++];
-    const delSettings = txRes[idx++];
-    const delB2b = txRes[idx++];
-    const delSmtp = txRes[idx++];
-    const delTpl = txRes[idx++];
-    const delSess = txRes[idx++];
+    // Delete FlowOutbox and RegistrationFile BEFORE Registration inside the transaction
+    // to satisfy ON DELETE RESTRICT.
+    const shopErase = await runComplianceDbWork(db, async (client) => {
+      let flowCount = 0;
+      const outboxMod = await import("./shopify-flow-outbox.server");
+      if (
+        typeof outboxMod.deleteFlowOutboxForShop === "function" &&
+        typeof (client as { $executeRaw?: unknown }).$executeRaw === "function"
+      ) {
+        flowCount = await outboxMod.deleteFlowOutboxForShop(shop, client);
+      } else if (client.flowOutbox) {
+        const del = await client.flowOutbox.deleteMany({ where: { shop } });
+        flowCount = del.count;
+      }
+      const fileMeta = client.registrationFile
+        ? await client.registrationFile.deleteMany({ where: { shop } })
+        : { count: 0 };
+      const audit = client.approvalAuditLog
+        ? await client.approvalAuditLog.deleteMany({ where: { shop } })
+        : { count: 0 };
+      const reg = await client.registration.deleteMany({ where: { shop } });
+      const form = await client.formConfig.deleteMany({ where: { shop } });
+      const settings = await client.appSettings.deleteMany({ where: { shop } });
+      const b2b = await client.b2BSettings.deleteMany({ where: { shop } });
+      const smtp = await client.smtpSettings.deleteMany({ where: { shop } });
+      const tpl = await client.emailTemplate.deleteMany({ where: { shop } });
+      const sess = await client.session.deleteMany({ where: { shop } });
+      return { flowCount, fileMeta, audit, reg, form, settings, b2b, smtp, tpl, sess };
+    });
+    delFlowOutbox = shopErase.flowCount;
+    const delFileMeta = shopErase.fileMeta;
+    const delAudit = shopErase.audit;
+    const delReg = shopErase.reg;
+    const delForm = shopErase.form;
+    const delSettings = shopErase.settings;
+    const delB2b = shopErase.b2b;
+    const delSmtp = shopErase.smtp;
+    const delTpl = shopErase.tpl;
+    const delSess = shopErase.sess;
 
     const totalDeleted =
       delFlowOutbox +

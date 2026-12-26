@@ -12,23 +12,46 @@
 
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { assertSafeDevEnvironment } = require("../dev-safety-guard.cjs");
+const { assertSafeDevEnvironment, safeParseDbUrlInfo } = require("../dev-safety-guard.cjs");
 const {
   REPO_ROOT,
   loadIsolatedWebEnvBridge,
+  clearIsolatedWebEnvBridge,
   mergeIsolatedWebProcessEnv,
+  probeTcpPort,
 } = require("./isolated-preview-env.cjs");
 
-function main() {
+const RUNNER_HINT =
+  "Quit this `shopify app dev` session and start the isolated preview with:\n" +
+  "  node scripts/staging/run-shopify-dev-isolated.cjs --store=test-kqnmlfaz.myshopify.com";
+
+async function main() {
   const bridge = loadIsolatedWebEnvBridge(process.env);
   let env = { ...process.env };
 
   if (bridge.ok) {
     env = mergeIsolatedWebProcessEnv(process.env, bridge.env);
+    const db = safeParseDbUrlInfo(env.DATABASE_URL);
+    const dbPort = Number(db.port || 5432);
+    if (!(await probeTcpPort(db.hostname, dbPort))) {
+      console.error(
+        `[APPROVEFY V2 WEB] Staging Postgres is not reachable on ${db.hostname}:${dbPort}. ` +
+          "Shopify session loads would fail (MissingSessionTableError → Admin HTTP 500 / App Proxy auth errors).\n" +
+          RUNNER_HINT,
+      );
+      process.exit(1);
+    }
     console.log(
       "[APPROVEFY V2 WEB] Restored isolated staging env bridge for React Router " +
         `(db=127.0.0.1:55433/approvefy_v2_staging, store=${env.APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE}).`
     );
+  } else if (bridge.reason === "bridge-stale") {
+    clearIsolatedWebEnvBridge(process.env);
+    console.error(
+      "[APPROVEFY V2 WEB] Removed a stale isolated env bridge left by an isolated runner that is no longer running.\n" +
+        RUNNER_HINT,
+    );
+    process.exit(1);
   } else if (bridge.reason === "bridge-rejected") {
     console.error("[APPROVEFY V2 WEB] Isolated env bridge present but rejected:");
     for (const err of bridge.errors || []) {
@@ -52,4 +75,7 @@ function main() {
   proc.on("exit", (code) => process.exit(code ?? 0));
 }
 
-main();
+main().catch((err) => {
+  console.error("[APPROVEFY V2 WEB] Failed to start:", err?.message || err);
+  process.exit(1);
+});

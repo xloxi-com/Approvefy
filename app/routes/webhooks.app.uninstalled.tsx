@@ -2,7 +2,10 @@ import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { invalidateAppInstallSetupCache } from "../lib/app-install.server";
-import { invalidateAppSubscriptionCache } from "../lib/app-subscription.server";
+import {
+  invalidateAppSubscriptionCache,
+  persistVerifiedBillingState,
+} from "../lib/app-subscription.server";
 import { invalidatePlanDerivedCaches } from "../lib/merchant-plan.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -13,6 +16,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   invalidateAppSubscriptionCache(shop);
   invalidatePlanDerivedCaches(shop);
   invalidateAppInstallSetupCache(shop);
+  await persistVerifiedBillingState(shop, null);
 
   // Tombstone offline refresh leases (bump generation) before Session delete so a
   // stale refresh worker cannot reclaim/persist under a recycled generation

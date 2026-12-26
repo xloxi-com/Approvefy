@@ -3,14 +3,18 @@ import {
   AppDistribution,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
-import prisma from "./db.server";
 import { runAppInstallSetup } from "./lib/app-install.server";
 import { resolveAppOAuthScopes } from "./lib/app-scopes.server";
 import { invalidateAppSubscriptionCache } from "./lib/app-subscription.server";
 import { invalidateMerchantPlanCache } from "./lib/merchant-plan.server";
 import { scheduleBackgroundTask } from "./lib/background-task.server";
-import { FencedPrismaSessionStorage } from "./lib/fenced-prisma-session-storage.server";
+import { createShopifySessionStorage } from "./lib/shopify-session-storage.server";
 import { prewarmOfflineSessionBeforeAdminAuth } from "./lib/offline-session-prewarm.server";
+import {
+  beginRequestTiming,
+  timeAsync,
+  wrapAdminGraphql,
+} from "./lib/request-timing.server";
 import { SHOPIFY_ADMIN_API_VERSION } from "./lib/shopify-api-version";
 import { POLARIS_URL } from "./polaris";
 import {
@@ -57,7 +61,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   // Phase 13J.7E: fenced wrapper; when APPROVEFY_OFFLINE_REFRESH_COORDINATOR is off,
   // delegates to stock PrismaSessionStorage behaviour unchanged.
-  sessionStorage: new FencedPrismaSessionStorage(prisma),
+  sessionStorage: createShopifySessionStorage(),
   distribution: AppDistribution.AppStore,
   polarisUrl: POLARIS_URL,
   future: {
@@ -113,18 +117,22 @@ const adminAuthByRequest = new WeakMap<
 >();
 
 async function authenticateAdmin(request: Request) {
+  beginRequestTiming(request);
   assertRequestAllowedInDevPreview(request);
   let pending = adminAuthByRequest.get(request);
   if (!pending) {
-    pending = (async () => {
+    pending = timeAsync("authMs", async () => {
       // Phase 13J.7E.1: leased offline prewarm before SDK token-exchange strategy.
       await prewarmOfflineSessionBeforeAdminAuth(request);
       return shopify.authenticate.admin(request);
-    })();
+    });
     adminAuthByRequest.set(request, pending);
   }
   const result = await pending;
   assertShopAllowedInDevPreview(result?.session?.shop);
+  if (result?.admin) {
+    return { ...result, admin: wrapAdminGraphql(result.admin) };
+  }
   return result;
 }
 
@@ -140,8 +148,11 @@ export const authenticate = {
   public: {
     ...shopify.authenticate.public,
     appProxy: async (request: Request) => {
+      beginRequestTiming(request);
       assertRequestAllowedInDevPreview(request);
-      const result = await shopify.authenticate.public.appProxy(request);
+      const result = await timeAsync("authMs", () =>
+        shopify.authenticate.public.appProxy(request),
+      );
       assertShopAllowedInDevPreview(result?.session?.shop);
       return result;
     },
@@ -149,9 +160,13 @@ export const authenticate = {
 };
 export const unauthenticated = {
   ...shopify.unauthenticated,
-  admin: (shop: string) => {
+  admin: async (shop: string) => {
     assertShopAllowedInDevPreview(shop);
-    return shopify.unauthenticated.admin(shop);
+    const result = await shopify.unauthenticated.admin(shop);
+    if (result?.admin) {
+      return { ...result, admin: wrapAdminGraphql(result.admin) };
+    }
+    return result;
   },
 };
 export const login = async (request: Request) => {

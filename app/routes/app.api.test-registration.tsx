@@ -173,6 +173,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       companyId: typeof values.companyId === "string" ? values.companyId : "",
       taxId: typeof values.taxId === "string" ? values.taxId : "",
       address: typeof values.address === "string" ? values.address : "",
+      address2: typeof values.address2 === "string" ? values.address2 : "",
       city: typeof values.city === "string" ? values.city : "",
       state: typeof values.state === "string" ? values.state : "",
       zipCode: typeof values.zipCode === "string" ? values.zipCode : "",
@@ -187,9 +188,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             )
           : {},
     },
-    fileMeta: Array.isArray(body.fileMeta)
-      ? (body.fileMeta as TestRegistrationRunInputFileMeta)
-      : undefined,
+    fileMeta: sanitizeFileMeta(body.fileMeta),
   });
 
   // Never log raw values / full body.
@@ -211,3 +210,28 @@ type TestRegistrationRunInputFileMeta = Array<{
   fieldKey: string;
   files: Array<{ name: string; size: number; type: string }>;
 }>;
+
+function sanitizeFileMeta(raw: unknown): TestRegistrationRunInputFileMeta | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: TestRegistrationRunInputFileMeta = [];
+  for (const entry of raw.slice(0, 80)) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as { fieldKey?: unknown; files?: unknown };
+    if (typeof rec.fieldKey !== "string" || !rec.fieldKey.trim()) continue;
+    const files = Array.isArray(rec.files)
+      ? rec.files.slice(0, 20).flatMap((f) => {
+          if (!f || typeof f !== "object") return [];
+          const file = f as { name?: unknown; size?: unknown; type?: unknown };
+          return [
+            {
+              name: String(file.name ?? "").slice(0, 200),
+              size: Number.isFinite(Number(file.size)) ? Math.max(0, Number(file.size)) : 0,
+              type: String(file.type ?? "").slice(0, 100),
+            },
+          ];
+        })
+      : [];
+    out.push({ fieldKey: rec.fieldKey.trim(), files });
+  }
+  return out;
+}

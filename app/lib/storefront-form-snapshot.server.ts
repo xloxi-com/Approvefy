@@ -14,6 +14,10 @@ import prisma from "../db.server";
 import { scheduleBackgroundTask } from "./background-task.server";
 import { getAppearanceTemplateId } from "./appearance-templates";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "./request-inflight.server";
 import { resolveStorefrontAppearanceCss } from "./storefront-appearance-css";
 import {
   buildPublicStorefrontFormSnapshot,
@@ -75,8 +79,6 @@ type MetafieldSlot = {
   compareDigest: string | null;
   jsonValue: unknown;
 };
-
-const snapshotEnsureInflight = new Map<string, Promise<SnapshotPublishResult>>();
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
@@ -299,14 +301,6 @@ async function readRemoteSnapshotSlots(
   }
 }
 
-function maxRemoteRevision(app: MetafieldSlot | null, shop: MetafieldSlot | null): string | null {
-  const revs = [revisionFromJsonValue(app?.jsonValue), revisionFromJsonValue(shop?.jsonValue)].filter(
-    (v): v is string => !!v,
-  );
-  if (!revs.length) return null;
-  return revs.reduce((best, cur) => (isRevisionNewerOrEqual(cur, best) ? cur : best));
-}
-
 async function metafieldsSetOne(
   admin: AdminGraphqlClient,
   input: {
@@ -525,7 +519,8 @@ export async function publishStorefrontFormSnapshot(
   }
 
   if (!opts?.force) {
-    const remoteRev = maxRemoteRevision(slots.app, slots.shop);
+    // Only the current app installation can fence its own publication.
+    const remoteRev = revisionFromJsonValue(slots.app?.jsonValue);
     if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
       return {
         ok: true,
@@ -564,7 +559,7 @@ export async function publishStorefrontFormSnapshot(
     // One CAS conflict retry with fresh digest.
     if (appWrite.conflict) {
       const fresh = await readRemoteSnapshotSlots(admin, shopOwnerId);
-      const remoteRev = maxRemoteRevision(fresh.app, fresh.shop);
+      const remoteRev = revisionFromJsonValue(fresh.app?.jsonValue);
       if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
         return {
           ok: true,
@@ -606,7 +601,9 @@ export async function publishStorefrontFormSnapshot(
 
   // Best-effort shop dual-write (non-atomic with app — preserves Liquid shop.metafields path).
   let shopDualWriteOk = false;
-  if (shopOwnerId) {
+  if (shopOwnerId && !isRevisionNewerOrEqual(revision, revisionFromJsonValue(slots.shop?.jsonValue))) {
+    warnings.push("shop_dual_write: newer shared snapshot preserved");
+  } else if (shopOwnerId) {
     const shopWrite = await metafieldsSetOne(admin, {
       ownerId: shopOwnerId,
       namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
@@ -619,17 +616,21 @@ export async function publishStorefrontFormSnapshot(
       shopDualWriteOk = true;
     } else if (shopWrite.conflict) {
       const fresh = await readRemoteSnapshotSlots(admin, shopOwnerId);
-      const retry = await metafieldsSetOne(admin, {
-        ownerId: shopOwnerId,
-        namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
-        key: STOREFRONT_FORM_SNAPSHOT_KEY,
-        type: "json",
-        value,
-        compareDigest: fresh.shop?.compareDigest ?? null,
-      });
-      shopDualWriteOk = retry.ok;
-      if (!retry.ok) {
-        warnings.push(`shop_dual_write: ${retry.error || "failed"}`);
+      if (!isRevisionNewerOrEqual(revision, revisionFromJsonValue(fresh.shop?.jsonValue))) {
+        warnings.push("shop_dual_write: newer shared snapshot preserved after CAS");
+      } else {
+        const retry = await metafieldsSetOne(admin, {
+          ownerId: shopOwnerId,
+          namespace: STOREFRONT_FORM_SNAPSHOT_SHOP_NAMESPACE,
+          key: STOREFRONT_FORM_SNAPSHOT_KEY,
+          type: "json",
+          value,
+          compareDigest: fresh.shop?.compareDigest ?? null,
+        });
+        shopDualWriteOk = retry.ok;
+        if (!retry.ok) {
+          warnings.push(`shop_dual_write: ${retry.error || "failed"}`);
+        }
       }
     } else {
       warnings.push(`shop_dual_write: ${shopWrite.error || "failed"}`);
@@ -697,10 +698,12 @@ export async function ensureStorefrontFormSnapshotPublished(
     if (cached?.ok) return { ...cached, skipped: true };
   }
 
-  const inflight = snapshotEnsureInflight.get(shopNorm);
-  if (inflight) return inflight;
+  if (opts?.force) {
+    clearRequestInflight("storefront-snapshot", shopNorm);
+  }
 
-  const task = (async (): Promise<SnapshotPublishResult> => {
+  // snapshotEnsureInflight: coalesce concurrent snapshot publishes for this shop.
+  return dedupeRequestInflight("storefront-snapshot", shopNorm, async () => {
     const result = await publishStorefrontFormSnapshotSafe(admin, shopNorm, {
       force: opts?.force === true,
     });
@@ -708,12 +711,7 @@ export async function ensureStorefrontFormSnapshotPublished(
       setCache(cacheKey, result, CACHE_TTL.storefrontFormSnapshot);
     }
     return result;
-  })().finally(() => {
-    snapshotEnsureInflight.delete(shopNorm);
   });
-
-  snapshotEnsureInflight.set(shopNorm, task);
-  return task;
 }
 
 /** Non-blocking ensure for loaders — never throws, never delays the response path. */

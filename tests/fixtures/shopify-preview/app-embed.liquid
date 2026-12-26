@@ -1,0 +1,19 @@
+{% # theme-check-disable MissingTemplate, UndefinedObject %} {% schema %} {"name":"Approvefy","target":"head","settings":[{"type":"paragraph","content":"Enable this embed to load Approvefy on your storefront. Manage forms, checkout protection, registration destination, and account settings in Approvefy Admin."},{"type":"text","id":"proxy_base","label":"App proxy path","placeholder":"/apps/customer-approval-preview","info":"Leave blank for the app default. If you customized the App Proxy URL in Shopify Admin, paste that path here."}]} {% endschema %}<script>window.__APPROVEFY_APP_EMBED_ENABLED=true;window.__APPROVEFY_REGISTRATION_FORM_ENABLED={% if block.settings.enable_custom_registration == false %}false{% else %}true{% endif %};</script>{% liquid
+assign approvefy_load_form = true
+if block.settings.enable_custom_registration == false
+assign approvefy_load_form = false
+endif
+# Legacy theme checkboxes can only ADD enablement; Admin metafield remains authoritative
+# for values and is applied inside checkout-guard-early.
+assign approvefy_guest_flag = 'off'
+if block.settings.redirect_guests_from_checkout
+assign approvefy_guest_flag = 'on'
+endif
+assign approvefy_logged_in_flag = 'off'
+if block.settings.block_logged_in_without_tag
+assign approvefy_logged_in_flag = 'on'
+endif
+assign approvefy_redirect_url = block.settings.guest_checkout_redirect_url | default: '' | strip
+assign approvefy_popup_message = block.settings.checkout_blocked_message | default: ''
+assign approvefy_approved_tag = block.settings.approved_tag | default: '' | strip
+%} {% render 'checkout-guard-early', guest_flag: approvefy_guest_flag, logged_in_flag: approvefy_logged_in_flag, redirect_url: approvefy_redirect_url, popup_message: approvefy_popup_message, approved_tag: approvefy_approved_tag %} {% render 'price-visibility-early' %} {% render 'registration-form-embed', block: block, load_registration_form: approvefy_load_form, from_app_embed: true %}

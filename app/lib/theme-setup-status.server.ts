@@ -5,6 +5,10 @@ import {
   REGISTRATION_FORM_BLOCK_HANDLE,
 } from "./theme-extension-setup-status";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "./request-inflight.server";
 
 type AdminGraphqlClient = {
   graphql: (
@@ -24,10 +28,9 @@ export type ThemeSetupStatus = {
   themeSupportsJsonTemplates: boolean;
   /** Published (MAIN) theme GID — use for theme editor deep links */
   mainThemeId: string | null;
+  mainThemeName: string | null;
   themeCheckAvailable: boolean;
 };
-
-const themeSetupInflight = new Map<string, Promise<ThemeSetupStatus>>();
 
 function stripJsonComments(raw: string): string {
   return raw.replace(/\/\*[\s\S]*?\*\//g, "").trim();
@@ -113,6 +116,7 @@ const MAIN_THEME_SETUP_FILES_QUERY = `#graphql
     themes(first: 1, roles: [MAIN]) {
       nodes {
         id
+        name
         role
         files(
           filenames: [
@@ -168,6 +172,9 @@ export function invalidateThemeSetupStatusCache(shop: string): void {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return;
   invalidateCache(shopKey(key, "themeSetupStatus"));
+  invalidateCache(shopKey(key, "themeSetupStatus:v2"));
+  clearRequestInflight("theme-setup", key);
+  clearRequestInflight("theme-setup", "__session__");
 }
 
 /**
@@ -180,28 +187,19 @@ export async function getThemeSetupStatus(
 ): Promise<ThemeSetupStatus> {
   const shopKeyNorm = (shop || "").trim().toLowerCase();
   if (shopKeyNorm) {
-    const cached = getCache<ThemeSetupStatus>(shopKey(shopKeyNorm, "themeSetupStatus"));
+    const cached = getCache<ThemeSetupStatus>(shopKey(shopKeyNorm, "themeSetupStatus:v2"));
     if (cached) return cached;
   }
 
   const inflightKey = shopKeyNorm || "__session__";
-  const existing = themeSetupInflight.get(inflightKey);
-  if (existing) return existing;
-
-  const promise = (async (): Promise<ThemeSetupStatus> => {
+  // themeSetupInflight: request/isolate coalescing for the published-theme probe.
+  return dedupeRequestInflight("theme-setup", inflightKey, async () => {
     const status = await fetchThemeSetupStatus(admin);
     if (shopKeyNorm) {
-      setCache(shopKey(shopKeyNorm, "themeSetupStatus"), status, CACHE_TTL.themeSetupStatus);
+      setCache(shopKey(shopKeyNorm, "themeSetupStatus:v2"), status, CACHE_TTL.themeSetupStatus);
     }
     return status;
-  })();
-
-  themeSetupInflight.set(inflightKey, promise);
-  try {
-    return await promise;
-  } finally {
-    themeSetupInflight.delete(inflightKey);
-  }
+  });
 }
 
 async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSetupStatus> {
@@ -212,6 +210,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
     registrationPageTemplateExists: false,
     themeSupportsJsonTemplates: true,
     mainThemeId: null,
+    mainThemeName: null,
     themeCheckAvailable: false,
   };
 
@@ -222,6 +221,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
         themes?: {
           nodes?: Array<{
             id?: string;
+            name?: string;
             role?: string;
             files?: { nodes?: ThemeFileNode[] };
           }>;
@@ -251,6 +251,10 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
     let registrationPageTemplateExists = false;
     let themeSupportsJsonTemplates = false;
     let mainThemeId: string | null = themeNodes[0]?.id ?? null;
+    const mainThemeName: string | null =
+      typeof themeNodes[0]?.name === "string" && themeNodes[0].name.trim()
+        ? themeNodes[0].name.trim()
+        : null;
 
     for (const theme of themeNodes) {
       if (theme.id && !mainThemeId) {
@@ -290,6 +294,7 @@ async function fetchThemeSetupStatus(admin: AdminGraphqlClient): Promise<ThemeSe
       registrationPageTemplateExists,
       themeSupportsJsonTemplates,
       mainThemeId,
+      mainThemeName,
       themeCheckAvailable: true,
     };
   } catch (error) {

@@ -32,7 +32,8 @@ export type TranslationSectionId =
   | "validation"
   | "approval"
   | "auth"
-  | "checkout_popup";
+  | "checkout_popup"
+  | "price_visibility";
 
 export type DiscoveredTranslationEntry = {
   key: string;
@@ -55,6 +56,7 @@ export type TranslationFormSummary = {
 export type DiscoverTranslationFeatures = {
   showAuthTabs?: boolean;
   showCheckoutApprovalPopup?: boolean;
+  showPriceVisibility?: boolean;
   /** Classic Customer Accounts only — password fields */
   passwordCollectionAllowed?: boolean;
 };
@@ -94,6 +96,7 @@ const VALIDATION_CORE = [
   "invalid_response",
   "error_message",
   "error_occurred",
+  "registration_save_failed",
   "email_already_registered",
   "email_pending_approval",
   "email_already_pending_registration",
@@ -143,6 +146,13 @@ const AUTH_KEYS = [
 const AUTH_PASSWORD_KEYS = new Set(["forgot_password", "password", "enter_password"]);
 
 /** Reachable checkout popup keys only. */
+const PRICE_VISIBILITY_KEYS = [
+  "price_login_to_see",
+  "price_register_to_see",
+  "price_pending_approval",
+  "price_access_restricted",
+] as const;
+
 const CHECKOUT_POPUP_KEYS = [
   "checkout_approval_popup_title",
   "checkout_approval_popup_message",
@@ -168,6 +178,7 @@ const SECTION_HEADINGS: Record<TranslationSectionId, string> = {
   approval: "Customer approval messages",
   auth: "Login / Sign up interface",
   checkout_popup: "Checkout approval popup",
+  price_visibility: "Price visibility",
 };
 
 function normalizeFieldType(raw: unknown): string {
@@ -264,6 +275,7 @@ export async function discoverShopTranslationContent(
   const features: DiscoverTranslationFeatures = {
     showAuthTabs: opts?.features?.showAuthTabs !== false,
     showCheckoutApprovalPopup: opts?.features?.showCheckoutApprovalPopup !== false,
+    showPriceVisibility: opts?.features?.showPriceVisibility === true,
     passwordCollectionAllowed: opts?.features?.passwordCollectionAllowed === true,
   };
 
@@ -528,6 +540,10 @@ export async function discoverShopTranslationContent(
     pushMessageKeys(CHECKOUT_POPUP_KEYS, "checkout_popup");
   }
 
+  if (features.showPriceVisibility) {
+    pushMessageKeys(PRICE_VISIBILITY_KEYS, "price_visibility");
+  }
+
   const sectionOrder: TranslationSectionId[] = [
     "form_fields",
     "form_chrome",
@@ -535,6 +551,7 @@ export async function discoverShopTranslationContent(
     "approval",
     "auth",
     "checkout_popup",
+    "price_visibility",
   ];
   const sections = sectionOrder
     .map((id) => {

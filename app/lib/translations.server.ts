@@ -67,6 +67,7 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     error_occurred: "An error occurred. Please try again.",
     invalid_response: "Invalid response from server",
     phone_already_registered: "This phone number is already registered. Please use a different number.",
+    registration_save_failed: "Unable to save your application. Please contact the store for help.",
     phone_required: "Phone number is required.",
     invalid_phone: "Enter a valid phone number.",
     phone_too_long: "Phone number cannot exceed 15 digits.",
@@ -96,7 +97,7 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     newsletter_option_whatsapp: "WhatsApp marketing",
     sign_up_tab: "Sign up",
     log_in_tab: "Log in",
-    log_in_heading: "Log in to your account",
+    log_in_heading: "Welcome back",
     log_in_description: "Enter your email and password to continue.",
     log_in_btn: "Log in",
     forgot_password: "Forgot password?",
@@ -146,9 +147,11 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     checkout_approval_popup_register_label: "Register now",
     checkout_approval_popup_sign_in_label: "Sign in",
 
-    continue_to_sign_in: "Continue to Sign In",
+    continue_to_sign_in: "Continue to sign in",
     login_classic_description: "Sign in securely using your store customer account on Shopify.",
-    login_otp_description: "Enter your email address to sign in with a secure one-time verification code sent by Shopify.",
+    login_otp_description: "Enter your email address to receive a secure one-time verification code.",
+    email_address: "Email address",
+    login_secure_note: "Secure sign-in powered by Shopify",
     continue_shopping: "Continue shopping",
     check_application_status: "Check application status",
     application_processing_heading: "Application under review",
@@ -156,7 +159,11 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     application_rejected_heading: "Application not approved",
     status_refresh_checking: "Checking status…",
     status_refresh_error: "We could not refresh your status. Please try again.",
-    status_refresh_unchanged: "Your application is still under review."
+    status_refresh_unchanged: "Your application is still under review.",
+    price_login_to_see: "Log in to see price",
+    price_register_to_see: "Apply for wholesale access",
+    price_pending_approval: "Approval pending",
+    price_access_restricted: "Access restricted"
 };
 
 /** Default French strings (same keys as EN). Used when locale=fr and no custom translations saved. */
@@ -225,6 +232,7 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     error_occurred: "Une erreur s'est produite. Veuillez réessayer.",
     invalid_response: "Réponse invalide du serveur",
     phone_already_registered: "Ce numéro de téléphone est déjà enregistré. Veuillez en utiliser un autre.",
+    registration_save_failed: "Impossible d’enregistrer votre demande. Veuillez contacter la boutique pour obtenir de l’aide.",
     phone_required: "Le numéro de téléphone est obligatoire.",
     invalid_phone: "Saisissez un numéro de téléphone valide.",
     phone_too_long: "Le numéro de téléphone ne peut pas dépasser 15 chiffres.",
@@ -301,6 +309,8 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     continue_to_sign_in: "Continuer vers la connexion",
     login_classic_description: "Connectez-vous en toute sécurité avec votre compte client Shopify de la boutique.",
     login_otp_description: "Saisissez votre adresse e-mail pour vous connecter avec un code de vérification à usage unique envoyé par Shopify.",
+    email_address: "Adresse e-mail",
+    login_secure_note: "Connexion sécurisée par Shopify",
     continue_shopping: "Continuer vos achats",
     check_application_status: "Vérifier le statut de la demande",
     application_processing_heading: "Demande en cours d'examen",
@@ -308,7 +318,11 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     application_rejected_heading: "Demande non approuvée",
     status_refresh_checking: "Vérification du statut…",
     status_refresh_error: "Impossible d'actualiser votre statut. Veuillez réessayer.",
-    status_refresh_unchanged: "Votre demande est toujours en cours d'examen."
+    status_refresh_unchanged: "Votre demande est toujours en cours d'examen.",
+    price_login_to_see: "Connectez-vous pour voir le prix",
+    price_register_to_see: "Demander un accès grossiste",
+    price_pending_approval: "Approbation en attente",
+    price_access_restricted: "Accès restreint"
 };
 
 /** Default German strings (same keys as EN). */
@@ -377,6 +391,7 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     error_occurred: "Ein Fehler ist aufgetreten. Bitte versuchen Sie es erneut.",
     invalid_response: "Ungültige Serverantwort",
     phone_already_registered: "Diese Telefonnummer ist bereits registriert. Bitte verwenden Sie eine andere Nummer.",
+    registration_save_failed: "Ihre Anmeldung konnte nicht gespeichert werden. Bitte wenden Sie sich an den Shop.",
     phone_required: "Telefonnummer ist erforderlich.",
     invalid_phone: "Geben Sie eine gültige Telefonnummer ein.",
     phone_too_long: "Die Telefonnummer darf höchstens 15 Ziffern haben.",
@@ -453,6 +468,8 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     continue_to_sign_in: "Weiter zur Anmeldung",
     login_classic_description: "Melden Sie sich sicher mit Ihrem Shopify-Kundenkonto dieses Shops an.",
     login_otp_description: "Geben Sie Ihre E-Mail-Adresse ein, um sich mit einem einmaligen Bestätigungscode von Shopify anzumelden.",
+    email_address: "E-Mail-Adresse",
+    login_secure_note: "Sichere Anmeldung über Shopify",
     continue_shopping: "Weiter einkaufen",
     check_application_status: "Antragsstatus prüfen",
     application_processing_heading: "Antrag wird geprüft",
@@ -460,7 +477,11 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     application_rejected_heading: "Antrag nicht genehmigt",
     status_refresh_checking: "Status wird geprüft…",
     status_refresh_error: "Der Status konnte nicht aktualisiert werden. Bitte versuchen Sie es erneut.",
-    status_refresh_unchanged: "Ihr Antrag wird noch geprüft."
+    status_refresh_unchanged: "Ihr Antrag wird noch geprüft.",
+    price_login_to_see: "Anmelden, um den Preis zu sehen",
+    price_register_to_see: "Großhandelszugang beantragen",
+    price_pending_approval: "Genehmigung ausstehend",
+    price_access_restricted: "Zugriff eingeschränkt"
 };
 
 /** Default Spanish strings (same keys as EN). */
@@ -529,6 +550,7 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     error_occurred: "Ha ocurrido un error. Por favor, inténtelo de nuevo.",
     invalid_response: "Respuesta no válida del servidor",
     phone_already_registered: "Este número de teléfono ya está registrado. Use otro número.",
+    registration_save_failed: "No se pudo guardar su solicitud. Póngase en contacto con la tienda para obtener ayuda.",
     phone_required: "El número de teléfono es obligatorio.",
     invalid_phone: "Introduce un número de teléfono válido.",
     phone_too_long: "El número de teléfono no puede superar los 15 dígitos.",
@@ -605,6 +627,8 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     continue_to_sign_in: "Continuar para iniciar sesión",
     login_classic_description: "Inicie sesión de forma segura con la cuenta de cliente de Shopify de la tienda.",
     login_otp_description: "Introduzca su correo electrónico para iniciar sesión con un código de verificación de un solo uso enviado por Shopify.",
+    email_address: "Correo electrónico",
+    login_secure_note: "Inicio de sesión seguro con Shopify",
     continue_shopping: "Seguir comprando",
     check_application_status: "Comprobar el estado de la solicitud",
     application_processing_heading: "Solicitud en revisión",
@@ -612,7 +636,11 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     application_rejected_heading: "Solicitud no aprobada",
     status_refresh_checking: "Comprobando estado…",
     status_refresh_error: "No pudimos actualizar su estado. Inténtelo de nuevo.",
-    status_refresh_unchanged: "Su solicitud sigue en revisión."
+    status_refresh_unchanged: "Su solicitud sigue en revisión.",
+    price_login_to_see: "Inicie sesión para ver el precio",
+    price_register_to_see: "Solicitar acceso mayorista",
+    price_pending_approval: "Aprobación pendiente",
+    price_access_restricted: "Acceso restringido"
 };
 
 /** Default Italian strings (same keys as EN). */
@@ -681,6 +709,7 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     error_occurred: "Si è verificato un errore. Riprova.",
     invalid_response: "Risposta non valida dal server",
     phone_already_registered: "Questo numero di telefono è già registrato. Usa un altro numero.",
+    registration_save_failed: "Impossibile salvare la richiesta. Contatta il negozio per assistenza.",
     phone_required: "Il numero di telefono è obbligatorio.",
     invalid_phone: "Inserisci un numero di telefono valido.",
     phone_too_long: "Il numero di telefono non può superare le 15 cifre.",
@@ -757,6 +786,8 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     continue_to_sign_in: "Continua per accedere",
     login_classic_description: "Accedi in modo sicuro con l’account cliente Shopify del negozio.",
     login_otp_description: "Inserisci il tuo indirizzo e-mail per accedere con un codice di verifica monouso inviato da Shopify.",
+    email_address: "Indirizzo e-mail",
+    login_secure_note: "Accesso sicuro tramite Shopify",
     continue_shopping: "Continua gli acquisti",
     check_application_status: "Controlla lo stato della richiesta",
     application_processing_heading: "Richiesta in revisione",
@@ -764,7 +795,11 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     application_rejected_heading: "Richiesta non approvata",
     status_refresh_checking: "Controllo dello stato…",
     status_refresh_error: "Non è stato possibile aggiornare lo stato. Riprova.",
-    status_refresh_unchanged: "La tua richiesta è ancora in revisione."
+    status_refresh_unchanged: "La tua richiesta è ancora in revisione.",
+    price_login_to_see: "Accedi per vedere il prezzo",
+    price_register_to_see: "Richiedi l'accesso all'ingrosso",
+    price_pending_approval: "Approvazione in sospeso",
+    price_access_restricted: "Accesso limitato"
 };
 
 /** Default Dutch strings (same keys as EN). */
@@ -833,6 +868,7 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     error_occurred: "Er is een fout opgetreden. Probeer het opnieuw.",
     invalid_response: "Ongeldig antwoord van server",
     phone_already_registered: "Dit telefoonnummer is al geregistreerd. Gebruik een ander nummer.",
+    registration_save_failed: "Uw aanvraag kon niet worden opgeslagen. Neem contact op met de winkel voor hulp.",
     phone_required: "Telefoonnummer is verplicht.",
     invalid_phone: "Voer een geldig telefoonnummer in.",
     phone_too_long: "Telefoonnummer mag maximaal 15 cijfers bevatten.",
@@ -909,6 +945,8 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     continue_to_sign_in: "Doorgaan naar inloggen",
     login_classic_description: "Log veilig in met het Shopify-klantaccount van deze winkel.",
     login_otp_description: "Voer uw e-mailadres in om in te loggen met een eenmalige verificatiecode van Shopify.",
+    email_address: "E-mailadres",
+    login_secure_note: "Veilig inloggen via Shopify",
     continue_shopping: "Verder winkelen",
     check_application_status: "Aanvraagstatus controleren",
     application_processing_heading: "Aanvraag in beoordeling",
@@ -916,7 +954,11 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     application_rejected_heading: "Aanvraag niet goedgekeurd",
     status_refresh_checking: "Status controleren…",
     status_refresh_error: "We konden uw status niet vernieuwen. Probeer het opnieuw.",
-    status_refresh_unchanged: "Uw aanvraag is nog in beoordeling."
+    status_refresh_unchanged: "Uw aanvraag is nog in beoordeling.",
+    price_login_to_see: "Log in om de prijs te zien",
+    price_register_to_see: "Groothandelstoegang aanvragen",
+    price_pending_approval: "Goedkeuring in behandeling",
+    price_access_restricted: "Toegang beperkt"
 };
 
 /** Default Polish strings (same keys as EN). */
@@ -985,6 +1027,7 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     error_occurred: "Wystąpił błąd. Spróbuj ponownie.",
     invalid_response: "Nieprawidłowa odpowiedź serwera",
     phone_already_registered: "Ten numer telefonu jest już zarejestrowany. Użyj innego numeru.",
+    registration_save_failed: "Nie udało się zapisać zgłoszenia. Skontaktuj się ze sklepem, aby uzyskać pomoc.",
     phone_required: "Numer telefonu jest wymagany.",
     invalid_phone: "Wprowadź prawidłowy numer telefonu.",
     phone_too_long: "Numer telefonu nie może przekraczać 15 cyfr.",
@@ -1061,6 +1104,8 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     continue_to_sign_in: "Kontynuuj, aby się zalogować",
     login_classic_description: "Zaloguj się bezpiecznie za pomocą konta klienta Shopify tego sklepu.",
     login_otp_description: "Wprowadź adres e-mail, aby zalogować się za pomocą jednorazowego kodu weryfikacyjnego wysłanego przez Shopify.",
+    email_address: "Adres e-mail",
+    login_secure_note: "Bezpieczne logowanie przez Shopify",
     continue_shopping: "Kontynuuj zakupy",
     check_application_status: "Sprawdź status zgłoszenia",
     application_processing_heading: "Zgłoszenie w trakcie weryfikacji",
@@ -1068,7 +1113,11 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     application_rejected_heading: "Zgłoszenie nie zostało zatwierdzone",
     status_refresh_checking: "Sprawdzanie statusu…",
     status_refresh_error: "Nie udało się odświeżyć statusu. Spróbuj ponownie.",
-    status_refresh_unchanged: "Twoje zgłoszenie nadal jest w trakcie weryfikacji."
+    status_refresh_unchanged: "Twoje zgłoszenie nadal jest w trakcie weryfikacji.",
+    price_login_to_see: "Zaloguj się, aby zobaczyć cenę",
+    price_register_to_see: "Poproś o dostęp hurtowy",
+    price_pending_approval: "Oczekiwanie na zatwierdzenie",
+    price_access_restricted: "Dostęp ograniczony"
 };
 
 /** Default Portuguese strings (same keys as EN). */
@@ -1137,6 +1186,7 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     error_occurred: "Ocorreu um erro. Tente novamente.",
     invalid_response: "Resposta inválida do servidor",
     phone_already_registered: "Este número de telefone já está registado. Use outro número.",
+    registration_save_failed: "Não foi possível guardar o seu pedido. Contacte a loja para obter ajuda.",
     phone_required: "O número de telefone é obrigatório.",
     invalid_phone: "Introduza um número de telefone válido.",
     phone_too_long: "O número de telefone não pode exceder 15 dígitos.",
@@ -1213,6 +1263,8 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     continue_to_sign_in: "Continuar para iniciar sessão",
     login_classic_description: "Inicie sessão de forma segura com a conta de cliente Shopify desta loja.",
     login_otp_description: "Introduza o seu e-mail para iniciar sessão com um código de verificação de utilização única enviado pela Shopify.",
+    email_address: "Endereço de e-mail",
+    login_secure_note: "Início de sessão seguro com a Shopify",
     continue_shopping: "Continuar a comprar",
     check_application_status: "Verificar o estado do pedido",
     application_processing_heading: "Pedido em análise",
@@ -1220,7 +1272,11 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     application_rejected_heading: "Pedido não aprovado",
     status_refresh_checking: "A verificar o estado…",
     status_refresh_error: "Não foi possível atualizar o seu estado. Tente novamente.",
-    status_refresh_unchanged: "O seu pedido ainda está em análise."
+    status_refresh_unchanged: "O seu pedido ainda está em análise.",
+    price_login_to_see: "Inicie sessão para ver o preço",
+    price_register_to_see: "Pedir acesso grossista",
+    price_pending_approval: "Aprovação pendente",
+    price_access_restricted: "Acesso restrito"
 };
 
 /** Map of language code to default translations (all 8 core languages). */

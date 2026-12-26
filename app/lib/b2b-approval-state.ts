@@ -11,6 +11,42 @@
 
 export const WORKFLOW_META_CUSTOM_DATA_KEY = "_approvefyV2Workflow";
 
+/**
+ * Shopify Company.externalId rejects characters outside letters, numbers, and a
+ * documented punctuation set. Spaces are a common merchant Company ID value and
+ * must be normalized before companyCreate / companyUpdate.
+ */
+const SHOPIFY_COMPANY_EXTERNAL_ID_ALLOWED = /^[A-Za-z0-9!@#$%^&*()[\]{}\\/?<>_~,.;:'`"-]$/;
+
+export function toShopifyCompanyExternalId(raw: string | null | undefined): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  const chars = [...trimmed];
+  // Preserve already-valid legacy External IDs exactly, including repeated or edge hyphens.
+  if (chars.every((ch) => SHOPIFY_COMPANY_EXTERNAL_ID_ALLOWED.test(ch))) {
+    return trimmed;
+  }
+  let out = "";
+  for (const ch of chars) {
+    if (SHOPIFY_COMPANY_EXTERNAL_ID_ALLOWED.test(ch)) {
+      out += ch;
+      continue;
+    }
+    if (!out.endsWith("-")) out += "-";
+  }
+  out = out.replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  return out || null;
+}
+
+export function shopifyCompanyExternalIdsEqual(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  const a = String(left ?? "").trim();
+  const b = String(right ?? "").trim();
+  return Boolean(a) && Boolean(b) && a.toLowerCase() === b.toLowerCase();
+}
+
 /** Canonical Phase 04 internal approval workflow states persisted in `Registration.approvalState`. */
 export type ApprovalState =
   | "pending"
@@ -317,6 +353,37 @@ export function classifyAndSanitizeShopifyError(err: unknown): ClassifiedApprova
       targetState: "manual_review_required",
       safeMessage:
         "This Company ID (Shopify External ID) is already assigned to another company. Review the company association or update the Company ID before retrying.",
+    };
+  }
+
+  if (
+    (lower.includes("external id") || lower.includes("external_id") || lower.includes("externalid")) &&
+    (lower.includes("can only contain") ||
+      lower.includes("is invalid") ||
+      lower.includes("invalid characters"))
+  ) {
+    return {
+      code: "VALIDATION_ERROR",
+      retryable: true,
+      targetState: "recoverable_failure",
+      safeMessage:
+        "Shopify rejected the Company ID because External ID only allows letters, numbers, and a limited set of punctuation. Retry approval to send a Shopify-safe Company ID. Existing company, location, and contact records will be reused when present.",
+    };
+  }
+
+  if (
+    (lower.includes("external id") || lower.includes("external_id") || lower.includes("externalid")) &&
+    (lower.includes("too long") ||
+      lower.includes("maximum") ||
+      lower.includes("exceeds") ||
+      lower.includes("at most"))
+  ) {
+    return {
+      code: "VALIDATION_ERROR",
+      retryable: false,
+      targetState: "permanent_failure",
+      safeMessage:
+        "Shopify rejected the Company ID because External ID exceeds the allowed length. Shorten the Company ID before retrying approval.",
     };
   }
 

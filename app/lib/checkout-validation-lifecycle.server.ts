@@ -345,9 +345,9 @@ export async function inspectCheckoutValidationReadiness(
     fetchGrantedScopes(admin),
   ]);
 
-  const fnRes = scopes.hasRequiredScopes
-    ? await findApprovefyValidationFunction(admin)
-    : { fn: null, error: undefined };
+  // shopifyFunctions does not require read_validations. Discover the Function even
+  // when validation scopes are missing so Admin does not falsely report it undeployed.
+  const fnRes = await findApprovefyValidationFunction(admin);
 
   const validationsRes = scopes.hasRequiredScopes
     ? await listApprovefyValidations(admin, fnRes.fn?.id ?? null)

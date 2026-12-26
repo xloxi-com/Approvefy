@@ -1,4 +1,32 @@
 (function () {
+  function approvefyResolveAppProxyBase() {
+    var fallback = '/apps/customer-approval';
+    var raw = '';
+    try {
+      raw = String(window.__APPROVEFY_APP_PROXY_BASE__ || '').trim();
+    } catch (eProxy) {
+      void eProxy;
+      raw = '';
+    }
+    if (!raw) return fallback;
+    if (raw.charAt(0) !== '/') raw = '/' + raw;
+    if (raw.length > 42 || raw.length < 4) return fallback;
+    if (
+      raw.indexOf('//') !== -1 ||
+      raw.indexOf('..') !== -1 ||
+      raw.indexOf('?') !== -1 ||
+      raw.indexOf('#') !== -1
+    ) {
+      return fallback;
+    }
+    if (!/^\/(?:apps|a|community|tools)\/[A-Za-z0-9_-]{1,30}$/.test(raw)) return fallback;
+    return raw;
+  }
+  function approvefyAppProxyUrl(leaf, query) {
+    var path = approvefyResolveAppProxyBase() + '/' + String(leaf || '').replace(/^\/+/, '');
+    return query ? path + query : path;
+  }
+
   /** Phase 06: Safe relative return_to validator (blocks external/encoded/loop redirects). */
   function sanitizeApprovefyReturnTo(raw, fallback) {
     var fb = typeof fallback === 'string' && fallback.startsWith('/') ? fallback : '/';
@@ -74,14 +102,9 @@
     return rest.charAt(0) === '/' ? rest : '/' + rest;
   }
 
+  // eslint-disable-next-line no-unused-vars -- kept for storefront locale helper contracts
   function withApprovefyLocalePrefix(relativePath, fallback) {
-    // Kept for parity with server redirect helpers / Phase 06 extraction tests.
-    // return_to handoff uses stripApprovefyLocalePrefix instead.
     return stripApprovefyLocalePrefix(relativePath, fallback);
-  }
-  // Ensure the helper stays reachable for extractFunctions-based regression tests.
-  if (typeof window !== "undefined") {
-    window.__approvefyWithLocalePrefix = withApprovefyLocalePrefix;
   }
 
   function markApprovefyPendingPostLogin(returnToPath) {
@@ -108,7 +131,7 @@
   function isApprovefyValidEmailSyntax(raw) {
     if (typeof raw !== 'string') return false;
     var email = raw.trim();
-    if (!email || email.length > 254) return false;
+    if (!email || email.length > 254 || email.indexOf('..') !== -1) return false;
     if (/[\s\r\n\t\0<>()[\]\\,;:]/.test(email)) return false;
     var parts = email.split('@');
     if (parts.length !== 2) return false;
@@ -198,8 +221,8 @@
     rootEl.setAttribute('data-approvefy-auth-tabs-bound', '1');
 
     var tabButtons = Array.prototype.slice.call(rootEl.querySelectorAll('[role="tab"][data-approvefy-tab]'));
-    var loginPanel = rootEl.querySelector('#approvefy-panel-login');
-    var registerPanel = rootEl.querySelector('#approvefy-panel-register');
+    var loginPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-login');
+    var registerPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-register');
 
     function activateTab(tabName, moveFocus) {
       tabButtons.forEach(function (btn) {
@@ -233,28 +256,56 @@
       });
     });
 
-    var otpForm = rootEl.querySelector('#approvefy-otp-login-form');
+    var otpForm = approvefyFindScopedId(rootEl, 'approvefy-otp-login-form');
     if (otpForm) {
+      var emailInput = approvefyFindScopedId(otpForm, 'approvefy-login-email');
+      var errBox = approvefyFindScopedId(otpForm, 'approvefy-login-error');
+      var submitBtn = otpForm.querySelector('button[type="submit"]');
+      var setEmailError = function (msg) {
+        if (errBox) {
+          errBox.textContent = msg;
+          errBox.hidden = !msg;
+        }
+        if (!emailInput) return;
+        if (msg) emailInput.setAttribute('aria-invalid', 'true');
+        else emailInput.removeAttribute('aria-invalid');
+        var field = emailInput.closest && emailInput.closest('.custom-form-field');
+        if (field) field.classList.toggle('has-field-error', !!msg);
+      };
+      var setBusy = function (busy) {
+        if (!submitBtn) return;
+        submitBtn.disabled = busy;
+        var spinner = submitBtn.querySelector('.custom-btn-spinner');
+        if (busy) {
+          submitBtn.setAttribute('aria-busy', 'true');
+          if (!spinner) submitBtn.insertAdjacentHTML('afterbegin', '<span class="custom-btn-spinner" aria-hidden="true"></span>');
+        } else {
+          submitBtn.removeAttribute('aria-busy');
+          if (spinner) spinner.remove();
+        }
+      };
+      if (emailInput) {
+        emailInput.addEventListener('input', function () {
+          if (errBox && !errBox.hidden) setEmailError('');
+        });
+      }
       otpForm.addEventListener('submit', function (e) {
         e.preventDefault();
-        var emailInput = otpForm.querySelector('#approvefy-login-email');
-        var errBox = otpForm.querySelector('#approvefy-login-error');
+        if (submitBtn && submitBtn.disabled) return;
         var rawEmail = emailInput ? String(emailInput.value || '').trim() : '';
         if (!isApprovefyValidEmailSyntax(rawEmail)) {
-          if (errBox) {
-            var invalidEmailMsg =
-              (authOpts && typeof authOpts.getInvalidEmailMessage === 'function'
-                ? authOpts.getInvalidEmailMessage()
-                : '') || 'Please enter a valid email address.';
-            errBox.textContent = invalidEmailMsg;
-            errBox.hidden = false;
-          }
+          setEmailError(
+            (authOpts && typeof authOpts.getInvalidEmailMessage === 'function'
+              ? authOpts.getInvalidEmailMessage()
+              : '') || 'Please enter a valid email address.'
+          );
           if (emailInput && typeof emailInput.focus === 'function') emailInput.focus();
           return;
         }
-        if (errBox) {
-          errBox.textContent = '';
-          errBox.hidden = true;
+        setEmailError('');
+        if (submitBtn && typeof authOpts.listenWindow === 'function') {
+          setBusy(true);
+          authOpts.listenWindow('pageshow', function () { setBusy(false); }, { once: true });
         }
         var targetUrl = buildApprovefyShopifyLoginHref({
           accountVersion: authOpts.accountVersion,
@@ -292,11 +343,7 @@
   }
 
   function isCustomerRegistrationPathEarly() {
-    var path = String(window.location.pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    var localeMatch = path.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
-    if (localeMatch && localeMatch[1] && localeMatch[1].length <= 6) {
-      path = localeMatch[2] && localeMatch[2].length > 0 ? localeMatch[2] : '/';
-    }
+    var path = stripApprovefyLocalePrefix(String(window.location.pathname || '/').split('?')[0]).replace(/\/+$/, '') || '/';
     return /\/pages\/customer-registration\/?$/i.test(path);
   }
 
@@ -307,13 +354,232 @@
     return false;
   }
 
-  function bootApprovefyRegistrationRuntime() {
-    if (window.__approvefyRegistrationScriptLoaded) return;
-    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return;
-    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return;
-    if (window.__approvefyRegistrationAssetsEnabled === false) return;
-    if (!hasApprovefyMountOrRegisterPage()) return;
-    window.__approvefyRegistrationScriptLoaded = true;
+  /*
+   * Multi-instance runtime: every Registration Form block gets its own runtime closure whose
+   * `document` is scoped to the block, so selectors, state, listeners and config never cross
+   * blocks. Only page-wide resources (prefetch, i18n/upload scripts, history hook) are shared.
+   */
+  function approvefyCssAttrValue(value) {
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+  function approvefyFindScopedId(root, id) {
+    if (!root || !id) return null;
+    if (root.id === id) return root;
+    var v = approvefyCssAttrValue(id);
+    var exact = /^[A-Za-z][\w-]*$/.test(id) ? '#' + id : '[id="' + v + '"]';
+    return root.querySelector(exact) || root.querySelector('[data-approvefy-scoped-id="' + v + '"]');
+  }
+  var APPROVEFY_ID_REF_ATTRS = ['for', 'aria-labelledby', 'aria-describedby', 'aria-controls'];
+  /** Renames ids that also exist outside `root`; the original id stays in data-approvefy-scoped-id. */
+  function approvefyDedupeInstanceIds(root, suffix) {
+    if (!root || !root.querySelectorAll || !suffix) return 0;
+    var renamed = {};
+    var count = 0;
+    var nodes = root.querySelectorAll('[id]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var id = el.id;
+      if (!id) continue;
+      var same = document.querySelectorAll('[id="' + approvefyCssAttrValue(id) + '"]');
+      var clash = false;
+      for (var j = 0; j < same.length; j++) {
+        if (same[j] !== el && !root.contains(same[j])) {
+          clash = true;
+          break;
+        }
+      }
+      if (!clash) continue;
+      if (!el.hasAttribute('data-approvefy-scoped-id')) el.setAttribute('data-approvefy-scoped-id', id);
+      // Suffix before a trailing "-error" so `zone.id + '-error'` lookups keep resolving.
+      var next = id.replace(/(-error)?$/, '--' + suffix + '$1');
+      el.id = next;
+      renamed[id] = next;
+      count++;
+    }
+    if (!count) return 0;
+    APPROVEFY_ID_REF_ATTRS.forEach(function (attr) {
+      root.querySelectorAll('[' + attr + ']').forEach(function (ref) {
+        var parts = String(ref.getAttribute(attr) || '').split(/\s+/);
+        var changed = false;
+        for (var k = 0; k < parts.length; k++) {
+          if (renamed[parts[k]]) {
+            parts[k] = renamed[parts[k]];
+            changed = true;
+          }
+        }
+        if (changed) ref.setAttribute(attr, parts.join(' '));
+      });
+    });
+    return count;
+  }
+
+  var APPROVEFY_PAGE_LEVEL_IDS = {
+    MainContent: true,
+    'customer-approval-theme-style': true,
+    'customer-approval-google-font': true,
+  };
+  // Theme landmarks, injected scripts and dropdown panels ported to <body> live outside the block.
+  var APPROVEFY_PAGE_LEVEL_SELECTOR =
+    /^(?:#MainContent|main\b|\[role="main"\]|script\b|cart-drawer|\.custom-(?:country-)?select-(?:list|trigger)\.open|\.approvefy-anchored-open|\.approvefy-dropdown-ported)/;
+
+  function approvefyCreateInstanceContext(root) {
+    var realDoc = window.document;
+    var cleanups = [];
+    var renderCleanups = [];
+    function listen(target, type, fn, opts, bucket) {
+      target.addEventListener(type, fn, opts);
+      (bucket || cleanups).push(function () {
+        target.removeEventListener(type, fn, opts);
+      });
+    }
+    var ctx = {
+      root: root,
+      cleanups: cleanups,
+      renderCleanups: renderCleanups,
+      document: realDoc,
+      listenWindow: function (type, fn, opts) {
+        listen(window, type, fn, opts, cleanups);
+      },
+      listenRenderDocument: function (type, fn, opts) {
+        listen(realDoc, type, fn, opts, renderCleanups);
+      },
+      listenRenderWindow: function (type, fn, opts) {
+        listen(window, type, fn, opts, renderCleanups);
+      },
+      addRenderCleanup: function (fn) {
+        if (typeof fn === 'function') renderCleanups.push(fn);
+      },
+      resetRenderListeners: function () {
+        renderCleanups.splice(0).forEach(function (cleanup) {
+          try {
+            cleanup();
+          } catch (eRenderClean) {
+            void eRenderClean;
+          }
+        });
+      },
+    };
+    if (!root || typeof Proxy !== 'function') return ctx;
+    var overrides = {
+      querySelector: function (sel) {
+        if (root.matches(sel)) return root;
+        var hit = root.querySelector(sel);
+        if (!hit && APPROVEFY_PAGE_LEVEL_SELECTOR.test(sel)) hit = realDoc.querySelector(sel);
+        return hit;
+      },
+      querySelectorAll: function (sel) {
+        if (APPROVEFY_PAGE_LEVEL_SELECTOR.test(sel)) return realDoc.querySelectorAll(sel);
+        var list = Array.prototype.slice.call(root.querySelectorAll(sel));
+        if (root.matches(sel)) list.unshift(root);
+        return list;
+      },
+      getElementById: function (id) {
+        if (APPROVEFY_PAGE_LEVEL_IDS[id] === true) return realDoc.getElementById(id);
+        return approvefyFindScopedId(root, id);
+      },
+      addEventListener: function (type, fn, opts) {
+        listen(realDoc, type, fn, opts);
+      },
+      removeEventListener: function (type, fn, opts) {
+        realDoc.removeEventListener(type, fn, opts);
+      },
+    };
+    ctx.document = new Proxy(realDoc, {
+      get: function (target, prop) {
+        if (Object.prototype.hasOwnProperty.call(overrides, prop)) return overrides[prop];
+        var value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+      set: function (target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
+    return ctx;
+  }
+
+  /** In-flight /config requests shared by exact URL (shop, locale, form, customer); cache-bust ignored. */
+  var approvefyConfigInflight = {};
+  function approvefyConfigInflightKey(url) {
+    return String(url || '').replace(/&_t=\d+/, '');
+  }
+  function approvefyCloneConfig(data) {
+    if (!data || typeof data !== 'object') return data;
+    try {
+      return JSON.parse(JSON.stringify(data));
+    } catch (eClone) {
+      void eClone;
+      return data;
+    }
+  }
+
+  var approvefyScriptLoads = {};
+  function approvefyLoadScriptOnce(url) {
+    if (!approvefyScriptLoads[url]) {
+      approvefyScriptLoads[url] = new Promise(function (resolve) {
+        var script = document.createElement('script');
+        script.src = url;
+        script.defer = true;
+        script.onload = function () {
+          resolve(true);
+        };
+        script.onerror = function () {
+          delete approvefyScriptLoads[url];
+          resolve(false);
+        };
+        (document.head || document.documentElement).appendChild(script);
+      });
+    }
+    return approvefyScriptLoads[url];
+  }
+
+  var approvefyHistoryListeners = [];
+  var approvefyHistoryWrapped = false;
+  function approvefyOnHistoryChange(fn) {
+    if (!approvefyHistoryWrapped) {
+      approvefyHistoryWrapped = true;
+      try {
+        var wrapHistory = function (methodName) {
+          var original = history[methodName];
+          if (typeof original !== 'function') return;
+          history[methodName] = function () {
+            var result = original.apply(this, arguments);
+            approvefyHistoryListeners.slice().forEach(function (listener) {
+              try {
+                listener();
+              } catch (eHist) {
+                void eHist;
+              }
+            });
+            return result;
+          };
+        };
+        wrapHistory('pushState');
+        wrapHistory('replaceState');
+      } catch (eHistWrap) {
+        void eHistWrap;
+      }
+    }
+    approvefyHistoryListeners.push(fn);
+    return function () {
+      var idx = approvefyHistoryListeners.indexOf(fn);
+      if (idx !== -1) approvefyHistoryListeners.splice(idx, 1);
+    };
+  }
+
+  function bootApprovefyRegistrationRuntime(instanceRoot, instanceSuffix, isPrimaryInstance) {
+    var approvefyInstance = approvefyCreateInstanceContext(instanceRoot || null);
+    // Shadows the global for this closure: lookups stay inside this block (see approvefyCreateInstanceContext).
+    var document = approvefyInstance.document;
+    var approvefyInstanceGlobals = {};
+    try {
+      var jsFallback = document.querySelector('[data-approvefy-eligibility-fallback]');
+      if (jsFallback) jsFallback.setAttribute('hidden', 'hidden');
+      var jsLoading = document.querySelector('[data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-loading]');
+      if (jsLoading) jsLoading.removeAttribute('hidden');
+    } catch (eHideFallback) {
+      /* ignore */
+    }
 
     /* Stabilize layout before form paint (locale change / refresh scrollbar jump). */
     try {
@@ -369,14 +635,7 @@
     }
   }
 
-  function isShopifyDesignMode() {
-    try {
-      return !!(typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode);
-    } catch (eDesign) {
-      void eDesign;
-      return false;
-    }
-  }
+  var isShopifyDesignMode = isShopifyDesignModeEarly;
 
   /**
    * Phase 13F.2 — Consent-aware ephemeral form session analytics.
@@ -401,19 +660,13 @@
       if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
         var bytes = new Uint8Array(16);
         window.crypto.getRandomValues(bytes);
-        var hex = '';
-        for (var i = 0; i < bytes.length; i++) {
-          hex += (bytes[i] & 0xff).toString(16).padStart(2, '0');
-        }
-        return hex;
+        return Array.from(bytes, function (b) { return (b & 0xff).toString(16).padStart(2, '0'); }).join('');
       }
     } catch (eKey) {
       void eKey;
     }
     var fallback = '';
-    for (var j = 0; j < 32; j++) {
-      fallback += Math.floor(Math.random() * 16).toString(16);
-    }
+    for (var j = 0; j < 32; j++) fallback += Math.floor(Math.random() * 16).toString(16);
     return fallback;
   }
 
@@ -429,7 +682,7 @@
         sessionKey: String(payload.sessionKey),
         clientTs: Date.now(),
       });
-      var url = '/apps/customer-approval/analytics-session?shop=' + encodeURIComponent(shop);
+      var url = approvefyAppProxyUrl('analytics-session', '?shop=' + encodeURIComponent(shop));
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
         try {
           var blob = new Blob([body], { type: 'application/json' });
@@ -519,7 +772,7 @@
       };
 
       sendViewIfAllowed();
-      document.addEventListener('visitorConsentCollected', function () {
+      approvefyInstance.listenRenderDocument('visitorConsentCollected', function () {
         if (approvefyAnalyticsProcessingAllowed()) sendViewIfAllowed();
       });
       formEl.addEventListener('input', onMeaningfulStart, true);
@@ -549,40 +802,20 @@
   }
   function detectStorefrontLocale() {
     try {
-      var pathMatch = window.location.pathname.match(
-        /^\/([a-z]{2}(?:-[a-z]{2})?)(?=\/|$)/i
+      var pathMatch = window.location.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)(?=\/|$)/i);
+      var fromPath = pathMatch && normalizeStorefrontLocalePrimary(pathMatch[1]);
+      if (fromPath) return fromPath;
+    } catch (ePath) { void ePath; }
+    try {
+      var sl = window.Shopify && window.Shopify.locale;
+      var fromSl = normalizeStorefrontLocalePrimary(
+        typeof sl === 'string' ? sl : (sl && (sl.active || sl.iso_code || sl.isoCode || sl.language))
       );
-      if (pathMatch) {
-        var fromPath = normalizeStorefrontLocalePrimary(pathMatch[1]);
-        if (fromPath) return fromPath;
-      }
-    } catch (ePath) {
-      void ePath;
-    }
+      if (fromSl) return fromSl;
+    } catch (eShopifyLoc) { void eShopifyLoc; }
     try {
-      var shopifyLocale = window.Shopify && window.Shopify.locale;
-      if (typeof shopifyLocale === 'string') {
-        var fromShopify = normalizeStorefrontLocalePrimary(shopifyLocale);
-        if (fromShopify) return fromShopify;
-      } else if (shopifyLocale && typeof shopifyLocale === 'object') {
-        var active =
-          shopifyLocale.active ||
-          shopifyLocale.iso_code ||
-          shopifyLocale.isoCode ||
-          shopifyLocale.language;
-        var fromObj = normalizeStorefrontLocalePrimary(active);
-        if (fromObj) return fromObj;
-      }
-    } catch (eShopifyLoc) {
-      void eShopifyLoc;
-    }
-    try {
-      var fromHtml = normalizeStorefrontLocalePrimary(document.documentElement.lang);
-      if (fromHtml) return fromHtml;
-    } catch (eHtml) {
-      void eHtml;
-    }
-    return 'en';
+      return normalizeStorefrontLocalePrimary(document.documentElement.lang) || 'en';
+    } catch (eHtml) { return 'en'; }
   }
   var locale = detectStorefrontLocale();
   var localeConfigRequestId = 0;
@@ -591,6 +824,11 @@
     return window.__REGISTRATION_FORM_CONFIG__ || {};
   }
   function readEmbedFormId() {
+    // The block this runtime mounts owns the selection; the page global is last-block-wins.
+    var block = document.querySelector('[data-approvefy-registration-block]');
+    if (block && block.hasAttribute('data-approvefy-form-id-setting')) {
+      return String(block.getAttribute('data-approvefy-form-id-setting') || '').trim();
+    }
     var id = readRegistrationFormConfig().embedFormId;
     return typeof id === 'string' ? id.trim() : '';
   }
@@ -603,53 +841,86 @@
     (typeof window !== 'undefined' && window.Shopify && window.Shopify.designMode) ? '&themeEditorPreview=1' : '';
   var CONFIG_FETCH_TIMEOUT_MS = 12000;
 
+  var approvefyConfigAbort = null;
+  function nextConfigAbortSignal() {
+    try {
+      if (approvefyConfigAbort) approvefyConfigAbort.abort();
+    } catch (eAbortPrev) {
+      void eAbortPrev;
+    }
+    approvefyConfigAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    return approvefyConfigAbort ? approvefyConfigAbort.signal : undefined;
+  }
   function fetchConfigWithTimeout(url, fetchOpts, timeoutMs) {
-    var ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : CONFIG_FETCH_TIMEOUT_MS;
+    var opts = fetchOpts || {};
+    var signal = opts.signal;
+    var key = approvefyConfigInflightKey(url);
+    var shared = approvefyConfigInflight[key];
+    if (!shared) {
+      // The shared request never takes a caller's AbortSignal: aborting one block must not cancel another's.
+      shared = fetchConfigNetworkWithTimeout(
+        url,
+        { cache: opts.cache || 'no-store', credentials: opts.credentials || 'same-origin' },
+        timeoutMs
+      );
+      approvefyConfigInflight[key] = shared;
+      var release = function () {
+        if (approvefyConfigInflight[key] === shared) delete approvefyConfigInflight[key];
+      };
+      shared.then(release, release);
+    }
+    var own = shared.then(approvefyCloneConfig);
+    if (!signal) return own;
     return new Promise(function (resolve, reject) {
-      var done = false;
-      var timer = setTimeout(function () {
-        if (done) return;
-        done = true;
-        reject(new Error('Approvefy config timed out after ' + ms + 'ms'));
-      }, ms);
-      fetch(url, fetchOpts || { cache: 'default', credentials: 'same-origin' })
-        .then(function (r) {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          if (!r.ok) {
-            reject(new Error('Approvefy config failed (HTTP ' + r.status + '). Check App proxy URL / deploy.'));
-            return;
-          }
-          resolve(r);
-        })
-        .catch(function (err) {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
+      function onAbort() {
+        var abortErr = new Error('Approvefy config request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      own.then(
+        function (data) {
+          signal.removeEventListener('abort', onAbort);
+          resolve(data);
+        },
+        function (err) {
+          signal.removeEventListener('abort', onAbort);
           reject(err);
-        });
-    }).then(function (r) {
-      return r.json();
+        }
+      );
     });
+  }
+  function fetchConfigNetworkWithTimeout(url, fetchOpts, timeoutMs) {
+    return withConfigTimeout(
+      fetch(url, fetchOpts || { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) throw new Error('Approvefy config failed (HTTP ' + r.status + '). Check App proxy URL / deploy.');
+        return r.json();
+      }),
+      timeoutMs,
+    );
   }
 
   function withConfigTimeout(promise, timeoutMs) {
     var ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : CONFIG_FETCH_TIMEOUT_MS;
+    var timer = 0;
     return Promise.race([
       promise,
       new Promise(function (_resolve, reject) {
-        setTimeout(function () {
+        timer = setTimeout(function () {
           reject(new Error('Approvefy config timed out after ' + ms + 'ms'));
         }, ms);
       }),
-    ]);
+    ]).finally(function () {
+      if (timer) clearTimeout(timer);
+    });
   }
 
   // Backend translations (from Settings) - set after config fetch. When set, these override fallbacks.
   var backendTranslations = null;
-  // eslint-disable-next-line no-unused-vars -- stored from config.availableLocales for future use
-  var backendAvailableLocales = ['en'];
   // Custom CSS coming from app backend Appearance tab
   var backendCustomCss = '';
   /* Classic Customer Accounts only — updated when api.config customerAuth loads. Fail closed. */
@@ -657,117 +928,34 @@
 
   // Map frontend t() keys to backend translation keys (snake_case)
   var UI_KEY_TO_BACKEND = {
-    loading: 'loading_form',
-    createAccount: 'create_account_btn',
-    processing: 'processing',
     previous: 'step_previous',
     next: 'step_next',
     stepOf: 'step_label',
     of: 'step_of',
-    submit: 'submit',
-    createYourAccount: 'create_your_account',
-    formDescription: 'form_description',
-    b2bCompanyHeading: 'b2b_company_heading',
-    b2bCompanyDescription: 'b2b_company_description',
-    formNotConfigured: 'form_not_configured',
-    enterPrefix: 'enter_prefix',
-    enterYour: 'enter_your',
-    selectPlaceholder: 'select_placeholder',
-    selectCountry: 'select_country',
-    searchCountry: 'search_country',
-    noCountryFound: 'no_country_found',
-    phonePlaceholder: 'phone_placeholder',
-    addressPlaceholder: 'address_placeholder',
-    uploadClickOrDrag: 'upload_click_or_drag',
-    uploadHint: 'upload_hint',
-    fileRequired: 'file_required',
-    fileTypeError: 'file_type_error',
-    fileSizeError: 'file_size_error',
-    fileCountError: 'file_count_error',
-    uploadProgress: 'upload_progress',
-    uploadComplete: 'upload_complete',
-    uploadVerifying: 'upload_verifying',
-    uploadVerifyFailed: 'upload_verify_failed',
-    uploadRetry: 'upload_retry',
-    uploadCancel: 'upload_cancel',
-    uploadRemove: 'upload_remove',
-    uploadIncompleteBlock: 'upload_incomplete_block',
-    selectFile: 'select_file',
-    filesSelected: 'files_selected',
-    registrationSuccess: 'registration_success',
-    success_message: 'success_message',
     registrationFailed: 'error_message',
-    errorOccurred: 'error_occurred',
-    invalidResponse: 'invalid_response',
-    heading: 'heading',
-    phoneAlreadyRegistered: 'phone_already_registered',
-    phoneRequired: 'phone_required',
-    invalidPhone: 'invalid_phone',
-    phoneTooLong: 'phone_too_long',
-    openCalendar: 'open_calendar',
-    chooseDate: 'choose_date',
-    invalidDateFormat: 'invalid_date_format',
-    invalidTextFormat: 'invalid_text_format',
-    checkboxMinRequired: 'checkbox_min_required',
-    thisField: 'this_field',
-    uploadHintMax: 'upload_hint_max',
-    fieldRequired: 'field_required',
-    invalidEmailFormat: 'invalid_email_format',
+    uploadHint: 'upload_hint',
     newsletterOptionYes: 'newsletter_option_yes',
     newsletterOptionEmail: 'newsletter_option_email',
     newsletterOptionSms: 'newsletter_option_sms',
     newsletterOptionWhatsapp: 'newsletter_option_whatsapp',
-    approvedAccountHeading: 'approved_account_heading',
-    approvedAccountMessage: 'approved_account_message',
-    registrationPendingHeading: 'registration_pending_heading',
-    registrationPendingMessage: 'registration_pending_message',
-    pendingNoticeLine1: 'pending_notice_line1',
-    pendingNoticeLine2: 'pending_notice_line2',
-    pendingSubmittedAccountMessage: 'pending_submitted_account_message',
-    myAccount: 'my_account',
-    progressComplete: 'progress_complete',
-    signUpTab: 'sign_up_tab',
-    logInTab: 'log_in_tab',
-    logInHeading: 'log_in_heading',
-    logInDescription: 'log_in_description',
-    logInBtn: 'log_in_btn',
-    continueToSignIn: 'continue_to_sign_in',
-    loginClassicDescription: 'login_classic_description',
-    loginOtpDescription: 'login_otp_description',
-    forgotPassword: 'forgot_password',
-    emailPendingApproval: 'email_pending_approval',
-    emailAlreadyRegistered: 'email_already_registered',
-    emailAlreadyPendingRegistration: 'email_already_pending_registration',
-    emailRegistrationRejected: 'email_registration_rejected',
-    emailRegistrationRejectedLead: 'email_registration_rejected_lead',
-    emailApprovalRemovedContactSupport: 'email_approval_removed_contact_support',
-    emailApprovalRemovedLead: 'email_approval_removed_lead',
-    contactSupport: 'contact_support',
-    contactUs: 'contact_us',
-    continueShopping: 'continue_shopping',
-    checkApplicationStatus: 'check_application_status',
-    applicationProcessingHeading: 'application_processing_heading',
-    applicationProcessingMessage: 'application_processing_message',
-    applicationRejectedHeading: 'application_rejected_heading',
-    statusRefreshChecking: 'status_refresh_checking',
-    statusRefreshError: 'status_refresh_error',
-    statusRefreshUnchanged: 'status_refresh_unchanged'
+    registrationSaveFailed: 'registration_save_failed'
   };
   // Map API field label (English) to backend translation key for field labels
   var LABEL_TO_KEY = {
     'First Name': 'first_name', 'Last Name': 'last_name', 'Email': 'email', 'Password': 'password',
     'Phone Number': 'phone', 'Phone': 'phone', 'Company Name': 'company', 'Company': 'company',
     'Company ID': 'company_id', 'Tax ID': 'tax_id',
-    'Address': 'address', 'City': 'city', 'State / Province': 'state', 'State': 'state',
+    'Address': 'address', 'Address Line 2': 'address2', 'City': 'city', 'State / Province': 'state', 'State': 'state',
     'Country': 'country', 'Zip / Postal Code': 'zip_code', 'Zip Code': 'zip_code',
     'Preferred Language': 'language', 'Street address': 'street_address',
     'Subscribe to newsletter': 'newsletter_label'
   };
 
+  var UNDER_REVIEW_DEFAULT_MSG = 'Thank you for registering. Your application is currently under review.';
+  var APP_UNDER_REVIEW_HEADING = 'Application under review';
+  var PLAN_LIMIT_DEFAULT_MSG = 'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
   var TRANSLATIONS = {
     en: {
-      loading: 'Loading form...',
-      createAccount: 'Create Account',
       processing: 'Processing...',
       previous: 'Previous step',
       next: 'Next step',
@@ -780,12 +968,10 @@
       b2bCompanyDescription:
         'Please fill out the information below to register your company. Your application will be reviewed by our team.',
       formNotConfigured: 'Registration form is not configured yet. Please contact the store owner.',
-      enterPrefix: 'Enter ',
-      enterYour: 'Enter your',
+      formUnavailable: 'This registration form is no longer available. Please refresh the page or contact the store.',
       selectPlaceholder: 'Select...',
       selectCountry: 'Select country',
       searchCountry: 'Search country...',
-      noCountryFound: 'No country found',
       phonePlaceholder: 'Phone number',
       addressPlaceholder: 'Enter your address',
       uploadClickOrDrag: 'Click or drag to upload',
@@ -794,18 +980,18 @@
       uploadVerifying: 'Verifying upload…',
       uploadVerifyFailed: 'Upload verification failed.',
       uploadRetry: 'Retry',
-      uploadCancel: 'Cancel upload',
       uploadRemove: 'Remove',
       uploadIncompleteBlock: 'Please wait for file uploads to finish before submitting.',
       selectFile: 'Click or drag to upload',
       filesSelected: 'files selected',
       registrationSuccess: 'Registration successful! Redirecting...',
-      success_message: 'Thank you for registering. Your application is currently under review.',
+      success_message: UNDER_REVIEW_DEFAULT_MSG,
       registrationFailed: 'Registration failed. Please try again.',
       errorOccurred: 'An error occurred. Please try again.',
       invalidResponse: 'Invalid response from server',
       heading: 'Heading',
       phoneAlreadyRegistered: 'This phone number is already registered. Please use a different number.',
+      registrationSaveFailed: 'Unable to save your application. Please contact the store for help.',
       phoneRequired: 'Phone number is required.',
       invalidPhone: 'Enter a valid phone number.',
       phoneTooLong: 'Phone number cannot exceed 15 digits.',
@@ -824,17 +1010,13 @@
       invalidEmailFormat: 'Please enter a valid email address.',
       approvedAccountHeading: 'Your account is approved',
       approvedAccountMessage: 'Your registration has been approved. You can now access your customer account.',
-      registrationPendingHeading: 'Application under review',
-      registrationPendingMessage:
-        'Thank you for registering. Your application is currently under review.',
-      pendingNoticeLine1: 'Already submitted',
-      pendingNoticeLine2: 'Please wait for your approval',
-      pendingSubmittedAccountMessage:
-        'Thank you for registering. Your application is currently under review.',
+      registrationPendingHeading: APP_UNDER_REVIEW_HEADING,
+      registrationPendingMessage: UNDER_REVIEW_DEFAULT_MSG,
+      pendingSubmittedAccountMessage: UNDER_REVIEW_DEFAULT_MSG,
       myAccount: 'My account',
       continueShopping: 'Continue shopping',
       checkApplicationStatus: 'Check application status',
-      applicationProcessingHeading: 'Application under review',
+      applicationProcessingHeading: APP_UNDER_REVIEW_HEADING,
       applicationProcessingMessage:
         'Your application is still being processed. Please check back later.',
       applicationRejectedHeading: 'Application not approved',
@@ -844,13 +1026,12 @@
       progressComplete: '{pct}% complete',
       signUpTab: 'Sign up',
       logInTab: 'Log in',
-      logInHeading: 'Log in to your account',
-      logInDescription: 'Enter your email and password to continue.',
-      logInBtn: 'Log in',
-      continueToSignIn: 'Continue to Sign In',
+      logInHeading: 'Welcome back',
+      continueToSignIn: 'Continue to sign in',
       loginClassicDescription: 'Sign in securely using your store customer account on Shopify.',
-      loginOtpDescription: 'Enter your email address to sign in with a secure one-time verification code sent by Shopify.',
-      forgotPassword: 'Forgot password?',
+      loginOtpDescription: 'Enter your email address to receive a secure one-time verification code.',
+      emailAddress: 'Email address',
+      loginSecureNote: 'Secure sign-in powered by Shopify',
       emailPendingApproval:
         'Your application is currently under review. Please check back for updates.',
       emailAlreadyPendingRegistration: 'This customer is already registered. Approval is pending.',
@@ -863,259 +1044,40 @@
       contactSupport: 'Contact support',
       contactUs: 'Contact us',
       emailAlreadyRegistered: 'This email is already registered. Please log in with your existing account.'
-    },
-    fr: {
-      loading: 'Chargement du formulaire...',
-      createAccount: 'Cr\u00e9er un compte',
-      processing: 'Traitement en cours...',
-      previous: '\u00c9tape pr\u00e9c\u00e9dente',
-      next: '\u00c9tape suivante',
-      submit: 'Soumettre',
-      stepOf: '\u00c9tape',
-      of: 'sur',
-      createYourAccount: 'Cr\u00e9ez votre compte',
-      formDescription: 'Veuillez remplir les informations ci-dessous. Votre inscription sera examin\u00e9e par notre \u00e9quipe.',
-      b2bCompanyHeading: 'Entreprise B2B',
-      b2bCompanyDescription:
-        'Veuillez remplir les informations ci-dessous pour enregistrer votre entreprise. Votre demande sera examin\u00e9e par notre \u00e9quipe.',
-      formNotConfigured: "Le formulaire d'inscription n'est pas encore configur\u00e9. Veuillez contacter le propri\u00e9taire de la boutique.",
-      enterPrefix: 'Saisir ',
-      selectPlaceholder: 'S\u00e9lectionner...',
-      selectCountry: 'Choisir un pays',
-      phonePlaceholder: 'Num\u00e9ro de t\u00e9l\u00e9phone',
-      addressPlaceholder: 'Saisissez votre adresse',
-      registrationSuccess: 'Inscription r\u00e9ussie ! Redirection...',
-      success_message: 'Merci pour votre inscription. Nous examinons votre demande et vous informerons une fois qu\'une d\u00e9cision aura \u00e9t\u00e9 prise.',
-      registrationFailed: "L'inscription a \u00e9chou\u00e9. Veuillez r\u00e9essayer.",
-      errorOccurred: "Une erreur s'est produite. Veuillez r\u00e9essayer.",
-      invalidResponse: 'R\u00e9ponse invalide du serveur',
-      heading: 'Titre',
-      phoneAlreadyRegistered: 'Ce num\u00e9ro de t\u00e9l\u00e9phone est d\u00e9j\u00e0 enregistr\u00e9. Veuillez en utiliser un autre.',
-      phoneRequired: 'Le num\u00e9ro de t\u00e9l\u00e9phone est obligatoire.',
-      invalidPhone: 'Saisissez un num\u00e9ro de t\u00e9l\u00e9phone valide.',
-      phoneTooLong: 'Le num\u00e9ro de t\u00e9l\u00e9phone ne peut pas d\u00e9passer 15 chiffres.',
-      enterYour: 'Saisissez votre',
-      searchCountry: 'Rechercher un pays...',
-      noCountryFound: 'Aucun pays trouvé',
-      uploadClickOrDrag: 'Cliquez ou glissez pour t\u00e9l\u00e9verser',
-      uploadProgress: 'T\u00e9l\u00e9versement',
-      uploadComplete: 'T\u00e9l\u00e9versement termin\u00e9',
-      uploadVerifying: 'V\u00e9rification du t\u00e9l\u00e9versement\u2026',
-      uploadVerifyFailed: '\u00c9chec de la v\u00e9rification du t\u00e9l\u00e9versement.',
-      uploadRetry: 'R\u00e9essayer',
-      uploadCancel: 'Annuler le t\u00e9l\u00e9versement',
-      uploadRemove: 'Retirer',
-      uploadIncompleteBlock: 'Veuillez attendre la fin des t\u00e9l\u00e9versements avant d\'envoyer.',
-      selectFile: 'Cliquez ou glissez pour t\u00e9l\u00e9verser',
-      filesSelected: 'fichier(s) s\u00e9lectionn\u00e9(s)',
-      openCalendar: 'Choisir une date',
-      chooseDate: 'Choisir une date',
-      invalidDateFormat: 'Veuillez saisir la date au format correct.',
-      invalidTextFormat: 'Veuillez saisir une valeur au format correct.',
-      checkboxMinRequired: 'Veuillez s\u00e9lectionner au moins {min} option(s) pour "{label}".',
-      fileRequired: 'Ce fichier est obligatoire.',
-      fileTypeError: 'Seuls les fichiers JPG, PNG et PDF sont accept\u00e9s.',
-      fileSizeError: 'La taille du fichier doit \u00eatre inf\u00e9rieure \u00e0 {max} Mo.',
-      fileCountError: 'Vous pouvez t\u00e9l\u00e9verser au maximum {max} fichier(s).',
-      thisField: 'Ce champ',
-      uploadHintMax: 'JPG, PNG, PDF \u2014 Max {max} Mo',
-      fieldRequired: 'Ce champ est obligatoire.',
-      invalidEmailFormat: 'Veuillez saisir une adresse e-mail valide.',
-      approvedAccountHeading: 'Votre compte est approuv\u00e9',
-      approvedAccountMessage: 'Bienvenue ! Votre demande a \u00e9t\u00e9 approuv\u00e9e.',
-      registrationPendingHeading: 'Demande en cours d\'examen',
-      registrationPendingMessage: 'Merci pour votre inscription. Nous examinons votre demande et vous informerons une fois qu\'une d\u00e9cision aura \u00e9t\u00e9 prise.',
-      pendingNoticeLine1: 'Deja soumis',
-      pendingNoticeLine2: 'Veuillez patienter pour votre approbation',
-      pendingSubmittedAccountMessage: 'Merci pour votre inscription. Nous examinons votre demande et vous informerons une fois qu\'une d\u00e9cision aura \u00e9t\u00e9 prise.',
-      myAccount: 'Acc\u00e9der \u00e0 mon compte',
-      progressComplete: '{pct} % termin\u00e9',
-      signUpTab: 'Inscription',
-      logInTab: 'Connexion',
-      logInHeading: 'Connectez-vous \u00e0 votre compte',
-      logInDescription: 'Saisissez votre e-mail et votre mot de passe pour continuer.',
-      logInBtn: 'Connexion',
-      continueToSignIn: 'Continuer vers la connexion',
-      loginClassicDescription: 'Connectez-vous en toute s\u00e9curit\u00e9 avec votre compte client Shopify de la boutique.',
-      loginOtpDescription: 'Saisissez votre adresse e-mail pour vous connecter avec un code de v\u00e9rification \u00e0 usage unique envoy\u00e9 par Shopify.',
-      forgotPassword: 'Mot de passe oubli\u00e9 ?',
-      emailPendingApproval: 'Votre inscription a ete envoyee et est en attente d\'approbation.',
-      emailAlreadyPendingRegistration: 'Ce client est deja enregistre. L\'approbation est en attente.',
-      emailRegistrationRejected:
-        'Nous avons refus\u00e9 cette adresse e-mail. Veuillez nous contacter.',
-      emailRegistrationRejectedLead: 'Nous avons refus\u00e9 cette adresse e-mail. Veuillez',
-      contactUs: 'nous contacter',
-      emailApprovalRemovedContactSupport:
-        'Votre compte n\'apparaît plus comme approuvé. Veuillez contacter le support.',
-      emailApprovalRemovedLead:
-        'Votre compte n\'apparaît plus comme approuvé dans nos dossiers. Veuillez',
-      contactSupport: 'contacter le support',
-      emailAlreadyRegistered: 'Cette adresse e-mail est deja enregistree. Veuillez vous connecter avec votre compte existant.',
-      newsletterOptionYes: 'Oui, je souhaite recevoir des e-mails',
-      continueShopping: 'Continuer vos achats',
-      checkApplicationStatus: 'V\u00e9rifier le statut de la demande',
-      applicationProcessingHeading: 'Traitement de la demande',
-      applicationProcessingMessage: 'Votre demande est en cours de traitement. Veuillez revenir sous peu.',
-      applicationRejectedHeading: 'Demande non approuv\u00e9e',
-      statusRefreshChecking: 'V\u00e9rification du statut\u2026',
-      statusRefreshError: 'Impossible d\'actualiser votre statut. Veuillez r\u00e9essayer.',
-      statusRefreshUnchanged: 'Votre demande est toujours en cours d\'examen.'
     }
   };
-  var FIELD_LABEL_FR = {
-    'First Name': 'Pr\u00e9nom',
-    'Last Name': 'Nom',
-    'Email': 'E-mail',
-    'Password': 'Mot de passe',
-    'Phone': 'T\u00e9l\u00e9phone',
-    'Company': 'Entreprise',
-    'Company Name': 'Nom de l\'entreprise',
-    'Company ID': 'ID entreprise',
-    'Tax ID': 'Num\u00e9ro de TVA',
-    'Address': 'Adresse',
-    'City': 'Ville',
-    'State': '\u00c9tat / R\u00e9gion',
-    'Country': 'Pays',
-    'Zip Code': 'Code postal'
-  };
-  /** Bootstrap labels when API translations are not loaded yet (same English keys as the form schema). */
-  var FIELD_LABEL_DE = {
-    'First Name': 'Vorname',
-    'Last Name': 'Nachname',
-    'Email': 'E-Mail',
-    'Password': 'Passwort',
-    'Phone': 'Telefon',
-    'Phone Number': 'Telefonnummer',
-    'Company': 'Firma',
-    'Company Name': 'Firmenname',
-    'Company ID': 'Firmen-ID',
-    'Tax ID': 'Steuer-ID',
-    'Address': 'Adresse',
-    'City': 'Stadt',
-    'State': 'Bundesland / Region',
-    'Country': 'Land',
-    'Zip Code': 'PLZ',
-    'Preferred Language': 'Bevorzugte Sprache',
-    'Street address': 'Straße und Hausnummer',
-    'Subscribe to newsletter': 'Newsletter abonnieren'
-  };
-  var FIELD_LABEL_ES = {
-    'First Name': 'Nombre',
-    'Last Name': 'Apellido',
-    'Email': 'Correo electrónico',
-    'Password': 'Contraseña',
-    'Phone': 'Teléfono',
-    'Phone Number': 'Número de teléfono',
-    'Company': 'Empresa',
-    'Company Name': 'Nombre de la empresa',
-    'Company ID': 'ID de empresa',
-    'Tax ID': 'NIF / CIF',
-    'Address': 'Dirección',
-    'City': 'Ciudad',
-    'State': 'Estado / Provincia',
-    'Country': 'País',
-    'Zip Code': 'Código postal',
-    'Preferred Language': 'Idioma preferido',
-    'Street address': 'Dirección',
-    'Subscribe to newsletter': 'Suscribirse al boletín'
-  };
-  var FIELD_LABEL_IT = {
-    'First Name': 'Nome',
-    'Last Name': 'Cognome',
-    'Email': 'Email',
-    'Password': 'Password',
-    'Phone': 'Telefono',
-    'Phone Number': 'Numero di telefono',
-    'Company': 'Azienda',
-    'Company Name': 'Nome azienda',
-    'Company ID': 'ID azienda',
-    'Tax ID': 'Partita IVA / Codice fiscale',
-    'Address': 'Indirizzo',
-    'City': 'Città',
-    'State': 'Stato / Provincia',
-    'Country': 'Paese',
-    'Zip Code': 'CAP',
-    'Preferred Language': 'Lingua preferita',
-    'Street address': 'Indirizzo',
-    'Subscribe to newsletter': 'Iscriviti alla newsletter'
-  };
-  var FIELD_LABEL_NL = {
-    'First Name': 'Voornaam',
-    'Last Name': 'Achternaam',
-    'Email': 'E-mail',
-    'Password': 'Wachtwoord',
-    'Phone': 'Telefoon',
-    'Phone Number': 'Telefoonnummer',
-    'Company': 'Bedrijf',
-    'Company Name': 'Bedrijfsnaam',
-    'Company ID': 'Bedrijfs-ID',
-    'Tax ID': 'BTW-nummer',
-    'Address': 'Adres',
-    'City': 'Plaats',
-    'State': 'Provincie / Regio',
-    'Country': 'Land',
-    'Zip Code': 'Postcode',
-    'Preferred Language': 'Voorkeurstaal',
-    'Street address': 'Adres',
-    'Subscribe to newsletter': 'Inschrijven voor nieuwsbrief'
-  };
-  var FIELD_LABEL_PL = {
-    'First Name': 'Imię',
-    'Last Name': 'Nazwisko',
-    'Email': 'E-mail',
-    'Password': 'Hasło',
-    'Phone': 'Telefon',
-    'Phone Number': 'Numer telefonu',
-    'Company': 'Firma',
-    'Company Name': 'Nazwa firmy',
-    'Company ID': 'ID firmy',
-    'Tax ID': 'NIP / REGON',
-    'Address': 'Adres',
-    'City': 'Miasto',
-    'State': 'Województwo / Region',
-    'Country': 'Kraj',
-    'Zip Code': 'Kod pocztowy',
-    'Preferred Language': 'Preferowany język',
-    'Street address': 'Adres',
-    'Subscribe to newsletter': 'Zapisz się do newslettera'
-  };
-  var FIELD_LABEL_PT = {
-    'First Name': 'Nome',
-    'Last Name': 'Sobrenome',
-    'Email': 'E-mail',
-    'Password': 'Senha',
-    'Phone': 'Telefone',
-    'Phone Number': 'Número de telefone',
-    'Company': 'Empresa',
-    'Company Name': 'Nome da empresa',
-    'Company ID': 'ID da empresa',
-    'Tax ID': 'NIF',
-    'Address': 'Endereço',
-    'City': 'Cidade',
-    'State': 'Estado / Província',
-    'Country': 'País',
-    'Zip Code': 'Código postal',
-    'Preferred Language': 'Idioma preferido',
-    'Street address': 'Endereço',
-    'Subscribe to newsletter': 'Subscrever a newsletter'
-  };
-  var FIELD_LABEL_BY_LOCALE = {
-    fr: FIELD_LABEL_FR,
-    de: FIELD_LABEL_DE,
-    es: FIELD_LABEL_ES,
-    it: FIELD_LABEL_IT,
-    nl: FIELD_LABEL_NL,
-    pl: FIELD_LABEL_PL,
-    pt: FIELD_LABEL_PT
-  };
-  var LOADING_FALLBACK_BY_LOCALE = {
-    de: 'Formular wird geladen...',
-    es: 'Cargando formulario...',
-    it: 'Caricamento modulo...',
-    nl: 'Formulier laden...',
-    pl: '\u0141adowanie formularza...',
-    pt: 'A carregar formul\u00e1rio...'
-  };
+  Object.keys(TRANSLATIONS.en).forEach(function (k) {
+    if (!UI_KEY_TO_BACKEND[k]) UI_KEY_TO_BACKEND[k] = k.replace(/[A-Z]/g, function (c) { return '_' + c.toLowerCase(); });
+  });
+
+  var FIELD_LABEL_BY_LOCALE = {};
+  var approvefyI18nModulePromise = null;
+  function approvefyApplyLazyI18nPack() {
+    var pack = window.__approvefyStorefrontI18n;
+    if (!pack || typeof pack !== 'object') return;
+    if (pack.translations && typeof pack.translations === 'object') {
+      Object.assign(TRANSLATIONS, pack.translations);
+    }
+    if (pack.fieldLabelsByLocale && typeof pack.fieldLabelsByLocale === 'object') {
+      FIELD_LABEL_BY_LOCALE = pack.fieldLabelsByLocale;
+    }
+  }
+  function approvefyLoadI18nModule() {
+    if (locale === 'en' && !(cfg && cfg.locale && String(cfg.locale).toLowerCase().indexOf('en') !== 0)) {
+      return Promise.resolve();
+    }
+    if (TRANSLATIONS[locale] && FIELD_LABEL_BY_LOCALE[locale]) return Promise.resolve();
+    if (approvefyI18nModulePromise) return approvefyI18nModulePromise;
+    var url = typeof window.__APPROVEFY_I18N_JS_URL === 'string' ? window.__APPROVEFY_I18N_JS_URL.trim() : '';
+    if (!url) return Promise.resolve();
+    approvefyI18nModulePromise = approvefyLoadScriptOnce(url).then(function (loaded) {
+      if (loaded) approvefyApplyLazyI18nPack();
+      else approvefyI18nModulePromise = null;
+    });
+    return approvefyI18nModulePromise;
+  }
+
+  approvefyLoadI18nModule();
   function t(key) {
     if (backendTranslations) {
       var backKey = UI_KEY_TO_BACKEND[key] || key;
@@ -1131,15 +1093,27 @@
     }
     var locLine = TRANSLATIONS[locale] && TRANSLATIONS[locale][key];
     if (locLine) return locLine;
-    if (key === 'loading' && LOADING_FALLBACK_BY_LOCALE[locale]) return LOADING_FALLBACK_BY_LOCALE[locale];
     return TRANSLATIONS.en[key] || key;
+  }
+  function tOr(key, fallback) {
+    var v = t(key);
+    return (!v || v === key) ? fallback : v;
+  }
+
+  /** Newer copy keys: untranslated non-English locales use `fallbackKey` (or nothing) instead of English. */
+  function tLocalized(key, fallbackKey) {
+    var value = t(key);
+    if (locale !== 'en' && value === TRANSLATIONS.en[key]) return fallbackKey ? t(fallbackKey) : '';
+    return value;
   }
   // If server sends an error key (snake_case or camelCase), return translated message; else return msg as-is
   function translateError(msg) {
     if (!msg || typeof msg !== 'string') return msg;
     var trimmed = msg.trim();
     var uiKey = null;
-    if (TRANSLATIONS.en[trimmed]) uiKey = trimmed;
+    if (trimmed === TRANSLATIONS.en.registrationSaveFailed) {
+      uiKey = 'registrationSaveFailed';
+    } else if (TRANSLATIONS.en[trimmed]) uiKey = trimmed;
     else {
       for (var k in UI_KEY_TO_BACKEND) { if (UI_KEY_TO_BACKEND[k] === trimmed) { uiKey = k; break; } }
     }
@@ -1154,26 +1128,23 @@
     }
     return trimmed;
   }
+  function nonEmptyTrans(key) {
+    if (!backendTranslations || !key) return '';
+    var v = backendTranslations[key];
+    return v != null && String(v).trim() !== '' ? String(v).trim() : '';
+  }
+  function normTransTypeKey(ft) {
+    var k = ft && String(ft).trim().toLowerCase().replace(/\s+/g, '_');
+    return k === 'newsletter' ? 'newsletter_label' : (k || '');
+  }
   function translateLabel(label, translationKey, fieldType) {
     if (!label && !translationKey && !fieldType) return '';
     var trimmed = String(label || '').trim();
     if (backendTranslations) {
-      var customKey = translationKey && String(translationKey).trim();
-      if (customKey) {
-        var customVal = backendTranslations[customKey];
-        if (customVal != null && String(customVal).trim() !== '') return String(customVal).trim();
-      }
-      // Prefer field type key so Form Builder label edits (synced to translations) always apply.
-      var typeKey = fieldType && String(fieldType).trim().toLowerCase().replace(/\s+/g, '_');
-      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
-      if (typeKey && backendTranslations[typeKey] != null && String(backendTranslations[typeKey]).trim() !== '') {
-        return String(backendTranslations[typeKey]).trim();
-      }
-      var key = LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label];
-      if (key) {
-        var val = backendTranslations[key];
-        if (val != null && String(val).trim() !== '') return String(val).trim();
-      }
+      var hit = nonEmptyTrans(translationKey && String(translationKey).trim()) ||
+        nonEmptyTrans(normTransTypeKey(fieldType)) ||
+        nonEmptyTrans(LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label]);
+      if (hit) return hit;
     }
     var locLabels = FIELD_LABEL_BY_LOCALE[locale];
     if (locLabels) {
@@ -1183,25 +1154,18 @@
     return label;
   }
 
+  function lookupFieldTransSuffix(field, suffix) {
+    if (!backendTranslations || !field) return '';
+    var tk = field.translationKey && String(field.translationKey).trim();
+    var typeKey = normTransTypeKey(field.type);
+    return (tk && nonEmptyTrans(tk + suffix)) || (typeKey && nonEmptyTrans(typeKey + suffix)) || '';
+  }
+
   function translateFieldHelpText(field) {
     if (!field) return '';
     var help = field.helpText != null ? String(field.helpText).trim() : '';
     if (!help) return '';
-    if (backendTranslations) {
-      var tk = field.translationKey && String(field.translationKey).trim();
-      if (tk) {
-        var helpKey = tk + '_help';
-        var val = backendTranslations[helpKey];
-        if (val != null && String(val).trim() !== '') return String(val).trim();
-      }
-      var typeKey = field.type && String(field.type).trim().toLowerCase().replace(/\s+/g, '_');
-      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
-      if (typeKey) {
-        var builtinHelp = backendTranslations[typeKey + '_help'];
-        if (builtinHelp != null && String(builtinHelp).trim() !== '') return String(builtinHelp).trim();
-      }
-    }
-    return help;
+    return lookupFieldTransSuffix(field, '_help') || help;
   }
 
   function readOptionParts(opt, optionIndex) {
@@ -1218,37 +1182,14 @@
     var raw = parts.text;
     if (!backendTranslations) return raw;
     var tk = field && field.translationKey && String(field.translationKey).trim();
-    if (tk && parts.id) {
-      var stableKey = tk + '_opt_' + parts.id;
-      var stableVal = backendTranslations[stableKey];
-      if (stableVal != null && String(stableVal).trim() !== '') return String(stableVal).trim();
-    }
-    if (tk && parts.index != null) {
-      var legacyKey = tk + '_option_' + parts.index;
-      var legacyVal = backendTranslations[legacyKey];
-      if (legacyVal != null && String(legacyVal).trim() !== '') return String(legacyVal).trim();
-    }
-    return raw;
+    return (tk && parts.id && nonEmptyTrans(tk + '_opt_' + parts.id)) ||
+      (tk && parts.index != null && nonEmptyTrans(tk + '_option_' + parts.index)) ||
+      raw;
   }
 
   function translateFieldPlaceholder(field, fallback) {
     var ph = field && field.placeholder != null ? String(field.placeholder).trim() : '';
-    if (backendTranslations) {
-      var tk = field && field.translationKey && String(field.translationKey).trim();
-      if (tk) {
-        var phKey = tk + '_placeholder';
-        var val = backendTranslations[phKey];
-        if (val != null && String(val).trim() !== '') return String(val).trim();
-      }
-      var typeKey = field && field.type && String(field.type).trim().toLowerCase().replace(/\s+/g, '_');
-      if (typeKey === 'newsletter') typeKey = 'newsletter_label';
-      if (typeKey) {
-        var builtinPh = backendTranslations[typeKey + '_placeholder'];
-        if (builtinPh != null && String(builtinPh).trim() !== '') return String(builtinPh).trim();
-      }
-    }
-    if (ph) return ph;
-    return fallback || '';
+    return lookupFieldTransSuffix(field, '_placeholder') || ph || fallback || '';
   }
   const shop = window.Shopify?.shop || (cfg.shop || '');
   var shopCountryCode = (cfg.shopCountryCode || 'US');
@@ -1286,35 +1227,19 @@
   var loggedInCustIdForCache = resolvedLoggedInCustomerId || '0';
   var CACHE_SCHEMA_VERSION = 'v21';
   var CONFIG_CACHE_KEY = function () {
-    return (
-      'customer_approval_config_' +
-      CACHE_SCHEMA_VERSION +
-      '_' +
-      shop +
-      '_' +
-      (readEmbedFormId() || '') +
-      '_' +
-      locale +
-      '_' +
-      loggedInCustIdForCache
-    );
+    return 'customer_approval_config_' + [CACHE_SCHEMA_VERSION, shop, readEmbedFormId() || '', locale, loggedInCustIdForCache].join('_');
   };
   var CONFIG_CACHE_TTL_MS = 15 * 1000; // 15s — instant paint, then network reconcile picks up admin saves
-  var FORM_HTML_CACHE_KEY = function () {
-    return (
-      'customer_approval_rendered_form_' +
-      CACHE_SCHEMA_VERSION +
-      '_' +
-      shop +
-      '_' +
-      (readEmbedFormId() || '') +
-      '_' +
-      locale +
-      '_' +
-      loggedInCustIdForCache
-    );
-  };
-  var FORM_HTML_CACHE_TTL_MS = 30 * 60 * 1000;
+  try {
+    var customerScopeKey = 'approvefy_customer_scope_' + shop;
+    var previousCustomerScope = window.sessionStorage ? sessionStorage.getItem(customerScopeKey) : null;
+    if (previousCustomerScope && previousCustomerScope !== String(loggedInCustIdForCache)) {
+      clearStoredApprovalConfigCache();
+    }
+    if (window.sessionStorage) sessionStorage.setItem(customerScopeKey, String(loggedInCustIdForCache));
+  } catch (eScope) {
+    void eScope;
+  }
 
   function parseCachedConfigPayload(raw) {
     if (!raw) return null;
@@ -1325,82 +1250,21 @@
     return parsed.data;
   }
 
-  function readCachedConfigFromStorage(storage) {
-    if (!storage) return null;
-    try {
-      var raw = storage.getItem(CONFIG_CACHE_KEY());
-      if (raw) {
-        var direct = parseCachedConfigPayload(raw);
-        if (direct) return direct;
-      }
-      var legacyPrefix =
-        'customer_approval_config_v15_' +
-        shop +
-        '_' +
-        (readEmbedFormId() || '') +
-        '_' +
-        locale +
-        '_' +
-        loggedInCustIdForCache +
-        '_';
-      for (var i = 0; i < storage.length; i++) {
-        var key = storage.key(i);
-        if (key && key.indexOf(legacyPrefix) === 0) {
-          var legacy = parseCachedConfigPayload(storage.getItem(key));
-          if (legacy) return legacy;
-        }
-      }
-    } catch (eStorageRead) {
-      void eStorageRead;
-    }
-    return null;
-  }
-
   function readCachedConfig() {
     try {
-      var fromSession = readCachedConfigFromStorage(window.sessionStorage);
-      if (fromSession) {
-        var cas = fromSession.customerApprovalSettings;
-        if (cas && typeof cas === 'object' && cas.blockLoggedInWithoutApprovedTag === true) {
-          var storedRev = null;
-          try {
-            if (window.sessionStorage) {
-              storedRev = sessionStorage.getItem('approvefy_settings_revision_' + shop);
-            }
-          } catch (eRev) {
-            void eRev;
-          }
-          var cachedRev =
-            fromSession.settingsUpdatedAt && String(fromSession.settingsUpdatedAt).trim()
-              ? String(fromSession.settingsUpdatedAt).trim()
-              : '';
-          if (storedRev && cachedRev && storedRev !== cachedRev) {
-            return null;
-          }
-        }
-        return fromSession;
-      }
-      var fromLocal = readCachedConfigFromStorage(window.localStorage);
-      if (!fromLocal) return null;
-      var casLocal = fromLocal.customerApprovalSettings;
-      if (casLocal && typeof casLocal === 'object' && casLocal.blockLoggedInWithoutApprovedTag === true) {
-        var storedRevLocal = null;
-        try {
-          if (window.sessionStorage) {
-            storedRevLocal = sessionStorage.getItem('approvefy_settings_revision_' + shop);
-          }
-        } catch (eRevLocal) {
-          void eRevLocal;
-        }
-        var cachedRevLocal =
-          fromLocal.settingsUpdatedAt && String(fromLocal.settingsUpdatedAt).trim()
-            ? String(fromLocal.settingsUpdatedAt).trim()
+      if (!window.sessionStorage) return null;
+      var fromSession = parseCachedConfigPayload(sessionStorage.getItem(CONFIG_CACHE_KEY()));
+      if (!fromSession) return null;
+      var cas = fromSession.customerApprovalSettings;
+      if (cas && typeof cas === 'object' && cas.blockLoggedInWithoutApprovedTag === true) {
+        var storedRev = sessionStorage.getItem('approvefy_settings_revision_' + shop);
+        var cachedRev =
+          fromSession.settingsUpdatedAt && String(fromSession.settingsUpdatedAt).trim()
+            ? String(fromSession.settingsUpdatedAt).trim()
             : '';
-        if (storedRevLocal && cachedRevLocal && storedRevLocal !== cachedRevLocal) {
-          return null;
-        }
+        if (storedRev && cachedRev && storedRev !== cachedRev) return null;
       }
-      return fromLocal;
+      return fromSession;
     } catch (e) {
       return null;
     }
@@ -1411,9 +1275,6 @@
       var payload = { ts: Date.now(), data: cfg };
       var json = JSON.stringify(payload);
       if (window.sessionStorage) sessionStorage.setItem(CONFIG_CACHE_KEY(), json);
-      if (window.sessionStorage && readEmbedFormId()) {
-        sessionStorage.setItem('approvefy_config_' + readEmbedFormId(), json);
-      }
     } catch (e) {
       // ignore quota / privacy mode
     }
@@ -1422,47 +1283,8 @@
   function clearStoredApprovalConfigCache() {
     try {
       if (window.sessionStorage) sessionStorage.removeItem(CONFIG_CACHE_KEY());
-      if (window.localStorage) localStorage.removeItem(CONFIG_CACHE_KEY());
     } catch (eClr) {
       void eClr;
-    }
-  }
-
-  function clearStoredRenderedFormCache() {
-    try {
-      if (window.sessionStorage) sessionStorage.removeItem(FORM_HTML_CACHE_KEY());
-      if (window.localStorage) localStorage.removeItem(FORM_HTML_CACHE_KEY());
-      var mount = document.querySelector('[data-approvefy-registration-block] .approvefy-registration-mount');
-      if (mount) mount.removeAttribute('data-approvefy-prepainted');
-    } catch (eClr) {
-      void eClr;
-    }
-  }
-
-  function readCachedRenderedFormHtml() {
-    try {
-      var raw = null;
-      if (window.sessionStorage) raw = sessionStorage.getItem(FORM_HTML_CACHE_KEY());
-      if (!raw && window.localStorage) raw = localStorage.getItem(FORM_HTML_CACHE_KEY());
-      if (!raw) return '';
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return '';
-      if (parsed.ts && (Date.now() - parsed.ts) > FORM_HTML_CACHE_TTL_MS) return '';
-      if (typeof parsed.html !== 'string' || !parsed.html.trim()) return '';
-      return parsed.html;
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function writeCachedRenderedFormHtml(html) {
-    try {
-      if (typeof html !== 'string' || !html.trim()) return;
-      var payload = JSON.stringify({ ts: Date.now(), html: html });
-      if (window.sessionStorage) sessionStorage.setItem(FORM_HTML_CACHE_KEY(), payload);
-      if (window.localStorage) localStorage.setItem(FORM_HTML_CACHE_KEY(), payload);
-    } catch (e) {
-      // ignore quota/privacy mode
     }
   }
 
@@ -1476,7 +1298,7 @@
       : '';
   function buildApprovefyConfigUrl(localeCode, cacheBust) {
     return (
-      '/apps/customer-approval/config?shop=' +
+      approvefyAppProxyUrl('config', '?shop=') +
       encodeURIComponent(shop) +
       '&locale=' +
       encodeURIComponent(localeCode || locale) +
@@ -1498,6 +1320,13 @@
   // local `configPromise`, so opening and closing the form repeatedly on the same page does
   // NOT cause a refetch. Locale changes + visibility refresh rebuild the promise.
   var configPromise;
+  var configPromiseFormId = readEmbedFormId();
+  /** Only the primary block publishes the page-level prefetch pair read by the embed and checkout guard. */
+  function publishPageConfigPromise(url, promise) {
+    if (!isPrimaryInstance) return;
+    if (url) window.__approvefyConfigPrefetchUrl = url;
+    window.__approvefyConfigPromise = promise;
+  }
   function wireConfigPromise(p, expectedLocale, requestId) {
     return p.then(function (cfg) {
       if (requestId != null && requestId !== localeConfigRequestId) {
@@ -1524,22 +1353,22 @@
     var bust = !!(opts && opts.cacheBust);
     var expectedLocale = locale;
     var requestId = ++localeConfigRequestId;
+    configPromiseFormId = readEmbedFormId();
     var nextUrl = buildApprovefyConfigUrl(expectedLocale, bust);
     configUrl = buildApprovefyConfigUrl(expectedLocale, false);
-    window.__approvefyConfigPrefetchUrl = nextUrl;
+    var abortSignal = nextConfigAbortSignal();
     var nextPromise = wireConfigPromise(
-      withConfigTimeout(
-        fetchConfigWithTimeout(
-          nextUrl,
-          { credentials: 'same-origin', cache: 'no-store' },
-          CONFIG_FETCH_TIMEOUT_MS
-        ),
+      fetchConfigWithTimeout(
+        nextUrl,
+        abortSignal
+          ? { credentials: 'same-origin', cache: 'no-store', signal: abortSignal }
+          : { credentials: 'same-origin', cache: 'no-store' },
         CONFIG_FETCH_TIMEOUT_MS
       ),
       expectedLocale,
       requestId
     );
-    window.__approvefyConfigPromise = nextPromise;
+    publishPageConfigPromise(nextUrl, nextPromise);
     configPromise = nextPromise;
     return nextPromise;
   }
@@ -1553,35 +1382,14 @@
     (!resolvedLoggedInCustomerId || prefetchHadCustomerId);
   if (canReusePrefetch) {
     configPromise = wireConfigPromise(
-      withConfigTimeout(window.__approvefyConfigPromise, CONFIG_FETCH_TIMEOUT_MS),
+      withConfigTimeout(window.__approvefyConfigPromise.then(approvefyCloneConfig), CONFIG_FETCH_TIMEOUT_MS),
       locale,
       null
     );
-    window.__approvefyConfigPromise = configPromise;
-  } else if (seededConfig) {
+    publishPageConfigPromise(null, configPromise);
+  } else if (seededConfig && !cfg.customerLoggedIn) {
     configPromise = wireConfigPromise(Promise.resolve(seededConfig), locale, null);
-    window.__approvefyConfigPrefetchUrl = configUrl;
-    window.__approvefyConfigPromise = configPromise;
-    if (!canReusePrefetch) {
-      // Always revalidate against origin so admin Appearance saves aren't stuck behind CDN/browser cache.
-      fetchConfigWithTimeout(
-        buildApprovefyConfigUrl(locale, true),
-        { cache: 'no-store', credentials: 'same-origin' },
-        CONFIG_FETCH_TIMEOUT_MS
-      )
-        .then(function (fresh) {
-          if (
-            fresh &&
-            fresh.locale &&
-            normalizeStorefrontLocalePrimary(fresh.locale) &&
-            normalizeStorefrontLocalePrimary(fresh.locale) !== locale
-          ) {
-            return;
-          }
-          writeCachedConfig(fresh);
-        })
-        .catch(function () {});
-    }
+    publishPageConfigPromise(configUrl, configPromise);
   } else {
     configPromise = wireConfigPromise(
       fetchConfigWithTimeout(
@@ -1592,8 +1400,7 @@
       locale,
       null
     );
-    window.__approvefyConfigPrefetchUrl = configUrl;
-    window.__approvefyConfigPromise = configPromise;
+    publishPageConfigPromise(configUrl, configPromise);
   }
 
   function fetchFreshConfig() {
@@ -1639,8 +1446,12 @@
         var latestFingerprint = configStructureFingerprint(latestConfig);
         if (cachedFingerprint === latestFingerprint) return;
         if (isRegistrationFormDirty()) return;
-        clearStoredRenderedFormCache();
-        refreshConfigAndForm();
+        configPromise = wireConfigPromise(Promise.resolve(latestConfig), locale, null);
+        publishPageConfigPromise(null, configPromise);
+        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
+        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+        init(shop);
       } catch (bgErr) {
         void bgErr;
       }
@@ -1694,9 +1505,12 @@
         null;
     }
     return {
+      id: snap.formId,
       fields: snap.fields,
       formId: snap.formId,
       formType: snap.formType,
+      totalSteps: snap.totalSteps || 1,
+      showProgressBar: snap.showProgressBar !== false,
       storefrontHeading: snap.heading,
       storefrontDescription: snap.description,
       storefrontSubmitButtonText: snap.submitButtonText,
@@ -1720,7 +1534,7 @@
   function enableLiquidSubmitWhenReady(formEl) {
     if (!formEl) return;
     var btn =
-      formEl.querySelector('#custom-submit-btn') ||
+      approvefyFindScopedId(formEl, 'custom-submit-btn') ||
       formEl.querySelector('[data-approvefy-submit]');
     if (!btn) return;
     btn.removeAttribute('disabled');
@@ -1732,6 +1546,7 @@
   function isRegistrationFormDirty() {
     var form = getRegistrationFormElement();
     if (!form) return false;
+    if (form._approvefyUserTouched === true) return true;
     try {
       if (document.activeElement && form.contains(document.activeElement)) return true;
     } catch (focusErr) {
@@ -1744,10 +1559,150 @@
       var el = els[i];
       if (el.disabled || el.readOnly) continue;
       if (el.type === 'file') continue;
+      if (el.classList && el.classList.contains('custom-phone-country-select')) continue;
       if (String(el.value || '').trim() !== '') return true;
+    }
+    var hids = form.querySelectorAll('.custom-country-select-dropdown input[type="hidden"], .custom-select-dropdown input[type="hidden"]');
+    for (var h = 0; h < hids.length; h++) {
+      var hid = hids[h];
+      var initVal = hid.getAttribute('data-initial-value');
+      if (initVal != null && String(hid.value || '') !== initVal) return true;
     }
     if (form.querySelector('input[type="checkbox"]:checked, input[type="radio"]:checked')) return true;
     return false;
+  }
+
+  function emitHiddenFieldEvents(hidden, formEl) {
+    if (!hidden) return;
+    if (formEl) formEl._approvefyUserTouched = true;
+    try {
+      hidden.dispatchEvent(new Event('input', { bubbles: true }));
+      hidden.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (eEv) { void eEv; }
+  }
+
+  function isCondSkippedEl(el) {
+    if (!el || el.disabled || el.getAttribute('data-approvefy-cond-skip') === '1') return true;
+    var w = el.closest && el.closest('.custom-form-field');
+    return !!(w && (w.classList.contains('approvefy-cond-hidden') || w.getAttribute('data-approvefy-cond-skip') === '1'));
+  }
+
+  var kbOptionUid = 0;
+  function focusKbOption(el, hostEl) {
+    if (!el) return;
+    el.classList.add('kb-focus');
+    if (!el.id) el.id = 'afy-opt-' + (++kbOptionUid);
+    if (hostEl && hostEl.setAttribute) hostEl.setAttribute('aria-activedescendant', el.id);
+  }
+  function moveKbListFocus(list, items, delta, hostEl) {
+    if (!items.length) return;
+    var cur = null;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].classList.contains('kb-focus')) { cur = items[i]; break; }
+      if (!cur && items[i].classList.contains('active')) cur = items[i];
+    }
+    var idx = delta === 'first'
+      ? 0
+      : delta === 'last'
+        ? items.length - 1
+        : (cur ? items.indexOf(cur) + delta : (delta > 0 ? 0 : items.length - 1));
+    if (idx < 0) idx = items.length - 1;
+    if (idx >= items.length) idx = 0;
+    list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+    var target = items[idx];
+    target.classList.add('kb-focus');
+    if (!target.id) target.id = 'afy-opt-' + (++kbOptionUid);
+    if (hostEl && hostEl.setAttribute) hostEl.setAttribute('aria-activedescendant', target.id);
+    if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
+  }
+
+  function setCustomSelectDropdownUI(dd, val, fireEvents) {
+    if (!dd) return;
+    var hidden = dd.querySelector('input[type="hidden"]');
+    var triggerText = dd.querySelector('.custom-select-trigger-text');
+    var strVal = val == null ? '' : String(val);
+    if (hidden) hidden.value = strVal;
+    var matchedLabel = strVal;
+    dd.querySelectorAll('.custom-select-item').forEach(function (item) {
+      var isMatch = strVal !== '' && item.getAttribute('data-value') === strVal;
+      item.classList.toggle('active', isMatch);
+      item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      if (isMatch) matchedLabel = (item.textContent || strVal).trim();
+    });
+    if (triggerText) {
+      triggerText.textContent = strVal ? matchedLabel : (t('selectPlaceholder') || 'Select…');
+      triggerText.classList.toggle('placeholder', !strVal);
+    }
+    if (fireEvents) emitHiddenFieldEvents(hidden, dd.closest('form'));
+  }
+
+  function bindCountryFlagFallback(img, code) {
+    if (!img || img._approvefyFlagErr) return;
+    img._approvefyFlagErr = true;
+    img.addEventListener('error', function () {
+      var iso = String(img.getAttribute('data-iso') || code || '').toUpperCase();
+      var wrap = img.parentNode;
+      img.style.display = 'none';
+      if (wrap && !wrap.querySelector('.approvefy-flag-fb')) {
+        var fb = document.createElement('span');
+        fb.className = 'approvefy-flag-fb';
+        fb.textContent = isoToFlagEmoji(iso) || iso;
+        wrap.appendChild(fb);
+      }
+    });
+  }
+
+  function setCountrySelectDropdownUI(dd, isoRaw, fireEvents) {
+    if (!dd) return false;
+    var hidden = dd.querySelector('input[type="hidden"]');
+    var trigger = dd.querySelector('.custom-country-select-trigger');
+    var triggerText = trigger && trigger.querySelector('.custom-country-select-trigger-text');
+    var val = String(isoRaw || '').trim().toUpperCase();
+    var matchedItem = null;
+    var allItems = dd.querySelectorAll('.custom-country-select-item');
+    allItems.forEach(function (item) {
+      var isMatch = val !== '' && String(item.getAttribute('data-value') || '').toUpperCase() === val;
+      item.classList.toggle('active', isMatch);
+      item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      if (isMatch) matchedItem = item;
+    });
+    if (val && allItems.length > 0 && !matchedItem) return false;
+    var prevVal = hidden ? String(hidden.value || '').toUpperCase() : '';
+    if (hidden) hidden.value = val;
+    if (triggerText) {
+      triggerText.textContent = val
+        ? ((matchedItem && (matchedItem.getAttribute('data-name') || matchedItem.textContent || '').trim()) || getLocalizedCountryName(val, val))
+        : (t('selectCountry') || 'Select country');
+      triggerText.classList.toggle('placeholder', !val);
+    }
+    if (trigger) {
+      var flagWrap = trigger.querySelector('.custom-country-select-trigger-flag');
+      if (val) {
+        if (!flagWrap) {
+          flagWrap = document.createElement('span');
+          flagWrap.className = 'custom-country-select-trigger-flag';
+          flagWrap.innerHTML = '<img alt="" role="presentation">';
+          trigger.insertBefore(flagWrap, triggerText);
+        }
+        var fbOld = flagWrap.querySelector('.approvefy-flag-fb');
+        if (fbOld) fbOld.remove();
+        var fImg = flagWrap.querySelector('img');
+        if (fImg) {
+          fImg.setAttribute('data-iso', val);
+          fImg.style.display = '';
+          fImg.src = FLAG_CDN + val.toLowerCase() + '.png';
+          bindCountryFlagFallback(fImg, val);
+        }
+      } else if (flagWrap) {
+        flagWrap.style.display = 'none';
+      }
+    }
+    var formEl = dd.closest('form');
+    if (formEl && hidden && hidden.name === 'country') {
+      syncAddressFieldsForCountry(formEl, val, fireEvents && prevVal !== '' && prevVal !== val);
+    }
+    if (fireEvents) emitHiddenFieldEvents(hidden, formEl);
+    return true;
   }
 
   function captureRegistrationFormFieldValues() {
@@ -1782,7 +1737,15 @@
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
         if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'file') continue;
-        el.value = inputs[name];
+        var countryDd = el.closest && el.closest('.custom-country-select-dropdown');
+        var selectDd = !countryDd && el.closest && el.closest('.custom-select-dropdown');
+        if (countryDd) {
+          setCountrySelectDropdownUI(countryDd, inputs[name], false);
+        } else if (selectDd) {
+          setCustomSelectDropdownUI(selectDd, inputs[name], false);
+        } else {
+          el.value = inputs[name];
+        }
         break;
       }
     });
@@ -1832,22 +1795,10 @@
   }
 
   function resolveApprovefyCardLayout(config, snap) {
-    if (config && config.cardLayout === 'borderless') return 'borderless';
-    if (config && config.cardLayout === 'card') return 'card';
-    if (snap && snap.cardLayout === 'borderless') return 'borderless';
-    if (snap && snap.cardLayout === 'card') return 'card';
-    var theme =
-      config && config.themeSettings && typeof config.themeSettings === 'object'
-        ? config.themeSettings
-        : null;
-    if (theme && theme.cardLayout === 'borderless') return 'borderless';
-    if (theme && theme.cardLayout === 'card') return 'card';
-    var css =
-      (config && typeof config.customCss === 'string' && config.customCss) ||
-      (snap && typeof snap.appearanceCss === 'string' && snap.appearanceCss) ||
-      '';
-    if (css.indexOf('--approvefy-card-border-width: 0px') !== -1) return 'borderless';
-    return 'card';
+    var v = (config && config.cardLayout) || (snap && snap.cardLayout) || (config && config.themeSettings && config.themeSettings.cardLayout);
+    if (v === 'borderless' || v === 'card') return v;
+    var css = (config && typeof config.customCss === 'string' && config.customCss) || (snap && typeof snap.appearanceCss === 'string' && snap.appearanceCss) || '';
+    return css.indexOf('--approvefy-card-border-width: 0px') !== -1 ? 'borderless' : 'card';
   }
 
   function syncApprovefyCardLayout(root, layout) {
@@ -1870,17 +1821,19 @@
     ) {
       return;
     }
-    var existing = document.getElementById('customer-approval-theme-style');
-    if (existing) {
-      while (existing.firstChild) existing.removeChild(existing.firstChild);
-      existing.appendChild(document.createTextNode(scopedCss));
-      return;
+    upsertPageThemeCss(scopedCss);
+  }
+
+  /** Appearance CSS is shop-level: one <style> in <head> serves every block and outlives block unloads. */
+  function upsertPageThemeCss(scopedCss) {
+    var styleEl = document.getElementById('customer-approval-theme-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'customer-approval-theme-style';
     }
-    var styleEl = document.createElement('style');
-    styleEl.id = 'customer-approval-theme-style';
-    styleEl.type = 'text/css';
-    styleEl.appendChild(document.createTextNode(scopedCss));
-    document.head.appendChild(styleEl);
+    if (styleEl.textContent !== scopedCss) styleEl.textContent = scopedCss;
+    styleEl.setAttribute('data-approvefy-appearance-source', 'network');
+    if (styleEl.parentNode !== document.head) document.head.appendChild(styleEl);
   }
 
   function setApprovefyFormActiveState(active, inlineRoot) {
@@ -1908,12 +1861,6 @@
       .forEach(function (el) {
         el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
       });
-  }
-
-  function clearAllApprovefyFormActiveState() {
-    document.querySelectorAll('[data-approvefy-registration-block], #custom-registration-container').forEach(function (el) {
-      el.classList.remove('approvefy-form-active', 'approvefy-post-submit-success');
-    });
     document.body.classList.remove('approvefy-post-submit-success');
   }
 
@@ -1949,16 +1896,179 @@
       if (isRegistrationFormDirty()) return;
       var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
       if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-      window.__approvefyRegistrationFormMounted = false;
+      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
       init(shop);
     });
+  }
+
+  function registrationMountNode() {
+    return document.querySelector('[data-approvefy-registration-block] .approvefy-registration-mount, [data-approvefy-registration-root]');
+  }
+
+  function registrationIdentityIsStable() {
+    var stamped = String(loggedInCustIdForCache || '0');
+    var liveId = resolveLoggedInShopifyCustomerIdForConfig() || '0';
+    var liveCfg = window.__REGISTRATION_FORM_CONFIG__ || {};
+    if (liveCfg.shopifyLoggedInCustomerId != null && String(liveCfg.shopifyLoggedInCustomerId).trim()) {
+      liveId = String(liveCfg.shopifyLoggedInCustomerId).trim();
+    } else if (liveCfg.customerLoggedIn === false) liveId = '0';
+    try {
+      var analyticsId = (((window.ShopifyAnalytics || {}).meta || {}).page || {}).customerId;
+      var analytics = analyticsId != null ? String(analyticsId).trim() : '';
+      if (analytics && analytics !== '0') {
+        if (liveId !== '0' && analytics !== String(liveId)) return false;
+        if (liveId === '0') liveId = analytics;
+      } else if (analytics === '0' && stamped !== '0') return false;
+    } catch (eAnalyticsId) {
+      /* ignore */
+    }
+    if (String(liveId) !== stamped || (cfg.customerLoggedIn && liveId === '0')) return false;
+    var mount = registrationMountNode();
+    if (!mount) return true;
+    var resolvedShop = mount.getAttribute('data-approvefy-resolved-shop');
+    var resolvedCustomer = mount.getAttribute('data-approvefy-resolved-customer');
+    return !(resolvedShop && resolvedShop !== shop) && !(resolvedCustomer && resolvedCustomer !== stamped);
+  }
+
+  function liquidRegistrationRoot(scope) {
+    if (!scope) return null;
+    if (scope.getAttribute && scope.getAttribute('data-approvefy-liquid-rendered') === '1') return scope;
+    return scope.querySelector ? scope.querySelector('[data-approvefy-liquid-rendered="1"]') : null;
+  }
+  function setRegHidden(el, hide) {
+    if (!el) return;
+    if (hide) {
+      el.setAttribute('hidden', 'hidden');
+      el.style.setProperty('display', 'none', 'important');
+    } else {
+      el.removeAttribute('hidden');
+      el.style.removeProperty('display');
+    }
+  }
+  function hideCustomerStateChrome(scope, keepFallback) {
+    if (!scope || !scope.querySelector) return;
+    var loading = scope.querySelector('[data-approvefy-eligibility-loading]');
+    setRegHidden(loading, true);
+    if (loading) loading.setAttribute('aria-busy', 'false');
+    if (!keepFallback) setRegHidden(scope.querySelector('[data-approvefy-eligibility-fallback]'), true);
+  }
+  function hideStatusSlot(scope) {
+    var slot = scope && scope.querySelector('[data-approvefy-customer-state]');
+    if (!slot) return;
+    slot.innerHTML = '';
+    setRegHidden(slot, true);
+  }
+  function setFormHoldHidden(scope, hide) {
+    var hold = scope && scope.querySelector('[data-approvefy-eligibility-form]');
+    if (!hold) return;
+    setRegHidden(hold, hide);
+    if (hide) hold.setAttribute('aria-hidden', 'true');
+    else hold.removeAttribute('aria-hidden');
+  }
+  function clearLiquidStatusMode(root) {
+    if (!root || !root.classList) return;
+    Array.prototype.slice.call(root.classList).forEach(function (name) {
+      if (name === 'approvefy-status-mode' || name === 'approvefy-status-panel' || name.indexOf('approvefy-status-panel--') === 0) {
+        root.classList.remove(name);
+      }
+    });
+    root.removeAttribute('data-approvefy-status');
+    root.removeAttribute('data-approvefy-status-mode');
+    if (root.getAttribute('role') === 'status') root.removeAttribute('role');
+  }
+
+  function stampResolvedRegistrationUi(state) {
+    var mount = registrationMountNode();
+    if (!mount || !state) return;
+    mount.setAttribute('data-approvefy-resolved-state', state);
+    mount.setAttribute('data-approvefy-resolved-shop', shop);
+    mount.setAttribute('data-approvefy-resolved-customer', String(loggedInCustIdForCache || '0'));
+    mount.removeAttribute('data-approvefy-awaiting-eligibility');
+    var root = liquidRegistrationRoot(mount);
+    if (root) root.removeAttribute('data-approvefy-awaiting-eligibility');
+    hideCustomerStateChrome(mount, state === 'loading_error');
+    setFormHoldHidden(mount, state !== 'eligible' && state !== 'unauthenticated');
+    if (state === 'eligible' || state === 'unauthenticated' || state === 'loading_error') {
+      clearLiquidStatusMode(root);
+      hideStatusSlot(mount);
+    }
+  }
+
+  var approvefyRevalidateInFlight = false;
+  function revalidatePreservingResolvedUi() {
+    if (isRegistrationFormDirty() || approvefyRevalidateInFlight) return;
+    var mount = registrationMountNode();
+    var preservedState = mount ? mount.getAttribute('data-approvefy-resolved-state') || '' : '';
+    if (!registrationIdentityIsStable()) {
+      if (mount) {
+        mount.removeAttribute('data-approvefy-resolved-state');
+        mount.removeAttribute('data-approvefy-resolved-customer');
+        mount.removeAttribute('data-approvefy-resolved-shop');
+        var staleRoot = liquidRegistrationRoot(mount);
+        if (staleRoot) {
+          clearLiquidStatusMode(staleRoot);
+          hideStatusSlot(staleRoot);
+        } else {
+          mount.innerHTML = '';
+        }
+      }
+      approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
+      paintRegistrationInitializing(null);
+      refreshConfigAndForm();
+      return;
+    }
+    if (!preservedState) {
+      refreshConfigAndForm();
+      return;
+    }
+    approvefyRevalidateInFlight = true;
+    var revalidateSeq = approvefyInitSeq;
+    fetchFreshConfig()
+      .then(function (fresh) {
+        if (revalidateSeq !== approvefyInitSeq || !fresh || typeof fresh !== 'object') return;
+        if (!registrationIdentityIsStable()) {
+          approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
+          refreshConfigAndForm();
+          return;
+        }
+        var nextState = resolveAuthoritativeRegistrationState(fresh, !!cfg.customerLoggedIn);
+        if (nextState === preservedState && nextState !== 'loading_error') {
+          stampResolvedRegistrationUi(preservedState);
+          return;
+        }
+        approvefyInstanceGlobals.__approvefyPreserveResolvedUi = nextState !== 'loading_error';
+        configPromise = Promise.resolve(fresh);
+        publishPageConfigPromise(null, configPromise);
+        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
+        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+        return init(shop);
+      })
+      .catch(function (err) {
+        if (/HTTP 401|HTTP 403/.test(String((err && err.message) || '')) || !registrationIdentityIsStable()) {
+          approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
+          paintRegistrationLoadError(document.querySelector('[data-approvefy-registration-block]'));
+        }
+      })
+      .then(function () {
+        approvefyRevalidateInFlight = false;
+        approvefyInstanceGlobals.__approvefyPreserveResolvedUi = false;
+      });
+  }
+
+  var approvefyRevalidateTimer = 0;
+  function scheduleRegistrationRevalidation() {
+    if (approvefyRevalidateTimer) return;
+    approvefyRevalidateTimer = setTimeout(function () {
+      approvefyRevalidateTimer = 0;
+      revalidatePreservingResolvedUi();
+    }, 30);
   }
 
   function clearCachesForLocaleCode(localeCode) {
     var previous = locale;
     locale = localeCode || previous;
     clearStoredApprovalConfigCache();
-    clearStoredRenderedFormCache();
     locale = previous;
   }
   /**
@@ -1973,11 +2083,17 @@
     var snapshot = captureRegistrationFormFieldValues();
     clearCachesForLocaleCode(previousLocale);
     locale = next;
+    approvefyLoadI18nModule();
     clearCachesForLocaleCode(next);
     configUrl = buildApprovefyConfigUrl(locale, false);
-    var refreshPromise = rebuildConfigPromise({ cacheBust: true });
+    var refreshPromise = Promise.all([
+      approvefyLoadI18nModule(),
+      rebuildConfigPromise({ cacheBust: true }),
+    ]).then(function (pair) {
+      return pair[1];
+    });
     var requestId = localeConfigRequestId;
-    window.__approvefyPendingLocaleFieldRestore = {
+    approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore = {
       requestId: requestId,
       snapshot: snapshot,
     };
@@ -1994,7 +2110,7 @@
         }
         var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
         if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        window.__approvefyRegistrationFormMounted = false;
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
         return init(shop);
       })
       .catch(function () {
@@ -2002,9 +2118,9 @@
       })
       .then(function () {
         if (requestId !== localeConfigRequestId) return;
-        var pending = window.__approvefyPendingLocaleFieldRestore;
+        var pending = approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore;
         if (!pending || pending.requestId !== requestId) return;
-        window.__approvefyPendingLocaleFieldRestore = null;
+        approvefyInstanceGlobals.__approvefyPendingLocaleFieldRestore = null;
         if (pending.snapshot) {
           try {
             restoreRegistrationFormFieldValues(pending.snapshot);
@@ -2030,17 +2146,18 @@
     lastTabHiddenAt = 0;
     if (hiddenFor < VISIBILITY_REFRESH_MIN_HIDDEN_MS) return;
     syncStorefrontLocaleFromEnvironment();
-    refreshConfigAndForm();
+    scheduleRegistrationRevalidation();
   });
-  window.addEventListener('pageshow', function (ev) {
+  approvefyInstance.listenWindow('pageshow', function (ev) {
     if (ev.persisted) {
       syncStorefrontLocaleFromEnvironment();
-      refreshConfigAndForm();
+      scheduleRegistrationRevalidation();
     }
   });
-  window.addEventListener('popstate', function () {
+  approvefyInstance.listenWindow('popstate', function () {
     syncStorefrontLocaleFromEnvironment();
   });
+  // Block mount/dispose on shopify:section:load / unload is owned by the page-level instance registry.
   document.addEventListener(
     'shopify:section:load',
     function () {
@@ -2055,6 +2172,9 @@
     htmlLangObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['lang'],
+    });
+    approvefyInstance.cleanups.push(function () {
+      htmlLangObserver.disconnect();
     });
   } catch (eObs) {
     void eObs;
@@ -2092,29 +2212,57 @@
     },
     true
   );
-  // Localized path changes via History API (Markets / some language pickers).
-  try {
-    var wrapHistory = function (methodName) {
-      var original = history[methodName];
-      if (typeof original !== 'function') return;
-      history[methodName] = function () {
-        var result = original.apply(this, arguments);
-        try {
-          syncStorefrontLocaleFromEnvironment();
-        } catch (eHist) {
-          void eHist;
-        }
-        return result;
-      };
-    };
-    wrapHistory('pushState');
-    wrapHistory('replaceState');
-  } catch (eHistWrap) {
-    void eHistWrap;
+  // Localized path changes via History API (Markets / some language pickers); wrapped once per page.
+  approvefyInstance.cleanups.push(approvefyOnHistoryChange(syncStorefrontLocaleFromEnvironment));
+
+  var COUNTRY_PHONES = [{c:'AF',d:'+93'},{c:'AX',d:'+358'},{c:'AL',d:'+355'},{c:'DZ',d:'+213'},{c:'AS',d:'+1684'},{c:'AD',d:'+376'},{c:'AO',d:'+244'},{c:'AI',d:'+1264'},{c:'AQ',d:'+672'},{c:'AG',d:'+1268'},{c:'AR',d:'+54'},{c:'AM',d:'+374'},{c:'AW',d:'+297'},{c:'AC',d:'+247'},{c:'AU',d:'+61'},{c:'AT',d:'+43'},{c:'AZ',d:'+994'},{c:'BS',d:'+1242'},{c:'BH',d:'+973'},{c:'BD',d:'+880'},{c:'BB',d:'+1246'},{c:'BY',d:'+375'},{c:'BE',d:'+32'},{c:'BZ',d:'+501'},{c:'BJ',d:'+229'},{c:'BM',d:'+1441'},{c:'BT',d:'+975'},{c:'BO',d:'+591'},{c:'BQ',d:'+599'},{c:'BA',d:'+387'},{c:'BW',d:'+267'},{c:'BV',d:'+47'},{c:'BR',d:'+55'},{c:'IO',d:'+246'},{c:'VG',d:'+1284'},{c:'BN',d:'+673'},{c:'BG',d:'+359'},{c:'BF',d:'+226'},{c:'BI',d:'+257'},{c:'KH',d:'+855'},{c:'CM',d:'+237'},{c:'CA',d:'+1'},{c:'CV',d:'+238'},{c:'KY',d:'+1345'},{c:'CF',d:'+236'},{c:'TD',d:'+235'},{c:'CL',d:'+56'},{c:'CN',d:'+86'},{c:'CX',d:'+61'},{c:'CC',d:'+61'},{c:'CO',d:'+57'},{c:'KM',d:'+269'},{c:'CG',d:'+242'},{c:'CD',d:'+243'},{c:'CK',d:'+682'},{c:'CR',d:'+506'},{c:'CI',d:'+225'},{c:'HR',d:'+385'},{c:'CU',d:'+53'},{c:'CW',d:'+599'},{c:'CY',d:'+357'},{c:'CZ',d:'+420'},{c:'DK',d:'+45'},{c:'DJ',d:'+253'},{c:'DM',d:'+1767'},{c:'DO',d:'+1809'},{c:'EC',d:'+593'},{c:'EG',d:'+20'},{c:'SV',d:'+503'},{c:'GQ',d:'+240'},{c:'ER',d:'+291'},{c:'EE',d:'+372'},{c:'SZ',d:'+268'},{c:'ET',d:'+251'},{c:'FK',d:'+500'},{c:'FO',d:'+298'},{c:'FJ',d:'+679'},{c:'FI',d:'+358'},{c:'FR',d:'+33'},{c:'GF',d:'+594'},{c:'PF',d:'+689'},{c:'TF',d:'+262'},{c:'GA',d:'+241'},{c:'GM',d:'+220'},{c:'GE',d:'+995'},{c:'DE',d:'+49'},{c:'GH',d:'+233'},{c:'GI',d:'+350'},{c:'GR',d:'+30'},{c:'GL',d:'+299'},{c:'GD',d:'+1473'},{c:'GP',d:'+590'},{c:'GU',d:'+1671'},{c:'GT',d:'+502'},{c:'GG',d:'+44'},{c:'GN',d:'+224'},{c:'GW',d:'+245'},{c:'GY',d:'+592'},{c:'HT',d:'+509'},{c:'HM',d:'+672'},{c:'HN',d:'+504'},{c:'HK',d:'+852'},{c:'HU',d:'+36'},{c:'IS',d:'+354'},{c:'IN',d:'+91'},{c:'ID',d:'+62'},{c:'IR',d:'+98'},{c:'IQ',d:'+964'},{c:'IE',d:'+353'},{c:'IM',d:'+44'},{c:'IL',d:'+972'},{c:'IT',d:'+39'},{c:'JM',d:'+1876'},{c:'JP',d:'+81'},{c:'JE',d:'+44'},{c:'JO',d:'+962'},{c:'KZ',d:'+7'},{c:'KE',d:'+254'},{c:'KI',d:'+686'},{c:'KP',d:'+850'},{c:'KR',d:'+82'},{c:'KW',d:'+965'},{c:'KG',d:'+996'},{c:'LA',d:'+856'},{c:'LV',d:'+371'},{c:'LB',d:'+961'},{c:'LS',d:'+266'},{c:'LR',d:'+231'},{c:'LY',d:'+218'},{c:'LI',d:'+423'},{c:'LT',d:'+370'},{c:'LU',d:'+352'},{c:'MO',d:'+853'},{c:'MG',d:'+261'},{c:'MW',d:'+265'},{c:'MY',d:'+60'},{c:'MV',d:'+960'},{c:'ML',d:'+223'},{c:'MT',d:'+356'},{c:'MH',d:'+692'},{c:'MQ',d:'+596'},{c:'MR',d:'+222'},{c:'MU',d:'+230'},{c:'YT',d:'+262'},{c:'MX',d:'+52'},{c:'FM',d:'+691'},{c:'MD',d:'+373'},{c:'MC',d:'+377'},{c:'MN',d:'+976'},{c:'ME',d:'+382'},{c:'MS',d:'+1664'},{c:'MA',d:'+212'},{c:'MZ',d:'+258'},{c:'MM',d:'+95'},{c:'NA',d:'+264'},{c:'NR',d:'+674'},{c:'NP',d:'+977'},{c:'NL',d:'+31'},{c:'NC',d:'+687'},{c:'NZ',d:'+64'},{c:'NI',d:'+505'},{c:'NE',d:'+227'},{c:'NG',d:'+234'},{c:'NU',d:'+683'},{c:'NF',d:'+672'},{c:'MK',d:'+389'},{c:'MP',d:'+1670'},{c:'NO',d:'+47'},{c:'OM',d:'+968'},{c:'PK',d:'+92'},{c:'PW',d:'+680'},{c:'PS',d:'+970'},{c:'PA',d:'+507'},{c:'PG',d:'+675'},{c:'PY',d:'+595'},{c:'PE',d:'+51'},{c:'PH',d:'+63'},{c:'PN',d:'+64'},{c:'PL',d:'+48'},{c:'PT',d:'+351'},{c:'PR',d:'+1787'},{c:'QA',d:'+974'},{c:'RE',d:'+262'},{c:'RO',d:'+40'},{c:'RU',d:'+7'},{c:'RW',d:'+250'},{c:'BL',d:'+590'},{c:'SH',d:'+290'},{c:'KN',d:'+1869'},{c:'LC',d:'+1758'},{c:'MF',d:'+590'},{c:'PM',d:'+508'},{c:'VC',d:'+1784'},{c:'WS',d:'+685'},{c:'SM',d:'+378'},{c:'ST',d:'+239'},{c:'SA',d:'+966'},{c:'SN',d:'+221'},{c:'RS',d:'+381'},{c:'SC',d:'+248'},{c:'SL',d:'+232'},{c:'SG',d:'+65'},{c:'SX',d:'+1721'},{c:'SK',d:'+421'},{c:'SI',d:'+386'},{c:'SB',d:'+677'},{c:'SO',d:'+252'},{c:'ZA',d:'+27'},{c:'GS',d:'+500'},{c:'SS',d:'+211'},{c:'ES',d:'+34'},{c:'LK',d:'+94'},{c:'SD',d:'+249'},{c:'SR',d:'+597'},{c:'SJ',d:'+47'},{c:'SE',d:'+46'},{c:'CH',d:'+41'},{c:'SY',d:'+963'},{c:'TW',d:'+886'},{c:'TJ',d:'+992'},{c:'TZ',d:'+255'},{c:'TH',d:'+66'},{c:'TL',d:'+670'},{c:'TG',d:'+228'},{c:'TK',d:'+690'},{c:'TO',d:'+676'},{c:'TT',d:'+1868'},{c:'TA',d:'+290'},{c:'TN',d:'+216'},{c:'TR',d:'+90'},{c:'TM',d:'+993'},{c:'TC',d:'+1649'},{c:'TV',d:'+688'},{c:'UM',d:'+1'},{c:'VI',d:'+1340'},{c:'UG',d:'+256'},{c:'UA',d:'+380'},{c:'AE',d:'+971'},{c:'GB',d:'+44'},{c:'US',d:'+1'},{c:'UY',d:'+598'},{c:'UZ',d:'+998'},{c:'VU',d:'+678'},{c:'VA',d:'+379'},{c:'VE',d:'+58'},{c:'VN',d:'+84'},{c:'WF',d:'+681'},{c:'EH',d:'+212'},{c:'YE',d:'+967'},{c:'ZM',d:'+260'},{c:'ZW',d:'+263'},{c:'XK',d:'+383'}];
+  // Display names: Intl.DisplayNames via getLocalizedCountryName(iso, iso).
+
+  function makeIsoLookup(csv) {
+    var m = Object.create(null);
+    csv.split(',').forEach(function (k) { if (k) m[k] = true; });
+    return m;
+  }
+  var NO_POSTAL_ISO = makeIsoLookup('AE,AG,AO,AW,BF,BI,BJ,BO,BQ,BS,BV,BW,BZ,CD,CF,CG,CI,CK,CM,CW,DJ,DM,ER,FJ,GA,GD,GH,GM,GQ,GY,HK,JM,KI,KM,KN,KP,LC,ML,MO,MR,MS,MW,NA,NR,NU,PA,QA,RW,SB,SC,SL,SO,SR,SS,ST,SX,SY,TF,TG,TK,TL,TO,TT,TV,TZ,UG,VU,YE,ZW');
+  var CTI_OPT_POSTAL_ISO = makeIsoLookup('IE');
+  var HAS_PROVINCE_ISO = makeIsoLookup('AE,AR,AU,BO,BR,CA,CL,CN,CO,CR,EC,EG,ES,GT,HK,ID,IE,IN,IT,JP,KR,MY,MX,NG,NI,NZ,PA,PE,PH,PT,PY,RO,RU,SV,TH,US,UY,VE,ZA');
+
+  function toggleDynamicRequiredInput(inp, shouldRelax) {
+    if (!inp) return;
+    if (inp.getAttribute('data-orig-required') == null) {
+      inp.setAttribute('data-orig-required', inp.hasAttribute('required') ? '1' : '0');
+    }
+    var wrap = inp.closest('.custom-form-field');
+    if (wrap) {
+      if (wrap.classList.contains('approvefy-cond-hidden')) return;
+      if (wrap.getAttribute('data-approvefy-conditional') === '1' || wrap.getAttribute('data-approvefy-merchant-val') === '1') {
+        shouldRelax = false;
+      }
+    }
+    var nextReq = inp.getAttribute('data-orig-required') === '1' && !shouldRelax;
+    inp.required = nextReq;
+    if (nextReq) inp.setAttribute('required', ''); else inp.removeAttribute('required');
+    var star = wrap && wrap.querySelector('label .required');
+    if (star) star.style.display = nextReq ? '' : 'none';
   }
 
-  var COUNTRY_PHONES = [{c:'AF',d:'+93'},{c:'AL',d:'+355'},{c:'DZ',d:'+213'},{c:'AD',d:'+376'},{c:'AO',d:'+244'},{c:'AG',d:'+1268'},{c:'AR',d:'+54'},{c:'AM',d:'+374'},{c:'AU',d:'+61'},{c:'AT',d:'+43'},{c:'AZ',d:'+994'},{c:'BS',d:'+1242'},{c:'BH',d:'+973'},{c:'BD',d:'+880'},{c:'BB',d:'+1246'},{c:'BY',d:'+375'},{c:'BE',d:'+32'},{c:'BZ',d:'+501'},{c:'BJ',d:'+229'},{c:'BT',d:'+975'},{c:'BO',d:'+591'},{c:'BA',d:'+387'},{c:'BW',d:'+267'},{c:'BR',d:'+55'},{c:'BN',d:'+673'},{c:'BG',d:'+359'},{c:'BF',d:'+226'},{c:'BI',d:'+257'},{c:'KH',d:'+855'},{c:'CM',d:'+237'},{c:'CA',d:'+1'},{c:'CV',d:'+238'},{c:'CF',d:'+236'},{c:'TD',d:'+235'},{c:'CL',d:'+56'},{c:'CN',d:'+86'},{c:'CO',d:'+57'},{c:'KM',d:'+269'},{c:'CG',d:'+242'},{c:'CD',d:'+243'},{c:'CR',d:'+506'},{c:'CI',d:'+225'},{c:'HR',d:'+385'},{c:'CU',d:'+53'},{c:'CY',d:'+357'},{c:'CZ',d:'+420'},{c:'DK',d:'+45'},{c:'DJ',d:'+253'},{c:'DM',d:'+1767'},{c:'DO',d:'+1809'},{c:'EC',d:'+593'},{c:'EG',d:'+20'},{c:'SV',d:'+503'},{c:'GQ',d:'+240'},{c:'ER',d:'+291'},{c:'EE',d:'+372'},{c:'SZ',d:'+268'},{c:'ET',d:'+251'},{c:'FJ',d:'+679'},{c:'FI',d:'+358'},{c:'FR',d:'+33'},{c:'GA',d:'+241'},{c:'GM',d:'+220'},{c:'GE',d:'+995'},{c:'DE',d:'+49'},{c:'GH',d:'+233'},{c:'GR',d:'+30'},{c:'GD',d:'+1473'},{c:'GT',d:'+502'},{c:'GN',d:'+224'},{c:'GW',d:'+245'},{c:'GY',d:'+592'},{c:'HT',d:'+509'},{c:'HN',d:'+504'},{c:'HK',d:'+852'},{c:'HU',d:'+36'},{c:'IS',d:'+354'},{c:'IN',d:'+91'},{c:'ID',d:'+62'},{c:'IR',d:'+98'},{c:'IQ',d:'+964'},{c:'IE',d:'+353'},{c:'IL',d:'+972'},{c:'IT',d:'+39'},{c:'JM',d:'+1876'},{c:'JP',d:'+81'},{c:'JO',d:'+962'},{c:'KZ',d:'+7'},{c:'KE',d:'+254'},{c:'KI',d:'+686'},{c:'KP',d:'+850'},{c:'KR',d:'+82'},{c:'KW',d:'+965'},{c:'KG',d:'+996'},{c:'LA',d:'+856'},{c:'LV',d:'+371'},{c:'LB',d:'+961'},{c:'LS',d:'+266'},{c:'LR',d:'+231'},{c:'LY',d:'+218'},{c:'LI',d:'+423'},{c:'LT',d:'+370'},{c:'LU',d:'+352'},{c:'MO',d:'+853'},{c:'MG',d:'+261'},{c:'MW',d:'+265'},{c:'MY',d:'+60'},{c:'MV',d:'+960'},{c:'ML',d:'+223'},{c:'MT',d:'+356'},{c:'MH',d:'+692'},{c:'MR',d:'+222'},{c:'MU',d:'+230'},{c:'MX',d:'+52'},{c:'FM',d:'+691'},{c:'MD',d:'+373'},{c:'MC',d:'+377'},{c:'MN',d:'+976'},{c:'ME',d:'+382'},{c:'MA',d:'+212'},{c:'MZ',d:'+258'},{c:'MM',d:'+95'},{c:'NA',d:'+264'},{c:'NR',d:'+674'},{c:'NP',d:'+977'},{c:'NL',d:'+31'},{c:'NZ',d:'+64'},{c:'NI',d:'+505'},{c:'NE',d:'+227'},{c:'NG',d:'+234'},{c:'MK',d:'+389'},{c:'NO',d:'+47'},{c:'OM',d:'+968'},{c:'PK',d:'+92'},{c:'PW',d:'+680'},{c:'PA',d:'+507'},{c:'PG',d:'+675'},{c:'PY',d:'+595'},{c:'PE',d:'+51'},{c:'PH',d:'+63'},{c:'PL',d:'+48'},{c:'PT',d:'+351'},{c:'PR',d:'+1787'},{c:'QA',d:'+974'},{c:'RO',d:'+40'},{c:'RU',d:'+7'},{c:'RW',d:'+250'},{c:'KN',d:'+1869'},{c:'LC',d:'+1758'},{c:'VC',d:'+1784'},{c:'WS',d:'+685'},{c:'SM',d:'+378'},{c:'ST',d:'+239'},{c:'SA',d:'+966'},{c:'SN',d:'+221'},{c:'RS',d:'+381'},{c:'SC',d:'+248'},{c:'SL',d:'+232'},{c:'SG',d:'+65'},{c:'SK',d:'+421'},{c:'SI',d:'+386'},{c:'SB',d:'+677'},{c:'SO',d:'+252'},{c:'ZA',d:'+27'},{c:'SS',d:'+211'},{c:'ES',d:'+34'},{c:'LK',d:'+94'},{c:'SD',d:'+249'},{c:'SR',d:'+597'},{c:'SE',d:'+46'},{c:'CH',d:'+41'},{c:'SY',d:'+963'},{c:'TW',d:'+886'},{c:'TJ',d:'+992'},{c:'TZ',d:'+255'},{c:'TH',d:'+66'},{c:'TL',d:'+670'},{c:'TG',d:'+228'},{c:'TO',d:'+676'},{c:'TT',d:'+1868'},{c:'TN',d:'+216'},{c:'TR',d:'+90'},{c:'TM',d:'+993'},{c:'TV',d:'+688'},{c:'UG',d:'+256'},{c:'UA',d:'+380'},{c:'AE',d:'+971'},{c:'GB',d:'+44'},{c:'US',d:'+1'},{c:'UY',d:'+598'},{c:'UZ',d:'+998'},{c:'VU',d:'+678'},{c:'VA',d:'+379'},{c:'VE',d:'+58'},{c:'VN',d:'+84'},{c:'YE',d:'+967'},{c:'ZM',d:'+260'},{c:'ZW',d:'+263'},{c:'XK',d:'+383'}];
-  // Display names: Intl.DisplayNames via getLocalizedCountryName(iso, iso).
+  function syncAddressFieldsForCountry(formEl, countryCode, isCountrySwitch) {
+    if (!formEl) return;
+    var cc = String(countryCode || '').trim().toUpperCase();
+    var relaxZip = !!(cc && NO_POSTAL_ISO[cc]);
+    var relaxState = !!(cc && !HAS_PROVINCE_ISO[cc]);
+    formEl.querySelectorAll('input[name="zipCode"], input[data-field-type="zip_code"]').forEach(function (z) {
+      if (!z.closest('.company-tax-information-block')) toggleDynamicRequiredInput(z, relaxZip);
+    });
+    formEl.querySelectorAll('input[name="state"], input[data-field-type="state"]').forEach(function (st) {
+      toggleDynamicRequiredInput(st, relaxState);
+      var stWrap = st.closest('.custom-form-field');
+      var hasMerchantRule = stWrap && (stWrap.getAttribute('data-approvefy-conditional') === '1' || stWrap.getAttribute('data-approvefy-merchant-val') === '1');
+      if (isCountrySwitch && relaxState && !hasMerchantRule && /^[A-Z]{2,3}$/.test(String(st.value || '').trim())) {
+        st.value = '';
+      }
+    });
+  }
 
   var FLAG_CDN = 'https://flagcdn.com/24x18/';
 
@@ -2194,18 +2342,9 @@
     return national;
   }
 
-  function phoneMsgRequired() {
-    var m = t('phoneRequired');
-    return (m && m !== 'phoneRequired') ? m : 'Phone number is required.';
-  }
-  function phoneMsgInvalid() {
-    var m = t('invalidPhone');
-    return (m && m !== 'invalidPhone') ? m : 'Enter a valid phone number.';
-  }
-  function phoneMsgTooLong() {
-    var m = t('phoneTooLong');
-    return (m && m !== 'phoneTooLong') ? m : 'Phone number cannot exceed 15 digits.';
-  }
+  function phoneMsgRequired() { return tOr('phoneRequired', 'Phone number is required.'); }
+  function phoneMsgInvalid() { return tOr('invalidPhone', 'Enter a valid phone number.'); }
+  function phoneMsgTooLong() { return tOr('phoneTooLong', 'Phone number cannot exceed 15 digits.'); }
 
   /** Dial codes sorted by length descending so +353 matches before +33, +33 before +3 */
   var COUNTRY_PHONES_BY_DIAL_LENGTH = COUNTRY_PHONES.slice().sort(function(a, b) { return (b.d.length - a.d.length); });
@@ -2451,32 +2590,15 @@
   // Map Form Builder field types to HTML input types
   function getInputType(fieldType) {
     const k = String(fieldType || '').trim().toLowerCase();
-    const map = {
-      first_name: 'text',
-      last_name: 'text',
-      text: 'text',
-      textarea: 'text',
-      email: 'email',
-      password: 'password',
-      phone: 'tel',
-      number: 'number',
-      url: 'url',
-      company: 'text',
-      company_id: 'text',
-      tax_id: 'text',
-      date: 'date',
-      address: 'text',
-      zip_code: 'text',
-      city: 'text',
-      state: 'text',
-      country: 'text'
-    };
+    const map = { email: 'email', password: 'password', phone: 'tel', number: 'number', url: 'url', date: 'date' };
     return map[k] || 'text';
   }
   
   // Map field type to backend API input name
   function getFieldName(field, index) {
     const t = String(field && field.type != null ? field.type : '').trim().toLowerCase();
+    var tk = field && field.translationKey && String(field.translationKey).trim();
+    if (t === 'country' && tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
     const backendMap = {
       first_name: 'firstName',
       last_name: 'lastName',
@@ -2487,6 +2609,9 @@
       tax_id: 'taxId',
       password: 'password',
       address: 'address',
+      address2: 'address2',
+      address_2: 'address2',
+      address_line_2: 'address2',
       zip_code: 'zipCode',
       city: 'city',
       state: 'state',
@@ -2495,7 +2620,6 @@
     if (backendMap[t]) return backendMap[t];
     if (t === 'company_tax_information') return 'companyTaxInformation';
     // Prefer persistent translationKey so reorder/rename/duplicate-label fields stay unique.
-    var tk = field && field.translationKey && String(field.translationKey).trim();
     if (tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
     return 'custom_' + String(field.label || '').toLowerCase().replace(/\s+/g, '_') + '_' + index;
   }
@@ -2522,10 +2646,34 @@
     return s;
   }
 
-  function evaluateCondRule(operator, sourceType, sourceValue, compareValue) {
+  function resolveCondOptionValue(opts, rawVal) {
+    var t = rawVal == null ? '' : String(rawVal).trim();
+    if (!t || !Array.isArray(opts)) return t;
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = 0; i < opts.length; i++) {
+        var p = readOptionParts(opts[i], i);
+        var txt = p.text.trim();
+        if (pass === 0 ? txt === t : p.id && p.id === t) return txt || p.id;
+      }
+    }
+    return t;
+  }
+
+  function evaluateCondRule(operator, sourceType, sourceValue, compareValue, sourceOptions) {
     var type = String(sourceType || '').toLowerCase();
-    var left = normalizeCondCompareValue(type, sourceValue);
-    var right = normalizeCondCompareValue(type, compareValue == null ? '' : compareValue);
+    if (type === 'checkbox' && typeof sourceValue === 'string') {
+      var sTrim = sourceValue.trim();
+      if (!sTrim) sourceValue = [];
+      else if (sTrim.charAt(0) === '[') {
+        try { var parsed = JSON.parse(sTrim); if (Array.isArray(parsed)) sourceValue = parsed; } catch (e) { void e; }
+      }
+    }
+    var resolvedCompare = resolveCondOptionValue(sourceOptions, compareValue == null ? '' : compareValue);
+    var normSrc = (typeof sourceValue === 'string' && (type === 'radio' || type === 'dropdown'))
+      ? resolveCondOptionValue(sourceOptions, sourceValue)
+      : sourceValue;
+    var left = normalizeCondCompareValue(type, normSrc);
+    var right = normalizeCondCompareValue(type, resolvedCompare);
     switch (operator) {
       case 'is_empty': return left === '';
       case 'is_not_empty': return left !== '';
@@ -2533,7 +2681,7 @@
         if (typeof sourceValue === 'boolean') return sourceValue;
         if (Array.isArray(sourceValue)) return sourceValue.length > 0;
         return left === 'true' || left === 'on' || left === '1' || left === 'yes';
-      case 'is_not_checked': return !evaluateCondRule('is_checked', sourceType, sourceValue, compareValue);
+      case 'is_not_checked': return !evaluateCondRule('is_checked', sourceType, sourceValue, compareValue, sourceOptions);
       case 'equals': return left === right;
       case 'not_equals': return left !== right;
       case 'contains': return left.indexOf(right) !== -1;
@@ -2542,12 +2690,12 @@
       case 'ends_with': return right === '' ? true : left.slice(-right.length) === right;
       case 'includes': {
         if (Array.isArray(sourceValue)) {
-          return sourceValue.map(function (x) { return String(x).trim(); }).indexOf(right) !== -1;
+          return sourceValue.map(function (x) { return resolveCondOptionValue(sourceOptions, String(x == null ? '' : x).trim()); }).indexOf(right) !== -1;
         }
         var parts = left ? left.split('\u0001') : [];
         return parts.indexOf(right) !== -1 || left === right;
       }
-      case 'not_includes': return !evaluateCondRule('includes', sourceType, sourceValue, compareValue);
+      case 'not_includes': return !evaluateCondRule('includes', sourceType, sourceValue, compareValue, sourceOptions);
       case 'gt':
       case 'lt':
       case 'gte':
@@ -2622,13 +2770,28 @@
           results.push(false);
           continue;
         }
-        results.push(evaluateCondRule(rule.operator, src.type, values[srcKey], rule.value));
+        results.push(evaluateCondRule(rule.operator, src.type, values[srcKey], rule.value, src.options));
       }
       var matched = logic.match === 'any'
         ? results.some(Boolean)
         : results.every(Boolean);
       visCache[fieldKey] = matched;
       return matched;
+    }
+
+    function restoreCondWrapAttrs(wrap) {
+      wrap.classList.remove('approvefy-cond-hidden');
+      wrap.removeAttribute('aria-hidden');
+      wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
+        if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
+          el.disabled = false;
+          el.removeAttribute('data-approvefy-cond-disabled');
+        }
+        if (el.getAttribute('data-approvefy-cond-required') === '1') {
+          el.required = true;
+          el.removeAttribute('data-approvefy-cond-required');
+        }
+      });
     }
 
     Array.prototype.forEach.call(wraps, function (wrap) {
@@ -2638,46 +2801,33 @@
       var hasLogic = f && f.conditionalLogic && f.conditionalLogic.enabled === true &&
         Array.isArray(f.conditionalLogic.rules) && f.conditionalLogic.rules.length > 0;
       if (!hasLogic) {
-        wrap.classList.remove('approvefy-cond-hidden');
-        wrap.removeAttribute('aria-hidden');
-        wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
-          if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
-            el.disabled = false;
-            el.removeAttribute('data-approvefy-cond-disabled');
-          }
-          if (el.getAttribute('data-approvefy-cond-required') === '1') {
-            el.required = true;
-            el.removeAttribute('data-approvefy-cond-required');
-          }
-        });
+        restoreCondWrapAttrs(wrap);
         return;
       }
       var show = isVisible(key);
       if (show) {
         if (wrap.classList.contains('approvefy-cond-hidden')) {
-          // restore stashed value if empty
           var stashed = __approvefyCondStash[key];
           if (stashed != null) {
-            var restoreInput = wrap.querySelector('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea');
-            if (restoreInput && !String(restoreInput.value || '').trim() && typeof stashed === 'string') {
-              restoreInput.value = stashed;
+            var cDd = wrap.querySelector('.custom-country-select-dropdown');
+            var sDd = !cDd && wrap.querySelector('.custom-select-dropdown');
+            if (cDd && typeof stashed === 'string') setCountrySelectDropdownUI(cDd, stashed, false);
+            else if (sDd && typeof stashed === 'string') setCustomSelectDropdownUI(sDd, stashed, false);
+            else if (Array.isArray(stashed)) {
+              wrap.querySelectorAll('input[type="checkbox"]').forEach(function (cb) { cb.checked = stashed.indexOf(cb.value) !== -1; });
+            } else {
+              var rads = wrap.querySelectorAll('input[type="radio"]');
+              if (rads.length && typeof stashed === 'string') rads.forEach(function (r) { r.checked = r.value === stashed; });
+              else {
+                var restoreInput = wrap.querySelector('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea');
+                if (restoreInput && !String(restoreInput.value || '').trim() && typeof stashed === 'string') restoreInput.value = stashed;
+              }
             }
           }
         }
-        wrap.classList.remove('approvefy-cond-hidden');
-        wrap.removeAttribute('aria-hidden');
         var zoneShow = wrap.querySelector('.custom-file-upload-zone[data-field-name]');
         if (zoneShow) zoneShow.removeAttribute('data-approvefy-cond-skip');
-        wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
-          if (el.getAttribute('data-approvefy-cond-disabled') === '1') {
-            el.disabled = false;
-            el.removeAttribute('data-approvefy-cond-disabled');
-          }
-          if (el.getAttribute('data-approvefy-cond-required') === '1') {
-            el.required = true;
-            el.removeAttribute('data-approvefy-cond-required');
-          }
-        });
+        restoreCondWrapAttrs(wrap);
       } else {
         if (!wrap.classList.contains('approvefy-cond-hidden')) {
           __approvefyCondStash[key] = readFieldWrapperValue(wrap);
@@ -2685,6 +2835,8 @@
         // Mark file zones so submit can skip hidden uploads without touching enhance-local maps.
         var zone = wrap.querySelector('.custom-file-upload-zone[data-field-name]');
         if (zone) zone.setAttribute('data-approvefy-cond-skip', '1');
+        var cbHideErr = wrap.querySelector('.custom-checkbox-error');
+        if (cbHideErr) cbHideErr.style.display = 'none';
         wrap.classList.add('approvefy-cond-hidden');
         wrap.setAttribute('aria-hidden', 'true');
         wrap.querySelectorAll('input, textarea, select, button').forEach(function (el) {
@@ -2754,39 +2906,32 @@
   function buildCompanyTaxInformationHTML(field, index) {
     var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label || 'Company Tax Information';
     var cfg = sanitizeCompanyTaxConfig(field.companyTaxInformation || field);
-    var html = '<div class="custom-form-field field-w-100 company-tax-information-block" data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
+    var ctiKey = getConditionalFieldKey(field);
+    var ctiCondAttr = ' data-field-key="' + escapeHtml(ctiKey) + '"' + (field.conditionalLogic && field.conditionalLogic.enabled === true && Array.isArray(field.conditionalLogic.rules) && field.conditionalLogic.rules.length > 0 ? ' data-approvefy-conditional="1"' : '');
+    var html = '<div class="custom-form-field field-w-100 company-tax-information-block"' + ctiCondAttr + ' data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
     html += '<div class="custom-heading-h3">' + escapeHtml(displayLabel) + '</div>';
     if (field.helpText) {
       html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field) || field.helpText) + '</p>';
     }
 
+    function ctiFieldBox(wCls, extraCls, lbl, name, fType, markerAttr, req, ph) {
+      return '<div class="custom-form-field ' + wCls + (extraCls ? ' ' + extraCls : '') + '"><label>' + escapeHtml(lbl) + (req ? ' <span class="required">*</span>' : '') + '</label>' +
+        '<input type="text" name="' + name + '" data-field-type="' + fType + '" ' + markerAttr + '="1" data-step="' + (field.step || 1) + '"' + (req ? ' required' : '') + ' placeholder="' + escapeHtml(ph || lbl) + '">' +
+        '<div class="custom-field-error" style="display:none;"></div></div>';
+    }
     if (cfg.showCompany) {
       var companyLabel = translateLabel('Company', null, 'company') || 'Company';
       var companyPh = translateFieldPlaceholder({ type: 'company', placeholder: '' }, companyLabel) || companyLabel;
-      html += '<div class="custom-form-field field-w-100 company-tax-company-field"><label>' + escapeHtml(companyLabel) + ' <span class="required">*</span></label>' +
-        '<input type="text" name="company" data-field-type="company" data-cti-company="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(companyPh) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
+      html += ctiFieldBox('field-w-100', 'company-tax-company-field', companyLabel, 'company', 'company', 'data-cti-company', true, companyPh);
     }
 
     if (cfg.address.enabled) {
-      html += '<div class="company-tax-address-fields form-fields-grid">';
-      var addr1Label = translateLabel('Address', null, 'address') || 'Address Line 1';
-      var addr2Label = (backendTranslations && backendTranslations.address_line_2) || 'Address Line 2';
-      var cityLabel = translateLabel('City', null, 'city') || 'City';
-      var zipLabel = translateLabel('Zip / Postal Code', null, 'zip_code') || 'Postal Code';
-      html += '<div class="custom-form-field field-w-100"><label>' + escapeHtml(addr1Label) + ' <span class="required">*</span></label>' +
-        '<input type="text" name="address" data-field-type="address" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(addr1Label) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
-      html += '<div class="custom-form-field field-w-100"><label>' + escapeHtml(String(addr2Label)) + '</label>' +
-        '<input type="text" name="address2" data-field-type="address2" data-cti-address="1" data-step="' + (field.step || 1) + '" placeholder="' + escapeHtml(String(addr2Label)) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
-      html += '<div class="custom-form-field field-w-50"><label>' + escapeHtml(cityLabel) + ' <span class="required">*</span></label>' +
-        '<input type="text" name="city" data-field-type="city" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(cityLabel) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
-      html += '<div class="custom-form-field field-w-50"><label>' + escapeHtml(zipLabel) + ' <span class="required">*</span></label>' +
-        '<input type="text" name="zipCode" data-field-type="zip_code" data-cti-address="1" data-step="' + (field.step || 1) + '" required placeholder="' + escapeHtml(zipLabel) + '">' +
-        '<div class="custom-field-error" style="display:none;"></div></div>';
-      html += '</div>';
+      html += '<div class="company-tax-address-fields form-fields-grid">' +
+        ctiFieldBox('field-w-100', '', translateLabel('Address', null, 'address') || 'Address Line 1', 'address', 'address', 'data-cti-address', true) +
+        ctiFieldBox('field-w-100', '', String((backendTranslations && backendTranslations.address_line_2) || 'Address Line 2'), 'address2', 'address2', 'data-cti-address', false) +
+        ctiFieldBox('field-w-50', '', translateLabel('City', null, 'city') || 'City', 'city', 'city', 'data-cti-address', true) +
+        ctiFieldBox('field-w-50', '', translateLabel('Zip / Postal Code', null, 'zip_code') || 'Postal Code', 'zipCode', 'zip_code', 'data-cti-address', true) +
+        '</div>';
     }
 
     // Country always shown — drives matching tax fields (Show Address OFF = country only).
@@ -2811,28 +2956,9 @@
     return html;
   }
 
-  var DATE_FORMAT_PLACEHOLDERS = {
-    dd_slash_mm_yyyy: '05/03/2026',
-    mm_slash_dd_yyyy: '03/05/2026',
-    yyyy_slash_mm_dd: '2026/03/05',
-    yyyy_dash_mm_dd: '2026-03-05',
-    dd_dash_mm_yyyy: '05-03-2026',
-    mm_dash_dd_yy: '03-05-26',
-    dd_dot_mm_yyyy: '05.03.2026',
-    yyyymmdd: '20260305',
-    dd_short_month_yyyy: '05 Mar 2026',
-    d_short_month_yyyy: '5 Mar 2026',
-    short_month_dd_yyyy: 'Mar 05, 2026',
-    short_month_d_yyyy: 'Mar 5, 2026',
-    dd_dash_short_month_yyyy: '05-Mar-2026',
-    dd_full_month_yyyy: '05 March 2026',
-    full_month_dd_yyyy: 'March 05, 2026',
-    d_ordinal_full_month_yyyy: '5th March 2026',
-    weekday_full_month_d_yyyy: 'Thursday, March 5, 2026'
-  };
-
-  var MONTH_NAMES_SHORT = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
   var MONTH_NAMES_FULL = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  var MONTH_NAMES_SHORT = MONTH_NAMES_FULL.map(function (m) { return m.slice(0, 3); });
+  var CHEVRON_SVG_HTML = '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>';
 
   var TEXT_FORMAT_PATTERNS = {
     numbers: /^[0-9]+$/,
@@ -2853,44 +2979,30 @@
     alphabets_with_spaces: 'Hello World'
   };
 
-  var TEXT_FORMAT_ERROR_MESSAGES = {
-    numbers: 'Please enter numbers only (0-9).',
-    alphanumeric_no_spaces: 'Please enter a valid value (e.g. Abc123).',
-    alphanumeric_with_spaces: 'Please enter a valid value (e.g. Abc 123).',
-    alphanumeric_hyphen_underscore: 'Please enter a valid value (e.g. Abc-12_x).',
-    alphabets_no_spaces: 'Please enter a valid value (e.g. Hello).',
-    alphabets_with_spaces: 'Please enter a valid value (e.g. Hello World).'
-  };
-
   function getTextFormatSample(formatKey) {
-    var fmt = formatKey || 'text';
-    return TEXT_FORMAT_SAMPLES[fmt] || null;
+    return TEXT_FORMAT_SAMPLES[formatKey || 'text'] || null;
   }
 
   function getTextFormatPlaceholder(formatKey) {
     var sample = getTextFormatSample(formatKey);
-    if (!sample || !formatKey || formatKey === 'text') return null;
-    return 'e.g. ' + sample;
+    return (sample && formatKey && formatKey !== 'text') ? 'e.g. ' + sample : null;
   }
 
   function resolveTextFieldPlaceholder(field, displayLabel) {
-    var translatedPh = translateFieldPlaceholder(field, '');
-    if (translatedPh) return translatedPh;
-    var formatPh = getTextFormatPlaceholder(field.textFormat);
-    if (formatPh) return formatPh;
-    return displayLabel;
+    return translateFieldPlaceholder(field, '') || getTextFormatPlaceholder(field.textFormat) || displayLabel;
   }
 
   function validateTextFormatValue(value, formatKey) {
     var fmt = formatKey || 'text';
     if (fmt === 'text' || !value) return true;
     var pattern = TEXT_FORMAT_PATTERNS[fmt];
-    if (!pattern) return true;
-    return pattern.test(value);
+    return pattern ? pattern.test(value) : true;
   }
 
   function getTextFormatErrorMessage(formatKey) {
-    return TEXT_FORMAT_ERROR_MESSAGES[formatKey] || null;
+    if (formatKey === 'numbers') return 'Please enter numbers only (0-9).';
+    var sample = formatKey && formatKey !== 'text' ? TEXT_FORMAT_SAMPLES[formatKey] : null;
+    return sample ? 'Please enter a valid value (e.g. ' + sample + ').' : null;
   }
 
   function shouldCollectPasswordFromConfig(cfgObj) {
@@ -2971,9 +3083,10 @@
     wrap.classList.add('has-field-error');
     errEl.textContent = msg;
     errEl.style.display = 'block';
+    var focusEl = (input.type === 'hidden' && wrap.querySelector('.custom-select-trigger, .custom-country-select-trigger')) || input;
     try {
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', errId);
+      focusEl.setAttribute('aria-invalid', 'true');
+      focusEl.setAttribute('aria-describedby', errId);
     } catch (ariaErr) { void ariaErr; }
     hideGlobalFormMessage();
     try {
@@ -2982,9 +3095,9 @@
       try { wrap.scrollIntoView(); } catch (e2) { void e2; }
     }
     try {
-      input.focus({ preventScroll: true });
+      focusEl.focus({ preventScroll: true });
     } catch (focusErr) {
-      input.focus();
+      if (focusEl.focus) focusEl.focus();
     }
     return true;
   }
@@ -3052,65 +3165,25 @@
   }
 
   function advMatchFormat(input, preset) {
-    var ch, i, chars = Array.from(input);
-    if (preset === 'digits') {
-      for (i = 0; i < chars.length; i++) if (!advIsDigit(chars[i])) return false;
-      return chars.length > 0;
-    }
-    if (preset === 'letters') {
-      for (i = 0; i < chars.length; i++) if (!advIsLetter(chars[i])) return false;
-      return chars.length > 0;
-    }
-    if (preset === 'letters_spaces') {
-      for (i = 0; i < chars.length; i++) {
-        ch = chars[i];
-        if (ch !== ' ' && !advIsLetter(ch)) return false;
-      }
-      return true;
-    }
-    if (preset === 'alphanumeric') {
-      for (i = 0; i < chars.length; i++) {
-        ch = chars[i];
-        if (!(advIsDigit(ch) || advIsLetter(ch))) return false;
-      }
-      return chars.length > 0;
-    }
-    if (preset === 'alphanumeric_spaces') {
-      for (i = 0; i < chars.length; i++) {
-        ch = chars[i];
-        if (ch !== ' ' && !(advIsDigit(ch) || advIsLetter(ch))) return false;
-      }
-      return true;
-    }
-    if (preset === 'alphanumeric_hyphen_underscore') {
-      for (i = 0; i < chars.length; i++) {
-        ch = chars[i];
-        if (ch === ' ' || ch === '-' || ch === '_') continue;
-        if (!(advIsDigit(ch) || advIsLetter(ch))) return false;
-      }
-      return true;
-    }
-    if (preset === 'postal_code') {
-      if (advCodePointLength(input) < 2 || advCodePointLength(input) > 16) return false;
-      for (i = 0; i < chars.length; i++) {
-        ch = chars[i];
-        if (ch === ' ' || ch === '-') continue;
-        if (!(advIsDigit(ch) || advIsLetter(ch))) return false;
-      }
-      return true;
-    }
     if (preset === 'vat_like' || preset === 'company_id_like') {
       var cleaned = input.replace(/[\s./-]/g, '');
-      var min = preset === 'vat_like' ? 4 : 2;
-      var max = preset === 'vat_like' ? 20 : 32;
-      if (advCodePointLength(cleaned) < min || advCodePointLength(cleaned) > max) return false;
-      var cc = Array.from(cleaned);
-      for (i = 0; i < cc.length; i++) {
-        if (!(advIsDigit(cc[i]) || advIsLetter(cc[i]))) return false;
-      }
-      return true;
+      var clen = advCodePointLength(cleaned);
+      if (clen < (preset === 'vat_like' ? 4 : 2) || clen > (preset === 'vat_like' ? 20 : 32)) return false;
+      return Array.from(cleaned).every(function (c) { return advIsDigit(c) || advIsLetter(c); });
     }
-    return true;
+    if (preset === 'postal_code' && (advCodePointLength(input) < 2 || advCodePointLength(input) > 16)) return false;
+    var chars = Array.from(input);
+    var rules = {
+      digits: [true, function (c) { return advIsDigit(c); }],
+      letters: [true, function (c) { return advIsLetter(c); }],
+      letters_spaces: [false, function (c) { return c === ' ' || advIsLetter(c); }],
+      alphanumeric: [true, function (c) { return advIsDigit(c) || advIsLetter(c); }],
+      alphanumeric_spaces: [false, function (c) { return c === ' ' || advIsDigit(c) || advIsLetter(c); }],
+      alphanumeric_hyphen_underscore: [false, function (c) { return c === ' ' || c === '-' || c === '_' || advIsDigit(c) || advIsLetter(c); }],
+      postal_code: [false, function (c) { return c === ' ' || c === '-' || advIsDigit(c) || advIsLetter(c); }]
+    }[preset];
+    if (!rules) return true;
+    return (!rules[0] || chars.length > 0) && chars.every(rules[1]);
   }
 
   function advDomainMatch(emailDomain, policyDomain, allowSub) {
@@ -3205,8 +3278,8 @@
           for (var bi = 0; bi < list.length; bi++) if (advDomainMatch(domain, list[bi], allowSub)) return failMsg;
         }
       }
-      if (rule.type === 'minSelections' || rule.type === 'maxSelections' || rule.type === 'allowedOptions') {
-        // handled for checkbox groups separately where applicable
+      if (rule.type === 'minSelections' || rule.type === 'maxSelections') {
+        // handled for checkbox groups separately
       }
     }
     return null;
@@ -3214,7 +3287,7 @@
 
   function showAdvancedValidationErrorNearField(formEl, fieldsConfig, stepFilter) {
     if (!formEl || !fieldsConfig || !fieldsConfig.length) return false;
-    var enabled = getEnabledFormFields(fieldsConfig);
+    var enabled = getEnabledFormFields(fieldsConfig, approvefyInstanceGlobals.__approvefyLastConfig);
     for (var i = 0; i < enabled.length; i++) {
       var field = enabled[i];
       if (!field || !field.validation || !field.validation.rules || !field.validation.rules.length) continue;
@@ -3222,10 +3295,7 @@
       if (stepFilter != null && step !== stepFilter) continue;
       // Conditional skip: if input wrapper marked skip
       var input = findFormInputByField(formEl, field, i);
-      if (!input) continue;
-      var wrap = input.closest('.custom-form-field');
-      if (wrap && wrap.getAttribute('data-approvefy-cond-skip') === '1') continue;
-      if (input.getAttribute('data-approvefy-cond-skip') === '1') continue;
+      if (isCondSkippedEl(input)) continue;
       var val = input.value;
       if (field.type === 'checkbox') {
         var name = input.name;
@@ -3253,7 +3323,7 @@
 
   function showTextFormatErrorNearField(formEl, fieldsConfig, messageOverride) {
     if (!formEl) return false;
-    var enabledFields = fieldsConfig ? getEnabledFormFields(fieldsConfig) : [];
+    var enabledFields = fieldsConfig ? getEnabledFormFields(fieldsConfig, approvefyInstanceGlobals.__approvefyLastConfig) : [];
     for (var i = 0; i < enabledFields.length; i++) {
       var field = enabledFields[i];
       var type = String(field.type || '').toLowerCase();
@@ -3261,12 +3331,11 @@
       var fmt = field.textFormat || 'text';
       if (fmt === 'text') continue;
       var input = findFormInputByField(formEl, field, i);
-      if (!input) continue;
+      if (isCondSkippedEl(input)) continue;
       var val = (input.value && input.value.trim()) || '';
       if (!val) continue;
       if (validateTextFormatValue(val, fmt)) continue;
-      var msg = messageOverride || getTextFormatErrorMessage(fmt);
-      if (!msg) msg = 'Please enter a value in the correct format.';
+      var msg = messageOverride || getTextFormatErrorMessage(fmt) || 'Please enter a value in the correct format.';
       return displayInlineFieldError(input, msg);
     }
 
@@ -3277,9 +3346,7 @@
       if (attrFmt === 'text') continue;
       var attrVal = (inp.value && inp.value.trim()) || '';
       if (!attrVal || validateTextFormatValue(attrVal, attrFmt)) continue;
-      var attrMsg = messageOverride || getTextFormatErrorMessage(attrFmt);
-      if (!attrMsg) attrMsg = 'Please enter a value in the correct format.';
-      return displayInlineFieldError(inp, attrMsg);
+      return displayInlineFieldError(inp, messageOverride || getTextFormatErrorMessage(attrFmt) || 'Please enter a value in the correct format.');
     }
 
     if (messageOverride) {
@@ -3297,129 +3364,106 @@
     return false;
   }
 
+  var DATE_PARSE_MAP = {
+    dd_slash_mm_yyyy: [/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, 1, 2, 3, 0],
+    mm_slash_dd_yyyy: [/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, 2, 1, 3, 0],
+    yyyy_slash_mm_dd: [/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, 3, 2, 1, 0],
+    yyyy_dash_mm_dd: [/^(\d{4})-(\d{1,2})-(\d{1,2})$/, 3, 2, 1, 0],
+    dd_dash_mm_yyyy: [/^(\d{1,2})-(\d{1,2})-(\d{4})$/, 1, 2, 3, 0],
+    mm_dash_dd_yy: [/^(\d{1,2})-(\d{1,2})-(\d{2})$/, 2, 1, 3, 0],
+    dd_dot_mm_yyyy: [/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, 1, 2, 3, 0],
+    yyyymmdd: [/^(\d{4})(\d{2})(\d{2})$/, 3, 2, 1, 0],
+    dd_short_month_yyyy: [/^(\d{1,2})\s+([a-z]{3})\s+(\d{4})$/i, 1, 2, 3, 1],
+    d_short_month_yyyy: [/^(\d{1,2})\s+([a-z]{3})\s+(\d{4})$/i, 1, 2, 3, 1],
+    short_month_dd_yyyy: [/^([a-z]{3})\s+(\d{1,2}),?\s+(\d{4})$/i, 2, 1, 3, 1],
+    short_month_d_yyyy: [/^([a-z]{3})\s+(\d{1,2}),?\s+(\d{4})$/i, 2, 1, 3, 1],
+    dd_dash_short_month_yyyy: [/^(\d{1,2})-([a-z]{3})-(\d{4})$/i, 1, 2, 3, 1],
+    dd_full_month_yyyy: [/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/i, 1, 2, 3, 2],
+    full_month_dd_yyyy: [/^([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/i, 2, 1, 3, 2],
+    d_ordinal_full_month_yyyy: [/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})$/i, 1, 2, 3, 2],
+    weekday_full_month_d_yyyy: [/^[a-z]+,\s+([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/i, 2, 1, 3, 2]
+  };
+
   function parseDateByFormat(str, formatKey) {
     if (!str || typeof str !== 'string') return null;
-    var s = str.trim();
-    if (!s) return null;
-    var d, m, y;
-    var parts, monthIdx;
-
-    switch (formatKey) {
-      case 'dd_slash_mm_yyyy':
-        parts = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-        if (parts) { d = parts[1]; m = parts[2]; y = parts[3]; }
-        break;
-      case 'mm_slash_dd_yyyy':
-        parts = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-        if (parts) { m = parts[1]; d = parts[2]; y = parts[3]; }
-        break;
-      case 'yyyy_slash_mm_dd':
-        parts = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
-        if (parts) { y = parts[1]; m = parts[2]; d = parts[3]; }
-        break;
-      case 'yyyy_dash_mm_dd':
-        parts = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-        if (parts) { y = parts[1]; m = parts[2]; d = parts[3]; }
-        break;
-      case 'dd_dash_mm_yyyy':
-        parts = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
-        if (parts) { d = parts[1]; m = parts[2]; y = parts[3]; }
-        break;
-      case 'mm_dash_dd_yy':
-        parts = s.match(/^(\d{1,2})-(\d{1,2})-(\d{2})$/);
-        if (parts) { m = parts[1]; d = parts[2]; y = parts[3]; y = parseInt(y, 10) < 50 ? '20' + y : '19' + y; }
-        break;
-      case 'dd_dot_mm_yyyy':
-        parts = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-        if (parts) { d = parts[1]; m = parts[2]; y = parts[3]; }
-        break;
-      case 'yyyymmdd':
-        parts = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-        if (parts) { y = parts[1]; m = parts[2]; d = parts[3]; }
-        break;
-      case 'dd_short_month_yyyy':
-      case 'd_short_month_yyyy':
-        parts = s.match(/^(\d{1,2})\s+([a-z]{3})\s+(\d{4})$/i);
-        if (parts) { d = parts[1]; y = parts[3]; monthIdx = MONTH_NAMES_SHORT.indexOf(parts[2].toLowerCase()); if (monthIdx >= 0) m = String(monthIdx + 1); }
-        break;
-      case 'short_month_dd_yyyy':
-      case 'short_month_d_yyyy':
-        parts = s.match(/^([a-z]{3})\s+(\d{1,2}),?\s+(\d{4})$/i);
-        if (parts) { monthIdx = MONTH_NAMES_SHORT.indexOf(parts[1].toLowerCase()); if (monthIdx >= 0) { m = String(monthIdx + 1); d = parts[2]; y = parts[3]; } }
-        break;
-      case 'dd_dash_short_month_yyyy':
-        parts = s.match(/^(\d{1,2})-([a-z]{3})-(\d{4})$/i);
-        if (parts) { d = parts[1]; y = parts[3]; monthIdx = MONTH_NAMES_SHORT.indexOf(parts[2].toLowerCase()); if (monthIdx >= 0) m = String(monthIdx + 1); }
-        break;
-      case 'dd_full_month_yyyy':
-        parts = s.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/i);
-        if (parts) { d = parts[1]; y = parts[3]; monthIdx = MONTH_NAMES_FULL.indexOf(parts[2].toLowerCase()); if (monthIdx >= 0) m = String(monthIdx + 1); }
-        break;
-      case 'full_month_dd_yyyy':
-        parts = s.match(/^([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/i);
-        if (parts) { monthIdx = MONTH_NAMES_FULL.indexOf(parts[1].toLowerCase()); if (monthIdx >= 0) { m = String(monthIdx + 1); d = parts[2]; y = parts[3]; } }
-        break;
-      case 'd_ordinal_full_month_yyyy':
-        parts = s.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})$/i);
-        if (parts) { d = parts[1]; y = parts[3]; monthIdx = MONTH_NAMES_FULL.indexOf(parts[2].toLowerCase()); if (monthIdx >= 0) m = String(monthIdx + 1); }
-        break;
-      case 'weekday_full_month_d_yyyy':
-        parts = s.match(/^[a-z]+,\s+([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/i);
-        if (parts) { monthIdx = MONTH_NAMES_FULL.indexOf(parts[1].toLowerCase()); if (monthIdx >= 0) { m = String(monthIdx + 1); d = parts[2]; y = parts[3]; } }
-        break;
-      default:
-        return null;
-    }
-
-    if (d == null || m == null || y == null) return null;
-    var dd = parseInt(d, 10);
-    var mm = parseInt(m, 10);
-    var yy = parseInt(y, 10);
-    if (isNaN(dd) || isNaN(mm) || isNaN(yy) || mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
-    var yStr = String(yy);
-    if (yStr.length === 2) yStr = (yy < 50 ? '20' : '19') + yStr;
-    var mStr = mm < 10 ? '0' + mm : String(mm);
-    var dStr = dd < 10 ? '0' + dd : String(dd);
-    return yStr + '-' + mStr + '-' + dStr;
+    var spec = DATE_PARSE_MAP[formatKey];
+    var parts = spec && str.trim().match(spec[0]);
+    if (!parts) return null;
+    var dd = parseInt(parts[spec[1]], 10);
+    var mRaw = parts[spec[2]];
+    var mm = spec[4] === 1
+      ? MONTH_NAMES_SHORT.indexOf(mRaw.toLowerCase()) + 1
+      : spec[4] === 2
+        ? MONTH_NAMES_FULL.indexOf(mRaw.toLowerCase()) + 1
+        : parseInt(mRaw, 10);
+    var yRaw = parts[spec[3]];
+    var yy = parseInt(yRaw, 10);
+    if (yRaw.length === 2) yy += yy < 50 ? 2000 : 1900;
+    if (isNaN(dd) || mm < 1 || mm > 12 || isNaN(yy) || dd < 1 || dd > 31) return null;
+    var utc = new Date(Date.UTC(yy, mm - 1, dd));
+    if (utc.getUTCFullYear() !== yy || utc.getUTCMonth() + 1 !== mm || utc.getUTCDate() !== dd) return null;
+    return yy + '-' + (mm < 10 ? '0' + mm : mm) + '-' + (dd < 10 ? '0' + dd : dd);
   }
 
   function formatDateToDisplay(isoYyyyMmDd, formatKey) {
-    if (!isoYyyyMmDd || typeof isoYyyyMmDd !== 'string') return '';
-    var parts = isoYyyyMmDd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var parts = typeof isoYyyyMmDd === 'string' && isoYyyyMmDd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!parts) return '';
-    var y = parts[1];
-    var m = parts[2];
-    var d = parts[3];
-    var mm = parseInt(m, 10);
-    var dd = parseInt(d, 10);
-    var monthShort = MONTH_NAMES_SHORT[mm - 1] ? (MONTH_NAMES_SHORT[mm - 1].charAt(0).toUpperCase() + MONTH_NAMES_SHORT[mm - 1].slice(1)) : '';
-    var monthFull = MONTH_NAMES_FULL[mm - 1] ? (MONTH_NAMES_FULL[mm - 1].charAt(0).toUpperCase() + MONTH_NAMES_FULL[mm - 1].slice(1)) : '';
-    var ord = (n) => { var j = n % 10, k = n % 100; return n + (j === 1 && k !== 11 ? 'st' : j === 2 && k !== 12 ? 'nd' : j === 3 && k !== 13 ? 'rd' : 'th'); };
-    var weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    var dateObj = new Date(parseInt(parts[1], 10), mm - 1, dd);
-    var weekday = weekdays[dateObj.getDay()];
-    switch (formatKey) {
-      case 'dd_slash_mm_yyyy': return d + '/' + m + '/' + y;
-      case 'mm_slash_dd_yyyy': return m + '/' + d + '/' + y;
-      case 'yyyy_slash_mm_dd': return y + '/' + m + '/' + d;
-      case 'yyyy_dash_mm_dd': return y + '-' + m + '-' + d;
-      case 'dd_dash_mm_yyyy': return d + '-' + m + '-' + y;
-      case 'mm_dash_dd_yy': return m + '-' + d + '-' + y.slice(2);
-      case 'dd_dot_mm_yyyy': return d + '.' + m + '.' + y;
-      case 'yyyymmdd': return y + m + d;
-      case 'dd_short_month_yyyy': return d + ' ' + monthShort + ' ' + y;
-      case 'd_short_month_yyyy': return String(dd) + ' ' + monthShort + ' ' + y;
-      case 'short_month_dd_yyyy': return monthShort + ' ' + d + ', ' + y;
-      case 'short_month_d_yyyy': return monthShort + ' ' + dd + ', ' + y;
-      case 'dd_dash_short_month_yyyy': return d + '-' + monthShort + '-' + y;
-      case 'dd_full_month_yyyy': return d + ' ' + monthFull + ' ' + y;
-      case 'full_month_dd_yyyy': return monthFull + ' ' + d + ', ' + y;
-      case 'd_ordinal_full_month_yyyy': return ord(dd) + ' ' + monthFull + ' ' + y;
-      case 'weekday_full_month_d_yyyy': return weekday + ', ' + monthFull + ' ' + dd + ', ' + y;
-      default: return isoYyyyMmDd;
-    }
+    var y = parts[1], m = parts[2], d = parts[3], mm = +m, dd = +d;
+    var cap = function (s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; };
+    var ms = cap(MONTH_NAMES_SHORT[mm - 1]), mf = cap(MONTH_NAMES_FULL[mm - 1]);
+    var j = dd % 10, k = dd % 100;
+    var ord = dd + (j === 1 && k !== 11 ? 'st' : j === 2 && k !== 12 ? 'nd' : j === 3 && k !== 13 ? 'rd' : 'th');
+    var wd = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(+y, mm - 1, dd).getDay()];
+    var map = {
+      dd_slash_mm_yyyy: d + '/' + m + '/' + y,
+      mm_slash_dd_yyyy: m + '/' + d + '/' + y,
+      yyyy_slash_mm_dd: y + '/' + m + '/' + d,
+      yyyy_dash_mm_dd: y + '-' + m + '-' + d,
+      dd_dash_mm_yyyy: d + '-' + m + '-' + y,
+      mm_dash_dd_yy: m + '-' + d + '-' + y.slice(2),
+      dd_dot_mm_yyyy: d + '.' + m + '.' + y,
+      yyyymmdd: y + m + d,
+      dd_short_month_yyyy: d + ' ' + ms + ' ' + y,
+      d_short_month_yyyy: dd + ' ' + ms + ' ' + y,
+      short_month_dd_yyyy: ms + ' ' + d + ', ' + y,
+      short_month_d_yyyy: ms + ' ' + dd + ', ' + y,
+      dd_dash_short_month_yyyy: d + '-' + ms + '-' + y,
+      dd_full_month_yyyy: d + ' ' + mf + ' ' + y,
+      full_month_dd_yyyy: mf + ' ' + d + ', ' + y,
+      d_ordinal_full_month_yyyy: ord + ' ' + mf + ' ' + y,
+      weekday_full_month_d_yyyy: wd + ', ' + mf + ' ' + dd + ', ' + y
+    };
+    return map[formatKey] || isoYyyyMmDd;
   }
+
+  var DATE_FORMAT_PLACEHOLDERS = (function () {
+    var m = {};
+    Object.keys(DATE_PARSE_MAP).forEach(function (k) { m[k] = formatDateToDisplay('2026-03-05', k); });
+    return m;
+  })();
   
+  function buildCountryPanelInnerHtml(countryOptions, selIso) {
+    var listItemsHtml = '';
+    countryOptions.forEach(function (cp) {
+      var isSel = cp.c === selIso;
+      var locName = getLocalizedCountryName(cp.c, cp.c);
+      listItemsHtml += '<div class="custom-country-select-item' + (isSel ? ' active' : '') + '" role="option" aria-selected="' + (isSel ? 'true' : 'false') + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(locName) + '" data-search="' + escapeHtml((cp.c + ' ' + locName).toLowerCase()) + '">' +
+        '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + cp.c.toLowerCase() + '.png" data-iso="' + escapeHtml(cp.c) + '" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
+        '<span class="custom-country-select-item-name">' + escapeHtml(locName) + '</span></div>';
+    });
+    return (countryOptions.length > 20
+      ? '<div class="custom-dropdown-search-wrap"><input type="text" class="custom-country-select-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '"></div>'
+      : '') +
+      '<div class="custom-country-select-no-results custom-dropdown-no-results">No country found</div>' +
+      '<div class="custom-country-select-list-inner custom-dropdown-list-inner">' + listItemsHtml + '</div>';
+  }
+
+  function buildDatePickerTailHtml() {
+    return '<button type="button" class="custom-date-picker-btn" aria-label="' + escapeHtml(t('openCalendar') || 'Choose date') + '" tabindex="-1">' +
+      '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"/></svg></button>' +
+      '<div class="custom-date-picker" role="dialog" aria-label="' + escapeHtml(t('chooseDate') || 'Choose date') + '" style="display:none;"></div>';
+  }
+
   // Build single field HTML (uses translated labels when locale is French)
   function buildFieldHTML(field, index) {
     if (String(field && field.type || '').toLowerCase() === 'company_tax_information') {
@@ -3436,11 +3480,19 @@
         Array.isArray(field.conditionalLogic.rules) && field.conditionalLogic.rules.length > 0) {
       condAttr += ' data-approvefy-conditional="1"';
     }
+    if (field.validation && Array.isArray(field.validation.rules) && field.validation.rules.length > 0) {
+      condAttr += ' data-approvefy-merchant-val="1"';
+    }
 
     var translatedHelp = translateFieldHelpText(field);
     var helpHtml = translatedHelp ? '<p class="custom-help-text">' + escapeHtml(translatedHelp) + '</p>' : '';
     var phPhone = translateFieldPlaceholder(field, t('phonePlaceholder'));
     var widthClass = 'field-w-' + (field.width || '100');
+    function wrapField(bodyHtml, errHtml, starOverride) {
+      var star = starOverride !== undefined ? starOverride : requiredStar;
+      var err = errHtml !== undefined ? errHtml : '<div class="custom-field-error" style="display:none;"></div>';
+      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '><label>' + escapeHtml(displayLabel) + star + '</label>' + helpHtml + bodyHtml + err + '</div>';
+    }
 
     // File upload field (uses drag & drop zone + hidden JS data map)
     if (field.type === 'file_upload') {
@@ -3454,9 +3506,7 @@
       if (!hintMax || hintMax === 'uploadHintMax') hintMax = 'JPG, PNG, PDF \u2014 Max {max} MB';
       var uploadHint = hintMax.replace('{max}', String(maxFileSizeMb)) + (maxCount > 1 ? ' \u00b7 Max ' + maxCount + ' files' : '');
       var multipleAttr = maxCount > 1 ? ' multiple' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-file-upload-zone" id="' + zoneId + '" data-field-name="' + name + '" data-max-file-count="' + maxCount + '" data-max-file-size-mb="' + maxFileSizeMb + '"' + (field.required ? ' data-required="true"' : '') + '>' +
           '<div class="custom-file-upload-prompt">' +
             '<div class="custom-file-upload-icon" aria-hidden="true">' +
@@ -3474,30 +3524,32 @@
             '<div class="custom-file-upload-progress-text"></div>' +
           '</div>' +
           '<div class="custom-file-upload-list"></div>' +
-        '</div>' +
-        '<div class="custom-file-upload-error" id="' + zoneId + '-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>',
+        '<div class="custom-file-upload-error" id="' + zoneId + '-error" style="display:none;"></div>'
+      );
     }
 
     if (field.type === 'phone') {
       var defaultPhoneCountry = (field.phoneCountryCode && String(field.phoneCountryCode).trim()) ? field.phoneCountryCode : shopCountryCode;
       var phoneSelectId = 'phone-cc-' + index;
       var phoneSelect = buildPhoneNativeSelectHTML(defaultPhoneCountry, phoneSelectId, displayLabel);
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-phone-field" data-approvefy-phone-field>' +
           '<div class="custom-phone-wrapper">' +
             phoneSelect.html +
             '<input type="tel" name="' + name + '" data-field-type="phone" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-phone-country="' + escapeHtml(phoneSelect.selected.c) + '"' + requiredAttr + ' placeholder="' + escapeHtml(phPhone) + '">' +
           '</div>' +
-        '</div>' +
-        '<div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>' +
-      '</div>';
+        '</div>',
+        '<div class="custom-phone-error" id="phone-field-error" style="display:none;"></div>'
+      );
     }
 
     if (field.type === 'heading') {
-      return '';
+      var hLvl = field.headingLevel === 'h2' || field.headingLevel === 'h4' ? field.headingLevel : 'h3';
+      return '<div class="custom-form-field custom-form-heading ' + widthClass + '"' + condAttr + ' data-step="' + (field.step || 1) + '">' +
+        '<div class="custom-heading-' + hLvl + '">' + escapeHtml(displayLabel) + '</div>' +
+        helpHtml +
+      '</div>';
     }
 
     if (field.type === 'dropdown') {
@@ -3507,24 +3559,21 @@
       opts.forEach(function(o, oi) {
         var parts = readOptionParts(o, oi);
         var label = translateFieldOption(field, o, oi);
-        listHtml += '<div class="custom-select-item" data-value="' + escapeHtml(parts.text) + '">' + escapeHtml(label) + '</div>';
+        listHtml += '<div class="custom-select-item" role="option" aria-selected="false" data-value="' + escapeHtml(parts.text) + '">' + escapeHtml(label) + '</div>';
       });
       var ddId = 'custom-dd-' + index;
       var reqDataAttr = field.required ? ' data-required="true"' : '';
       var reqInputAttr = field.required ? ' required' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
+      return wrapField(
         '<div class="custom-select-dropdown" id="' + ddId + '" data-field-name="' + name + '" data-field-type="dropdown" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqDataAttr + '>' +
           '<div class="custom-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox">' +
             '<span class="custom-select-trigger-text placeholder">' + escapeHtml(placeholder) + '</span>' +
-            '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
+            CHEVRON_SVG_HTML +
           '</div>' +
           '<div class="custom-select-list" role="listbox">' + listHtml + '</div>' +
-          '<input type="hidden" name="' + name + '" value=""' + reqInputAttr + '>' +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+          '<input type="hidden" name="' + name + '" value="" data-initial-value=""' + reqInputAttr + '>' +
+        '</div>'
+      );
     }
 
     if (field.type === 'radio') {
@@ -3535,12 +3584,7 @@
         var rLabel = translateFieldOption(field, o, oi);
         radioHtml += '<label class="custom-radio-item"><input type="radio" name="' + name + '" value="' + escapeHtml(rParts.text) + '" data-field-type="radio" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + '><span class="custom-option-label-text">' + escapeHtml(rLabel) + '</span></label>';
       });
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group">' + radioHtml + '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField('<div class="custom-options-group">' + radioHtml + '</div>');
     }
 
     if (field.type === 'checkbox') {
@@ -3554,12 +3598,11 @@
         var cLabel = translateFieldOption(field, o, idx);
         checkHtml += '<label class="custom-checkbox-item"><input type="checkbox" name="' + name + '" value="' + escapeHtml(cParts.text) + '" data-field-type="checkbox" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + reqAttr + '><span class="custom-option-label-text">' + escapeHtml(cLabel) + '</span></label>';
       });
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + checkboxRequiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group" data-min-required="' + minReq + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + checkHtml + '</div>' +
-        '<div class="custom-checkbox-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField(
+        '<div class="custom-options-group" data-min-required="' + minReq + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + checkHtml + '</div>',
+        '<div class="custom-checkbox-error" style="display:none;"></div>',
+        checkboxRequiredStar
+      );
     }
 
     if (field.type === 'newsletter') {
@@ -3638,109 +3681,56 @@
       });
       if (visibleChannelCount === 0) return '';
       var newsletterRequired = field.required ? 1 : 0;
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + (newsletterRequired ? ' <span class="required">*</span>' : '') + '</label>' +
-        helpHtml +
-        '<div class="custom-options-group" data-min-required="' + newsletterRequired + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' +
-          newsletterCheckHtml +
-        '</div>' +
-        '<div class="custom-checkbox-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField(
+        '<div class="custom-options-group" data-min-required="' + newsletterRequired + '" data-field-name="' + escapeHtml(name) + '" data-field-label="' + escapeHtml(field.label) + '">' + newsletterCheckHtml + '</div>',
+        '<div class="custom-checkbox-error" style="display:none;"></div>',
+        newsletterRequired ? ' <span class="required">*</span>' : ''
+      );
     }
 
     if (field.type === 'textarea') {
       var ph = resolveTextFieldPlaceholder(field, displayLabel);
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<textarea name="' + name + '" rows="4" data-field-type="textarea" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(ph) + '"></textarea>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
-    }
-
-    var isAddressField = field.type === 'address' || LABEL_TO_KEY[field.label] === 'address';
-    if (isAddressField) {
-      var addressPh = translateFieldPlaceholder(field, t('addressPlaceholder') || 'Enter your address');
-      return '<div class="custom-form-field ' + widthClass + ' address-autocomplete-wrap"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<input type="text" name="' + name + '" data-field-type="address" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" autocomplete="off"' + requiredAttr + ' placeholder="' + escapeHtml(addressPh) + '">' +
-        '<ul class="address-autocomplete-list" role="listbox" aria-label="Address suggestions" style="display:none;"></ul>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+      return wrapField('<textarea name="' + name + '" rows="4" data-field-type="textarea" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(ph) + '"></textarea>');
     }
 
     if (field.type === 'country') {
       var countryOptions = getCountryOptionsForAddressField(field);
       var selectedCountry = pickDefaultCountryForField(field);
-      var selectCountryLabel = t('selectCountry');
-      var triggerText = selectedCountry
-        ? getLocalizedCountryName(selectedCountry.c, selectedCountry.c)
-        : selectCountryLabel;
-      var triggerPlaceholder = !selectedCountry;
-      var listItemsHtml = '';
-      countryOptions.forEach(function(cp) {
-        var activeClass = cp.c === (selectedCountry && selectedCountry.c) ? ' active' : '';
-        var localizedName = getLocalizedCountryName(cp.c, cp.c);
-        var searchText = (cp.c + ' ' + localizedName).toLowerCase();
-        var codeLower = cp.c.toLowerCase();
-        listItemsHtml += '<div class="custom-country-select-item' + activeClass + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(localizedName) + '" data-search="' + escapeHtml(searchText) + '">' +
-          '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + codeLower + '.png" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
-          '<span class="custom-country-select-item-name">' + escapeHtml(localizedName) + '</span>' +
-        '</div>';
-      });
+      var selIso = selectedCountry ? selectedCountry.c : '';
+      var triggerText = selectedCountry ? getLocalizedCountryName(selIso, selIso) : t('selectCountry');
       var isSingleCountry = countryOptions.length <= 1;
-      var triggerFlagSrc = selectedCountry ? FLAG_CDN + selectedCountry.c.toLowerCase() + '.png' : '';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-country-select-dropdown" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
+      var triggerFlagSrc = selIso ? FLAG_CDN + selIso.toLowerCase() + '.png' : '';
+      return wrapField(
+        '<div class="custom-country-select-dropdown" data-field-name="' + escapeHtml(name) + '" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-default-country="' + escapeHtml(field.phoneCountryCode || '') + '" data-show-all-countries="' + (field.showAllCountries === true ? 'true' : 'false') + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
           '<div class="custom-country-select-trigger"' + (isSingleCountry ? '' : ' tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox"') + '>' +
-            (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" alt="" role="presentation"></span>' : '') +
-            '<span class="custom-country-select-trigger-text' + (triggerPlaceholder ? ' placeholder' : '') + '">' + escapeHtml(triggerText) + '</span>' +
-            (isSingleCountry ? '' : '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>') +
+            (triggerFlagSrc ? '<span class="custom-country-select-trigger-flag"><img src="' + triggerFlagSrc + '" data-iso="' + escapeHtml(selIso) + '" alt="" role="presentation"></span>' : '') +
+            '<span class="custom-country-select-trigger-text' + (!selectedCountry ? ' placeholder' : '') + '">' + escapeHtml(triggerText) + '</span>' +
+            (isSingleCountry ? '' : CHEVRON_SVG_HTML) +
           '</div>' +
-          (isSingleCountry
-            ? ''
-            : '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' +
-                (countryOptions.length > 20
-                  ? '<div class="custom-dropdown-search-wrap">' +
-                      '<input type="text" class="custom-country-select-search custom-dropdown-search" placeholder="' + escapeHtml(t('searchCountry') || 'Search country...') + '" autocomplete="off" aria-label="' + escapeHtml(t('searchCountry') || 'Search country') + '">' +
-                    '</div>'
-                  : '') +
-                '<div class="custom-country-select-no-results custom-dropdown-no-results">No country found</div>' +
-                '<div class="custom-country-select-list-inner custom-dropdown-list-inner">' + listItemsHtml + '</div>' +
-              '</div>') +
-          '<input type="hidden" name="' + name + '" value="' + escapeHtml(selectedCountry ? selectedCountry.c : '') + '"' + requiredAttr + '>' +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+          (isSingleCountry ? '' : '<div class="custom-country-select-list custom-dropdown-panel" role="listbox">' + buildCountryPanelInnerHtml(countryOptions, selIso) + '</div>') +
+          '<input type="hidden" name="' + name + '" value="' + escapeHtml(selIso) + '" data-initial-value="' + escapeHtml(selIso) + '"' + requiredAttr + '>' +
+        '</div>'
+      );
     }
 
     if (field.type === 'date' && field.dateFormat) {
       var datePh = translateFieldPlaceholder(field, DATE_FORMAT_PLACEHOLDERS[field.dateFormat] || 'YYYY-MM-DD');
-      var dateWrapId = 'custom-date-wrap-' + index;
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-        '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-        helpHtml +
-        '<div class="custom-date-input-wrap" id="' + dateWrapId + '" data-date-format="' + escapeHtml(field.dateFormat) + '">' +
+      return wrapField(
+        '<div class="custom-date-input-wrap" id="custom-date-wrap-' + index + '" data-date-format="' + escapeHtml(field.dateFormat) + '">' +
           '<input type="text" name="' + name + '" data-field-type="date" data-date-format="' + escapeHtml(field.dateFormat) + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(datePh) + '" autocomplete="off">' +
-          '<button type="button" class="custom-date-picker-btn" aria-label="' + escapeHtml(t('openCalendar') || 'Choose date') + '" tabindex="-1">' +
-            '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"/></svg>' +
-          '</button>' +
-          '<div class="custom-date-picker" role="dialog" aria-label="' + escapeHtml(t('chooseDate') || 'Choose date') + '" style="display:none;"></div>' +
-        '</div>' +
-        '<div class="custom-field-error" style="display:none;"></div>' +
-      '</div>';
+          buildDatePickerTailHtml() +
+        '</div>'
+      );
     }
 
-    var inputPlaceholder = resolveTextFieldPlaceholder(field, displayLabel);
-    return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '>' +
-      '<label>' + escapeHtml(displayLabel) + requiredStar + '</label>' +
-      helpHtml +
-      '<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(field.type) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">' +
-      '<div class="custom-field-error" style="display:none;"></div>' +
-    '</div>';
+    var isAddr1 = field.type === 'address' || LABEL_TO_KEY[field.label] === 'address';
+    var effType = isAddr1 ? 'address' : field.type;
+    var inputPlaceholder = isAddr1
+      ? translateFieldPlaceholder(field, t('addressPlaceholder') || 'Enter your address')
+      : resolveTextFieldPlaceholder(field, displayLabel);
+    var acMap = { first_name: 'given-name', last_name: 'family-name', email: 'email', company: 'organization', address: 'street-address', address2: 'address-line2', city: 'address-level2', state: 'address-level1', zip_code: 'postal-code', password: 'new-password' };
+    var acAttr = acMap[effType] ? ' autocomplete="' + acMap[effType] + '"' : '';
+    return wrapField('<input type="' + inputType + '" name="' + name + '" data-field-type="' + escapeHtml(effType) + '" data-text-format="' + escapeHtml(field.textFormat || 'text') + '" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '"' + acAttr + requiredAttr + ' placeholder="' + escapeHtml(inputPlaceholder) + '">');
   }
   
   function formHasCtiShowCompany(fields) {
@@ -3759,14 +3749,7 @@
   // Password: Classic Customer Accounts only (customerAuth.collectRegistrationPassword).
   // New Customer Accounts / OTP — never render password inputs even if legacy config still has the field.
   function buildFormFieldsHTML(fields, cfgObj) {
-    if (!fields || fields.length === 0) return { html: '', steps: 1 };
-    var collectPassword = shouldCollectPasswordFromConfig(cfgObj);
-    const enabledFields = fields.filter(function(f) {
-      if (f && String(f.type || '').toLowerCase() === 'password') {
-        return collectPassword;
-      }
-      return f.enabled !== false;
-    });
+    const enabledFields = getEnabledFormFields(fields, cfgObj);
     if (enabledFields.length === 0) return { html: '', steps: 1 };
     var skipStandaloneCompany = formHasCtiShowCompany(enabledFields);
     const steps = {};
@@ -3778,26 +3761,17 @@
       steps[step].push({ field: field, index: index });
     });
     let html = '';
-    const stepCount = maxStep;
-    if (stepCount > 1) {
-      for (let s = 1; s <= stepCount; s++) {
-        const stepFields = steps[s] || [];
-        html += '<div class="form-step form-fields-grid" data-step="' + s + '"' + (s > 1 ? ' style="display:none"' : '') + '>';
-        stepFields.forEach(function(item) {
-          if (skipStandaloneCompany && String(item.field.type || '').toLowerCase() === 'company') return;
-          html += buildFieldHTML(item.field, item.index);
-        });
-        html += '</div>';
-      }
-    } else {
-      html += '<div class="form-fields-grid">';
-      enabledFields.forEach(function(field, index) {
-        if (skipStandaloneCompany && String(field.type || '').toLowerCase() === 'company') return;
-        html += buildFieldHTML(field, index);
+    for (let s = 1; s <= maxStep; s++) {
+      html += maxStep > 1
+        ? '<div class="form-step form-fields-grid" data-step="' + s + '"' + (s > 1 ? ' style="display:none"' : '') + '>'
+        : '<div class="form-fields-grid">';
+      (steps[s] || []).forEach(function(item) {
+        if (skipStandaloneCompany && String(item.field.type || '').toLowerCase() === 'company') return;
+        html += buildFieldHTML(item.field, item.index);
       });
       html += '</div>';
     }
-    return { html: html, steps: stepCount };
+    return { html: html, steps: maxStep };
   }
   
   function escapeHtml(text) {
@@ -3822,120 +3796,57 @@
     }
   }
 
-  function buildRejectedRegistrationMessageHtml() {
+  function buildContactSupportMessageHtml(leadKey, ctaKey) {
     var href = escapeHtml(resolveStorefrontContactHref());
-    var lead = t('emailRegistrationRejectedLead');
-    if (!lead || lead === 'emailRegistrationRejectedLead') {
-      lead = 'We have rejected this email. Please';
-    }
-    lead = String(lead).replace(/\s+$/, '');
-    var cta = t('contactUs');
-    if (!cta || cta === 'contactUs') cta = 'Contact us';
-    return (
-      '<span class="approvefy-rejected-msg">' +
-      escapeHtml(lead) +
-      '</span> <a href="' +
-      href +
-      '" class="approvefy-contact-link">' +
-      escapeHtml(cta) +
-      '</a><span class="approvefy-rejected-msg-tail">.</span>'
-    );
+    var lead = String(t(leadKey) || '').replace(/\s+$/, '');
+    var cta = t(ctaKey) || '';
+    return '<span class="approvefy-rejected-msg">' + escapeHtml(lead) + '</span> <a href="' + href + '" class="approvefy-contact-link">' + escapeHtml(cta) + '</a><span class="approvefy-rejected-msg-tail">.</span>';
+  }
+
+  function buildRejectedRegistrationMessageHtml() {
+    return buildContactSupportMessageHtml('emailRegistrationRejectedLead', 'contactUs');
   }
 
   function buildApprovalRemovedSupportMessageHtml() {
-    var href = escapeHtml(resolveStorefrontContactHref());
-    var lead = t('emailApprovalRemovedLead');
-    if (!lead || lead === 'emailApprovalRemovedLead') {
-      lead = 'Your account no longer shows as approved in our records. Please';
-    }
-    lead = String(lead).replace(/\s+$/, '');
-    var cta = t('contactSupport');
-    if (!cta || cta === 'contactSupport') cta = 'Contact support';
-    return (
-      '<span class="approvefy-rejected-msg">' +
-      escapeHtml(lead) +
-      '</span> <a href="' +
-      href +
-      '" class="approvefy-contact-link">' +
-      escapeHtml(cta) +
-      '</a><span class="approvefy-rejected-msg-tail">.</span>'
-    );
+    return buildContactSupportMessageHtml('emailApprovalRemovedLead', 'contactSupport');
   }
 
   /** Logged-in customer has at least one Customer-approval "approved" tag (same rules as checkout guard). */
   function customerHasApprovedTagFromSettings(cas) {
     var raw = cas && cas.approvedTag;
-    if (!raw || typeof raw !== 'string') {
-      return false;
-    }
-    var parts = raw.split(',').map(function (s) {
-      return String(s || '').trim().toLowerCase();
-    }).filter(Boolean);
-    if (!parts.length) {
-      return false;
-    }
-    var tags = cfg.customerTags;
-    if (!Array.isArray(tags)) {
-      return false;
-    }
-    var i;
-    var j;
-    for (i = 0; i < tags.length; i++) {
-      var ct = String(tags[i] == null ? '' : tags[i]).trim().toLowerCase();
-      if (!ct) continue;
-      for (j = 0; j < parts.length; j++) {
-        if (ct === parts[j]) {
-          return true;
-        }
-      }
-    }
-    return false;
+    if (!raw || typeof raw !== 'string' || !Array.isArray(cfg.customerTags)) return false;
+    var parts = raw.split(',').map(function (s) { return String(s || '').trim().toLowerCase(); }).filter(Boolean);
+    return parts.length > 0 && cfg.customerTags.some(function (tag) {
+      var ct = String(tag == null ? '' : tag).trim().toLowerCase();
+      return ct && parts.indexOf(ct) !== -1;
+    });
   }
 
   /** Pre-fill email (and name) when logged in and not yet carrying the approved tag. */
   function shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig) {
-    if (!cfg.customerLoggedIn) {
-      return false;
-    }
+    if (!cfg.customerLoggedIn) return false;
     var cas = formConfig && formConfig.customerApprovalSettings;
-    if (!cas || !cas.approvedTag || !String(cas.approvedTag).trim()) {
-      return true;
-    }
+    if (!cas || !cas.approvedTag || !String(cas.approvedTag).trim()) return true;
     return !customerHasApprovedTagFromSettings(cas);
   }
 
   function prefillLoggedInCustomerRegistrationFields(formEl, formConfig) {
-    if (!formEl || !shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig)) {
-      return;
-    }
+    if (!formEl || !shouldPrefillLoggedInCustomerWithoutApprovedTag(formConfig)) return;
     var email = typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '';
-    if (!email) {
-      return;
-    }
+    if (!email) return;
     var emailInput = formEl.querySelector('input[name="email"]');
     if (emailInput && !String(emailInput.value || '').trim()) {
       emailInput.value = email;
       try {
         emailInput.dispatchEvent(new Event('input', { bubbles: true }));
         emailInput.dispatchEvent(new Event('change', { bubbles: true }));
-      } catch (evErr) {
-        void evErr;
-      }
+      } catch (evErr) { void evErr; }
     }
-    var fn = typeof cfg.customerFirstName === 'string' ? cfg.customerFirstName.trim() : '';
-    var ln = typeof cfg.customerLastName === 'string' ? cfg.customerLastName.trim() : '';
-    if (fn) {
-      var firstInp = formEl.querySelector('input[name="firstName"]');
-      if (firstInp && !String(firstInp.value || '').trim()) {
-        firstInp.value = fn;
-      }
-    }
-    if (ln) {
-      var lastInp = formEl.querySelector('input[name="lastName"]');
-      if (lastInp && !String(lastInp.value || '').trim()) {
-        lastInp.value = ln;
-      }
-    }
+    [['firstName', cfg.customerFirstName], ['lastName', cfg.customerLastName]].forEach(function (pair) {
+      var val = typeof pair[1] === 'string' ? pair[1].trim() : '';
+      var inp = val && formEl.querySelector('input[name="' + pair[0] + '"]');
+      if (inp && !String(inp.value || '').trim()) inp.value = val;
+    });
   }
 
   /** Logged-in customers should not edit the account email on storefront registration form. */
@@ -3973,33 +3884,8 @@
     emailInput.setAttribute('data-email-locked', 'true');
   }
 
-  function isValidEmailAddress(value) {
-    var email = String(value || '').trim();
-    if (!email || email.length > 254) return false;
-    if (email.indexOf(' ') !== -1) return false;
-    if (email.indexOf('@') <= 0 || email.lastIndexOf('@') !== email.indexOf('@')) return false;
-    var parts = email.split('@');
-    if (parts.length !== 2) return false;
-    var local = parts[0];
-    var domain = parts[1];
-    if (!local || !domain) return false;
-    if (local.length > 64) return false;
-    if (domain.indexOf('.') === -1) return false;
-    if (domain.startsWith('.') || domain.endsWith('.')) return false;
-    if (domain.indexOf('..') !== -1 || local.indexOf('..') !== -1) return false;
-    if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
-    if (!/^[A-Za-z0-9.-]+$/.test(domain)) return false;
-    if (!/[A-Za-z]{2,}$/.test(domain.split('.').pop() || '')) return false;
-    return true;
-  }
-
   function pathWithoutLocaleForRegistration(pathname) {
-    var p = pathname || '/';
-    var m = p.toLowerCase().match(/^(\/[a-z]{2}(?:-[a-z]{2})?)(\/.*|$)/);
-    if (m && m[1] && m[1].length <= 6) {
-      return m[2] && m[2].length > 0 ? m[2] : '/';
-    }
-    return p;
+    return stripApprovefyLocalePrefix(pathname || '/');
   }
 
   function normalizeComparePathForRegistration(pathnameOrUrl) {
@@ -4034,31 +3920,20 @@
       target.setAttribute('data-approvefy-hidden-on-register', '1');
       var mount = block.querySelector('.approvefy-registration-mount');
       if (mount) {
-        var loading = mount.querySelector('.approvefy-form-loading');
-        if (loading && loading.parentNode) loading.parentNode.removeChild(loading);
+        var loading = mount.querySelector('[data-approvefy-eligibility-loading]');
+        if (loading) {
+          loading.setAttribute('hidden', 'hidden');
+          loading.style.setProperty('display', 'none', 'important');
+        }
       }
     });
   }
 
   function isDedicatedRegistrationPagePath(cas) {
     var current = normalizeComparePathForRegistration(window.location.pathname);
-    if (/\/pages\/customer-registration\/?$/i.test(current)) {
-      return true;
-    }
-    var candidates = ['/pages/customer-registration'];
-    if (cfg && cfg.registrationPagePath) {
-      candidates.push(cfg.registrationPagePath);
-    }
-    if (cas && cas.registrationPagePath) {
-      candidates.push(cas.registrationPagePath);
-    }
-    var i;
-    for (i = 0; i < candidates.length; i++) {
-      if (normalizeComparePathForRegistration(candidates[i]) === current) {
-        return true;
-      }
-    }
-    return false;
+    return ['/pages/customer-registration', cfg && cfg.registrationPagePath, cas && cas.registrationPagePath].some(function (p) {
+      return p && normalizeComparePathForRegistration(p) === current;
+    });
   }
 
   function markInlineRegistrationMounted(inlineBlock) {
@@ -4090,40 +3965,197 @@
     init(shop);
   }
   
+  function resolveAuthoritativeRegistrationState(configObj, loggedIn) {
+    if (!loggedIn) return 'unauthenticated';
+    if (!configObj || typeof configObj !== 'object') return 'loading_error';
+    var auth = configObj.customerAuth;
+    var experience = auth && typeof auth.experienceState === 'string' ? String(auth.experienceState).trim() : '';
+    if (!experience) return 'loading_error';
+    if (experience === 'guest') return 'loading_error';
+    if (experience === 'approved_b2b_verified' || experience === 'approved_wholesale') return 'approved';
+    if (experience === 'rejected') return 'rejected';
+    if (
+      experience === 'registration_pending' ||
+      experience === 'manual_review_required' ||
+      experience === 'approval_processing' ||
+      experience === 'revocation_incomplete'
+    ) {
+      return 'pending';
+    }
+    if (experience === 'authenticated_unregistered') {
+      if (configObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
+      return 'eligible';
+    }
+    return 'loading_error';
+  }
+
+  function registrationMountEl(inlineRootEl) {
+    if (inlineRootEl && inlineRootEl.querySelector) {
+      return inlineRootEl.querySelector('.approvefy-registration-mount') || inlineRootEl;
+    }
+    return (
+      document.querySelector('[data-approvefy-registration-block] .approvefy-registration-mount') ||
+      document.querySelector('[data-approvefy-registration-root]')
+    );
+  }
+
+  function paintRegistrationInitializing(inlineRootEl) {
+    var mount = registrationMountEl(inlineRootEl);
+    if (!mount) return;
+    if (approvefyInstanceGlobals.__approvefyPreserveResolvedUi && mount.getAttribute('data-approvefy-resolved-state')) return;
+    var root = liquidRegistrationRoot(mount) || mount.querySelector('[data-approvefy-registration-root]') || mount;
+    if (root) {
+      root.setAttribute('data-approvefy-awaiting-eligibility', '1');
+      clearLiquidStatusMode(root);
+    }
+    mount.setAttribute('data-approvefy-awaiting-eligibility', '1');
+    setFormHoldHidden(mount, true);
+    setRegHidden(mount.querySelector('[data-approvefy-eligibility-fallback]'), true);
+    hideStatusSlot(mount);
+    var existingLoading = mount.querySelector('[data-approvefy-eligibility-loading]');
+    if (existingLoading) {
+      setRegHidden(existingLoading, false);
+      existingLoading.setAttribute('aria-busy', 'true');
+      return;
+    }
+    var loading = document.createElement('div');
+    loading.className = 'approvefy-customer-state-pending';
+    loading.setAttribute('data-approvefy-eligibility-loading', '1');
+    loading.setAttribute('role', 'status');
+    loading.setAttribute('aria-live', 'polite');
+    loading.setAttribute('aria-busy', 'true');
+    loading.innerHTML = '<p class="ap-sr-only">Loading...</p>';
+    var hold = mount.querySelector('[data-approvefy-eligibility-form]');
+    if (hold && hold.parentNode) hold.parentNode.insertBefore(loading, hold);
+    else (root || mount).appendChild(loading);
+  }
+
+  function revealEligibleRegistrationForm(inlineRootEl) {
+    var mount = registrationMountEl(inlineRootEl);
+    if (!mount) return;
+    hideCustomerStateChrome(mount, false);
+    var err = mount.querySelector('[data-approvefy-eligibility-error]');
+    if (err && err.parentNode) err.parentNode.removeChild(err);
+    setFormHoldHidden(mount, false);
+    mount.removeAttribute('data-approvefy-awaiting-eligibility');
+    var root = liquidRegistrationRoot(mount) || mount.querySelector('[data-approvefy-registration-root]') || mount;
+    if (root) {
+      root.removeAttribute('data-approvefy-awaiting-eligibility');
+      clearLiquidStatusMode(root);
+      hideStatusSlot(root);
+    }
+  }
+
+  function paintStatusIntoMount(mount, htmlStr) {
+    var liquidRoot = liquidRegistrationRoot(mount);
+    if (!liquidRoot) {
+      mount.innerHTML = htmlStr;
+      return;
+    }
+    hideCustomerStateChrome(mount, false);
+    setFormHoldHidden(mount, true);
+    var tmp = document.createElement('div');
+    tmp.innerHTML = htmlStr;
+    var panel = tmp.querySelector('.approvefy-status-panel') || tmp.firstElementChild;
+    var slot = liquidRoot.querySelector('[data-approvefy-customer-state]');
+    if (!slot) {
+      slot = document.createElement('div');
+      slot.setAttribute('data-approvefy-customer-state', '1');
+      liquidRoot.appendChild(slot);
+    }
+    slot.innerHTML = '';
+    setRegHidden(slot, false);
+    if (panel) {
+      var cls = String(panel.className || '').split(/\s+/);
+      liquidRoot.classList.add('approvefy-status-mode', 'approvefy-status-panel');
+      for (var ci = 0; ci < cls.length; ci++) {
+        if (cls[ci].indexOf('approvefy-status-panel--') === 0) liquidRoot.classList.add(cls[ci]);
+      }
+      var statusName = panel.getAttribute('data-approvefy-status');
+      if (statusName) liquidRoot.setAttribute('data-approvefy-status', statusName);
+      liquidRoot.setAttribute('data-approvefy-status-mode', '1');
+      liquidRoot.setAttribute('role', 'status');
+      var inner = panel.querySelector('.approvefy-status-panel__inner');
+      if (inner) slot.appendChild(inner);
+      else while (panel.firstChild) slot.appendChild(panel.firstChild);
+    }
+  }
+
+  function paintRegistrationLoadError(inlineRootEl) {
+    var mount = registrationMountEl(inlineRootEl);
+    if (!mount) return;
+    var liquidRoot = liquidRegistrationRoot(mount);
+    if (liquidRoot) {
+      hideCustomerStateChrome(mount, true);
+      clearLiquidStatusMode(liquidRoot);
+      hideStatusSlot(liquidRoot);
+      setFormHoldHidden(mount, true);
+      var fallback = mount.querySelector('[data-approvefy-eligibility-fallback]');
+      if (fallback) {
+        setRegHidden(fallback, false);
+        var retryEl = fallback.querySelector('a,button');
+        if (retryEl) {
+          retryEl.onclick = function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            refreshConfigAndForm();
+          };
+        }
+      }
+      stampResolvedRegistrationUi('loading_error');
+      return;
+    }
+    mount.innerHTML = '';
+    var wrap = document.createElement('div');
+    wrap.className = 'approvefy-registration ap-w-full approvefy-customer-state-retry';
+    wrap.setAttribute('data-approvefy-registration-root', '');
+    wrap.setAttribute('data-approvefy-eligibility-error', '1');
+    wrap.setAttribute('role', 'alert');
+    var msg = document.createElement('p');
+    msg.className = 'form-description';
+    msg.textContent = t('errorOccurred');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'custom-submit-btn';
+    btn.textContent = t('uploadRetry');
+    btn.onclick = function () { refreshConfigAndForm(); };
+    wrap.appendChild(msg);
+    wrap.appendChild(btn);
+    mount.appendChild(wrap);
+    stampResolvedRegistrationUi('loading_error');
+  }
+
   async function init(shopDomain) {
     var initSeq = ++approvefyInitSeq;
+    await approvefyLoadI18nModule();
+    if (initSeq !== approvefyInitSeq) return;
     var inlineRoot = document.querySelector('[data-approvefy-registration-block]');
     var isRegisterPage = isAccountRegisterPagePath();
     var isInline = !!(inlineRoot && !isRegisterPage);
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
-    var floatingLoaderId = 'approvefy-inline-floating-loader';
-    var clearFloatingInlineLoader = function () {
-      var floating = document.getElementById(floatingLoaderId);
-      if (floating && floating.parentNode) floating.parentNode.removeChild(floating);
-    };
-    var registerLoaderId = 'approvefy-register-spinner-loader';
-    var clearRegisterSpinnerLoader = function () {
-      var loader = document.getElementById(registerLoaderId);
-      if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
-    };
-
     // Block-suffixed Liquid IDs (custom-registration-container-<blockId>) must still
     // qualify as liquid-first — exact #custom-registration-container misses first paint.
     var liquidContainer =
       (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
       document.querySelector('[data-approvefy-liquid-rendered="1"]');
     var liquidSnapshot = liquidContainer ? readLiquidStorefrontSnapshot() : null;
-    var liquidFirstMode = !!(liquidContainer && liquidSnapshot);
+    var selectedFormId = readEmbedFormId();
+    var liquidFirstMode = !!(
+      liquidContainer &&
+      liquidSnapshot &&
+      (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
+    );
+    if (cfg.customerLoggedIn && !approvefyInstanceGlobals.__approvefyPreserveResolvedUi) {
+      paintRegistrationInitializing(inlineRoot);
+    }
     if (liquidFirstMode && inlineRoot) {
       markInlineRegistrationMounted(inlineRoot);
       setApprovefyFormActiveState(true, inlineRoot);
-      clearFloatingInlineLoader();
-      clearRegisterSpinnerLoader();
       var existingLiquidForm = getRegistrationFormElement();
       if (
         inlineRoot.getAttribute('data-approvefy-mounted') === '1' &&
         existingLiquidForm &&
-        existingLiquidForm.getAttribute('data-approvefy-enhanced') === '1'
+        existingLiquidForm.getAttribute('data-approvefy-enhanced') === '1' &&
+        !cfg.customerLoggedIn
       ) {
         return;
       }
@@ -4140,23 +4172,26 @@
       }
       if (inlineRoot.getAttribute('data-approvefy-mounted') === '1' && mountedFormId !== activeFormId) {
         inlineRoot.removeAttribute('data-approvefy-mounted');
-        window.__approvefyRegistrationFormMounted = false;
-        clearStoredRenderedFormCache();
+        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
         clearStoredApprovalConfigCache();
         rebuildConfigPromise();
       }
     }
-    if (!isInline && window.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
+    if (configPromiseFormId !== selectedFormId) {
+      rebuildConfigPromise();
+    }
+    if (!isInline && approvefyInstanceGlobals.__approvefyRegistrationFormMounted && getRegistrationFormElement()) {
       if (isRegistrationFormDirty()) return;
     }
 
     /** Page title first, Registration Form app block below — never inject into Page section. */
     if (onDedicatedRegistrationPage && !inlineRoot) {
+      approvefyInstance.resetRenderListeners();
       var staleInjected = document.getElementById('custom-registration-container');
       if (staleInjected && staleInjected.parentNode) {
         staleInjected.parentNode.removeChild(staleInjected);
       }
-      clearAllApprovefyFormActiveState();
+      setApprovefyFormActiveState(false);
       return;
     }
 
@@ -4180,32 +4215,19 @@
     var config = null;
     var liquidEnhanceOnly = false;
 
+    var liquidComplexFieldsUpgrade = false;
     if (liquidFirstMode) {
       config = configFromLiquidSnapshot(liquidSnapshot);
       if (config) {
         hasConfig = true;
         liquidEnhanceOnly = true;
-        window.__registrationFormType = (config.formType || '').toLowerCase();
-        window.__registrationFormSteps = 1;
+        approvefyInstanceGlobals.__registrationFormType = (config.formType || '').toLowerCase();
+        approvefyInstanceGlobals.__registrationFormSteps = 1;
         if (config.translations && typeof config.translations === 'object') {
           backendTranslations = config.translations;
         }
         if (typeof config.customCss === 'string' && config.customCss.trim().length > 0) {
           backendCustomCss = String(config.customCss);
-        }
-        if (Array.isArray(config.availableLocales) && config.availableLocales.length > 0) {
-          backendAvailableLocales = config.availableLocales;
-        }
-      }
-    }
-
-    if (isInline && inlineRoot && !readEmbedFormId() && !liquidFirstMode) {
-      var cachedFormHtml = readCachedRenderedFormHtml();
-      if (cachedFormHtml) {
-        var mountCached = inlineRoot.querySelector('.approvefy-registration-mount');
-        if (mountCached && !mountCached.querySelector('[data-approvefy-liquid-rendered="1"]')) {
-          mountCached.innerHTML = cachedFormHtml;
-          setApprovefyFormActiveState(true, inlineRoot);
         }
       }
     }
@@ -4215,12 +4237,16 @@
     // Bouncing to Shopify.routes.root (e.g. /en) broke post-login return_to → /pages/customer-registration.
 
     try {
-      // Liquid-first: form is already visible. Config fetch is background enrichment only.
-      // Legacy / recovery: await config before building HTML.
+      // Liquid-first guests: form HTML is already visible. Logged-in customers wait for
+      // authenticated shop-scoped customerAuth before any form or status UI is shown.
       var embedFormIdForCache = readEmbedFormId();
       var cachedConfig = embedFormIdForCache ? null : readCachedConfig();
       var networkConfig = null;
-      if (liquidFirstMode) {
+      var mustAwaitCustomerAuth = !!cfg.customerLoggedIn;
+      if (mustAwaitCustomerAuth) {
+        networkConfig = await configPromise;
+        if (initSeq !== approvefyInitSeq) return;
+      } else if (liquidFirstMode) {
         if (cachedConfig && typeof cachedConfig === 'object') {
           networkConfig = cachedConfig;
           if (!isShopifyDesignMode()) {
@@ -4269,15 +4295,19 @@
         }
       }
       if (!config) throw new Error('Approvefy config unavailable');
+      approvefyInstanceGlobals.__approvefyLastConfig = config;
       rememberCollectRegistrationPassword(config);
-      if (config.error) {
-        console.warn('[Approvefy] Config API error:', config.error);
-      }
       var embedFormId = readEmbedFormId();
-      if (config.formPlanLocked || (config.formNotFound && embedFormId)) {
-        window.__approvefyFormPlanLockedMessage =
+      if (config.formPlanLocked) {
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage =
           (typeof config.formPlanLockedMessage === 'string' && config.formPlanLockedMessage.trim()) ||
           'This registration form is not available on your current plan. Clear Form to display in the theme editor or use your active form ID.';
+      } else if (config.formNotFound && embedFormId) {
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage = isShopifyDesignMode()
+          ? 'Form ID "' + embedFormId + '" was not found or is disabled. Copy an enabled Form ID from Approvefy → Form Configuration, or leave Form ID blank for the default form.'
+          : t('formUnavailable');
+      } else {
+        approvefyInstanceGlobals.__approvefyFormPlanLockedMessage = '';
       }
       if (config.shopCountryCode) shopCountryCode = config.shopCountryCode;
       if (config.marketCountryCodes) {
@@ -4296,13 +4326,27 @@
         }
         // Stale locale payload: keep prior pack until a matching response arrives.
       }
-      if (config.availableLocales && Array.isArray(config.availableLocales) && config.availableLocales.length > 0) {
-        backendAvailableLocales = config.availableLocales;
-      }
       if (typeof config.customCss === 'string' && config.customCss.trim().length > 0) {
         backendCustomCss = String(config.customCss);
       }
       if (liquidEnhanceOnly) {
+        hasConfig = true;
+        var needsComplexUpgrade = Array.isArray(config.fields) && config.fields.some(function (f) {
+          if (!f || f.enabled === false) return false;
+          return (Number(f.step) || 1) > 1 || String(f.type || '').toLowerCase() === 'company_tax_information';
+        });
+        if (needsComplexUpgrade) {
+          liquidComplexFieldsUpgrade = true;
+          var upgFormType = (config.formType || '').toLowerCase();
+          var upgResult = buildFormFieldsHTML(config.fields, config);
+          formFieldsHTML = upgResult.html;
+          approvefyInstanceGlobals.__registrationFormSteps = upgResult.steps;
+          approvefyInstanceGlobals.__registrationFormType = upgFormType;
+        }
+      } else if (
+        cfg.customerLoggedIn &&
+        resolveAuthoritativeRegistrationState(config, true) !== 'eligible'
+      ) {
         hasConfig = true;
       } else if (config.fields && Array.isArray(config.fields) && config.fields.length > 0) {
         if (!(config.formPlanLocked || (config.formNotFound && embedFormId))) {
@@ -4310,24 +4354,35 @@
           const formResult = buildFormFieldsHTML(config.fields, config);
           formFieldsHTML = formResult.html;
           hasConfig = formFieldsHTML.length > 0;
-          window.__registrationFormSteps = formResult.steps;
-          window.__registrationFormType = formType;
+          approvefyInstanceGlobals.__registrationFormSteps = formResult.steps;
+          approvefyInstanceGlobals.__registrationFormType = formType;
         }
       }
     } catch (e) {
+      if (cfg.customerLoggedIn) {
+        if (initSeq !== approvefyInitSeq) return;
+        approvefyInstance.resetRenderListeners();
+        paintRegistrationLoadError(inlineRoot);
+        return;
+      }
       if (liquidFirstMode && config) {
         hasConfig = true;
         liquidEnhanceOnly = true;
-      } else {
-        console.warn('[Approvefy] Could not load form config:', e);
       }
     } finally {
-      clearFloatingInlineLoader();
-      clearRegisterSpinnerLoader();
       reconcileRegisterPageSectionBlocks();
     }
 
     if (initSeq !== approvefyInitSeq) return;
+    approvefyInstance.resetRenderListeners();
+
+    if (cfg.customerLoggedIn) {
+      var resolvedUiState = resolveAuthoritativeRegistrationState(config, true);
+      if (resolvedUiState === 'loading_error') {
+        paintRegistrationLoadError(inlineRoot);
+        return;
+      }
+    }
 
     if (config && typeof config === 'object') {
       var cas0 = config.customerApprovalSettings;
@@ -4350,26 +4405,20 @@
         config.customerApprovalSettings = casDefaults;
       } else {
         config.customerApprovalSettings = Object.assign({}, casDefaults, cas0);
-        if (typeof cas0.redirectGuestsFromCheckout === 'boolean') {
-          config.customerApprovalSettings.redirectGuestsFromCheckout = cas0.redirectGuestsFromCheckout;
-        }
-        if (typeof cas0.blockLoggedInWithoutApprovedTag === 'boolean') {
-          config.customerApprovalSettings.blockLoggedInWithoutApprovedTag = cas0.blockLoggedInWithoutApprovedTag;
-        }
-        if (typeof cas0.redirectSignInLinksToFormPage === 'boolean') {
-          config.customerApprovalSettings.redirectSignInLinksToFormPage = cas0.redirectSignInLinksToFormPage;
-        }
-        if (typeof cas0.showAuthTabsOnRegistration === 'boolean') {
-          config.customerApprovalSettings.showAuthTabsOnRegistration = cas0.showAuthTabsOnRegistration;
-        }
+        [
+          'redirectGuestsFromCheckout',
+          'blockLoggedInWithoutApprovedTag',
+          'redirectSignInLinksToFormPage',
+          'showAuthTabsOnRegistration',
+          'showAutoApprovalOptOut',
+          'automatedDecisionPossible',
+        ].forEach(function (boolKey) {
+          if (typeof cas0[boolKey] !== 'boolean') {
+            config.customerApprovalSettings[boolKey] = casDefaults[boolKey];
+          }
+        });
         if (!String(config.customerApprovalSettings.approvedTag || '').trim()) {
           config.customerApprovalSettings.approvedTag = casDefaults.approvedTag;
-        }
-        if (typeof cas0.showAutoApprovalOptOut === 'boolean') {
-          config.customerApprovalSettings.showAutoApprovalOptOut = cas0.showAutoApprovalOptOut;
-        }
-        if (typeof cas0.automatedDecisionPossible === 'boolean') {
-          config.customerApprovalSettings.automatedDecisionPossible = cas0.automatedDecisionPossible;
         }
       }
       try {
@@ -4414,9 +4463,12 @@
       }
       if (isInline && inlineRoot) {
         var mountEmpty = inlineRoot.querySelector('.approvefy-registration-mount');
-        if (mountEmpty && !mountEmpty.querySelector('[data-approvefy-liquid-rendered="1"]')) {
+        if (
+          mountEmpty &&
+          (readEmbedFormId() || !mountEmpty.querySelector('[data-approvefy-liquid-rendered="1"]'))
+        ) {
           var planLockedMsg =
-            window.__approvefyFormPlanLockedMessage ||
+            approvefyInstanceGlobals.__approvefyFormPlanLockedMessage ||
             (config && typeof config.formPlanLockedMessage === 'string' ? config.formPlanLockedMessage : '');
           mountEmpty.innerHTML =
             '<p class="approvefy-form-not-configured" style="padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;">' +
@@ -4446,17 +4498,6 @@
         void eSess;
       }
     }
-    function readLoggedInPendingSubmittedSession() {
-      try {
-        if (window.sessionStorage && cfg.customerLoggedIn) {
-          var v = sessionStorage.getItem(getLoggedInPendingSessionKey());
-          return v === '1' || v === 'true';
-        }
-      } catch (eRead) {
-        void eRead;
-      }
-      return false;
-    }
     function clearLoggedInPendingSubmittedSession() {
       try {
         if (window.sessionStorage) sessionStorage.removeItem(getLoggedInPendingSessionKey());
@@ -4465,7 +4506,7 @@
       }
     }
 
-    const stepCount = window.__registrationFormSteps || 1;
+    const stepCount = approvefyInstanceGlobals.__registrationFormSteps || 1;
     var initialStepPct = stepCount > 1 ? Math.min(100, Math.round((1 / stepCount) * 100)) : 0;
     var showStorefrontStepProgress = stepCount > 1 && config && config.showProgressBar !== false;
     var stepNavHTML = '';
@@ -4508,69 +4549,36 @@
       isInline && inlineRoot && inlineRoot.getAttribute('data-description')
         ? String(inlineRoot.getAttribute('data-description') || '').trim()
         : '';
-    function isCustomerRegistrationPagePath() {
-      try {
-        var path = (window.location.pathname || '').replace(/\/+$/, '') || '/';
-        if (/\/pages\/customer-registration$/i.test(path)) return true;
-        var regPath = cfg && cfg.registrationPagePath;
-        if (typeof regPath === 'string' && regPath.trim()) {
-          var norm = regPath.trim().replace(/\/+$/, '') || '/';
-          if (path === norm || path.endsWith(norm)) return true;
-        }
-      } catch (ePath) {
-        void ePath;
-      }
-      return false;
-    }
     var hasBuilderStorefrontCopy = !!(cfgHeading || cfgDesc);
     var hasThemeBlockCopy = !!(blockHeading || blockDescription);
     var skipFormHeader =
-      isInline && isCustomerRegistrationPagePath() && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
-    var isCompanyForm = (config && config.formType || window.__registrationFormType || '').toLowerCase() === 'company';
-    var BUILTIN_EN_COMPANY_HEADING = 'B2B Company';
-    var BUILTIN_EN_COMPANY_DESC =
-      'Please fill out the information below to register your company. Your application will be reviewed by our team.';
-    var BUILTIN_EN_COMPANY_DESC_SHORT = 'Complete the form below to register your company.';
-    var BUILTIN_EN_ACCOUNT_HEADING = 'Create Your Account';
-    var BUILTIN_EN_FORM_DESC =
-      'Please fill out the information below to create your account. Your registration will be reviewed by our team.';
-    /** Map any-language built-in heading/description/submit → t() key (so FR saved copy still localizes on /en/). */
+      isInline && isDedicatedRegistrationPagePath(config && config.customerApprovalSettings) && !hasBuilderStorefrontCopy && hasThemeBlockCopy;
+    var isCompanyForm = (config && config.formType || approvefyInstanceGlobals.__registrationFormType || '').toLowerCase() === 'company';
     var BUILTIN_HEADING_TO_KEY = {};
     var BUILTIN_DESC_TO_KEY = {};
     var BUILTIN_SUBMIT_LABELS = { Submit: true };
     (function buildBuiltinCopyMaps() {
-      function addHeading(text, key) {
+      function addMap(map, text, val) {
         var v = String(text || '').trim();
-        if (v) BUILTIN_HEADING_TO_KEY[v] = key;
+        if (v) map[v] = val;
       }
-      function addDesc(text, key) {
-        var v = String(text || '').trim();
-        if (v) BUILTIN_DESC_TO_KEY[v] = key;
-      }
-      function addSubmit(text) {
-        var v = String(text || '').trim();
-        if (v) BUILTIN_SUBMIT_LABELS[v] = true;
-      }
-      addHeading(BUILTIN_EN_ACCOUNT_HEADING, 'createYourAccount');
-      addHeading(BUILTIN_EN_COMPANY_HEADING, 'b2bCompanyHeading');
-      addDesc(BUILTIN_EN_FORM_DESC, 'formDescription');
-      addDesc(BUILTIN_EN_COMPANY_DESC, 'b2bCompanyDescription');
-      addDesc(BUILTIN_EN_COMPANY_DESC_SHORT, 'b2bCompanyDescription');
-      addDesc('Remplissez le formulaire ci-dessous pour enregistrer votre entreprise.', 'b2bCompanyDescription');
+      addMap(BUILTIN_DESC_TO_KEY, 'Please fill out the information below to create your account. Your registration will be reviewed by our team.', 'formDescription');
+      addMap(BUILTIN_DESC_TO_KEY, 'Complete the form below to register your company.', 'b2bCompanyDescription');
+      addMap(BUILTIN_DESC_TO_KEY, 'Remplissez le formulaire ci-dessous pour enregistrer votre entreprise.', 'b2bCompanyDescription');
       Object.keys(TRANSLATIONS).forEach(function (lang) {
         var pack = TRANSLATIONS[lang] || {};
-        addHeading(pack.createYourAccount, 'createYourAccount');
-        addHeading(pack.b2bCompanyHeading, 'b2bCompanyHeading');
-        addDesc(pack.formDescription, 'formDescription');
-        addDesc(pack.b2bCompanyDescription, 'b2bCompanyDescription');
-        addSubmit(pack.submit);
+        addMap(BUILTIN_HEADING_TO_KEY, pack.createYourAccount, 'createYourAccount');
+        addMap(BUILTIN_HEADING_TO_KEY, pack.b2bCompanyHeading, 'b2bCompanyHeading');
+        addMap(BUILTIN_DESC_TO_KEY, pack.formDescription, 'formDescription');
+        addMap(BUILTIN_DESC_TO_KEY, pack.b2bCompanyDescription, 'b2bCompanyDescription');
+        addMap(BUILTIN_SUBMIT_LABELS, pack.submit, true);
       });
       if (backendTranslations) {
-        addHeading(backendTranslations.create_your_account, 'createYourAccount');
-        addHeading(backendTranslations.b2b_company_heading, 'b2bCompanyHeading');
-        addDesc(backendTranslations.form_description, 'formDescription');
-        addDesc(backendTranslations.b2b_company_description, 'b2bCompanyDescription');
-        addSubmit(backendTranslations.submit);
+        addMap(BUILTIN_HEADING_TO_KEY, backendTranslations.create_your_account, 'createYourAccount');
+        addMap(BUILTIN_HEADING_TO_KEY, backendTranslations.b2b_company_heading, 'b2bCompanyHeading');
+        addMap(BUILTIN_DESC_TO_KEY, backendTranslations.form_description, 'formDescription');
+        addMap(BUILTIN_DESC_TO_KEY, backendTranslations.b2b_company_description, 'b2bCompanyDescription');
+        addMap(BUILTIN_SUBMIT_LABELS, backendTranslations.submit, true);
       }
     })();
     function isBuiltinStorefrontHeading(text) {
@@ -4633,39 +4641,29 @@
         (h2Text ? '<h2 class="approvefy-form-title">' + h2Text + '</h2>' : '') +
         (descText ? '<p class="approvefy-form-description form-description">' + descText + '</p>' : '');
     }
-    var customerAlreadyApproved = cfg.customerLoggedIn && customerHasApprovedTagFromSettings(config && config.customerApprovalSettings);
+    var registrationUiState = resolveAuthoritativeRegistrationState(config, !!cfg.customerLoggedIn);
+    var customerAlreadyApproved =
+      cfg.customerLoggedIn && registrationUiState === 'approved';
 
     function storefrontAccountPath(segment) {
+      var suffix = segment ? '/account/' + segment : '/account';
       var path = window.location.pathname || '';
       var regMarker = '/account/register';
       var regIdx = path.indexOf(regMarker);
       if (regIdx !== -1) {
-        return path.slice(0, regIdx) + '/account/' + segment + path.slice(regIdx + regMarker.length);
+        return path.slice(0, regIdx) + suffix + path.slice(regIdx + regMarker.length);
       }
       var loginMarker = '/account/login';
       var loginIdx = path.indexOf(loginMarker);
       if (loginIdx !== -1) {
-        return path.slice(0, loginIdx) + '/account/' + segment + path.slice(loginIdx + loginMarker.length);
+        return path.slice(0, loginIdx) + suffix + path.slice(loginIdx + loginMarker.length);
       }
       var pref = path.match(/^(\/[a-z]{2}(?:-[a-z]{2})?)\//);
-      if (pref) return pref[1] + '/account/' + segment;
-      return '/account/' + segment;
+      if (pref) return pref[1] + suffix;
+      return suffix;
     }
     function storefrontCustomerAccountHref() {
-      var path = window.location.pathname || '';
-      var regMarker = '/account/register';
-      var regIdx = path.indexOf(regMarker);
-      if (regIdx !== -1) {
-        return path.slice(0, regIdx) + '/account' + path.slice(regIdx + regMarker.length);
-      }
-      var loginMarker = '/account/login';
-      var loginIdx = path.indexOf(loginMarker);
-      if (loginIdx !== -1) {
-        return path.slice(0, loginIdx) + '/account' + path.slice(loginIdx + loginMarker.length);
-      }
-      var pref = path.match(/^(\/[a-z]{2}(?:-[a-z]{2})?)\//);
-      if (pref) return pref[1] + '/account';
-      return '/account';
+      return storefrontAccountPath('');
     }
 
     var shopifyLoginHref = storefrontAccountPath('login');
@@ -4695,35 +4693,13 @@
     }
 
     function statusIconSvg(kind) {
-      if (kind === 'approved') {
-        return (
-          '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-          '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
-          '</svg>'
-        );
-      }
-      if (kind === 'rejected') {
-        return (
-          '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-          '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-          '<path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-          '</svg>'
-        );
-      }
-      // pending / processing — clock
-      return (
-        '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' +
-        '<path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
-        '</svg>'
-      );
-    }
-
-    function tOr(key, fallback) {
-      var v = t(key);
-      if (!v || v === key) return fallback;
-      return v;
+      var p = kind === 'approved'
+        ? '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+        : kind === 'rejected'
+          ? '<path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'
+          : '<path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+      return '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' + p + '</svg>';
     }
 
     /**
@@ -4808,6 +4784,10 @@
      * Authoritative status presentation — heading/body/actions share one lifecycle state.
      * Never reuse pending/successMessage copy for approved, rejected, or processing.
      */
+    var OBSOLETE_PENDING_MSGS = [
+      'Your account is currently pending approval. Please check your email for updates and further instructions.',
+      "Thank you for registering. We're reviewing your application and will update you once a decision has been made."
+    ];
     var OBSOLETE_STATUS_STOCK_EN = {
       approvedAccountHeading: ['Account already approved'],
       approvedAccountMessage: [
@@ -4819,14 +4799,8 @@
         'Registration successful! Your account is pending approval. You will receive an email once approved.'
       ],
       registrationPendingHeading: ['Your registration has been submitted successfully.'],
-      registrationPendingMessage: [
-        'Your account is currently pending approval. Please check your email for updates and further instructions.',
-        "Thank you for registering. We're reviewing your application and will update you once a decision has been made."
-      ],
-      pendingSubmittedAccountMessage: [
-        'Your account is currently pending approval. Please check your email for updates and further instructions.',
-        "Thank you for registering. We're reviewing your application and will update you once a decision has been made."
-      ],
+      registrationPendingMessage: OBSOLETE_PENDING_MSGS,
+      pendingSubmittedAccountMessage: OBSOLETE_PENDING_MSGS,
       applicationProcessingHeading: ['Application processing'],
       applicationProcessingMessage: [
         'Your application is being processed. Please check back shortly.'
@@ -4883,148 +4857,89 @@
      * One resolver for Liquid-hydrate + JS mounts + status refresh.
      * opts.successMessage — ONLY consumed for pending/guest_submitted
      */
+    function mkStatusPres(status, heading, body, primaryHref, primaryLabel, primaryLoginAttr, secondaryMode, secondaryHref, secondaryLabel) {
+      return {
+        status: status,
+        heading: heading,
+        body: body,
+        bodyHtml: '',
+        primaryHref: primaryHref,
+        primaryLabel: primaryLabel,
+        primaryLoginAttr: !!primaryLoginAttr,
+        secondaryMode: secondaryMode || null,
+        secondaryHref: secondaryHref || '',
+        secondaryLabel: secondaryLabel || null,
+      };
+    }
+
     function resolveStatusPresentation(status, opts) {
       opts = opts || {};
       var cas = (config && config.customerApprovalSettings) || {};
-      var pendingTitle =
-        typeof cas.pendingRegistrationScreenTitle === 'string'
-          ? cas.pendingRegistrationScreenTitle.trim()
-          : '';
-      var pendingMsg =
-        typeof cas.pendingRegistrationScreenMessage === 'string'
-          ? cas.pendingRegistrationScreenMessage.trim()
-          : '';
-      var successOverride =
-        opts.successMessage && String(opts.successMessage).trim()
-          ? String(opts.successMessage).trim()
-          : '';
+      var pendingTitle = typeof cas.pendingRegistrationScreenTitle === 'string' ? cas.pendingRegistrationScreenTitle.trim() : '';
+      var pendingMsg = typeof cas.pendingRegistrationScreenMessage === 'string' ? cas.pendingRegistrationScreenMessage.trim() : '';
+      var successOverride = opts.successMessage && String(opts.successMessage).trim() ? String(opts.successMessage).trim() : '';
 
       if (status === 'approved' || status === 'guest_auto_approved') {
-        // Drop pending-lifecycle overrides (CAS successMessage / pending screen) explicitly.
-        if (successOverride && isPendingLifecycleMessage(successOverride)) {
-          successOverride = '';
-        }
-        return {
-          status: status,
-          heading: resolveStatusLine(
-            'approvedAccountHeading',
-            'Your account is approved',
-            [],
-          ),
-          body: resolveStatusLine(
-            'approvedAccountMessage',
-            'Your registration has been approved. You can now access your customer account.',
-            // Never pass successOverride / pending fields here.
-            [],
-          ),
-          bodyHtml: '',
-          primaryHref:
-            status === 'guest_auto_approved'
-              ? shopifyLoginHref
-              : storefrontCustomerAccountHref(),
-          primaryLabel:
-            status === 'guest_auto_approved'
-              ? resolveStatusLine('logInTab', 'Log in', [])
-              : resolveStatusLine('myAccount', 'My account', []),
-          primaryLoginAttr: true,
-          secondaryMode: null,
-          secondaryLabel: null,
-        };
+        if (successOverride && isPendingLifecycleMessage(successOverride)) successOverride = '';
+        var isGuestAuto = status === 'guest_auto_approved';
+        return mkStatusPres(
+          status,
+          resolveStatusLine('approvedAccountHeading', 'Your account is approved', []),
+          resolveStatusLine('approvedAccountMessage', 'Your registration has been approved. You can now access your customer account.', []),
+          isGuestAuto ? shopifyLoginHref : storefrontCustomerAccountHref(),
+          isGuestAuto ? resolveStatusLine('logInTab', 'Log in', []) : resolveStatusLine('myAccount', 'My account', []),
+          true
+        );
       }
 
       if (status === 'rejected') {
         var contactHref = '';
-        try {
-          contactHref = resolveStorefrontContactHref();
-        } catch (eContact) {
-          contactHref = '';
-        }
-        var hasContact =
-          typeof contactHref === 'string' &&
-          contactHref.trim() !== '' &&
-          contactHref !== '#' &&
-          contactHref.toLowerCase() !== 'javascript:void(0)';
-        return {
-          status: 'rejected',
-          heading: resolveStatusLine(
-            'applicationRejectedHeading',
-            'Application not approved',
-            [],
-          ),
-          body: resolveStatusLine(
-            'emailRegistrationRejected',
-            'We have rejected this email. Please contact us.',
-            [tOr('emailApprovalRemovedContactSupport', '')],
-          ),
-          bodyHtml: '',
-          primaryHref: hasContact ? contactHref : '',
-          primaryLabel: hasContact
-            ? resolveStatusLine('contactUs', 'Contact us', [])
-            : '',
-          primaryLoginAttr: false,
-          secondaryMode: null,
-          secondaryLabel: null,
-        };
+        try { contactHref = resolveStorefrontContactHref(); } catch (eContact) { contactHref = ''; }
+        var hasContact = typeof contactHref === 'string' && contactHref.trim() !== '' && contactHref !== '#' && contactHref.toLowerCase() !== 'javascript:void(0)';
+        return mkStatusPres(
+          'rejected',
+          resolveStatusLine('applicationRejectedHeading', 'Application not approved', []),
+          resolveStatusLine('emailRegistrationRejected', 'We have rejected this email. Please contact us.', [tOr('emailApprovalRemovedContactSupport', '')]),
+          hasContact ? contactHref : '',
+          hasContact ? resolveStatusLine('contactUs', 'Contact us', []) : '',
+          false
+        );
       }
 
+      var chkLbl = resolveStatusLine('checkApplicationStatus', 'Check application status', []);
+      var contLbl = resolveStatusLine('continueShopping', 'Continue shopping', []);
       if (status === 'processing') {
-        return {
-          status: 'processing',
-          heading: resolveStatusLine(
-            'applicationProcessingHeading',
-            'Application under review',
-            [tOr('registrationPendingHeading', '')],
-          ),
-          body: resolveStatusLine(
-            'applicationProcessingMessage',
-            'Your application is still being processed. Please check back later.',
-            [],
-          ),
-          bodyHtml: '',
-          primaryHref: storefrontHomeHref(),
-          primaryLabel: resolveStatusLine('continueShopping', 'Continue shopping', []),
-          primaryLoginAttr: false,
-          secondaryMode: 'refresh',
-          secondaryLabel: resolveStatusLine(
-            'checkApplicationStatus',
-            'Check application status',
-            [],
-          ),
-        };
+        return mkStatusPres(
+          'processing',
+          resolveStatusLine('applicationProcessingHeading', APP_UNDER_REVIEW_HEADING, [tOr('registrationPendingHeading', '')]),
+          resolveStatusLine('applicationProcessingMessage', 'Your application is still being processed. Please check back later.', []),
+          storefrontHomeHref(),
+          contLbl,
+          false,
+          'refresh',
+          '',
+          chkLbl
+        );
       }
 
-      var pendingHeading = resolveStatusLine(
-        'registrationPendingHeading',
-        'Application under review',
-        [pendingTitle],
-      );
-      var pendingBody = resolveStatusLine(
-        'registrationPendingMessage',
-        'Thank you for registering. Your application is currently under review.',
-        [
+      var isGuestSub = status === 'guest_submitted';
+      return mkStatusPres(
+        isGuestSub ? 'guest_submitted' : 'pending',
+        resolveStatusLine('registrationPendingHeading', APP_UNDER_REVIEW_HEADING, [pendingTitle]),
+        resolveStatusLine('registrationPendingMessage', UNDER_REVIEW_DEFAULT_MSG, [
           successOverride,
           pendingMsg,
           tOr('pendingSubmittedAccountMessage', ''),
           tOr('registrationPendingMessage', ''),
           tOr('success_message', ''),
-        ],
+        ]),
+        storefrontHomeHref(),
+        contLbl,
+        false,
+        isGuestSub ? 'login' : 'refresh',
+        isGuestSub ? shopifyLoginHref : '',
+        chkLbl
       );
-      return {
-        status: status === 'guest_submitted' ? 'guest_submitted' : 'pending',
-        heading: pendingHeading,
-        body: pendingBody,
-        bodyHtml: '',
-        primaryHref: storefrontHomeHref(),
-        primaryLabel: resolveStatusLine('continueShopping', 'Continue shopping', []),
-        primaryLoginAttr: false,
-        secondaryMode: status === 'guest_submitted' ? 'login' : 'refresh',
-        secondaryHref: status === 'guest_submitted' ? shopifyLoginHref : '',
-        secondaryLabel: resolveStatusLine(
-          'checkApplicationStatus',
-          'Check application status',
-          [],
-        ),
-      };
     }
 
     function buildStatusHtmlFromPresentation(pres) {
@@ -5086,8 +5001,6 @@
       if (state === 'manual_review_required' || state === 'registration_pending') {
         return 'pending';
       }
-      var cas = cfgObj && cfgObj.customerApprovalSettings;
-      if (customerHasApprovedTagFromSettings(cas)) return 'approved';
       if (cfgObj && cfgObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
       return state || 'pending';
     }
@@ -5232,14 +5145,15 @@
     }
 
     function mountLoggedInPendingHtml(htmlStr) {
+      var uiKind = htmlStr.indexOf('approvefy-status-panel--approved') !== -1
+        ? 'approved'
+        : htmlStr.indexOf('approvefy-status-panel--rejected') !== -1
+          ? 'rejected'
+          : 'pending';
       if (isInline && inlineRoot) {
         var pm = inlineRoot.querySelector('.approvefy-registration-mount');
-        if (!pm) {
-          console.warn('[Approvefy] Missing .approvefy-registration-mount inside registration block');
-          return;
-        }
-        pm.innerHTML = htmlStr;
-        writeCachedRenderedFormHtml(htmlStr);
+        if (!pm) return;
+        paintStatusIntoMount(pm, htmlStr);
         markInlineRegistrationMounted(inlineRoot);
       } else {
         var ctn = document.getElementById('custom-registration-container');
@@ -5255,15 +5169,10 @@
         }
         ctn.outerHTML = htmlStr;
       }
-      if (existingRegisterForm) {
-        existingRegisterForm.style.display = 'none';
-      }
+      stampResolvedRegistrationUi(uiKind);
+      if (existingRegisterForm) existingRegisterForm.style.display = 'none';
       hideThemePageIntroForPostSubmit();
-      try {
-        wireStatusRefreshHandlers(document);
-      } catch (eWire) {
-        void eWire;
-      }
+      try { wireStatusRefreshHandlers(document); } catch (eWire) { void eWire; }
     }
 
     var preferLoginTab =
@@ -5278,44 +5187,25 @@
     if (customerAlreadyApproved) {
       clearLoggedInPendingSubmittedSession();
       var approvedHTML = buildApprovedStatusHtml();
-
       if (isInline && inlineRoot) {
         var approvedMount = inlineRoot.querySelector('.approvefy-registration-mount');
-        if (!approvedMount) {
-          console.warn('[Approvefy] Missing .approvefy-registration-mount inside registration block');
-          return;
-        }
-        approvedMount.innerHTML = approvedHTML;
-        writeCachedRenderedFormHtml(approvedHTML);
+        if (!approvedMount) return;
+        paintStatusIntoMount(approvedMount, approvedHTML);
         markInlineRegistrationMounted(inlineRoot);
-      } else {
-        if (!container) {
-          container = document.createElement('div');
-          container.id = 'custom-registration-container';
-          approvefyEnsureRegistrationRootClass(container);
-          if (existingRegisterForm && existingRegisterForm.parentNode) {
-            existingRegisterForm.parentNode.insertBefore(container, existingRegisterForm);
-          } else {
-            mainContent.insertBefore(container, mainContent.firstChild);
-          }
-        }
-        container.outerHTML = approvedHTML;
+        stampResolvedRegistrationUi('approved');
+        if (existingRegisterForm) existingRegisterForm.style.display = 'none';
+        hideThemePageIntroForPostSubmit();
+        return;
       }
-
-      if (existingRegisterForm) {
-        existingRegisterForm.style.display = 'none';
-      }
-      hideThemePageIntroForPostSubmit();
-      try { wireStatusRefreshHandlers(document); } catch (eWireApproved) { void eWireApproved; }
+      mountLoggedInPendingHtml(approvedHTML);
       return;
     }
 
     // Do not treat Shopify tag `status:pending` alone as "form already submitted": the
     // customers_create webhook tags new accounts before they fill this form, which would
-    // hide the form prematurely. Show this screen when Approvefy has a pending DB row for
-    // this logged-in customer (config) and/or the session flag right after POST. If the
-    // merchant removed the pending application in the app, the server returns false — then
-    // clear the session flag so the registration form shows again (not a stuck pending card).
+    // hide the form prematurely. Show this screen only when the server authoritatively
+    // reports a pending registration for this logged-in customer. Browser session flags
+    // must never paint "Application under review" after refresh.
     var casPendingGate = config && config.customerApprovalSettings;
     var pendingFromServer =
       config && Object.prototype.hasOwnProperty.call(config, 'loggedInCustomerHasPendingRegistration')
@@ -5326,9 +5216,9 @@
     }
     var showLoggedInPendingSubmittedView =
       cfg.customerLoggedIn &&
-      !customerHasApprovedTagFromSettings(casPendingGate) &&
-      (pendingFromServer === true ||
-        (pendingFromServer !== false && readLoggedInPendingSubmittedSession()));
+      registrationUiState !== 'approved' &&
+      registrationUiState !== 'rejected' &&
+      (registrationUiState === 'pending' || pendingFromServer === true);
     if (showLoggedInPendingSubmittedView) {
       mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
       return;
@@ -5336,7 +5226,13 @@
 
     var customerAuthMeta = (config && config.customerAuth) || {};
     var accountVersion = String(customerAuthMeta.accountVersion || 'unknown').toLowerCase();
-    var experienceState = String(customerAuthMeta.experienceState || (cfg.customerLoggedIn ? 'authenticated_unregistered' : 'guest'));
+    var experienceState = String(
+      customerAuthMeta.experienceState || (cfg.customerLoggedIn ? '' : 'guest')
+    );
+    if (cfg.customerLoggedIn && !experienceState) {
+      paintRegistrationLoadError(inlineRoot);
+      return;
+    }
     var shopifyFirstSignInContinueUrl = readShopifyFirstSignInContinueUrl();
     var rawQueryReturnTo = '';
     try {
@@ -5364,7 +5260,6 @@
     // Authoritative server-side authenticated customer status views (when logged in)
     if (
       cfg.customerLoggedIn &&
-      !isShopifyDesignMode() &&
       (experienceState === 'approval_processing' ||
         experienceState === 'manual_review_required' ||
         experienceState === 'rejected' ||
@@ -5394,6 +5289,15 @@
         mountLoggedInPendingHtml(statusHtml);
         return;
       }
+    }
+
+    if (cfg.customerLoggedIn && registrationUiState !== 'eligible') {
+      paintRegistrationLoadError(inlineRoot);
+      return;
+    }
+    if (cfg.customerLoggedIn) {
+      revealEligibleRegistrationForm(inlineRoot);
+      stampResolvedRegistrationUi('eligible');
     }
 
     var showAuthTabs =
@@ -5435,57 +5339,49 @@
             '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-register" tabindex="' + (!loginSelected ? '0' : '-1') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
           '</div>';
 
+        var loginNote = tLocalized('loginSecureNote');
+        var loginHead =
+          '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
+            '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInHeading')) + '</h2>' +
+            '<p class="approvefy-login-panel__desc">' + escapeHtml(t(accountVersion === 'classic' ? 'loginClassicDescription' : 'loginOtpDescription')) + '</p>';
+        var loginFoot =
+            (loginNote
+              ? '<p class="approvefy-login-panel__note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg>' + escapeHtml(loginNote) + '</p>'
+              : '') +
+          '</div>';
         if (accountVersion === 'classic') {
-          loginPanelHtml =
-            '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
-              '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInTab')) + '</h2>' +
-              '<p class="approvefy-login-panel__desc">' + escapeHtml(t('loginClassicDescription') || 'Sign in securely using your store customer account on Shopify.') + '</p>' +
-              '<a class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1" href="' + escapeHtml(loginHrefClassic) + '">' + escapeHtml(t('continueToSignIn') || 'Continue to Sign In') + '</a>' +
-            '</div>';
+          loginPanelHtml = loginHead +
+            '<a class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1" href="' + escapeHtml(loginHrefClassic) + '">' + escapeHtml(t('continueToSignIn')) + '</a>' +
+            loginFoot;
         } else {
-          loginPanelHtml =
-            '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
-              '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInTab')) + '</h2>' +
-              '<p class="approvefy-login-panel__desc">' + escapeHtml(t('loginOtpDescription') || 'Enter your email address to sign in with a secure one-time verification code sent by Shopify.') + '</p>' +
-              '<form id="approvefy-otp-login-form" class="approvefy-login-form" novalidate>' +
-                '<div class="form-group">' +
-                  '<label for="approvefy-login-email" class="form-label">' + escapeHtml(t('email') || 'Email') + ' <span class="required">*</span></label>' +
-                  '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" class="form-input" placeholder="you@company.com" required />' +
-                '</div>' +
-                '<div id="approvefy-login-error" class="approvefy-login-error" role="alert" aria-live="polite" hidden></div>' +
-                '<button type="submit" class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1">' + escapeHtml(t('continueToSignIn') || 'Continue to Sign In') + '</button>' +
-              '</form>' +
-            '</div>';
+          loginPanelHtml = loginHead +
+            '<form id="approvefy-otp-login-form" class="approvefy-login-form" novalidate>' +
+              '<div class="custom-form-field">' +
+                '<label for="approvefy-login-email">' + escapeHtml(tLocalized('emailAddress', 'email')) + ' <span class="required" aria-hidden="true">*</span></label>' +
+                '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@company.com" aria-describedby="approvefy-login-error" required />' +
+                '<div id="approvefy-login-error" class="custom-field-error" role="alert" hidden></div>' +
+              '</div>' +
+              '<button type="submit" class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1">' + escapeHtml(t('continueToSignIn')) + '</button>' +
+            '</form>' +
+            loginFoot;
         }
       }
     }
 
-    const formHTML = `
-      <div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">
-        ${authTabsHtml}
-        ${loginPanelHtml}
-        <div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"${!cfg.customerLoggedIn && showAuthTabs && initialTab === 'login' ? ' hidden' : ''}>
-          ${formHeaderHtml}
-          <form id="custom-registration-form" class="custom-registration-form-el" novalidate>
-            <div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">
-              <label for="afy_hp_extra">Company website</label>
-              <input type="text" id="afy_hp_extra" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none" />
-              <input type="hidden" name="afy_form_rendered_at" value="${Date.now()}" />
-            </div>
-            ${formFieldsHTML}
-            ${stepNavHTML}
-            <button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ${stepCount > 1 ? 'style="display:none"' : ''}>
-              <span id="btn-text">${escapeHtml(submitLabel)}</span>
-              <span id="btn-loading" class="custom-btn-loading" style="display:none;">
-                <span class="custom-btn-spinner" aria-hidden="true"></span>
-                <span>${escapeHtml(t('processing'))}</span>
-              </span>
-            </button>
-          </form>
-          <div class="custom-message approvefy-form-footer-message" id="custom-message"></div>
-        </div>
-      </div>
-    `;
+    const formHTML = '<div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">' +
+      authTabsHtml + loginPanelHtml +
+      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (!cfg.customerLoggedIn && showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
+      formHeaderHtml +
+      '<form id="custom-registration-form" class="custom-registration-form-el" novalidate>' +
+      '<div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">' +
+      '<label for="afy_hp_extra">Company website</label>' +
+      '<input type="text" id="afy_hp_extra" name="afy_hp_extra" value="" tabindex="-1" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none" />' +
+      '<input type="hidden" name="afy_form_rendered_at" value="' + Date.now() + '" /></div>' +
+      formFieldsHTML + stepNavHTML +
+      '<button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ' + (stepCount > 1 ? 'style="display:none"' : '') + '>' +
+      '<span id="btn-text">' + escapeHtml(submitLabel) + '</span>' +
+      '<span id="btn-loading" class="custom-btn-loading" style="display:none;"><span class="custom-btn-spinner" aria-hidden="true"></span><span>' + escapeHtml(t('processing')) + '</span></span>' +
+      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div></div>';
     
     // Apply appearance styles before mount so cold loads do not flash/rescale after first paint.
     // Liquid-first: refresh only when api.config returns the shared root selector contract
@@ -5496,37 +5392,39 @@
           refreshThemeCssFromConfig(backendCustomCss);
         }
       } catch (eRefreshCss) {
-        console.warn('[Approvefy] Failed to refresh appearance CSS:', eRefreshCss);
+        /* ignore */
       }
     } else {
-      var existingThemeStyle = document.getElementById('customer-approval-theme-style');
-      if (existingThemeStyle) existingThemeStyle.remove();
-      if (backendCustomCss && typeof backendCustomCss === 'string' && backendCustomCss.trim().length > 0) {
-        try {
-          var styleEl = document.createElement('style');
-          styleEl.id = 'customer-approval-theme-style';
-          styleEl.type = 'text/css';
-          styleEl.appendChild(document.createTextNode(scopeThemeCssToForm(backendCustomCss)));
-          document.head.appendChild(styleEl);
-        } catch (e) {
-          console.warn('[Approvefy] Failed to apply custom CSS from settings:', e);
+      try {
+        if (backendCustomCss && typeof backendCustomCss === 'string' && backendCustomCss.trim().length > 0) {
+          upsertPageThemeCss(scopeThemeCssToForm(backendCustomCss));
+        } else {
+          var existingThemeStyle = document.getElementById('customer-approval-theme-style');
+          if (existingThemeStyle) existingThemeStyle.remove();
         }
+      } catch (e) {
+        /* ignore */
       }
     }
 
     function injectGoogleFontDeferred() {
       var existingFontLink = document.getElementById('customer-approval-google-font');
+      var hasFont = !!(config.googleFont && typeof config.googleFont === 'string' && config.googleFont.trim().length > 0);
+      var href = hasFont
+        ? 'https://fonts.googleapis.com/css2?family=' + config.googleFont.trim().replace(/\s+/g, '+') + ':wght@400;500;600;700&display=swap'
+        : '';
+      // Same font for every block: keep the loaded stylesheet instead of re-fetching it per instance.
+      if (existingFontLink && existingFontLink.getAttribute('href') === href) return;
       if (existingFontLink) existingFontLink.remove();
-      if (!(config.googleFont && typeof config.googleFont === 'string' && config.googleFont.trim().length > 0)) return;
+      if (!hasFont) return;
       try {
-        var fontFamilyParam = config.googleFont.trim().replace(/\s+/g, '+');
         var fontLink = document.createElement('link');
         fontLink.id = 'customer-approval-google-font';
         fontLink.rel = 'stylesheet';
-        fontLink.href = 'https://fonts.googleapis.com/css2?family=' + fontFamilyParam + ':wght@400;500;600;700&display=swap';
+        fontLink.href = href;
         document.head.appendChild(fontLink);
       } catch (e) {
-        console.warn('[Approvefy] Failed to load Google Font:', e);
+        /* ignore */
       }
     }
 
@@ -5536,21 +5434,36 @@
 
     if (liquidEnhanceOnly && liquidContainer) {
       // Progressive enhancement: never replace Liquid-rendered form HTML on the normal path.
+      if (liquidComplexFieldsUpgrade && formFieldsHTML) {
+        var liqFormEl = getRegistrationFormElement(liquidContainer);
+        var liqGrid = liqFormEl && liqFormEl.querySelector('.form-fields-grid');
+        if (liqFormEl && liqGrid && !liqFormEl.querySelector('.form-step, .company-tax-information-block')) {
+          var tmpUpg = document.createElement('div');
+          tmpUpg.innerHTML = formFieldsHTML + stepNavHTML;
+          while (tmpUpg.firstChild) liqGrid.parentNode.insertBefore(tmpUpg.firstChild, liqGrid);
+          liqGrid.remove();
+          var liqSubBtn = approvefyFindScopedId(liqFormEl, 'custom-submit-btn') || liqFormEl.querySelector('[data-approvefy-submit]');
+          if (liqSubBtn && stepCount > 1) {
+            liqSubBtn.classList.add('form-final-step');
+            liqSubBtn.style.display = 'none';
+          }
+        }
+      }
       markInlineRegistrationMounted(inlineRoot);
       approvefyEnsureRegistrationRootClass(liquidContainer);
       syncApprovefyCardLayout(
         liquidContainer,
         resolveApprovefyCardLayout(config, liquidSnapshot),
       );
+      stampResolvedRegistrationUi(cfg.customerLoggedIn ? 'eligible' : 'unauthenticated');
     } else if (isInline && inlineRoot) {
       var mountPt = inlineRoot.querySelector('.approvefy-registration-mount');
       if (!mountPt) {
-        console.warn('[Approvefy] Missing .approvefy-registration-mount inside registration block');
         return;
       }
-      mountPt.innerHTML = formHTML;
-      writeCachedRenderedFormHtml(formHTML);
+        mountPt.innerHTML = formHTML;
       markInlineRegistrationMounted(inlineRoot);
+      stampResolvedRegistrationUi(cfg.customerLoggedIn ? 'eligible' : 'unauthenticated');
     } else {
       // If no container exists yet, create one now at the right place
       if (!container) {
@@ -5566,6 +5479,7 @@
 
       container.outerHTML = formHTML;
     }
+    if (instanceRoot) approvefyDedupeInstanceIds(instanceRoot, instanceSuffix);
     setApprovefyFormActiveState(true, isInline ? inlineRoot : null);
     var mountedAuthRoot =
       (isInline && inlineRoot ? getRegistrationContainerElement(inlineRoot) : null) ||
@@ -5585,12 +5499,13 @@
         getInvalidEmailMessage: function () {
           return t('invalidEmailFormat');
         },
+        listenWindow: approvefyInstance.listenWindow,
       });
     }
     if (isRegisterPage) {
       reconcileRegisterPageSectionBlocks();
     }
-    window.__approvefyRegistrationFormMounted = true;
+    approvefyInstanceGlobals.__approvefyRegistrationFormMounted = true;
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
         window.requestAnimationFrame(injectGoogleFontDeferred);
@@ -5629,31 +5544,90 @@
     }
 
     if (cfg.customerLoggedIn && cfg.shopifyLoggedInCustomerId != null && String(cfg.shopifyLoggedInCustomerId) !== '') {
-      var hidCid = document.createElement('input');
-      hidCid.type = 'hidden';
-      hidCid.name = 'loggedInShopifyCustomerId';
+      var hidCid = form.querySelector('input[type="hidden"][name="loggedInShopifyCustomerId"]');
+      if (!hidCid) {
+        hidCid = document.createElement('input');
+        hidCid.type = 'hidden';
+        hidCid.name = 'loggedInShopifyCustomerId';
+        form.appendChild(hidCid);
+      }
       hidCid.value = String(cfg.shopifyLoggedInCustomerId);
-      form.appendChild(hidCid);
     }
 
-    form.addEventListener('input', function(e) {
-      var target = e.target;
-      var wrap = target.closest('.custom-form-field');
-      if (wrap) {
-        wrap.classList.remove('has-field-error');
-        var err = wrap.querySelector('.custom-field-error');
-        if (err) { err.style.display = 'none'; err.textContent = ''; }
+    if (form.getAttribute('data-approvefy-edit-clear-bound') !== '1') {
+      form.setAttribute('data-approvefy-edit-clear-bound', '1');
+      var clearFieldErrorOnEdit = function(e) {
+        if (e && e.isTrusted) form._approvefyUserTouched = true;
+        var wrap = e.target && e.target.closest ? e.target.closest('.custom-form-field') : null;
+        if (wrap) {
+          wrap.classList.remove('has-field-error');
+          var err = wrap.querySelector('.custom-field-error');
+          if (err) { err.style.display = 'none'; err.textContent = ''; }
+        }
+      };
+      form.addEventListener('input', clearFieldErrorOnEdit);
+      form.addEventListener('change', clearFieldErrorOnEdit);
+    }
+
+    function validateScopeRequiredInputs(scope, reqMsg, stepNum) {
+      function inStep(el) {
+        return stepNum == null || scope !== form || String(el.getAttribute('data-step') || '') === String(stepNum);
       }
-    });
-    form.addEventListener('change', function(e) {
-      var target = e.target;
-      var wrap = target.closest('.custom-form-field');
-      if (wrap) {
-        wrap.classList.remove('has-field-error');
-        var err = wrap.querySelector('.custom-field-error');
-        if (err) { err.style.display = 'none'; err.textContent = ''; }
+      var reqEls = scope.querySelectorAll('input[required]:not([type="hidden"]), textarea[required], select[required]');
+      for (var ri = 0; ri < reqEls.length; ri++) {
+        var inp = reqEls[ri];
+        if (!inStep(inp) || isCondSkippedEl(inp) || inp.type === 'radio' || (inp.type === 'checkbox' && inp.closest('.custom-options-group'))) continue;
+        var empty = inp.type === 'checkbox' ? !inp.checked : !(inp.value && String(inp.value).trim());
+        if (empty) {
+          if (!displayInlineFieldError(inp, reqMsg)) showMessage(reqMsg, 'error');
+          return false;
+        }
       }
-    });
+      var reqHid = scope.querySelectorAll('input[type="hidden"][required]');
+      for (var rh = 0; rh < reqHid.length; rh++) {
+        var hid = reqHid[rh];
+        if (!inStep(hid) || isCondSkippedEl(hid)) continue;
+        if (!(hid.value && String(hid.value).trim())) {
+          var hWrap = hid.closest('.custom-form-field');
+          var focusEl = (hWrap && hWrap.querySelector('[tabindex="0"]')) || hid;
+          if (!displayInlineFieldError(focusEl, reqMsg)) showMessage(reqMsg, 'error');
+          return false;
+        }
+      }
+      var checkedRadioNames = Object.create(null);
+      var radios = scope.querySelectorAll('input[type="radio"][required]');
+      for (var rg = 0; rg < radios.length; rg++) {
+        var r = radios[rg];
+        if (!inStep(r) || isCondSkippedEl(r) || !r.name || checkedRadioNames[r.name]) continue;
+        checkedRadioNames[r.name] = true;
+        if (!scope.querySelector('input[type="radio"][name="' + r.name.replace(/"/g, '\\"') + '"]:checked')) {
+          if (!displayInlineFieldError(r, reqMsg)) showMessage(reqMsg, 'error');
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function validateScopeCheckboxGroups(scope) {
+      var cbGroups = scope.querySelectorAll('.custom-options-group[data-min-required]');
+      for (var cg = 0; cg < cbGroups.length; cg++) {
+        var grp = cbGroups[cg];
+        if (isCondSkippedEl(grp)) continue;
+        var minReq = parseInt(grp.getAttribute('data-min-required'), 10) || 0;
+        if (minReq >= 1 && grp.querySelectorAll('input[type="checkbox"]:checked').length < minReq) {
+          var gWrap = grp.closest('.custom-form-field');
+          var cbErr = gWrap && gWrap.querySelector('.custom-checkbox-error');
+          var msgKey = t('checkboxMinRequired');
+          var cbMsg = ((msgKey && msgKey !== 'checkboxMinRequired') ? msgKey : 'Please select at least {min} option(s) for "{label}".')
+            .replace('{min}', String(minReq)).replace('{label}', grp.getAttribute('data-field-label') || t('thisField'));
+          if (cbErr) { cbErr.textContent = cbMsg; cbErr.style.display = 'block'; } else showMessage(cbMsg, 'error');
+          var firstCb = grp.querySelector('input[type="checkbox"]');
+          if (firstCb) firstCb.focus();
+          return false;
+        }
+      }
+      return true;
+    }
 
     try {
       var condFields =
@@ -5665,7 +5639,7 @@
       console.warn('[Approvefy] conditional logic init skipped', condErr);
     }
     
-    const currentStepCount = window.__registrationFormSteps || 1;
+    const currentStepCount = approvefyInstanceGlobals.__registrationFormSteps || 1;
     var updateStepUI;
     if (currentStepCount > 1) {
       let currentStep = 1;
@@ -5674,24 +5648,9 @@
       const nextBtn = document.getElementById('step-next-btn');
       const stepIndicator = document.getElementById('step-indicator');
       const stepProgressBar = document.getElementById('step-progress-bar');
-      const stepProgressTrack = document.getElementById('step-progress-track');
       const stepProgressText = document.getElementById('step-progress-text');
       const stepProgressRoot = document.getElementById('step-progress-root');
       var finalElements = form.querySelectorAll('.form-final-step');
-      var applyProgressBarColors = function() {
-        if (stepProgressTrack) {
-          stepProgressTrack.style.setProperty('background-color', '#e5e7eb', 'important');
-          stepProgressTrack.style.setProperty('background-image', 'none', 'important');
-        }
-        if (stepProgressBar) {
-          stepProgressBar.style.setProperty('display', 'block', 'important');
-          stepProgressBar.style.setProperty('min-height', '10px', 'important');
-          stepProgressBar.style.setProperty('height', '100%', 'important');
-          stepProgressBar.style.setProperty('background-color', '#2563eb', 'important');
-          stepProgressBar.style.setProperty('background-image', 'linear-gradient(90deg, #1d4ed8, #6366f1)', 'important');
-          stepProgressBar.style.setProperty('box-shadow', 'inset 0 0 0 1px rgba(255,255,255,0.2)', 'important');
-        }
-      };
       updateStepUI = function() {
         steps.forEach(function(el, idx) { el.style.display = (idx + 1) === currentStep ? 'block' : 'none'; });
         if (prevBtn) prevBtn.disabled = currentStep <= 1;
@@ -5699,8 +5658,7 @@
         if (stepIndicator) stepIndicator.textContent = t('stepOf') + ' ' + currentStep + ' ' + t('of') + ' ' + currentStepCount;
         var pct = Math.min(100, Math.round((currentStep / currentStepCount) * 100));
         var pctMsg = (t('progressComplete') || '{pct}% complete').replace('{pct}', String(pct));
-        applyProgressBarColors();
-        if (stepProgressBar) stepProgressBar.style.setProperty('width', pct + '%', 'important');
+        if (stepProgressBar) stepProgressBar.style.width = pct + '%';
         if (stepProgressText) stepProgressText.textContent = pctMsg;
         if (stepProgressRoot) {
           stepProgressRoot.setAttribute('aria-valuenow', String(pct));
@@ -5715,15 +5673,18 @@
           clearAllInlineFieldErrors(form);
           // Validate applicable fields on the current step before advancing.
           var stepFields = (config && config.fields) ? config.fields : [];
-          var stepInputs = form.querySelectorAll('[data-step="' + currentStep + '"]');
-          for (var si = 0; si < stepInputs.length; si++) {
-            var sinp = stepInputs[si];
-            if (sinp.getAttribute('data-approvefy-cond-skip') === '1') continue;
-            var swrap = sinp.closest('.custom-form-field');
-            if (swrap && swrap.getAttribute('data-approvefy-cond-skip') === '1') continue;
-            if (sinp.required && !(sinp.value && String(sinp.value).trim()) && sinp.type !== 'checkbox' && sinp.type !== 'radio') {
-              var reqMsg = t('requiredField') || 'This field is required.';
-              if (!displayInlineFieldError(sinp, reqMsg)) showMessage(reqMsg, 'error');
+          var stepScope = form.querySelector('.form-step[data-step="' + currentStep + '"]') || form;
+          if (!validateScopeRequiredInputs(stepScope, t('requiredField') || 'This field is required.', currentStep)) return;
+          if (!validateScopeCheckboxGroups(stepScope)) return;
+          var stepZones = stepScope.querySelectorAll('.custom-file-upload-zone[data-required="true"]');
+          for (var sz = 0; sz < stepZones.length; sz++) {
+            var zEl = stepZones[sz];
+            if (isCondSkippedEl(zEl)) continue;
+            if (approvefyFileFieldValueEmpty(fileDataMap[zEl.getAttribute('data-field-name')])) {
+              var zWrap = zEl.closest('.custom-form-field');
+              var zErr = document.getElementById(zEl.id + '-error') || (zWrap && zWrap.querySelector('.custom-file-upload-error'));
+              var zMsg = t('fileRequired') !== 'fileRequired' ? t('fileRequired') : 'This file is required.';
+              if (zErr) { zErr.textContent = zMsg; zErr.style.display = 'block'; } else showMessage(zMsg, 'error');
               return;
             }
           }
@@ -5803,49 +5764,16 @@
       var existing = approvefyInstantiateDirectUploadImpl();
       if (existing) return Promise.resolve(existing);
       if (approvefyDirectUploadModulePromise) return approvefyDirectUploadModulePromise;
-      var url =
-        typeof window.__APPROVEFY_UPLOAD_JS_URL === 'string' ? window.__APPROVEFY_UPLOAD_JS_URL.trim() : '';
+      var url = typeof window.__APPROVEFY_UPLOAD_JS_URL === 'string' ? window.__APPROVEFY_UPLOAD_JS_URL.trim() : '';
       if (!url) return Promise.reject(new Error('upload_module_url_missing'));
-      approvefyDirectUploadModulePromise = new Promise(function (resolve, reject) {
-        function onReady() {
-          var impl = approvefyInstantiateDirectUploadImpl();
-          if (impl) resolve(impl);
-          else reject(new Error('upload_factory_missing'));
+      approvefyDirectUploadModulePromise = approvefyLoadScriptOnce(url).then(function (ok) {
+        if (!ok) {
+          approvefyDirectUploadModulePromise = null;
+          throw new Error('upload_module_load_failed');
         }
-        if (typeof window.__approvefyDirectUploadFactory === 'function') {
-          onReady();
-          return;
-        }
-        var script = document.querySelector('script[data-approvefy-direct-upload-module]');
-        if (script && script.getAttribute('data-loaded') === '1') {
-          onReady();
-          return;
-        }
-        if (!script) {
-          script = document.createElement('script');
-          script.src = url;
-          script.defer = true;
-          script.setAttribute('data-approvefy-direct-upload-module', '1');
-          script.onload = function () {
-            script.setAttribute('data-loaded', '1');
-            onReady();
-          };
-          script.onerror = function () {
-            approvefyDirectUploadModulePromise = null;
-            reject(new Error('upload_module_load_failed'));
-          };
-          (document.head || document.documentElement).appendChild(script);
-          return;
-        }
-        script.addEventListener('load', onReady, { once: true });
-        script.addEventListener(
-          'error',
-          function () {
-            approvefyDirectUploadModulePromise = null;
-            reject(new Error('upload_module_load_failed'));
-          },
-          { once: true },
-        );
+        var impl = approvefyInstantiateDirectUploadImpl();
+        if (!impl) throw new Error('upload_factory_missing');
+        return impl;
       });
       return approvefyDirectUploadModulePromise;
     }
@@ -5973,6 +5901,8 @@
     function initFileUploadZones() {
       var zones = form.querySelectorAll('.custom-file-upload-zone');
       zones.forEach(function(zone) {
+        if (zone.getAttribute('data-approvefy-fz-bound') === '1') return;
+        zone.setAttribute('data-approvefy-fz-bound', '1');
         var input = zone.querySelector('input[type="file"]');
         var fieldName = zone.getAttribute('data-field-name');
         var maxCount = parseInt(zone.getAttribute('data-max-file-count'), 10) || 1;
@@ -5998,44 +5928,14 @@
           e.preventDefault();
           zone.classList.remove('dragover');
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            var existing = fileDataMap[fieldName];
-            var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-            var incomingCount = e.dataTransfer.files.length;
-            if (existingCount >= maxCount || existingCount + incomingCount > maxCount) {
-              if (errorDiv) {
-                var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-                errorDiv.style.display = 'block';
-              }
-              return;
-            }
-            var allowed = Math.min(maxCount - existingCount, incomingCount);
-            var files = Array.prototype.slice.call(e.dataTransfer.files, 0, allowed);
-            handleFileSelect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            handleFileSelect(Array.prototype.slice.call(e.dataTransfer.files), zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           }
         });
 
         input.addEventListener('change', function() {
           if (input.files && input.files.length > 0) {
-            var existing = fileDataMap[fieldName];
-            var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-            var incomingCount = input.files.length;
-            if (existingCount >= maxCount || existingCount + incomingCount > maxCount) {
-              if (errorDiv) {
-                var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-                errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-                errorDiv.style.display = 'block';
-              }
-              input.value = '';
-              return;
-            }
-            var allowed = Math.min(maxCount - existingCount, incomingCount);
-            var files = Array.prototype.slice.call(input.files, 0, allowed);
-            handleFileSelect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            var selected = Array.prototype.slice.call(input.files);
+            handleFileSelect(selected, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           }
         });
       });
@@ -6046,10 +5946,18 @@
       if (!files || files.length === 0) return;
       maxCount = maxCount || 1;
       maxFileSizeBytes = maxFileSizeBytes || (5 * 1024 * 1024);
+      var fileList = files.length ? (Array.isArray(files) ? files : Array.prototype.slice.call(files)) : [];
+      var existing = fileDataMap[fieldName];
+      var validFiles = approvefyValidateSelectedFiles(fileList, errorDiv, maxCount, maxFileSizeBytes, existing);
+      if (!validFiles || !validFiles.length) {
+        var resetInput = zone.querySelector('input[type="file"]');
+        if (resetInput) resetInput.value = '';
+        return;
+      }
       if (approvefyDirectUploadLiveEnabled()) {
         approvefyLoadDirectUploadModule()
           .then(function (impl) {
-            impl.handleFileSelectDirect(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+            impl.handleFileSelectDirect(validFiles, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
           })
           .catch(function () {
             var loadFail = t('uploadVerifyFailed') || 'Upload verification failed.';
@@ -6061,31 +5969,16 @@
         return;
       }
       if (config && config.directUpload === true && approvefyIsMetadataOnlyFileSimulation()) {
-        handleFileSelectMetadataOnly(files, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
+        handleFileSelectMetadataOnly(validFiles, zone, fieldName, errorDiv, maxCount, maxFileSizeBytes);
         return;
       }
-      var fileList = files.length ? Array.isArray(files) ? files : [files] : [];
-      var existing = fileDataMap[fieldName];
-      var existingCount = Array.isArray(existing) ? existing.length : (existing ? 1 : 0);
-      if (existingCount + fileList.length > maxCount) {
-        if (errorDiv) {
-          var countErrorMsg = t('fileCountError');
-        if (!countErrorMsg || countErrorMsg === 'fileCountError') countErrorMsg = 'You can upload a maximum of {max} file(s).';
-          if (countErrorMsg.indexOf('{max}') === -1) countErrorMsg = 'You can upload a maximum of {max} file(s).';
-          errorDiv.textContent = countErrorMsg.replace('{max}', String(maxCount));
-          errorDiv.style.display = 'block';
-        }
-        return;
-      }
-      var hasError = false;
       var results = [];
-      var pending = fileList.length;
-      var maxMb = Math.round(maxFileSizeBytes / (1024 * 1024));
+      var pending = validFiles.length;
       var progressWrap = zone.querySelector('.custom-file-upload-progress');
       var progressBar = zone.querySelector('.custom-file-upload-progress-bar');
       var progressText = zone.querySelector('.custom-file-upload-progress-text');
       var totalBytes = 0;
-      fileList.forEach(function(f) { totalBytes += f.size; });
+      validFiles.forEach(function(f) { totalBytes += f.size; });
       var loadedByIndex = {};
       function updateProgress() {
         if (!progressBar || !progressText) return;
@@ -6096,40 +5989,19 @@
         var label = t('uploadProgress') || 'Uploading';
         progressText.textContent = label + ' ' + pct + '%';
       }
-      var readersStarted = 0;
       if (progressWrap && progressBar && progressText) {
         progressWrap.style.display = 'block';
         progressBar.style.width = '0%';
         var startLabel = t('uploadProgress') || 'Uploading';
         progressText.textContent = startLabel + ' 0%';
       }
-      fileList.forEach(function(file, idx) {
-        var ext = '.' + file.name.split('.').pop().toLowerCase();
-        if (ALLOWED_EXT.indexOf(ext) === -1 && ALLOWED_TYPES.indexOf(file.type) === -1) {
-          var typeErr = t('fileTypeError');
-          if (errorDiv) { errorDiv.textContent = (typeErr && typeErr !== 'fileTypeError') ? typeErr : 'Only JPG, PNG, and PDF files are allowed.'; errorDiv.style.display = 'block'; }
-          hasError = true;
-          return;
-        }
-        if (file.size > maxFileSizeBytes) {
-          if (errorDiv) {
-            var sizeErrorMsg = t('fileSizeError');
-            if (!sizeErrorMsg || sizeErrorMsg === 'fileSizeError') sizeErrorMsg = 'File size must be under {max} MB.';
-            if (sizeErrorMsg.indexOf('{max}') === -1) sizeErrorMsg = 'File size must be under {max} MB.';
-            errorDiv.textContent = sizeErrorMsg.replace('{max}', String(maxMb));
-            errorDiv.style.display = 'block';
-          }
-          hasError = true;
-          return;
-        }
-        readersStarted++;
+      validFiles.forEach(function(file, idx) {
         var reader = new FileReader();
         reader.onprogress = function(e) {
           loadedByIndex[idx] = (e && e.lengthComputable && e.loaded != null) ? e.loaded : file.size;
           updateProgress();
         };
         reader.onload = function() {
-          if (hasError) return;
           loadedByIndex[idx] = file.size;
           updateProgress();
           results.push({ name: file.name, type: file.type, size: file.size, data: reader.result });
@@ -6139,19 +6011,13 @@
               progressWrap.style.display = 'none';
               progressBar.style.width = '0%';
             }
-            var existingArr = Array.isArray(existing) ? existing.slice() : (existing ? [existing] : []);
-            var combined = existingArr.concat(results).slice(0, maxCount);
-            if (combined.length === 1) {
-              fileDataMap[fieldName] = combined[0];
-            } else {
-              fileDataMap[fieldName] = combined;
-            }
+            var existingArr = approvefyReadFileListValue(fieldName);
+            approvefyMergeFileDataMap(fieldName, existingArr.concat(results), maxCount);
             renderFileList(zone, fieldName);
           }
         };
         reader.readAsDataURL(file);
       });
-      if (readersStarted === 0 && progressWrap) progressWrap.style.display = 'none';
     }
 
     function renderFileList(zone, fieldName) {
@@ -6307,21 +6173,7 @@
       return inset;
     }
     function approvefyIsDropdownSearchTarget(el) {
-      if (!el || !el.closest) return false;
-      return !!(
-        el.closest('.custom-dropdown-search') ||
-        el.closest('.custom-country-select-search') ||
-        el.closest('.custom-dropdown-panel') ||
-        el.closest('.custom-country-select-list') ||
-        el.closest('.custom-select-list')
-      );
-    }
-    function approvefyDropdownSearchIsFocused() {
-      var ae = document.activeElement;
-      return !!(ae && ae.classList && (
-        ae.classList.contains('custom-dropdown-search') ||
-        ae.classList.contains('custom-country-select-search')
-      ));
+      return !!(el && el.closest && el.closest('.custom-dropdown-search,.custom-country-select-search,.custom-dropdown-panel,.custom-country-select-list,.custom-select-list'));
     }
     function approvefyThemeOverlayActive() {
       try {
@@ -6334,21 +6186,7 @@
     }
     function approvefyClearAnchoredStyles(list) {
       if (!list) return;
-      list.style.position = '';
-      list.style.top = '';
-      list.style.left = '';
-      list.style.right = '';
-      list.style.bottom = '';
-      list.style.width = '';
-      list.style.minWidth = '';
-      list.style.maxWidth = '';
-      list.style.maxHeight = '';
-      list.style.overflowY = '';
-      list.style.visibility = '';
-      list.style.display = '';
-      list.style.zIndex = '';
-      list.style.inset = '';
-      list.style.margin = '';
+      ['position','top','left','right','bottom','width','minWidth','maxWidth','maxHeight','overflowY','visibility','display','zIndex','inset','margin'].forEach(function (p) { list.style[p] = ''; });
     }
     function approvefyPositionAnchoredPanel(list, trigger, opts) {
       if (!list || !trigger || !trigger.isConnected) return;
@@ -6389,30 +6227,21 @@
       var minOpen = 140;
       var placeBelow =
         spaceBelow >= naturalHeight ||
-        (spaceBelow >= minOpen && spaceBelow >= spaceAbove);
+        (spaceBelow >= minOpen && spaceBelow >= spaceAbove) ||
+        (spaceBelow >= 96 && spaceBelow >= spaceAbove);
       var usable = placeBelow ? spaceBelow : spaceAbove;
-      if (usable < 100) {
-        // Insufficient overlay space — keep panel inline under the trigger.
-        list.classList.add('approvefy-inline-expand');
-        list.style.position = 'absolute';
-        list.style.left = '0px';
-        list.style.top = 'calc(100% + 6px)';
-        list.style.width = Math.min(preferredW, Math.max(rect.width, 240)) + 'px';
-        list.style.minWidth = '';
-        list.style.maxWidth = 'calc(100vw - 24px)';
-        list.style.maxHeight = Math.min(preferredMaxH, Math.max(160, vv.height - 48)) + 'px';
-        list.style.overflowY = 'auto';
-        list.style.visibility = 'visible';
-        return;
-      }
-      var maxH = Math.max(120, Math.floor(Math.min(naturalHeight, usable, preferredMaxH)));
+      var vpSpan = Math.max(120, vv.height - margin * 2);
+      var maxH = usable >= 96
+        ? Math.floor(Math.min(naturalHeight, usable, preferredMaxH, vpSpan))
+        : Math.max(72, Math.floor(Math.min(naturalHeight, preferredMaxH, vpSpan)));
       list.style.maxHeight = maxH + 'px';
       list.style.overflowY = 'auto';
-      if (placeBelow) {
-        list.style.top = Math.round(rect.bottom + gap) + 'px';
-      } else {
-        list.style.top = Math.round(Math.max(vv.offsetTop + stickyTop + margin, rect.top - gap - maxH)) + 'px';
-      }
+      var topPx = placeBelow ? Math.round(rect.bottom + gap) : Math.round(rect.top - gap - maxH);
+      var minTop = Math.round(vv.offsetTop + Math.min(stickyTop, vv.height * 0.25) + margin);
+      var maxTop = Math.round(vv.offsetTop + vv.height - maxH - margin);
+      if (topPx > maxTop) topPx = Math.max(minTop, maxTop);
+      if (topPx < minTop) topPx = minTop;
+      list.style.top = topPx + 'px';
       list.style.visibility = 'visible';
     }
     function approvefyBindAnchoredListeners() {
@@ -6425,20 +6254,37 @@
           approvefyRepositionOpenDropdowns();
         });
       };
-      window.addEventListener('resize', schedule);
-      window.addEventListener('scroll', schedule, true);
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', schedule);
-        window.visualViewport.addEventListener('scroll', schedule);
+      approvefyInstance.listenRenderWindow('resize', schedule);
+      approvefyInstance.listenRenderWindow('scroll', schedule, true);
+      var viewport = window.visualViewport;
+      if (viewport) {
+        viewport.addEventListener('resize', schedule);
+        viewport.addEventListener('scroll', schedule);
       }
-      document.addEventListener('toggle', function(e) {
+      approvefyInstance.addRenderCleanup(function () {
+        approvefyAnchoredListenersBound = false;
+        if (approvefyAnchoredRaf) {
+          cancelAnimationFrame(approvefyAnchoredRaf);
+          approvefyAnchoredRaf = 0;
+        }
+        if (viewport) {
+          viewport.removeEventListener('resize', schedule);
+          viewport.removeEventListener('scroll', schedule);
+        }
+        document.querySelectorAll('.approvefy-anchored-open').forEach(function (panel) {
+          var home = panel._approvefyHome;
+          if (!instanceRoot || (home && home.parent && instanceRoot.contains(home.parent))) {
+            approvefyCloseAnchoredPanel(panel);
+          }
+        });
+      });
+      approvefyInstance.listenRenderDocument('toggle', function() {
         // Close when a theme modal/details overlay opens.
         if (approvefyThemeOverlayActive()) {
           document.querySelectorAll('.approvefy-anchored-open').forEach(function(panel) {
             approvefyCloseAnchoredPanel(panel);
           });
         }
-        void e;
       }, true);
     }
     function approvefyOpenAnchoredPanel(list, trigger, opts) {
@@ -6557,14 +6403,7 @@
         (resolvePhoneCountrySelection(iso).d);
       if (dialInput) dialInput.value = dial;
       if (phoneInput && iso) phoneInput.setAttribute('data-phone-country', iso);
-      var cp = null;
-      for (var i = 0; i < COUNTRY_PHONES.length; i++) {
-        if (COUNTRY_PHONES[i].c === iso) {
-          cp = COUNTRY_PHONES[i];
-          break;
-        }
-      }
-      if (!cp) cp = { c: iso, d: dial, n: '' };
+      var cp = COUNTRY_PHONES_BY_ISO[iso] || { c: iso, d: dial, n: '' };
       syncPhoneCountryFace(phoneField || (selectEl.closest && selectEl.closest('[data-approvefy-phone-field], .custom-phone-field')), cp);
       return cp;
     }
@@ -6578,14 +6417,7 @@
         var opt = opts[i];
         var iso = String(opt.value || '').toUpperCase();
         var dial = opt.getAttribute('data-dial') || '';
-        var cp = null;
-        for (var j = 0; j < COUNTRY_PHONES.length; j++) {
-          if (COUNTRY_PHONES[j].c === iso) {
-            cp = COUNTRY_PHONES[j];
-            break;
-          }
-        }
-        if (!cp) cp = { c: iso, d: dial, n: iso };
+        var cp = COUNTRY_PHONES_BY_ISO[iso] || { c: iso, d: dial, n: iso };
         opt.textContent = formatPhoneCountryOptionLabel(cp);
       }
       opts.sort(function(a, b) {
@@ -6680,9 +6512,7 @@
         (phoneField && phoneField.querySelector('select[data-approvefy-phone-country], select.custom-phone-country-select'));
       if (selectEl && selectEl.value) {
         var iso = String(selectEl.value).toUpperCase();
-        for (var i = 0; i < COUNTRY_PHONES.length; i++) {
-          if (COUNTRY_PHONES[i].c === iso) return COUNTRY_PHONES[i];
-        }
+        if (COUNTRY_PHONES_BY_ISO[iso]) return COUNTRY_PHONES_BY_ISO[iso];
         var opt = selectEl.options[selectEl.selectedIndex];
         var dialFromOpt = opt && opt.getAttribute('data-dial');
         if (dialFromOpt) return { c: iso, d: dialFromOpt, n: iso };
@@ -6695,9 +6525,7 @@
       var dataIso = phoneInput && phoneInput.getAttribute('data-phone-country');
       if (dataIso) {
         var preferred = String(dataIso).toUpperCase();
-        for (var p = 0; p < COUNTRY_PHONES.length; p++) {
-          if (COUNTRY_PHONES[p].c === preferred) return COUNTRY_PHONES[p];
-        }
+        if (COUNTRY_PHONES_BY_ISO[preferred]) return COUNTRY_PHONES_BY_ISO[preferred];
       }
       for (var d = 0; d < COUNTRY_PHONES.length; d++) {
         if (COUNTRY_PHONES[d].d === dial) return COUNTRY_PHONES[d];
@@ -6764,196 +6592,12 @@
       var phoneInputs = form.querySelectorAll('.custom-phone-wrapper input[type="tel"], .custom-phone-wrapper input[name="phone"], .custom-phone-wrapper input[data-field-type="phone"]');
       phoneInputs.forEach(function(phoneInput) {
         enforcePhoneNationalFormat(phoneInput);
-        function syncFromValue() {
-          enforcePhoneNationalFormat(phoneInput);
-        }
+        if (phoneInput.getAttribute('data-approvefy-phone-sync') === '1') return;
+        phoneInput.setAttribute('data-approvefy-phone-sync', '1');
+        function syncFromValue() { enforcePhoneNationalFormat(phoneInput); }
         phoneInput.addEventListener('input', syncFromValue);
         phoneInput.addEventListener('blur', syncFromValue);
-        phoneInput.addEventListener('paste', function() {
-          setTimeout(syncFromValue, 0);
-        });
-      });
-    }
-
-    function initAddressAutocomplete(formEl) {
-      // Use OpenStreetMap Nominatim for free address suggestions (fair-use, not guaranteed unlimited)
-      var NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
-      var DEBOUNCE_MS = 280;
-      var wrappers = formEl.querySelectorAll('.address-autocomplete-wrap');
-      if (!wrappers.length) return;
-      var debounceTimer = null;
-      var currentAbort = null;
-
-      function setFormAddress(feature) {
-        var props = feature.properties || feature || {};
-        var addr = feature.address || {};
-        var street = [
-          addr.road || props.street,
-          addr.house_number || props.housenumber
-        ].filter(Boolean).join(' ') || addr.name || props.name || '';
-        var city = addr.city || addr.town || addr.village || props.city || '';
-        var state = addr.state || props.state || '';
-        var postcode = addr.postcode || props.postcode || '';
-        var countryCode = (addr.country_code || props.countrycode || '').toUpperCase();
-        var addressInput = formEl.querySelector('input[name="address"], input[data-field-type="address"]');
-        var cityInput = formEl.querySelector('input[name="city"], input[data-field-type="city"]');
-        var stateInput = formEl.querySelector('input[name="state"], input[data-field-type="state"]');
-        var zipInput = formEl.querySelector('input[name="zipCode"], input[data-field-type="zip_code"]');
-        var countrySelect = formEl.querySelector('select[name="country"]');
-        var countryHidden = formEl.querySelector('.custom-country-select-dropdown input[name="country"]');
-        if (addressInput) addressInput.value = street;
-        if (cityInput) cityInput.value = city;
-        if (stateInput) stateInput.value = state;
-        if (zipInput) zipInput.value = postcode;
-        if (countryCode) {
-          if (countrySelect) {
-            var opt = countrySelect.querySelector('option[value="' + countryCode + '"]');
-            if (opt) countrySelect.value = countryCode;
-          }
-          if (countryHidden) {
-            countryHidden.value = countryCode;
-            var dd = countryHidden.closest('.custom-country-select-dropdown');
-            var item = dd && dd.querySelector('.custom-country-select-item[data-value="' + countryCode + '"]');
-            if (item && dd) {
-              var triggerTextEl = dd.querySelector('.custom-country-select-trigger-text');
-              if (triggerTextEl) {
-                var itemName = (item.getAttribute('data-name') || item.textContent || '').trim();
-                triggerTextEl.textContent = itemName;
-                triggerTextEl.classList.remove('placeholder');
-              }
-              var triggerFlagWrap = dd.querySelector('.custom-country-select-trigger-flag');
-              if (triggerFlagWrap) {
-                var flagImg = triggerFlagWrap.querySelector('img');
-                if (flagImg && countryCode) {
-                  flagImg.src = FLAG_CDN + countryCode.toLowerCase() + '.png';
-                  flagImg.style.display = '';
-                }
-              }
-              dd.querySelectorAll('.custom-country-select-item').forEach(function(i) { i.classList.remove('active'); });
-              item.classList.add('active');
-            }
-          }
-          if (typeof syncAllCompanyTaxBlocks === 'function') {
-            syncAllCompanyTaxBlocks(formEl);
-          }
-        }
-      }
-
-      function hideAllLists() {
-        formEl.querySelectorAll('.address-autocomplete-list').forEach(function(list) {
-          list.style.display = 'none';
-          list.innerHTML = '';
-        });
-      }
-
-      wrappers.forEach(function(wrap) {
-        var input = wrap.querySelector('input[data-field-type="address"]');
-        var list = wrap.querySelector('.address-autocomplete-list');
-        if (!input || !list) return;
-
-        function showSuggestions(features) {
-          list.innerHTML = '';
-          if (!features || features.length === 0) {
-            list.style.display = 'none';
-            return;
-          }
-          features.forEach(function(f) {
-            var p = f.properties || f || {};
-            var a = f.address || {};
-            var street = [
-              a.road || p.street,
-              a.house_number || p.housenumber
-            ].filter(Boolean).join(' ') || a.name || p.name || '';
-            var city = a.city || a.town || a.village || p.city || '';
-            var state = a.state || p.state || '';
-            var postcode = a.postcode || p.postcode || '';
-            var country = a.country || p.country || '';
-            var parts = [street, city, state, postcode, country].filter(Boolean);
-            var text = parts.join(', ');
-            var li = document.createElement('li');
-            li.setAttribute('role', 'option');
-            li.setAttribute('aria-selected', 'false');
-            li.textContent = text;
-            li.addEventListener('click', function() {
-              setFormAddress(f);
-              input.value = street;
-              hideAllLists();
-              input.focus();
-            });
-            list.appendChild(li);
-          });
-          list.style.display = 'block';
-        }
-
-        function fetchSuggestions(q) {
-          if (currentAbort) currentAbort.abort();
-          var query = (q || '').trim();
-          if (query.length < 2) {
-            hideAllLists();
-            return;
-          }
-          currentAbort = new AbortController();
-          var url = NOMINATIM_URL + '?q=' + encodeURIComponent(query) + '&format=json&addressdetails=1&limit=6';
-          fetch(url, {
-            signal: currentAbort.signal,
-            headers: {
-              'Accept-Language': (typeof locale !== 'undefined' && locale) ? locale : 'en',
-              'User-Agent': 'customer-approval-app'
-            }
-          })
-          .then(function(r) { return r.json(); })
-          .then(function(data) {
-            var features = Array.isArray(data) ? data : (data && data.features) ? data.features : [];
-            showSuggestions(features);
-          })
-          .catch(function(err) {
-            if (err.name !== 'AbortError') hideAllLists();
-          });
-        }
-
-        input.addEventListener('input', function() {
-          clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(function() {
-            fetchSuggestions(input.value);
-          }, DEBOUNCE_MS);
-        });
-
-        input.addEventListener('focus', function() {
-          if (list.children.length > 0) list.style.display = 'block';
-        });
-
-        input.addEventListener('blur', function() {
-          setTimeout(hideAllLists, 180);
-        });
-
-        input.addEventListener('keydown', function(e) {
-          var items = list.querySelectorAll('li');
-          if (e.key === 'Escape') {
-            hideAllLists();
-            return;
-          }
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
-          e.preventDefault();
-          if (items.length === 0) return;
-          var current = list.querySelector('li[aria-selected="true"]');
-          var idx = current ? Array.prototype.indexOf.call(items, current) : -1;
-          if (e.key === 'ArrowDown') {
-            idx = idx < items.length - 1 ? idx + 1 : 0;
-          } else if (e.key === 'ArrowUp') {
-            idx = idx <= 0 ? items.length - 1 : idx - 1;
-          } else if (e.key === 'Enter' && current) {
-            current.click();
-            return;
-          }
-          items.forEach(function(item, i) {
-            item.setAttribute('aria-selected', i === idx ? 'true' : 'false');
-          });
-          if (items[idx]) items[idx].scrollIntoView({ block: 'nearest' });
-        });
-      });
-
-      document.addEventListener('click', function(e) {
-        if (!e.target.closest('.address-autocomplete-wrap')) hideAllLists();
+        phoneInput.addEventListener('paste', function() { setTimeout(syncFromValue, 0); });
       });
     }
 
@@ -7018,41 +6662,39 @@
     function initPhoneAlreadyRegisteredCheck() {
       var phoneInput = form.querySelector('input[name="phone"], input[data-field-type="phone"]');
       var errorEl = document.getElementById('phone-field-error');
-      if (!phoneInput || !errorEl) return;
+      if (!phoneInput || !errorEl || phoneInput.getAttribute('data-approvefy-phone-check') === '1') return;
+      phoneInput.setAttribute('data-approvefy-phone-check', '1');
       var checkTimeout = null;
-      var PHONE_CHECK_DEBOUNCE_MS = 600;
+      var phoneCheckAbort = null;
+      function clearPhoneErr() {
+        errorEl.style.display = 'none';
+        errorEl.textContent = '';
+        phoneInput.removeAttribute('data-phone-taken');
+      }
       function doCheck() {
-        if (validatePhoneInput(phoneInput)) {
-          errorEl.style.display = 'none';
-          errorEl.textContent = '';
-          phoneInput.removeAttribute('data-phone-taken');
-          return;
-        }
+        if (validatePhoneInput(phoneInput)) { clearPhoneErr(); return; }
         var full = getFullPhoneValue();
-        if (!full || full.replace(/\D/g, '').length < 2) {
-          errorEl.style.display = 'none';
-          errorEl.textContent = '';
-          phoneInput.removeAttribute('data-phone-taken');
-          return;
-        }
+        if (!full || full.replace(/\D/g, '').length < 2) { clearPhoneErr(); return; }
         var shop = window.Shopify && window.Shopify.shop ? window.Shopify.shop : (typeof shopDomain !== 'undefined' ? shopDomain : '');
         if (!shop) { errorEl.style.display = 'none'; return; }
-        fetch('/apps/customer-approval/check-phone?shop=' + encodeURIComponent(shop) + '&phone=' + encodeURIComponent(full), { method: 'GET' })
+        if (phoneCheckAbort) phoneCheckAbort.abort();
+        phoneCheckAbort = typeof AbortController === 'function' ? new AbortController() : null;
+        fetch(approvefyAppProxyUrl('check-phone', '?shop=' + encodeURIComponent(shop) + '&phone=' + encodeURIComponent(full)), {
+          method: 'GET',
+          signal: phoneCheckAbort ? phoneCheckAbort.signal : undefined
+        })
           .then(function(r) { return r.json(); })
           .then(function(data) {
-            if (data.taken) {
+            if (data && data.taken) {
               errorEl.textContent = t('phoneAlreadyRegistered');
               errorEl.style.display = 'block';
               phoneInput.setAttribute('data-phone-taken', 'true');
             } else {
-              errorEl.style.display = 'none';
-              errorEl.textContent = '';
-              phoneInput.removeAttribute('data-phone-taken');
+              clearPhoneErr();
             }
           })
-          .catch(function() {
-            errorEl.style.display = 'none';
-            phoneInput.removeAttribute('data-phone-taken');
+          .catch(function(err) {
+            if (!err || err.name !== 'AbortError') clearPhoneErr();
           });
       }
       phoneInput.addEventListener('blur', function() {
@@ -7063,108 +6705,114 @@
           phoneInput.removeAttribute('data-phone-taken');
           return;
         }
-        if (checkTimeout) clearTimeout(checkTimeout);
-        checkTimeout = setTimeout(doCheck, PHONE_CHECK_DEBOUNCE_MS);
+        clearTimeout(checkTimeout);
+        checkTimeout = setTimeout(doCheck, 600);
       });
       phoneInput.addEventListener('input', function() {
-        errorEl.style.display = 'none';
-        errorEl.textContent = '';
-        phoneInput.removeAttribute('data-phone-taken');
-        if (checkTimeout) clearTimeout(checkTimeout);
-        checkTimeout = setTimeout(doCheck, PHONE_CHECK_DEBOUNCE_MS);
+        clearPhoneErr();
+        clearTimeout(checkTimeout);
+        checkTimeout = setTimeout(doCheck, 600);
+      });
+      approvefyInstance.addRenderCleanup(function () {
+        clearTimeout(checkTimeout);
+        if (phoneCheckAbort) phoneCheckAbort.abort();
+      });
+    }
+
+    function bindStopPropEvents(el, fn) {
+      ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(function (ev) {
+        el.addEventListener(ev, fn, ev === 'touchstart' ? { passive: true } : false);
+      });
+    }
+
+    function closeOpenDdByKind(kind, trigScope) {
+      document.querySelectorAll('.custom-' + kind + '-list.open').forEach(approvefyUnportDropdown);
+      (trigScope || document).querySelectorAll('.custom-' + kind + '-trigger.open').forEach(function (t) {
+        t.classList.remove('open');
+        t.setAttribute('aria-expanded', 'false');
+      });
+    }
+
+    function bindOutsideDdClick(kind) {
+      document.addEventListener('click', function (e) {
+        if (approvefyDropdownCloseGuardActive() || approvefyIsDropdownSearchTarget(e.target)) return;
+        if (!e.target.closest('.custom-' + kind + '-dropdown,.custom-' + kind + '-list')) {
+          closeOpenDdByKind(kind, document);
+        }
+      });
+    }
+
+    function bindDdTriggerInteractions(trigger, list, getItems, open, close, onConfirm, hasSearch) {
+      trigger.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (list.classList.contains('open')) close(false); else open();
+      });
+      trigger.addEventListener('keydown', function (e) {
+        var isOpen = list.classList.contains('open');
+        if (e.key === 'Escape') {
+          if (isOpen) { e.preventDefault(); close(true); }
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          var step = e.key === 'Home' ? 'first' : e.key === 'End' ? 'last' : (e.key === 'ArrowDown' ? 1 : -1);
+          if (!isOpen) open(); else moveKbListFocus(list, getItems(), step, trigger);
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (!isOpen) open(); else onConfirm();
+        } else if (e.key === 'Tab' && isOpen && !hasSearch) close(false);
       });
     }
 
     function initCustomSelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-select-dropdown');
-      function closeAllSelect() {
-        document.querySelectorAll('.custom-select-list.open').forEach(function(l) {
-          approvefyUnportDropdown(l);
-        });
-        form.querySelectorAll('.custom-select-trigger.open').forEach(function(t) {
-          t.classList.remove('open');
-          t.setAttribute('aria-expanded', 'false');
-        });
-      }
-      // Phase 13I: document/window listeners once per page (multi-form safe).
-      if (!window.__approvefySelectDropdownGlobalsBound) {
-        window.__approvefySelectDropdownGlobalsBound = true;
-        document.addEventListener('click', function(e) {
-          if (approvefyDropdownCloseGuardActive()) return;
-          if (approvefyIsDropdownSearchTarget(e.target)) return;
-          if (!e.target.closest('.custom-select-dropdown') &&
-              !e.target.closest('.custom-select-list')) {
-            document.querySelectorAll('.custom-select-list.open').forEach(function(l) {
-              approvefyUnportDropdown(l);
-            });
-            document.querySelectorAll('.custom-select-trigger.open').forEach(function(t) {
-              t.classList.remove('open');
-              t.setAttribute('aria-expanded', 'false');
-            });
-          }
-        });
-        window.addEventListener('resize', function() {
-          if (document.querySelector('.custom-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        });
-        window.addEventListener('scroll', function(e) {
-          if (approvefyDropdownCloseGuardActive()) {
-            approvefyRepositionOpenDropdowns();
-            return;
-          }
-          if (e.target && e.target.closest && e.target.closest('.custom-select-list')) return;
-          if (document.querySelector('.custom-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        }, true);
+      if (!dropdowns.length) return;
+      // Phase 13I: singleton document/window listeners once per block instance.
+      if (!approvefyInstanceGlobals.__approvefySelectDropdownGlobalsBound) {
+        approvefyInstanceGlobals.__approvefySelectDropdownGlobalsBound = true;
+        bindOutsideDdClick('select');
       }
       dropdowns.forEach(function(dd) {
+        if (dd.getAttribute('data-approvefy-dd-bound') === '1') return;
         var trigger = dd.querySelector('.custom-select-trigger');
         var list = dd.querySelector('.custom-select-list');
         var hidden = dd.querySelector('input[type="hidden"]');
         var triggerText = trigger && trigger.querySelector('.custom-select-trigger-text');
         if (!trigger || !list || !hidden || !triggerText) return;
+        dd.setAttribute('data-approvefy-dd-bound', '1');
+        if (hidden.value) setCustomSelectDropdownUI(dd, hidden.value, false);
+        function selectItems() { return Array.prototype.slice.call(list.querySelectorAll('.custom-select-item')); }
 
-        function close() {
+        function close(focusTrigger) {
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          trigger.removeAttribute('aria-activedescendant');
           trigger.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
           approvefyUnportDropdown(list);
+          if (focusTrigger) trigger.focus();
         }
 
         function open() {
-          closeAllSelect();
+          closeOpenDdByKind('select', form);
           approvefyArmDropdownCloseGuard(500);
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
+          var act = list.querySelector('.custom-select-item.active') || list.querySelector('.custom-select-item');
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          focusKbOption(act, trigger);
         }
 
-        trigger.addEventListener('click', function(e) {
-          e.preventDefault();
-          e.stopPropagation();
-          var isOpen = list.classList.contains('open');
-          if (isOpen) close(); else open();
-        });
-
-        trigger.addEventListener('keydown', function(e) {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            var isOpen = list.classList.contains('open');
-            if (isOpen) close(); else open();
-          }
-        });
+        bindDdTriggerInteractions(trigger, list, selectItems, open, close, function () {
+          var kb = list.querySelector('.custom-select-item.kb-focus');
+          if (kb) setCustomSelectDropdownUI(dd, kb.getAttribute('data-value'), true);
+          close(true);
+        }, false);
 
         list.querySelectorAll('.custom-select-item').forEach(function(item) {
           item.addEventListener('click', function(e) {
             e.preventDefault();
-            var val = item.getAttribute('data-value');
-            hidden.value = val;
-            triggerText.textContent = val;
-            triggerText.classList.remove('placeholder');
-            list.querySelectorAll('.custom-select-item').forEach(function(i) { i.classList.remove('active'); });
-            item.classList.add('active');
-            close();
+            setCustomSelectDropdownUI(dd, item.getAttribute('data-value'), true);
+            close(true);
           });
         });
       });
@@ -7172,154 +6820,115 @@
 
     function initCountrySelectDropdowns() {
       var dropdowns = form.querySelectorAll('.custom-country-select-dropdown');
-      function closeAll() {
-        document.querySelectorAll('.custom-country-select-list.open').forEach(function(l) {
-          approvefyUnportDropdown(l);
-        });
-        form.querySelectorAll('.custom-country-select-trigger.open').forEach(function(t) {
-          t.classList.remove('open');
-          t.setAttribute('aria-expanded', 'false');
-        });
-      }
-      // Phase 13I: bind document/window handlers once (avoids listener growth on re-init).
-      if (!window.__approvefyCountryDropdownGlobalsBound) {
-        window.__approvefyCountryDropdownGlobalsBound = true;
-        document.addEventListener('click', function(e) {
-          if (approvefyDropdownCloseGuardActive()) return;
-          if (approvefyIsDropdownSearchTarget(e.target)) return;
-          if (!e.target.closest('.custom-country-select-dropdown') &&
-              !e.target.closest('.custom-country-select-list')) {
-            document.querySelectorAll('.custom-country-select-list.open').forEach(function(l) {
-              approvefyUnportDropdown(l);
-            });
-            document.querySelectorAll('.custom-country-select-trigger.open').forEach(function(t) {
-              t.classList.remove('open');
-              t.setAttribute('aria-expanded', 'false');
-            });
-          }
-        });
-        window.addEventListener('resize', function() {
-          if (document.querySelector('.custom-country-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        });
-        window.addEventListener('scroll', function(e) {
-          if (approvefyDropdownCloseGuardActive() || approvefyDropdownSearchIsFocused()) {
-            approvefyRepositionOpenDropdowns();
-            return;
-          }
-          if (e.target && e.target.closest && e.target.closest('.custom-country-select-list')) return;
-          if (document.querySelector('.custom-country-select-list.open')) {
-            approvefyRepositionOpenDropdowns();
-          }
-        }, true);
+      if (!dropdowns.length) return;
+      if (!approvefyInstanceGlobals.__approvefyCountryDropdownGlobalsBound) {
+        approvefyInstanceGlobals.__approvefyCountryDropdownGlobalsBound = true;
+        bindOutsideDdClick('country-select');
       }
       dropdowns.forEach(function(dd) {
+        if (dd.getAttribute('data-approvefy-dd-bound') === '1') return;
         var trigger = dd.querySelector('.custom-country-select-trigger');
         var list = dd.querySelector('.custom-country-select-list');
         var listInner = dd.querySelector('.custom-country-select-list-inner');
         var searchInput = dd.querySelector('.custom-country-select-search');
         var noResults = dd.querySelector('.custom-country-select-no-results');
         var hidden = dd.querySelector('input[type="hidden"]');
+        if (trigger) {
+          var trigImg = trigger.querySelector('.custom-country-select-trigger-flag img');
+          if (trigImg) bindCountryFlagFallback(trigImg, hidden && hidden.value);
+        }
         if (!trigger || !list || !hidden) return;
+        dd.setAttribute('data-approvefy-dd-bound', '1');
+        list.querySelectorAll('.custom-country-select-flag').forEach(function (img) {
+          bindCountryFlagFallback(img, img.getAttribute('data-iso'));
+        });
+        if (hidden.value) setCountrySelectDropdownUI(dd, hidden.value, false);
+
+        function visibleCountryItems() {
+          return Array.prototype.slice.call((listInner || list).querySelectorAll('.custom-country-select-item')).filter(function (it) {
+            return it.getAttribute('data-filter-hidden') !== 'true';
+          });
+        }
 
         function filterList(query) {
           var q = (query || '').toLowerCase().trim();
-          var items = listInner ? listInner.querySelectorAll('.custom-country-select-item') : list.querySelectorAll('.custom-country-select-item');
+          var items = (listInner || list).querySelectorAll('.custom-country-select-item');
           var visibleCount = 0;
+          var firstVis = null;
           items.forEach(function(item) {
-            var searchText = item.getAttribute('data-search') || '';
-            var show = !q || searchText.indexOf(q) !== -1;
+            item.classList.remove('kb-focus');
+            var show = !q || (item.getAttribute('data-search') || '').indexOf(q) !== -1;
             item.setAttribute('data-filter-hidden', show ? 'false' : 'true');
-            if (show) visibleCount++;
+            if (show) { visibleCount++; if (!firstVis) firstVis = item; }
           });
+          if (q && firstVis) focusKbOption(firstVis, searchInput);
           if (noResults) noResults.classList.toggle('visible', visibleCount === 0);
         }
 
-        function close() {
+        function close(focusTrigger) {
+          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          trigger.removeAttribute('aria-activedescendant');
+          if (searchInput) searchInput.removeAttribute('aria-activedescendant');
           trigger.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
           approvefyUnportDropdown(list);
           if (searchInput) { searchInput.value = ''; filterList(''); }
+          if (focusTrigger) trigger.focus();
+        }
+
+        function selectCountryItem(item) {
+          if (!item || item.getAttribute('data-filter-hidden') === 'true') return;
+          setCountrySelectDropdownUI(dd, item.getAttribute('data-value'), true);
+          close(true);
+          syncAllCompanyTaxBlocks(form);
         }
 
         function open() {
-          closeAll();
+          closeOpenDdByKind('country-select', form);
           approvefyArmDropdownCloseGuard(500);
           trigger.classList.add('open');
           trigger.setAttribute('aria-expanded', 'true');
           if (searchInput) { searchInput.value = ''; filterList(''); }
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
-          // Autofocus opens the mobile keyboard and scrolls/resizes → instant close.
+          var act = list.querySelector('.custom-country-select-item.active') || list.querySelector('.custom-country-select-item');
+          if (act) {
+            focusKbOption(act, trigger);
+            if (act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+          }
           if (searchInput && !approvefyIsCoarsePointer()) searchInput.focus();
         }
 
-        trigger.addEventListener('click', function(e) {
-          e.preventDefault();
-          e.stopPropagation();
-          var isOpen = list.classList.contains('open');
-          if (isOpen) close(); else open();
-        });
+        function confirmFocusedCountry() {
+          selectCountryItem(list.querySelector('.custom-country-select-item.kb-focus:not([data-filter-hidden="true"])') || visibleCountryItems()[0]);
+        }
+
+        bindDdTriggerInteractions(trigger, list, visibleCountryItems, open, close, confirmFocusedCountry, !!searchInput);
 
         if (searchInput) {
-          var keepCountrySearchOpen = function (e) {
+          bindStopPropEvents(searchInput, function (e) {
             if (e) e.stopPropagation();
             approvefyArmDropdownCloseGuard(1200);
-          };
-          searchInput.addEventListener('pointerdown', keepCountrySearchOpen);
-          searchInput.addEventListener('touchstart', keepCountrySearchOpen, { passive: true });
-          searchInput.addEventListener('mousedown', keepCountrySearchOpen);
-          searchInput.addEventListener('click', keepCountrySearchOpen);
+          });
           searchInput.addEventListener('focus', function() {
             approvefyArmDropdownCloseGuard(1200);
             approvefyRepositionOpenDropdowns();
           });
           searchInput.addEventListener('input', function() { filterList(this.value); });
           searchInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') { close(); e.preventDefault(); }
+            if (e.key === 'Escape') { close(true); e.preventDefault(); }
+            else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              moveKbListFocus(list, visibleCountryItems(), e.key === 'ArrowDown' ? 1 : -1, searchInput);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              confirmFocusedCountry();
+            } else if (e.key === 'Tab') close(false);
           });
         }
 
-        list.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
-        list.addEventListener('touchstart', function(e) { e.stopPropagation(); }, { passive: true });
-        list.addEventListener('mousedown', function(e) { e.stopPropagation(); });
-        list.addEventListener('click', function(e) { e.stopPropagation(); });
-
-        var itemsContainer = listInner || list;
-        itemsContainer.querySelectorAll('.custom-country-select-item').forEach(function(item) {
-          item.addEventListener('click', function(e) {
-            e.preventDefault();
-            if (item.getAttribute('data-filter-hidden') === 'true') return;
-            var val = item.getAttribute('data-value');
-            var text = (item.getAttribute('data-name') || item.textContent || '').trim();
-            hidden.value = val || '';
-            var triggerTextEl = trigger.querySelector('.custom-country-select-trigger-text');
-            if (triggerTextEl) {
-              triggerTextEl.textContent = text || (t('selectCountry') || 'Select country');
-              triggerTextEl.classList.toggle('placeholder', !val);
-            }
-            var triggerFlagWrap = trigger.querySelector('.custom-country-select-trigger-flag');
-            if (triggerFlagWrap) {
-              var flagImg = triggerFlagWrap.querySelector('img');
-              if (flagImg && val) {
-                flagImg.src = FLAG_CDN + val.toLowerCase() + '.png';
-                flagImg.style.display = '';
-              } else if (flagImg) flagImg.style.display = 'none';
-            } else if (val) {
-              var wrap = document.createElement('span');
-              wrap.className = 'custom-country-select-trigger-flag';
-              var img = document.createElement('img');
-              img.src = FLAG_CDN + val.toLowerCase() + '.png';
-              img.alt = '';
-              img.setAttribute('role', 'presentation');
-              wrap.appendChild(img);
-              trigger.insertBefore(wrap, triggerTextEl);
-            }
-            list.querySelectorAll('.custom-country-select-item').forEach(function(i) { i.classList.remove('active'); });
-            item.classList.add('active');
-            close();
-            syncAllCompanyTaxBlocks(form);
-          });
+        bindStopPropEvents(list, function(e) { e.stopPropagation(); });
+        (listInner || list).querySelectorAll('.custom-country-select-item').forEach(function(item) {
+          item.addEventListener('click', function(e) { e.preventDefault(); selectCountryItem(item); });
         });
       });
     }
@@ -7343,7 +6952,12 @@
         cfg = { countries: [] };
       }
       var formEl = block.closest('form') || form;
-      var selected = readSelectedCountryCode(formEl);
+      var ctiCountryHid = block.querySelector('.company-tax-country-field input[type="hidden"]');
+      var selected = ctiCountryHid && ctiCountryHid.value
+        ? String(ctiCountryHid.value).trim().toUpperCase()
+        : readSelectedCountryCode(formEl);
+      var ctiZip = block.querySelector('input[name="zipCode"]');
+      if (ctiZip) toggleDynamicRequiredInput(ctiZip, !!(selected && (NO_POSTAL_ISO[selected] || CTI_OPT_POSTAL_ISO[selected])));
       var countries = Array.isArray(cfg.countries) ? cfg.countries : [];
       var match = null;
       for (var i = 0; i < countries.length; i++) {
@@ -7419,7 +7033,8 @@
 
     function initDatePickers() {
       var wraps = form.querySelectorAll('.custom-date-input-wrap');
-      var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      if (!wraps.length) return;
+      var monthNames = MONTH_NAMES_FULL.map(function (m) { return m.charAt(0).toUpperCase() + m.slice(1); });
       var openPicker = null;
 
       function closeAllPickers() {
@@ -7430,11 +7045,13 @@
       }
 
       wraps.forEach(function(wrap) {
+        if (wrap.getAttribute('data-approvefy-dp-bound') === '1') return;
         var input = wrap.querySelector('input[data-date-format]');
         var btn = wrap.querySelector('.custom-date-picker-btn');
         var pickerEl = wrap.querySelector('.custom-date-picker');
         var formatKey = wrap.getAttribute('data-date-format');
         if (!input || !pickerEl || !formatKey) return;
+        wrap.setAttribute('data-approvefy-dp-bound', '1');
 
         function getDisplayYearMonth() {
           var raw = (input.value && input.value.trim()) || '';
@@ -7456,43 +7073,40 @@
           var prevYear = month === 0 ? year - 1 : year;
           var prevLast = new Date(prevYear, prevMonth + 1, 0);
           var prevDays = prevLast.getDate();
+          function dpCell(other, y, m, d) {
+            return '<td class="custom-date-picker-day' + (other ? ' other-month' : '') + '"><button type="button" data-year="' + y + '" data-month="' + m + '" data-day="' + d + '">' + d + '</button></td>';
+          }
           var html = '<div class="custom-date-picker-header">' +
             '<button type="button" class="custom-date-picker-prev" aria-label="Previous month">&lsaquo;</button>' +
             '<span class="custom-date-picker-title">' + monthNames[month] + ' ' + year + '</span>' +
             '<button type="button" class="custom-date-picker-next" aria-label="Next month">&rsaquo;</button>' +
             '</div><table class="custom-date-picker-table"><thead><tr>' +
-            '<th scope="col">Su</th><th scope="col">Mo</th><th scope="col">Tu</th><th scope="col">We</th><th scope="col">Th</th><th scope="col">Fr</th><th scope="col">Sa</th>' +
+            ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(function(w) { return '<th scope="col">' + w + '</th>'; }).join('') +
             '</tr></thead><tbody><tr>';
           var dayCount = 0;
-          for (var i = 0; i < startDay; i++) {
-            var d = prevDays - startDay + i + 1;
-            html += '<td class="custom-date-picker-day other-month"><button type="button" data-year="' + prevYear + '" data-month="' + (prevMonth + 1) + '" data-day="' + d + '">' + d + '</button></td>';
-            dayCount++;
+          for (var i = 0; i < startDay; i++, dayCount++) {
+            html += dpCell(true, prevYear, prevMonth + 1, prevDays - startDay + i + 1);
           }
-          for (var dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+          for (var dayNum = 1; dayNum <= daysInMonth; dayNum++, dayCount++) {
             if (dayCount > 0 && dayCount % 7 === 0) html += '</tr><tr>';
-            html += '<td class="custom-date-picker-day"><button type="button" data-year="' + year + '" data-month="' + (month + 1) + '" data-day="' + dayNum + '">' + dayNum + '</button></td>';
-            dayCount++;
+            html += dpCell(false, year, month + 1, dayNum);
           }
-          var nextMonthStart = 1;
-          while (dayCount % 7 !== 0) {
-            html += '<td class="custom-date-picker-day other-month"><button type="button" data-year="' + (month === 11 ? year + 1 : year) + '" data-month="' + (month === 11 ? 1 : month + 2) + '" data-day="' + nextMonthStart + '">' + nextMonthStart + '</button></td>';
-            nextMonthStart++;
-            dayCount++;
+          for (var nextMonthStart = 1; dayCount % 7 !== 0; nextMonthStart++, dayCount++) {
+            html += dpCell(true, month === 11 ? year + 1 : year, month === 11 ? 1 : month + 2, nextMonthStart);
           }
           html += '</tr></tbody></table>';
           pickerEl.innerHTML = html;
 
-          pickerEl.querySelector('.custom-date-picker-prev').addEventListener('click', function(e) {
-            e.preventDefault();
-            if (month === 0) { month = 11; year--; } else month--;
-            renderCalendar(year, month);
-          });
-          pickerEl.querySelector('.custom-date-picker-next').addEventListener('click', function(e) {
-            e.preventDefault();
-            if (month === 11) { month = 0; year++; } else month++;
-            renderCalendar(year, month);
-          });
+          function shiftMonth(delta) {
+            return function(e) {
+              e.preventDefault();
+              month += delta;
+              if (month < 0) { month = 11; year--; } else if (month > 11) { month = 0; year++; }
+              renderCalendar(year, month);
+            };
+          }
+          pickerEl.querySelector('.custom-date-picker-prev').addEventListener('click', shiftMonth(-1));
+          pickerEl.querySelector('.custom-date-picker-next').addEventListener('click', shiftMonth(1));
 
           pickerEl.querySelectorAll('.custom-date-picker-day button').forEach(function(bt) {
             bt.addEventListener('click', function(e) {
@@ -7504,6 +7118,7 @@
               var dStr = d < 10 ? '0' + d : String(d);
               var iso = y + '-' + mStr + '-' + dStr;
               input.value = formatDateToDisplay(iso, formatKey);
+              emitHiddenFieldEvents(input, form);
               pickerEl.style.display = 'none';
               openPicker = null;
               input.focus();
@@ -7528,15 +7143,15 @@
         input.addEventListener('click', function() { showPicker(); });
       });
 
-      document.addEventListener('click', function(e) {
+      approvefyInstance.listenRenderDocument('click', function(e) {
         if (openPicker && !openPicker.contains(e.target)) closeAllPickers();
       });
-      document.addEventListener('keydown', function(e) {
+      approvefyInstance.listenRenderDocument('keydown', function(e) {
         if (e.key === 'Escape') closeAllPickers();
       });
     }
 
-    /** Upgrade legacy custom phone dropdown markup to native <select> without rebuilding the form. */
+    /** Ensure Liquid phone fields have a complete native <select> without rebuilding the form. */
     function hydrateLiquidPhoneCountrySelects() {
       form.querySelectorAll('.custom-phone-wrapper').forEach(function(wrapper, idx) {
         var phoneField = wrapper.closest('[data-approvefy-phone-field], .custom-phone-field');
@@ -7548,32 +7163,23 @@
           phoneField.appendChild(wrapper);
         }
         var existing = wrapper.querySelector('select[data-approvefy-phone-country], select.custom-phone-country-select');
-        var tel = wrapper.querySelector('input[type="tel"], input[name="phone"], input[data-field-type="phone"]');
-        var legacyShell = wrapper.querySelector('.custom-phone-country-dropdown');
-        var legacyPanel = phoneField.querySelector('.custom-phone-country-panel, .custom-phone-country-list');
-        var noscriptNative = phoneField.querySelector('noscript');
-        if (legacyPanel && legacyPanel.parentNode) legacyPanel.parentNode.removeChild(legacyPanel);
-        if (noscriptNative && noscriptNative.parentNode) noscriptNative.parentNode.removeChild(noscriptNative);
         if (existing && existing.options && existing.options.length > 1) {
           return;
         }
+        var tel = wrapper.querySelector('input[type="tel"], input[name="phone"], input[data-field-type="phone"]');
         var defaultCountry =
+          (existing && existing.value) ||
           (tel && tel.getAttribute('data-phone-country')) ||
-          (legacyShell && legacyShell.getAttribute('data-default-country')) ||
           shopCountryCode ||
           'US';
         var uniqueId =
           (existing && existing.getAttribute('data-unique')) ||
-          (legacyShell && legacyShell.getAttribute('data-unique')) ||
           'phone-cc-liquid-' + idx;
         var labelEl = phoneField.parentElement && phoneField.parentElement.querySelector('label');
         var built = buildPhoneNativeSelectHTML(defaultCountry, uniqueId, labelEl ? labelEl.textContent : '');
         var tmp = document.createElement('div');
         tmp.innerHTML = built.html;
-        if (legacyShell && legacyShell.parentNode === wrapper) {
-          while (tmp.firstChild) wrapper.insertBefore(tmp.firstChild, legacyShell);
-          wrapper.removeChild(legacyShell);
-        } else if (existing) {
+        if (existing) {
           while (tmp.firstChild) wrapper.insertBefore(tmp.firstChild, existing);
           wrapper.removeChild(existing);
           var oldDial = wrapper.querySelectorAll('input[name="phoneCountryCode"]');
@@ -7588,6 +7194,69 @@
       });
     }
 
+    function findMatchingCfgField(cfgFields, type, fKey, name) {
+      for (var i = 0; i < cfgFields.length; i++) {
+        var cf = cfgFields[i];
+        if (cf && String(cf.type || '').toLowerCase() === type && (getConditionalFieldKey(cf) === fKey || getFieldName(cf, i) === name)) return cf;
+      }
+      return null;
+    }
+
+    function hydrateLiquidCountrySelects() {
+      var cfgFields = (config && Array.isArray(config.fields)) ? config.fields : [];
+      form.querySelectorAll('.custom-country-select-dropdown').forEach(function (dd) {
+        if (dd.querySelector('.custom-country-select-list') || dd.getAttribute('data-single-option') === 'true') return;
+        var hidden = dd.querySelector('input[type="hidden"]');
+        var trigger = dd.querySelector('.custom-country-select-trigger');
+        if (!hidden || !trigger) return;
+        var wrap = dd.closest('.custom-form-field');
+        var fieldSpec = findMatchingCfgField(cfgFields, 'country', wrap && wrap.getAttribute('data-field-key'), hidden.name) || {
+          type: 'country',
+          showAllCountries: dd.getAttribute('data-show-all-countries') === 'true',
+          phoneCountryCode: dd.getAttribute('data-default-country') || ''
+        };
+        var opts = getCountryOptionsForAddressField(fieldSpec);
+        var curVal = String(hidden.value || '').trim().toUpperCase();
+        var selCp = curVal ? { c: curVal } : (!form._approvefyUserTouched ? pickDefaultCountryForField(fieldSpec) : null);
+        var selIso = selCp ? selCp.c : '';
+        if (opts.length <= 1) {
+          dd.setAttribute('data-single-option', 'true');
+          ['tabindex', 'role', 'aria-expanded', 'aria-haspopup'].forEach(function (a) { trigger.removeAttribute(a); });
+          var chev = trigger.querySelector('.custom-dropdown-chevron');
+          if (chev) chev.remove();
+        } else {
+          var panel = document.createElement('div');
+          panel.className = 'custom-country-select-list custom-dropdown-panel';
+          panel.setAttribute('role', 'listbox');
+          panel.innerHTML = buildCountryPanelInnerHtml(opts, selIso);
+          dd.insertBefore(panel, hidden);
+        }
+        if (!curVal && selIso) hidden.setAttribute('data-initial-value', selIso);
+        if (curVal || selIso) setCountrySelectDropdownUI(dd, curVal || selIso, false);
+      });
+    }
+
+    function hydrateLiquidDateFields() {
+      var cfgFields = (config && Array.isArray(config.fields)) ? config.fields : [];
+      if (!cfgFields.length) return;
+      form.querySelectorAll('input[data-field-type="date"]:not([data-date-format])').forEach(function (inp, dIdx) {
+        var wrap = inp.closest('.custom-form-field');
+        var matched = findMatchingCfgField(cfgFields, 'date', wrap && wrap.getAttribute('data-field-key'), inp.name);
+        if (!matched || !matched.dateFormat || inp.closest('.custom-date-input-wrap')) return;
+        var fmt = matched.dateFormat;
+        inp.setAttribute('data-date-format', fmt);
+        inp.setAttribute('autocomplete', 'off');
+        if (!matched.placeholderEmpty && !matched.placeholder) inp.placeholder = DATE_FORMAT_PLACEHOLDERS[fmt] || 'YYYY-MM-DD';
+        var dWrap = document.createElement('div');
+        dWrap.className = 'custom-date-input-wrap';
+        dWrap.id = (form.id || 'afy') + '-dw-' + dIdx;
+        dWrap.setAttribute('data-date-format', fmt);
+        inp.parentNode.insertBefore(dWrap, inp);
+        dWrap.appendChild(inp);
+        dWrap.insertAdjacentHTML('beforeend', buildDatePickerTailHtml());
+      });
+    }
+
     function runApprovefyFieldEnhancements() {
       if (typeof form._approvefyPhoneCleanup === 'function') {
         try { form._approvefyPhoneCleanup(); } catch (ePhoneClean) { void ePhoneClean; }
@@ -7595,15 +7264,23 @@
       if (form.querySelector('.custom-file-upload-zone')) {
         initFileUploadZones();
       }
-      hydrateLiquidPhoneCountrySelects();
-      initPhoneCountrySelects();
-      initPhoneInputSyncCountryCode();
-      initAddressAutocomplete(form);
-      initPhoneAlreadyRegisteredCheck();
+      if (form.querySelector('[data-approvefy-phone-field], .custom-phone-field, input[data-field-type="phone"], input[name="phone"]')) {
+        hydrateLiquidPhoneCountrySelects();
+        initPhoneCountrySelects();
+        initPhoneInputSyncCountryCode();
+        initPhoneAlreadyRegisteredCheck();
+      }
+      hydrateLiquidCountrySelects();
+      hydrateLiquidDateFields();
       initCustomSelectDropdowns();
       initCountrySelectDropdowns();
       initDatePickers();
       initCompanyTaxInformation(form);
+      var initCountry = readSelectedCountryCode(form);
+      if (initCountry) syncAddressFieldsForCountry(form, initCountry, false);
+      try {
+        if (config && Array.isArray(config.fields)) applyConditionalVisibility(form, config.fields);
+      } catch (eCondSync) { void eCondSync; }
     }
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(function () {
@@ -7637,8 +7314,13 @@
       void eAnalyticsInit;
     }
     
+    if (form.getAttribute('data-approvefy-submit-bound') === '1') {
+      return;
+    }
+    form.setAttribute('data-approvefy-submit-bound', '1');
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (form._approvefySubmitInFlight) return;
 
       if (isShopifyDesignMode()) {
         showMessage(
@@ -7651,7 +7333,7 @@
       if (config && config.registrationClosed) {
         var limitMsg =
           (typeof config.registrationClosedMessage === 'string' && config.registrationClosedMessage.trim()) ||
-          'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+          PLAN_LIMIT_DEFAULT_MSG;
         showMessage(limitMsg, 'warning');
         return;
       }
@@ -7659,44 +7341,9 @@
       hideGlobalFormMessage();
       clearAllInlineFieldErrors(form);
 
-      var requiredMsg = t('fieldRequired');
-      if (!requiredMsg || requiredMsg === 'fieldRequired') requiredMsg = 'This field is required.';
+      var requiredMsg = tOr('fieldRequired', 'This field is required.');
       form.querySelectorAll('.custom-phone-error').forEach(function(el) { el.style.display = 'none'; el.textContent = ''; });
-
-      var requiredInputs = form.querySelectorAll('input[required]:not([type="hidden"]), textarea[required]');
-      for (var ri = 0; ri < requiredInputs.length; ri++) {
-        var inp = requiredInputs[ri];
-        var val = (inp.value && inp.value.trim()) || '';
-        if (!val) {
-          displayInlineFieldError(inp, requiredMsg);
-          return;
-        }
-      }
-      var requiredHidden = form.querySelectorAll('input[type="hidden"][required]');
-      for (var rh = 0; rh < requiredHidden.length; rh++) {
-        var hid = requiredHidden[rh];
-        var hVal = (hid.value && hid.value.trim()) || '';
-        if (!hVal) {
-          var trigger = hid.closest('.custom-form-field');
-          var focusEl = trigger ? trigger.querySelector('[tabindex="0"]') : null;
-          if (focusEl) {
-            displayInlineFieldError(focusEl, requiredMsg);
-          } else {
-            displayInlineFieldError(hid, requiredMsg);
-          }
-          return;
-        }
-      }
-      var radioGroups = form.querySelectorAll('input[type="radio"][required]');
-      for (var rg = 0; rg < radioGroups.length; rg++) {
-        var r = radioGroups[rg];
-        var name = r.getAttribute('name');
-        var checked = form.querySelector('input[type="radio"][name="' + name.replace(/"/g, '\\"') + '"]:checked');
-        if (!checked) {
-          displayInlineFieldError(r, requiredMsg);
-          return;
-        }
-      }
+      if (!validateScopeRequiredInputs(form, requiredMsg)) return;
 
       var emailInputForValidation = form.querySelector('input[name="email"]');
       var emailWrap = emailInputForValidation ? emailInputForValidation.closest('.custom-form-field') : null;
@@ -7706,9 +7353,8 @@
         var hiddenEmailInput = form.querySelector('input[type="hidden"][name="email"]');
         emailValueForValidation = hiddenEmailInput ? (hiddenEmailInput.value || '') : '';
       }
-      if (emailValueForValidation && !isValidEmailAddress(emailValueForValidation)) {
-        var invalidEmailMsg = t('invalidEmailFormat');
-        if (!invalidEmailMsg || invalidEmailMsg === 'invalidEmailFormat') invalidEmailMsg = 'Please enter a valid email address.';
+      if (emailValueForValidation && !isApprovefyValidEmailSyntax(emailValueForValidation)) {
+        var invalidEmailMsg = tOr('invalidEmailFormat', 'Please enter a valid email address.');
         if (emailErrEl) {
           emailErrEl.textContent = invalidEmailMsg;
           emailErrEl.style.display = 'block';
@@ -7720,11 +7366,7 @@
       }
 
       if (approvefyHasBlockingUploads()) {
-        var blockMsg = t('uploadIncompleteBlock');
-        if (!blockMsg || blockMsg === 'uploadIncompleteBlock') {
-          blockMsg = 'Please wait for file uploads to finish before submitting.';
-        }
-        showMessage(blockMsg, 'error');
+        showMessage(tOr('uploadIncompleteBlock', 'Please wait for file uploads to finish before submitting.'), 'error');
         return;
       }
 
@@ -7738,8 +7380,7 @@
         var value = fileDataMap[fieldName];
         var isEmpty = approvefyFileFieldValueEmpty(value);
         if (isRequired && isEmpty) {
-          var reqMsg = t('fileRequired');
-          if (errorDiv) { errorDiv.textContent = (reqMsg && reqMsg !== 'fileRequired') ? reqMsg : 'This file is required.'; errorDiv.style.display = 'block'; }
+          if (errorDiv) { errorDiv.textContent = tOr('fileRequired', 'This file is required.'); errorDiv.style.display = 'block'; }
           fileError = true;
         }
       });
@@ -7748,95 +7389,55 @@
       var dateFormatInputsCheck = form.querySelectorAll('input[data-date-format]');
       for (var di = 0; di < dateFormatInputsCheck.length; di++) {
         var dateInp = dateFormatInputsCheck[di];
+        if (isCondSkippedEl(dateInp)) continue;
         var rawVal = (dateInp.value && dateInp.value.trim()) || '';
-        if (rawVal) {
-          var fmt = dateInp.getAttribute('data-date-format');
-          if (!parseDateByFormat(rawVal, fmt)) {
-            var dateErrMsg = t('invalidDateFormat');
-            if (!dateErrMsg || dateErrMsg === 'invalidDateFormat') dateErrMsg = 'Please enter the date in the correct format.';
-            if (!displayInlineFieldError(dateInp, dateErrMsg)) {
-              showMessage(dateErrMsg, 'error');
-            }
+        if (rawVal && !parseDateByFormat(rawVal, dateInp.getAttribute('data-date-format'))) {
+          var dateErrMsg = tOr('invalidDateFormat', 'Please enter the date in the correct format.');
+          if (!displayInlineFieldError(dateInp, dateErrMsg)) showMessage(dateErrMsg, 'error');
+          return;
+        }
+      }
+
+      if (showTextFormatErrorNearField(form, config && config.fields, null)) return;
+      if (showAdvancedValidationErrorNearField(form, config && config.fields, null)) return;
+
+      form.querySelectorAll('.custom-checkbox-error').forEach(function(el) { el.style.display = 'none'; el.textContent = ''; });
+      if (!validateScopeCheckboxGroups(form)) return;
+
+      var zipInput = form.querySelector('input[name="zipCode"]');
+      if (zipInput && !isCondSkippedEl(zipInput)) {
+        var rawZip = (zipInput.value && zipInput.value.trim()) || '';
+        if (rawZip) {
+          var countryCode = readSelectedCountryCode(form) || String(shopCountryCode || '').toUpperCase();
+          var zipErrMsg = '';
+          if (countryCode === 'LK' && rawZip.replace(/\D/g, '').length !== 5) zipErrMsg = 'Postal code must be 5 digits.';
+          else if (countryCode === 'US' && !/^\d{5}(-\d{4})?$/.test(rawZip)) zipErrMsg = 'Enter a valid US ZIP code (e.g. 90210).';
+          else if (countryCode === 'CA' && !/^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d$/i.test(rawZip)) zipErrMsg = 'Enter a valid Canadian postal code.';
+          else if (countryCode === 'IE' && !/^(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ -]?[0-9AC-FHKNPRTV-Y]{4}$/i.test(rawZip)) zipErrMsg = 'Enter a valid Irish Eircode (e.g. D02 X285).';
+          else if (!advMatchFormat(rawZip, 'postal_code')) zipErrMsg = 'Enter a valid postal code.';
+          if (zipErrMsg) {
+            if (!displayInlineFieldError(zipInput, zipErrMsg)) showMessage(zipErrMsg, 'error');
             return;
           }
         }
       }
 
-      if (showTextFormatErrorNearField(form, config && config.fields, null)) {
-        return;
-      }
-
-      if (showAdvancedValidationErrorNearField(form, config && config.fields, null)) {
-        return;
-      }
-
-      form.querySelectorAll('.custom-checkbox-error').forEach(function(el) { el.style.display = 'none'; el.textContent = ''; });
-      var checkboxGroups = form.querySelectorAll('.custom-options-group[data-min-required]');
-      for (var cg = 0; cg < checkboxGroups.length; cg++) {
-        var group = checkboxGroups[cg];
-        var minRequired = parseInt(group.getAttribute('data-min-required'), 10) || 0;
-        if (minRequired < 1) continue;
-        var checkedCount = group.querySelectorAll('input[type="checkbox"]:checked').length;
-        if (checkedCount < minRequired) {
-          var label = group.getAttribute('data-field-label') || t('thisField');
-          var msgKey = t('checkboxMinRequired');
-          var cbMsg = (msgKey && msgKey !== 'checkboxMinRequired') ? msgKey : 'Please select at least {min} option(s) for "{label}".';
-          cbMsg = cbMsg.replace('{min}', String(minRequired)).replace('{label}', label);
-          var fieldWrap = group.closest('.custom-form-field');
-          var cbErrEl = fieldWrap ? fieldWrap.querySelector('.custom-checkbox-error') : null;
-          if (cbErrEl) {
-            cbErrEl.textContent = cbMsg;
-            cbErrEl.style.display = 'block';
-          } else {
-            showMessage(cbMsg, 'error');
-          }
-          var firstCb = group.querySelector('input[type="checkbox"]');
-          if (firstCb) firstCb.focus();
-          return;
-        }
-      }
-
-      // Zip / Postal Code validation (country-specific)
-      var zipInput = form.querySelector('input[name="zipCode"]');
-      if (zipInput) {
-        var rawZip = (zipInput.value && zipInput.value.trim()) || '';
-        if (rawZip) {
-          var countrySelectEl = form.querySelector('select[name="country"]');
-          var countryHiddenEl = form.querySelector('.custom-country-select-dropdown input[name="country"]');
-          var countryCode = (countryHiddenEl && countryHiddenEl.value) || (countrySelectEl && countrySelectEl.value) || (typeof shopCountryCode !== 'undefined' ? shopCountryCode : '');
-          countryCode = (countryCode || '').toUpperCase();
-
-          // For Sri Lanka (LK) require exactly 5 numeric digits
-          if (countryCode === 'LK') {
-            var zipDigits = rawZip.replace(/\D/g, '');
-            if (zipDigits.length !== 5) {
-              var zipMsg = 'Postal code must be 5 digits.';
-              if (!displayInlineFieldError(zipInput, zipMsg)) {
-                showMessage(zipMsg, 'error');
-              }
-              return;
-            }
-          }
-        }
-      }
-
       var phoneInput = form.querySelector('input[name="phone"], input[data-field-type="phone"]');
-      if (phoneInput) {
-        var phoneIsRequired = phoneInput.hasAttribute('required');
-        var phoneFmtErr = validatePhoneInputRequired(phoneInput, phoneIsRequired);
-        if (phoneFmtErr) {
-          showPhoneValidationError(phoneInput, phoneFmtErr);
+      if (phoneInput && !isCondSkippedEl(phoneInput)) {
+        var phoneFmtErr = validatePhoneInputRequired(phoneInput, phoneInput.hasAttribute('required'));
+        if (phoneFmtErr) { showPhoneValidationError(phoneInput, phoneFmtErr); return; }
+        if (phoneInput.getAttribute('data-phone-taken') === 'true') {
+          var phWrap = phoneInput.closest('.custom-form-field');
+          var phoneErr = document.getElementById('phone-field-error') || (phWrap && phWrap.querySelector('.custom-phone-error'));
+          var phoneMsg = t('phoneAlreadyRegistered');
+          if (phoneErr) { phoneErr.style.display = 'block'; phoneErr.textContent = (phoneMsg && phoneMsg !== 'phoneAlreadyRegistered') ? phoneMsg : 'This phone number is already registered. Please use a different number.'; }
+          phoneInput.focus();
           return;
         }
-      }
-      if (phoneInput && phoneInput.getAttribute('data-phone-taken') === 'true') {
-        var phoneErr = document.getElementById('phone-field-error');
-        var phoneMsg = t('phoneAlreadyRegistered');
-        if (phoneErr) { phoneErr.style.display = 'block'; phoneErr.textContent = (phoneMsg && phoneMsg !== 'phoneAlreadyRegistered') ? phoneMsg : 'This phone number is already registered. Please use a different number.'; }
-        phoneInput.focus();
-        return;
       }
       
+      if (form._approvefySubmitInFlight) return;
+      form._approvefySubmitInFlight = true;
       submitBtn.disabled = true;
       btnText.style.display = 'none';
       btnLoading.style.display = 'inline-flex';
@@ -7930,7 +7531,7 @@
 
         const shop = window.Shopify?.shop || (cfg.shop || '');
         
-        const response = await fetch(`/apps/customer-approval/register?shop=${shop}`, {
+        const response = await fetch(approvefyAppProxyUrl('register', '?shop=' + encodeURIComponent(shop)), {
           method: 'POST',
           body: formData
         });
@@ -7939,11 +7540,22 @@
         try {
           data = await response.json();
         } catch (_) {
-          var invResp = t('invalidResponse');
-          data = { error: (invResp && invResp !== 'invalidResponse') ? invResp : 'Invalid response from server' };
+          data = { error: tOr('invalidResponse', 'Invalid response from server') };
         }
         
-        var okSuccess = response.ok && (data.success === true || data.success === 'true');
+        var persistedRegistrationId =
+          data && data.registrationId != null ? String(data.registrationId).trim() : '';
+        if (
+          response.ok &&
+          (data.success === true || data.success === 'true') &&
+          !persistedRegistrationId
+        ) {
+          data.error = 'registration_save_failed';
+        }
+        var okSuccess =
+          response.ok &&
+          (data.success === true || data.success === 'true') &&
+          persistedRegistrationId.length > 0;
         if (okSuccess) {
           // First-sign-in form: honor Shopify's absolute continue URL when present.
           var shopifyContinue =
@@ -7971,10 +7583,8 @@
             (typeof data.successMessage === 'string' && data.successMessage.trim()) ||
             (typeof data.message === 'string' && data.message.trim()) ||
             '';
-          var trOk = t('success_message');
-          if (!trOk || trOk === 'success_message') trOk = '';
-          var trReg = t('registrationSuccess');
-          if (!trReg || trReg === 'registrationSuccess') trReg = '';
+          var trOk = tOr('success_message', '');
+          var trReg = tOr('registrationSuccess', '');
           var successMsg = serverLine || trOk || trReg || 'Registration successful!';
           var isAutoApproved = data.approved === true || data.approvalMode === 'auto';
           // Hide all fields / tabs / submit and show a large success card only.
@@ -8003,15 +7613,12 @@
           var isApprovalRemovedContactSupport =
             rawTrim === 'email_approval_removed_contact_support';
           var isPlanLimitReached = rawTrim === 'plan_limit_reached';
+          var isFormNotFound = rawTrim === 'form_not_found';
           var errMsg = '';
           var useHtmlMessage = false;
           if (rawTrim) {
             if (isPendingDuplicate) {
-              var penDup = t('emailAlreadyPendingRegistration');
-              errMsg =
-                penDup && penDup !== 'emailAlreadyPendingRegistration'
-                  ? penDup
-                  : 'This customer is already registered. Approval is pending.';
+              errMsg = tOr('emailAlreadyPendingRegistration', 'This customer is already registered. Approval is pending.');
             } else if (isRejectedRegistration) {
               errMsg = buildRejectedRegistrationMessageHtml();
               useHtmlMessage = true;
@@ -8021,15 +7628,14 @@
             } else if (isPlanLimitReached) {
               errMsg =
                 (typeof data.message === 'string' && data.message.trim()) ||
-                'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+                PLAN_LIMIT_DEFAULT_MSG;
+            } else if (isFormNotFound) {
+              errMsg = t('formUnavailable');
             } else {
               errMsg = translateError(rawTrim);
             }
           } else {
-            errMsg =
-              t('registrationFailed') !== 'registrationFailed'
-                ? t('registrationFailed')
-                : 'Registration failed. Please try again.';
+            errMsg = tOr('registrationFailed', 'Registration failed. Please try again.');
           }
           if (cfg.customerLoggedIn && isPendingDuplicate) {
             setLoggedInPendingSubmittedSession();
@@ -8044,9 +7650,9 @@
           }
         }
       } catch (error) {
-        var errOccurred = t('errorOccurred');
-        showMessage((errOccurred && errOccurred !== 'errorOccurred' ? errOccurred : 'An error occurred. Please try again.') + ' ' + (error.message || ''), 'error');
+        showMessage(tOr('errorOccurred', 'An error occurred. Please try again.') + ' ' + (error.message || ''), 'error');
       } finally {
+        if (!registrationSucceeded) form._approvefySubmitInFlight = false;
         if (submitBtn) {
           submitBtn.disabled = !!registrationSucceeded;
         }
@@ -8055,32 +7661,25 @@
       }
     });
     
-    function showMessage(msg, type) {
+    function renderMessage(content, type, asHtml) {
       var el = messageDiv && messageDiv.isConnected ? messageDiv : document.getElementById('custom-message');
-      if (!el) {
-        console.warn('[Approvefy] Missing #custom-message; cannot show message.');
-        return;
-      }
-      el.textContent = msg;
+      if (!el) return;
+      if (asHtml) el.innerHTML = content;
+      else el.textContent = content;
       el.className = 'custom-message ' + (type || 'error');
       el.style.display = 'block';
     }
-
+    function showMessage(msg, type) {
+      renderMessage(msg, type, false);
+    }
     function showMessageHtml(html, type) {
-      var el = messageDiv && messageDiv.isConnected ? messageDiv : document.getElementById('custom-message');
-      if (!el) {
-        console.warn('[Approvefy] Missing #custom-message; cannot show message.');
-        return;
-      }
-      el.innerHTML = html;
-      el.className = 'custom-message ' + (type || 'error');
-      el.style.display = 'block';
+      renderMessage(html, type, true);
     }
 
     if (config && config.registrationClosed) {
       var planClosedMsg =
         (typeof config.registrationClosedMessage === 'string' && config.registrationClosedMessage.trim()) ||
-        'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
+        PLAN_LIMIT_DEFAULT_MSG;
       showMessage(planClosedMsg, 'warning');
       if (submitBtn) {
         submitBtn.disabled = true;
@@ -8089,35 +7688,189 @@
     }
   }
 
+  return {
+    root: instanceRoot || null,
+    primary: !!isPrimaryInstance,
+    reinit: function () {
+      var block = document.querySelector('[data-approvefy-registration-block]');
+      if (block) block.removeAttribute('data-approvefy-mounted');
+      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+      return init(shop);
+    },
+    dispose: function () {
+      // Bumping both sequences makes every pending init / config continuation of this block a no-op.
+      approvefyInitSeq++;
+      localeConfigRequestId++;
+      try {
+        if (approvefyConfigAbort) approvefyConfigAbort.abort();
+      } catch (eAbortDispose) {
+        void eAbortDispose;
+      }
+      if (approvefyRevalidateTimer) clearTimeout(approvefyRevalidateTimer);
+      approvefyRevalidateTimer = 0;
+      // Open dropdown panels are ported to <body>; drop the ones whose home was inside this block.
+      if (instanceRoot) {
+        document.querySelectorAll('.approvefy-dropdown-ported').forEach(function (list) {
+          var home = list._approvefyHome;
+          if (home && home.parent && instanceRoot.contains(home.parent) && list.parentNode) {
+            list.parentNode.removeChild(list);
+          }
+        });
+      }
+      approvefyInstance.resetRenderListeners();
+      approvefyInstance.cleanups.splice(0).forEach(function (cleanup) {
+        try {
+          cleanup();
+        } catch (eCleanup) {
+          void eCleanup;
+        }
+      });
+    },
+  };
+  }
+
+  /** Live runtime instances: one per Registration Form block, or one page-level instance. */
+  var approvefyInstances = [];
+  var approvefyInstanceSeq = 0;
+
+  function approvefyRuntimeAllowed() {
+    if (!window.__APPROVEFY_APP_EMBED_ENABLED) return false;
+    if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return false;
+    if (window.__approvefyRegistrationAssetsEnabled === false) return false;
+    return hasApprovefyMountOrRegisterPage();
+  }
+
+  function approvefyIsAccountRegisterPath() {
+    return String(window.location.pathname || '').toLowerCase().indexOf('/account/register') !== -1;
+  }
+
+  function disposeApprovefyInstance(inst) {
+    try {
+      inst.dispose();
+    } catch (eDispose) {
+      void eDispose;
+    }
+    if (inst.root && inst.root.__approvefyRuntimeInstance === inst) inst.root.__approvefyRuntimeInstance = null;
+  }
+
+  function pruneApprovefyInstances(shouldDispose) {
+    approvefyInstances = approvefyInstances.filter(function (inst) {
+      var drop = (inst.root && !inst.root.isConnected) || (shouldDispose && shouldDispose(inst));
+      if (drop) disposeApprovefyInstance(inst);
+      return !drop;
+    });
+  }
+
+  function showApprovefyBlockFallback(block) {
+    try {
+      var loading = block && block.querySelector('[data-approvefy-eligibility-loading]');
+      if (loading) loading.setAttribute('hidden', 'hidden');
+      var fallback = block && block.querySelector('[data-approvefy-eligibility-fallback]');
+      if (fallback) fallback.removeAttribute('hidden');
+    } catch (eBlockFallback) {
+      void eBlockFallback;
+    }
+  }
+
+  function bootApprovefyInstance(root) {
+    var hasPrimary = approvefyInstances.some(function (inst) {
+      return inst.primary;
+    });
+    var inst = bootApprovefyRegistrationRuntime(root, root ? 'afy' + ++approvefyInstanceSeq : '', !hasPrimary);
+    approvefyInstances.push(inst);
+    if (root) root.__approvefyRuntimeInstance = inst;
+    return inst;
+  }
+
+  /** Boots every unmounted block (or the page-level instance) and disposes instances whose block is gone. */
+  function mountApprovefyRegistrationInstances() {
+    pruneApprovefyInstances(null);
+    var blocks = Array.prototype.slice.call(document.querySelectorAll('[data-approvefy-registration-block]'));
+    // /account/register: the app embed renders one page-level form and hides section blocks.
+    if (approvefyIsAccountRegisterPath() || !blocks.length) {
+      if (!approvefyInstances.length) bootApprovefyInstance(null);
+      return { booted: 1, failed: 0 };
+    }
+    pruneApprovefyInstances(function (inst) {
+      return !inst.root;
+    });
+    var booted = 0;
+    var failed = 0;
+    blocks.forEach(function (block) {
+      var existing = block.__approvefyRuntimeInstance;
+      if (existing && approvefyInstances.indexOf(existing) !== -1) return;
+      try {
+        bootApprovefyInstance(block);
+        booted++;
+      } catch (eBlockBoot) {
+        failed++;
+        showApprovefyBlockFallback(block);
+      }
+    });
+    return { booted: booted, failed: failed };
+  }
+
   var approvefyDesignMountTimer = null;
   function scheduleDesignPreviewInit() {
     clearTimeout(approvefyDesignMountTimer);
     approvefyDesignMountTimer = setTimeout(function () {
-      var pendingMount = document.querySelector(
-        '[data-approvefy-registration-block]:not([data-approvefy-mounted="1"])'
-      );
-      if (pendingMount) init(shop);
+      try {
+        mountApprovefyRegistrationInstances();
+      } catch (eDesignMount) {
+        void eDesignMount;
+      }
     }, 250);
   }
 
-  if (isShopifyDesignMode()) {
-    document.addEventListener('shopify:section:load', scheduleDesignPreviewInit);
-    var approvefyDesignMountObserver = new MutationObserver(scheduleDesignPreviewInit);
-    var observeRoot =
-      document.querySelector('[data-approvefy-registration-block]') ||
-      document.getElementById('MainContent') ||
-      document.body ||
-      document.documentElement;
-    if (observeRoot) {
-      approvefyDesignMountObserver.observe(observeRoot, { childList: true, subtree: true });
+  function bindApprovefyInstanceLifecycle() {
+    document.addEventListener('shopify:section:unload', function (ev) {
+      var section = ev && ev.target;
+      if (!section || !section.contains) return;
+      pruneApprovefyInstances(function (inst) {
+        return !!(inst.root && section.contains(inst.root));
+      });
+    });
+    document.addEventListener('shopify:section:load', function (ev) {
+      var section = ev && ev.target;
+      if (!section || !section.querySelector || !section.querySelector('[data-approvefy-registration-block]')) return;
+      if (approvefyIsAccountRegisterPath()) {
+        approvefyInstances.forEach(function (inst) {
+          if (!inst.root) inst.reinit();
+        });
+        return;
+      }
+      mountApprovefyRegistrationInstances();
+    });
+    if (isShopifyDesignModeEarly() && typeof MutationObserver === 'function') {
+      var approvefyDesignMountObserver = new MutationObserver(scheduleDesignPreviewInit);
+      var observeRoot = document.getElementById('MainContent') || document.body || document.documentElement;
+      if (observeRoot) {
+        approvefyDesignMountObserver.observe(observeRoot, { childList: true, subtree: true });
+      }
     }
   }
 
+  function runApprovefyRegistrationBoot() {
+    try {
+      if (window.__approvefyRegistrationScriptLoaded || !approvefyRuntimeAllowed()) return;
+      window.__approvefyRegistrationScriptLoaded = true;
+      var result = mountApprovefyRegistrationInstances();
+      bindApprovefyInstanceLifecycle();
+      if (result.failed && !result.booted) throw new Error('Approvefy registration runtime failed to boot');
+      window.__approvefyRegistrationRuntimeReady = true;
+    } catch (eBoot) {
+      window.__approvefyRegistrationScriptLoaded = window.__approvefyRegistrationRuntimeReady = false;
+      try {
+        if (window.__approvefyShowEligibilityFallback) window.__approvefyShowEligibilityFallback();
+      } catch (eFallback) {
+        /* ignore */
+      }
+    }
   }
 
   if (!hasApprovefyMountOrRegisterPage() && document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootApprovefyRegistrationRuntime, { once: true });
+    document.addEventListener('DOMContentLoaded', runApprovefyRegistrationBoot, { once: true });
   } else {
-    bootApprovefyRegistrationRuntime();
+    runApprovefyRegistrationBoot();
   }
 })();

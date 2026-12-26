@@ -44,6 +44,7 @@ const {
   writeIsolatedWebEnvBridge,
   clearIsolatedWebEnvBridge,
 } = require("./isolated-preview-env.cjs");
+const { verifyInstalledShopifyCliStoreIsolation } = require("./verify-cli-store-isolation.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CONFIG_FILE = path.join(REPO_ROOT, "shopify.app.staging-dev.toml");
@@ -119,7 +120,24 @@ function validateStagingTomlSettings(configPath) {
     issues.push('Missing [webhooks] api_version = "2026-10"');
   }
   if (!/^\s*automatically_update_urls_on_dev\s*=\s*true/m.test(raw)) {
-    issues.push("Missing [build] automatically_update_urls_on_dev = true");
+    issues.push(
+      "Missing [build] automatically_update_urls_on_dev = true (CLI must rewrite relative webhook URLs to the store-specific tunnel)",
+    );
+  }
+  if (!/^\s*dev_store_url\s*=\s*"test-kqnmlfaz\.myshopify\.com"/m.test(raw)) {
+    issues.push('Missing [build] dev_store_url = "test-kqnmlfaz.myshopify.com"');
+  }
+  const webhookUris = [...raw.matchAll(/^\s*uri\s*=\s*"([^"]+)"/gm)].map((m) => m[1]);
+  if (webhookUris.length === 0) {
+    issues.push("Missing webhook subscription uri values");
+  }
+  for (const uri of webhookUris) {
+    if (!uri.startsWith("/")) {
+      issues.push(`Webhook uri must stay relative so CLI can bind it to the store preview tunnel: ${uri}`);
+    }
+    if (/example\.invalid|approvefy\.vercel\.app|workers\.dev/i.test(uri)) {
+      issues.push(`Webhook uri is not safe for isolated local preview: ${uri}`);
+    }
   }
   if (!/^\s*subpath\s*=\s*"customer-approval"/m.test(raw) || !/^\s*prefix\s*=\s*"apps"/m.test(raw)) {
     issues.push('Missing [app_proxy] prefix = "apps" / subpath = "customer-approval"');
@@ -221,11 +239,77 @@ function resolveGlobalShopifyBin() {
   return "shopify";
 }
 
+function extractStoreArg(userArgs) {
+  const eq = userArgs.find((a) => a.startsWith("--store="));
+  if (eq) return eq.slice("--store=".length).trim().toLowerCase();
+  const idx = userArgs.findIndex((a) => a === "--store" || a === "-s");
+  if (idx >= 0) return String(userArgs[idx + 1] || "").trim().toLowerCase();
+  return "";
+}
+
+function validateProtectedShopifyConfigs() {
+  const issues = [];
+  const productionFiles = [
+    "shopify.app.toml",
+    "shopify.app.approvefy.toml",
+    "shopify.app.customer-b2b.toml",
+  ];
+  for (const rel of productionFiles) {
+    const fullPath = path.join(REPO_ROOT, rel);
+    if (!fs.existsSync(fullPath)) {
+      issues.push(`Missing production config ${rel}`);
+      continue;
+    }
+    const raw = fs.readFileSync(fullPath, "utf8");
+    if (!/application_url\s*=\s*"https:\/\/approvefy\.vercel\.app\/app"/.test(raw)) {
+      issues.push(`${rel} production application_url is no longer https://approvefy.vercel.app/app`);
+    }
+    if (/dev-placeholder\.example\.invalid|trycloudflare\.com/.test(raw)) {
+      issues.push(`${rel} contains a local/preview host and must remain production-only`);
+    }
+  }
+
+  const previewToml = path.join(REPO_ROOT, "tests", "fixtures", "shopify-preview", "shopify.app.toml");
+  if (!fs.existsSync(previewToml)) {
+    issues.push("Missing hosted Preview fixture tests/fixtures/shopify-preview/shopify.app.toml");
+  } else {
+    const raw = fs.readFileSync(previewToml, "utf8");
+    if (!/client_id\s*=\s*"d45d785991a477fcd9ce2bdca1d1d691"/.test(raw)) {
+      issues.push("Hosted Approvefy Preview client_id changed");
+    }
+    if (!/approvefy-preview\.nirojannirojan68\.workers\.dev/.test(raw)) {
+      issues.push("Hosted Approvefy Preview Worker URL changed");
+    }
+    if (!/subpath\s*=\s*"customer-approval-preview"/.test(raw)) {
+      issues.push("Hosted Approvefy Preview App Proxy subpath changed");
+    }
+  }
+  return issues;
+}
+
 async function main() {
   const userArgs = process.argv.slice(2);
-  const storeArg = (
-    userArgs.find((a) => a.startsWith("--store="))?.slice("--store=".length) || ""
-  ).trim().toLowerCase();
+  const storeArg = extractStoreArg(userArgs);
+
+  if (userArgs.some((a) => a === "--no-update" || a.startsWith("--no-update="))) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: --no-update leaves placeholder webhook URLs unresolved.");
+    process.exit(1);
+  }
+  if (userArgs.some((a) => a === "--config" || a.startsWith("--config=") || a === "-c" || a.startsWith("-c="))) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: config override is not allowed; isolated preview always uses shopify.app.staging-dev.toml.");
+    process.exit(1);
+  }
+  if (userArgs.some((a) => a === "--client-id" || a.startsWith("--client-id="))) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: --client-id override is not allowed.");
+    process.exit(1);
+  }
+  if (storeArg !== AUTHORIZED_PREVIEW_STORE) {
+    console.error(
+      `[APPROVEFY V2 DEV] BLOCKED: isolated preview requires --store=${AUTHORIZED_PREVIEW_STORE}. ` +
+        `Refusing store "${storeArg || "<unset>"}".`,
+    );
+    process.exit(1);
+  }
 
   const tomlInfo = inspectShopifyTomlFile(CONFIG_FILE);
   if (!tomlInfo.exists) {
@@ -264,6 +348,20 @@ async function main() {
   if (tomlIssues.length > 0) {
     console.error("[APPROVEFY V2 DEV] BLOCKED: shopify.app.staging-dev.toml is missing required V2 staging settings:");
     for (const issue of tomlIssues) console.error(`  - ${issue}`);
+    process.exit(1);
+  }
+
+  const protectedConfigIssues = validateProtectedShopifyConfigs();
+  if (protectedConfigIssues.length > 0) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: production or hosted Preview Shopify config is not intact:");
+    for (const issue of protectedConfigIssues) console.error(`  - ${issue}`);
+    process.exit(1);
+  }
+
+  const cliIsolation = verifyInstalledShopifyCliStoreIsolation();
+  if (!cliIsolation.ok) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: Shopify CLI store-specific URL isolation could not be verified:");
+    for (const issue of cliIsolation.errors) console.error(`  - ${issue}`);
     process.exit(1);
   }
 
@@ -367,6 +465,8 @@ async function main() {
   console.log(`  Config:          shopify.app.staging-dev.toml`);
   console.log(`  Client ID:       ${tomlInfo.clientId} (store-isolated dev preview ONLY)`);
   console.log(`  Allowed Store:   ${devEnv.APPROVEFY_DEV_ALLOWED_SHOP} (all other stores rejected with 403)`);
+  console.log(`  Shopify CLI:     ${cliIsolation.version} (store-specific URL overrides verified)`);
+  console.log("  URL Overrides:   chosen store preview only (production stores / hosted Preview unchanged)");
   console.log(`  Rust/WASM:       ${cargoVersion} (wasm32-unknown-unknown ready)`);
   console.log(`  Database:        127.0.0.1:55433/approvefy_v2_staging (local PG 17.9, ${pgStatus})`);
   console.log(`  Storage:         ${LOCAL_STORAGE_DIR} (isolated local private adapter)`);

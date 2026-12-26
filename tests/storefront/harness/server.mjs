@@ -79,14 +79,40 @@ function readBlock(file) {
   return { src, defaults };
 }
 
-function customerFor(state) {
-  if (state !== "approved" && state !== "pending") return null;
+function customerFor(state, scenario) {
+  if (
+    state !== "approved" &&
+    state !== "pending" &&
+    state !== "processing" &&
+    state !== "rejected" &&
+    state !== "revoked" &&
+    state !== "unregistered" &&
+    state !== "b2b"
+  ) {
+    return null;
+  }
+  const access =
+    state === "approved"
+      ? { v: 1, src: "approvefy", st: "approved", ok: true, rev: 2 }
+      : state === "pending"
+        ? { v: 1, src: "approvefy", st: "pending", ok: false, rev: 1 }
+        : state === "processing"
+          ? { v: 1, src: "approvefy", st: "processing", ok: false, rev: 1 }
+          : state === "rejected"
+            ? { v: 1, src: "approvefy", st: "rejected", ok: false, rev: 1 }
+            : state === "revoked"
+              ? { v: 1, src: "approvefy", st: "revoked", ok: false, rev: 1 }
+              : null;
   return {
-    id: state === "approved" ? 9001001 : 9001002,
+    id: state === "approved" ? 9001001 : state === "pending" ? 9001002 : 9001003,
     email: `${state}@example.com`,
     first_name: "Test",
-    last_name: state === "approved" ? "Approved" : "Pending",
-    tags: state === "approved" ? ["status:approved"] : ["status:pending"],
+    last_name: state === "approved" ? "Approved" : state === "pending" ? "Pending" : "Buyer",
+    tags: state === "approved" ? ["status:approved"] : state === "pending" ? ["status:pending"] : [],
+    "b2b?": state === "b2b" || scenario?.b2b === true,
+    metafields: access
+      ? { "$app:approvefy": { price_access: { value: access } } }
+      : {},
   };
 }
 
@@ -104,6 +130,11 @@ function parseScenario(req, url) {
     formOff: pick("formOff", "0") === "1",
     embedOff: pick("embedOff", "0") === "1",
     countryField: pick("countryField", "0") === "1",
+    priceVis: pick("priceVis", "0") === "1",
+    priceMode: pick("priceMode", "logged_in"),
+    hideBuy: pick("hideBuy", "0") === "1",
+    b2b: pick("b2b", "0") === "1",
+    locale: pick("locale", "en"),
   };
 }
 
@@ -159,11 +190,46 @@ const PAGES = {
 
 async function renderPage(pathname, scenario) {
   const page = PAGES[pathname];
-  const customer = customerFor(scenario.customer);
+  const customer = customerFor(scenario.customer, scenario);
+  const priceVisibility = scenario.priceVis
+    ? {
+        enabled: true,
+        mode: scenario.priceMode || "logged_in",
+        hidePurchaseButtons: scenario.hideBuy === true,
+        loginText: "Log in to see price",
+        registerText: "Apply for wholesale access",
+        pendingMessage: "Approval pending",
+        loginBuiltin: true,
+        registerBuiltin: true,
+        pendingBuiltin: true,
+        registrationUrl: "/pages/customer-registration",
+        i18n: {
+          en: {
+            login: "Log in to see price",
+            register: "Apply for wholesale access",
+            pending: "Approval pending",
+            restricted: "Access restricted",
+          },
+          fr: {
+            login: "Connectez-vous pour voir le prix",
+            register: "Demander un accès grossiste",
+            pending: "Approbation en attente",
+            restricted: "Accès restreint",
+          },
+        },
+      }
+    : null;
   const globals = {
-    shop: { permanent_domain: SHOP, address: { country_code: "US" }, metafields: {} },
+    shop: {
+      permanent_domain: SHOP,
+      address: { country_code: "US" },
+      metafields: priceVisibility
+        ? { approvefy: { price_visibility: { value: priceVisibility } } }
+        : {},
+    },
     localization: {
       country: { iso_code: "US" },
+      language: { iso_code: scenario.locale || "en" },
       available_countries: [{ iso_code: "US" }, { iso_code: "CA" }, { iso_code: "GB" }],
     },
     customer,
@@ -177,7 +243,13 @@ async function renderPage(pathname, scenario) {
       contact: { url: "/pages/contact" },
       "customer-registration": { url: "/pages/customer-registration" },
     },
-    request: { design_mode: scenario.design, page_type: page.pageType, locale: { iso_code: "en" } },
+    request: {
+      design_mode: scenario.design,
+      page_type: page.pageType,
+      path: pathname,
+      locale: { iso_code: scenario.locale || "en" },
+    },
+    theme: { name: "Dawn" },
     page: page.pageType === "page" ? { handle: page.handle, title: page.title } : null,
     app: null,
   };

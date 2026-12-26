@@ -32,6 +32,7 @@ import {
   scheduleFlowOutboxDrainBestEffort,
 } from "./shopify-flow-outbox.server";
 import { sanitizeErrorForLog } from "./security.server";
+import { shopifyCustomerIdsMatch } from "./b2b-persistence.server";
 
 export const REGISTRATION_PERSIST_LOCK_NAMESPACE = "afy-reg-persist:v1";
 
@@ -227,20 +228,18 @@ export async function persistNewRegistrationAtomically(
 
         // 2. Re-verify phone duplicate invariant inside the shop advisory lock.
         if (normalizedPhone) {
-          const phoneConflict = await tx.registration.findFirst({
-            where: input.ownerForWrite
-              ? {
-                  shop: normalizedShop,
-                  phone: normalizedPhone,
-                  NOT: {
-                    OR: [{ customerId: input.ownerForWrite }, { customerId: null }],
-                  },
-                }
-              : {
-                  shop: normalizedShop,
-                  phone: normalizedPhone,
-                },
-            select: { id: true },
+          const phoneRows = await tx.registration.findMany({
+            where: {
+              shop: normalizedShop,
+              phone: normalizedPhone,
+            },
+            select: { id: true, customerId: true },
+          });
+          const phoneConflict = phoneRows.some((row) => {
+            const cid = row.customerId?.trim() || null;
+            if (!input.ownerForWrite) return true;
+            if (!cid) return false;
+            return !shopifyCustomerIdsMatch(cid, input.ownerForWrite);
           });
           if (phoneConflict) {
             return {

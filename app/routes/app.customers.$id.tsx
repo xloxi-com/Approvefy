@@ -6,6 +6,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
+import { CustomerApprovalActivity } from "../components/CustomerApprovalActivity";
 import {
   customerActionErrorKeyFromEnglish,
   resolveCustomerActionMessage,
@@ -38,13 +39,13 @@ import {
   reconcileCompanyRegistration,
   syncPendingCheckoutGrantOutbox,
 } from "../lib/b2b-approval-engine.server";
-import { listApprovalAuditLogsForRegistration } from "../lib/approval-audit.server";
 import {
   buildCustomDataLabels,
   buildRegistrationAdminLayout,
   getRegistrationFormFieldsForRegistration,
   type RegistrationDetailLayoutItem,
 } from "../lib/form-config-labels.server";
+import { resolveCountryCode, COUNTRY_ENTRIES } from "../lib/country-code";
 import { hydrateCustomDataAliasesOntoCanonicalKeys } from "../lib/custom-field-key-compat";
 import {
   normalizeRegistrationPhone,
@@ -65,7 +66,6 @@ import {
   type B2bTaxSetting,
 } from "../lib/b2b-company-admin-settings";
 import {
-  fetchPaymentTermsTemplates,
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
 } from "../lib/shopify-company.server";
@@ -124,6 +124,7 @@ type AuditLogItem = {
   errorCode: string | null;
   actorType: string;
   createdAt: string;
+  operationId: string | null;
 };
 
 type LoaderData =
@@ -167,7 +168,13 @@ function mergeRegistrationCustomDataFromForm(
 
   for (const [key, value] of formData.entries()) {
     if (typeof key === "string" && key.startsWith("customData.") && typeof value === "string") {
-      merged[key.slice("customData.".length)] = value;
+      const subKey = key.slice("customData.".length);
+      if (subKey === "country") {
+        const trimmedCountry = value.trim();
+        merged[subKey] = trimmedCountry ? (resolveCountryCode(trimmedCountry) || trimmedCountry) : "";
+      } else {
+        merged[subKey] = value;
+      }
     }
   }
 
@@ -540,7 +547,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     );
 
     const paymentTermsOptions = isCompanyRegistration
-      ? buildPaymentTermsSelectOptions(await fetchPaymentTermsTemplates(admin))
+      ? buildPaymentTermsSelectOptions([])
       : [];
 
     const b2bCompanySettings = isCompanyRegistration
@@ -548,21 +555,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       : null;
 
     const workflowMeta = readWorkflowMeta(details.customData);
-    const rawAuditLogs = await listApprovalAuditLogsForRegistration(
-      shop,
-      details.registrationId,
-      15,
-    ).catch(() => []);
-    const recentAuditLogs: AuditLogItem[] = rawAuditLogs.map((row) => ({
-      id: row.id,
-      eventType: row.eventType,
-      previousState: row.previousState ?? null,
-      newState: row.newState ?? null,
-      outcome: row.outcome,
-      errorCode: row.errorCode ?? null,
-      actorType: row.actorType,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const recentAuditLogs: AuditLogItem[] = [];
 
     return {
       id: params.id ?? "",
@@ -1020,6 +1013,8 @@ export default function CustomerDetailPage() {
   const fetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const workflowFetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const deleteFetcher = useFetcher();
+  const activityFetcher = useFetcher<{ ok?: boolean; logs?: AuditLogItem[] }>();
+  const paymentTermsFetcher = useFetcher<{ ok?: boolean; options?: { label: string; value: string }[] }>();
   const isSaving = navigation.state === "submitting";
   const isWorkflowBusy = workflowFetcher.state !== "idle";
   const resendResult =
@@ -1197,6 +1192,38 @@ export default function CustomerDetailPage() {
     "error" in data ? null : registrationLoaderRevision(data),
   );
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if ("error" in data) return;
+    const registrationId = data.id;
+    if (!registrationId) return;
+    activityFetcher.load(`/app/api/customer-activity?id=${encodeURIComponent(registrationId)}`);
+    // Load audit history after the essential registration payload is on screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["error" in data ? "" : data.id]);
+
+  useEffect(() => {
+    if ("error" in data || !data.isCompanyRegistration) return;
+    paymentTermsFetcher.load("/app/api/payment-terms");
+    // Payment terms templates are only required for company registrations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["error" in data ? false : data.isCompanyRegistration]);
+
+  const activityLogs =
+    "error" in data
+      ? []
+      : activityFetcher.data?.ok
+        ? activityFetcher.data.logs || []
+        : data.recentAuditLogs || [];
+  const paymentTermsOptions = (() => {
+    if ("error" in data) return [];
+    const loaded = paymentTermsFetcher.data?.ok ? paymentTermsFetcher.data.options || [] : data.paymentTermsOptions;
+    const saved = data.b2bCompanySettings?.paymentTermsTemplateId || "";
+    if (saved && !loaded.some((opt) => opt.value === saved)) {
+      return [...loaded, { label: "Saved payment terms", value: saved }];
+    }
+    return loaded;
+  })();
 
   useEffect(() => {
     const el = deleteModalRef.current;
@@ -2023,6 +2050,42 @@ export default function CustomerDetailPage() {
                           );
                         }
 
+                        if (fieldType === "country") {
+                          const rawCountryVal =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const normalizedVal = rawCountryVal
+                            ? resolveCountryCode(rawCountryVal) || rawCountryVal
+                            : "";
+                          const hasKnownCountry = COUNTRY_ENTRIES.some((e) => e.code === normalizedVal);
+                          return (
+                            <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
+                              <input type="hidden" name={`customData.${apiKey}`} value={normalizedVal} />
+                              <s-select
+                                label={label}
+                                details={helpText}
+                                value={normalizedVal}
+                                onChange={(e) => {
+                                  const next = readFieldValue(e);
+                                  setCustomDataValues((prev) => ({
+                                    ...prev,
+                                    [apiKey]: next,
+                                  }));
+                                }}
+                              >
+                                <s-option value="">—</s-option>
+                                {normalizedVal && !hasKnownCountry ? (
+                                  <s-option value={normalizedVal}>{normalizedVal}</s-option>
+                                ) : null}
+                                {COUNTRY_ENTRIES.map((entry) => (
+                                  <s-option key={entry.code} value={entry.code}>
+                                    {`${entry.name} (${entry.code})`}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-stack>
+                          );
+                        }
+
                         const selectOptions =
                           (fieldType === "dropdown" || fieldType === "radio") &&
                           options &&
@@ -2033,6 +2096,10 @@ export default function CustomerDetailPage() {
                         if (selectOptions) {
                           const v =
                             customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const finalSelectOptions =
+                            v && !selectOptions.some((o) => o.value === v)
+                              ? [...selectOptions, { label: v, value: v }]
+                              : selectOptions;
                           return (
                             <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
                               <input type="hidden" name={`customData.${apiKey}`} value={v} />
@@ -2048,7 +2115,7 @@ export default function CustomerDetailPage() {
                                   }));
                                 }}
                               >
-                                {selectOptions.map((opt) => (
+                                {finalSelectOptions.map((opt) => (
                                   <s-option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </s-option>
@@ -2557,29 +2624,18 @@ export default function CustomerDetailPage() {
                     )}
                   </s-stack>
                 </s-section>
-                {data.recentAuditLogs && data.recentAuditLogs.length > 0 && (
-                  <s-section>
-                    <s-stack gap="small">
-                      <s-heading>{cdUi.approvalActivity}</s-heading>
-                      {data.recentAuditLogs.map((log) => (
-                        <s-stack key={log.id} gap="small-400">
-                          <s-text type="strong">{log.eventType.replace(/[._]/g, " ")}</s-text>
-                          <s-text color="subdued">
-                            {log.outcome}
-                            {log.newState ? ` → ${log.newState.replace(/_/g, " ")}` : ""}
-                            {log.errorCode ? ` (${log.errorCode})` : ""}
-                          </s-text>
-                          <s-text color="subdued">
-                            {new Date(log.createdAt).toLocaleString()}
-                            {log.actorType
-                              ? ` · ${String(log.actorType).replace(/_/g, " ")}`
-                              : ""}
-                          </s-text>
-                        </s-stack>
-                      ))}
-                    </s-stack>
-                  </s-section>
-                )}
+                <CustomerApprovalActivity
+                  logs={activityLogs}
+                  ui={cdUi}
+                  language={adminUiLanguage}
+                  persisted={{
+                    status: data.status,
+                    approvalState: data.approvalState,
+                    approvalVerifiedAt: data.approvalVerifiedAt,
+                    grantSyncStatus: data.workflowMeta?.grantSyncStatus ?? null,
+                    checkoutGrantSynced: data.workflowMeta?.checkoutGrantSynced ?? null,
+                  }}
+                />
                 {newsletterAdminField && !data.isCompanyRegistration
                   ? renderNewsletterCheckboxRow(
                       newsletterAdminField.apiKey,
@@ -2677,7 +2733,7 @@ export default function CustomerDetailPage() {
                           value={b2bPaymentTerms}
                           onChange={(e) => setB2bPaymentTerms(readFieldValue(e))}
                         >
-                          {data.paymentTermsOptions.map((opt) => (
+                          {paymentTermsOptions.map((opt) => (
                             <s-option key={opt.value} value={opt.value}>
                               {opt.label}
                             </s-option>

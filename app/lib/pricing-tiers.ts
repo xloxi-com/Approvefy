@@ -1,14 +1,6 @@
 /**
- * Fixed copy for the in-app Pricing page (Basic · Standard · Premium).
- * Keep in sync with APPROVEFY-FEATURES-AND-PRICING.txt (feature comparison table).
+ * Fixed copy and plan feature comparison rows for the in-app Pricing page (Basic · Standard · Premium).
  */
-
-/** Page title (Polaris Page heading) */
-export const PRICING_PAGE_TITLE = "Pricing";
-
-/** Hero subtext — one paragraph (no copyright or legal footer on this page) */
-export const PRICING_PAGE_INTRO =
-  "Choose a plan and switch anytime. Every plan includes support.";
 
 /** Shown in small text under each Subscribe button */
 export const PRICING_TRIAL_CTA_NOTE = "7-day free trial";
@@ -40,16 +32,10 @@ export const PRICING_TIERS: PricingTier[] = [
     tagline: "Start small — 1 form, 30 customers/month.",
     features: [
       "1 registration form",
-      "Limited field types",
-      "30 customers per month",
-      "B2B company form",
-      "Storefront registration widget",
-      "Form appearance (templates, colors, fonts)",
-      "Auto or manual approval",
-      "Approved customer tag",
-      "Multiple storefront languages",
-      "Setup guide & analytics",
-      "Customer list & CSV export",
+      "30 customers/month",
+      "B2B registration",
+      "Customer approval",
+      "Storefront widget",
       "Guest checkout guard",
     ],
     ctaLabel: "Subscribe — Basic",
@@ -63,15 +49,12 @@ export const PRICING_TIERS: PricingTier[] = [
     badge: "Most popular",
     highlight: true,
     features: [
-      "Unlimited forms & customers",
-      "All fields except file upload",
-      "Multi-step & B2B forms",
-      "Form templates & custom design",
-      "Auto or manual approval",
-      "Multiple storefront languages",
-      "Shopify customer tags",
-      "Custom approval & rejection emails",
-      "Resend approval email",
+      "Unlimited forms",
+      "Unlimited customers",
+      "Multi-step forms",
+      "Custom form design",
+      "Custom approval emails",
+      "Customer tags",
     ],
     ctaLabel: "Subscribe — Standard",
   },
@@ -83,19 +66,15 @@ export const PRICING_TIERS: PricingTier[] = [
     tagline: "For bigger stores — languages, uploads & priority help.",
     features: [
       "Everything in Standard",
-      "Custom manual language codes",
-      "File upload on forms",
-      "Download customer uploads",
-      "Webhooks & GDPR requests",
-      "Priority support & onboarding",
-      "Early access to new features",
+      "File upload fields",
+      "Download customer files",
+      "Custom language codes",
+      "Priority support",
+      "Early feature access",
     ],
     ctaLabel: "Subscribe — Premium",
   },
 ];
-
-/** Section heading above the comparison table */
-export const PRICING_COMPARE_TITLE = "Compare plans";
 
 /** Rows: feature label + included on each tier (true = included at that plan level) */
 export type PricingCompareRow = {
@@ -105,7 +84,7 @@ export type PricingCompareRow = {
   premium: boolean;
 };
 
-/** Mirrors APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table. */
+/** Feature comparison rows displayed on the Pricing page. */
 export const PRICING_COMPARE_ROWS: PricingCompareRow[] = [
   { feature: "7-day free trial", basic: true, standard: true, premium: true },
   { feature: "30 customers/month (Basic only)", basic: true, standard: false, premium: false },

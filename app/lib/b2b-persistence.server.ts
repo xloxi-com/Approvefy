@@ -25,6 +25,7 @@ import {
   type ApprovalState,
   type PersistedApprovalState,
 } from "./b2b-approval-state";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
 export type RegistrationApprovalState = PersistedApprovalState;
 
@@ -108,6 +109,20 @@ export function normalizeShopifyCustomerIdentifiers(raw: string | null | undefin
     return { numericId: trimmed, gid, variants: [gid, trimmed] };
   }
   return { numericId: null, gid: null, variants: [trimmed] };
+}
+
+/** True when both values identify the same Shopify customer (numeric ID or GID). */
+export function shopifyCustomerIdsMatch(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  const a = typeof left === "string" ? left.trim() : "";
+  const b = typeof right === "string" ? right.trim() : "";
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const leftIds = normalizeShopifyCustomerIdentifiers(a);
+  const rightIds = normalizeShopifyCustomerIdentifiers(b);
+  return Boolean(leftIds.gid && rightIds.gid && leftIds.gid === rightIds.gid);
 }
 
 function cleanOptionalString(val: unknown): string | null {
@@ -226,17 +241,21 @@ export async function getB2bAccessSettingsForShop(
   db: typeof prisma = prisma
 ): Promise<{ settings: B2bAccessSettings; customerAccountsVersion: CustomerAccountsVersion }> {
   const normalizedShop = normalizeTenantShop(shop);
-  const row = await db.appSettings.findUnique({
-    where: { shop: normalizedShop },
-    select: { b2bAccessSettings: true, customerAccountsVersion: true },
-  });
-  const versionRaw = row?.customerAccountsVersion;
-  const customerAccountsVersion: CustomerAccountsVersion =
-    versionRaw === "classic" || versionRaw === "new" ? versionRaw : "unknown";
-  return {
-    settings: parseB2bAccessSettings(row?.b2bAccessSettings),
-    customerAccountsVersion,
+  const load = async () => {
+    const row = await db.appSettings.findUnique({
+      where: { shop: normalizedShop },
+      select: { b2bAccessSettings: true, customerAccountsVersion: true },
+    });
+    const versionRaw = row?.customerAccountsVersion;
+    const customerAccountsVersion: CustomerAccountsVersion =
+      versionRaw === "classic" || versionRaw === "new" ? versionRaw : "unknown";
+    return {
+      settings: parseB2bAccessSettings(row?.b2bAccessSettings),
+      customerAccountsVersion,
+    };
   };
+  if (db !== prisma) return load();
+  return dedupeRequestInflight("b2b-access-settings", normalizedShop, load);
 }
 
 export async function saveB2bAccessSettingsForShop(

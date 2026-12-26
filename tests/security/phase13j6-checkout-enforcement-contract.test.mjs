@@ -143,7 +143,7 @@ test("9. Storefront bypass audit covers cart/BIN hosts but JS is not authoritati
   assert.match(early, /shopify-payment-button/);
   assert.match(early, /shopify-buy-it-now-button/);
   assert.match(early, /shopify-accelerated-checkout/);
-  assert.match(early, /name['"]?\s*===\s*['"]checkout['"]|getAttribute\('name'\) === 'checkout'/);
+  assert.match(early, /name['"]?\s*===\s*['"]checkout['"]|getAttribute\(['"]name['"]\)\s*===\s*['"]checkout['"]/);
   assert.match(early, /\/checkout/);
   // Explicit documentation contract: early intercept is UX; Function is authority at checkout steps.
   assert.match(early, /Parser-blocking checkout \/ Buy it now intercept/);

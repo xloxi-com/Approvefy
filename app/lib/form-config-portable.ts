@@ -3,6 +3,10 @@
  */
 
 import {
+  sanitizeCompanyTaxInformationConfig,
+  type CompanyTaxInformationConfig,
+} from "./company-tax-information";
+import {
   sanitizeConditionalLogic,
   validateConditionalGraph,
   type ConditionalLogic,
@@ -61,6 +65,7 @@ export const PORTABLE_SUPPORTED_FIELD_TYPES = new Set([
   "tax_id",
   "company_tax_information",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",
@@ -103,6 +108,7 @@ export type PortableField = {
   helpText?: string;
   placeholder?: string;
   options?: Array<{ portableOptionKey: string; label: string }>;
+  placeholderEmpty?: boolean;
   textFormat?: string;
   dateFormat?: string;
   minRequired?: number;
@@ -111,6 +117,9 @@ export type PortableField = {
   headingLevel?: "h2" | "h3" | "h4";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
+  newsletterChannels?: Record<string, boolean>;
+  newsletterChannelOrder?: string[];
+  companyTaxInformation?: CompanyTaxInformationConfig;
   validation?: unknown;
   conditionalLogic?: ConditionalLogic;
   /** Phase 13D — compiles to conditionalLogic; portable for round-trip. */
@@ -339,6 +348,7 @@ function toPortableField(raw: Record<string, unknown>): PortableField | null {
   if (raw.isDefault === true) field.isDefault = true;
   const helpText = cleanStr(raw.helpText, PORTABLE_FORM_MAX_STRING);
   if (helpText && !containsUnsafeScriptish(helpText)) field.helpText = helpText;
+  if (raw.placeholderEmpty === true) field.placeholderEmpty = true;
   if (typeof raw.placeholder === "string") {
     const ph = raw.placeholder.slice(0, PORTABLE_FORM_MAX_STRING);
     if (!containsUnsafeScriptish(ph)) field.placeholder = ph;
@@ -357,6 +367,25 @@ function toPortableField(raw: Record<string, unknown>): PortableField | null {
     field.phoneCountryCode = cleanStr(raw.phoneCountryCode, 8);
   }
   if (typeof raw.showAllCountries === "boolean") field.showAllCountries = raw.showAllCountries;
+  if (raw.newsletterChannels && typeof raw.newsletterChannels === "object" && !Array.isArray(raw.newsletterChannels)) {
+    const ch: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(raw.newsletterChannels as Record<string, unknown>)) {
+      if (/^(email|sms|whatsapp)$/.test(k)) {
+        ch[k] = v !== false && v !== 0 && v !== "false" && v !== "0";
+      }
+    }
+    if (Object.keys(ch).length) field.newsletterChannels = ch;
+  }
+  if (Array.isArray(raw.newsletterChannelOrder)) {
+    const order = raw.newsletterChannelOrder
+      .map((x) => cleanStr(x, 16).toLowerCase())
+      .filter((x) => /^(email|sms|whatsapp)$/.test(x))
+      .slice(0, 3);
+    if (order.length) field.newsletterChannelOrder = order;
+  }
+  if (type === "company_tax_information" && raw.companyTaxInformation) {
+    field.companyTaxInformation = sanitizeCompanyTaxInformationConfig(raw.companyTaxInformation);
+  }
   const validation = fieldValidationForPersistence(raw.validation);
   if (validation) field.validation = validation;
   const logic = sanitizeConditionalLogic(raw.conditionalLogic);
@@ -399,15 +428,32 @@ export function buildFormExportDocument(input: ExportFormInput): ApproveyFormExp
     fields.push(portable);
   }
 
-  // Remap conditional sources to portable keys (already sortKeys in saved forms).
+  // Remap conditional sources to portable keys (already sortKeys in saved forms)
+  // and canonicalize any legacy option-id compare values to option labels so fresh
+  // option IDs generated on import never orphan conditional rules.
+  const fieldsByPortableKey = new Map<string, PortableField>();
+  for (const pf of fields) fieldsByPortableKey.set(pf.portableKey, pf);
+
   for (const f of fields) {
     if (!f.conditionalLogic) continue;
     const remapped = f.conditionalLogic.rules
       .map((rule) => {
         const next = keyAlias.get(rule.sourceFieldKey) || rule.sourceFieldKey;
-        return { ...rule, sourceFieldKey: next };
+        const srcField = fieldsByPortableKey.get(next);
+        let nextValue = rule.value;
+        if (nextValue && srcField?.options?.length) {
+          const matchByKey = srcField.options.find(
+            (o) => o.portableOptionKey === nextValue && o.label !== nextValue,
+          );
+          if (matchByKey) nextValue = matchByKey.label;
+        }
+        return {
+          ...rule,
+          sourceFieldKey: next,
+          ...(nextValue !== undefined ? { value: nextValue } : {}),
+        };
       })
-      .filter((r) => fields.some((x) => x.portableKey === r.sourceFieldKey));
+      .filter((r) => fieldsByPortableKey.has(r.sourceFieldKey));
     if (!remapped.length) {
       delete f.conditionalLogic;
       continue;
@@ -662,6 +708,7 @@ export function normalizeImportedFormConfig(
         errors.push(`Help text contains disallowed content on ${portableKey}`);
       } else field.helpText = helpText;
     }
+    if (o.placeholderEmpty === true) field.placeholderEmpty = true;
     if (typeof o.placeholder === "string") {
       const ph = o.placeholder.slice(0, PORTABLE_FORM_MAX_STRING);
       if (containsUnsafeScriptish(ph)) {
@@ -687,6 +734,25 @@ export function normalizeImportedFormConfig(
       field.phoneCountryCode = cleanStr(o.phoneCountryCode, 8);
     }
     if (typeof o.showAllCountries === "boolean") field.showAllCountries = o.showAllCountries;
+    if (o.newsletterChannels && typeof o.newsletterChannels === "object" && !Array.isArray(o.newsletterChannels)) {
+      const ch: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(o.newsletterChannels as Record<string, unknown>)) {
+        if (/^(email|sms|whatsapp)$/.test(k)) {
+          ch[k] = v !== false && v !== 0 && v !== "false" && v !== "0";
+        }
+      }
+      if (Object.keys(ch).length) field.newsletterChannels = ch;
+    }
+    if (Array.isArray(o.newsletterChannelOrder)) {
+      const order = o.newsletterChannelOrder
+        .map((x) => cleanStr(x, 16).toLowerCase())
+        .filter((x) => /^(email|sms|whatsapp)$/.test(x))
+        .slice(0, 3);
+      if (order.length) field.newsletterChannelOrder = order;
+    }
+    if (type === "company_tax_information" && o.companyTaxInformation) {
+      field.companyTaxInformation = sanitizeCompanyTaxInformationConfig(o.companyTaxInformation);
+    }
 
     const validation = fieldValidationForPersistence(o.validation);
     if (o.validation && !validation) {
@@ -778,6 +844,7 @@ export function normalizeImportedFormConfig(
     };
     if (def.isDefault || protectedTypes.has(def.type)) row.isDefault = true;
     if (def.helpText) row.helpText = def.helpText;
+    if (def.placeholderEmpty === true) row.placeholderEmpty = true;
     if (def.placeholder != null) row.placeholder = def.placeholder;
     if (def.textFormat) row.textFormat = def.textFormat;
     if (def.dateFormat) row.dateFormat = def.dateFormat;
@@ -787,6 +854,11 @@ export function normalizeImportedFormConfig(
     if (def.headingLevel) row.headingLevel = def.headingLevel;
     if (def.phoneCountryCode) row.phoneCountryCode = def.phoneCountryCode;
     if (def.showAllCountries != null) row.showAllCountries = def.showAllCountries;
+    if (def.newsletterChannels) row.newsletterChannels = { ...def.newsletterChannels };
+    if (def.newsletterChannelOrder) row.newsletterChannelOrder = [...def.newsletterChannelOrder];
+    if (def.type === "company_tax_information" && def.companyTaxInformation) {
+      row.companyTaxInformation = sanitizeCompanyTaxInformationConfig(def.companyTaxInformation);
+    }
     const countryRequirements = sanitizeCountryRequirements(def.countryRequirements);
     if (countryRequirements?.enabled) row.countryRequirements = countryRequirements;
     if (def.options?.length) {
@@ -829,7 +901,19 @@ export function normalizeImportedFormConfig(
       .map((rule) => {
         const next = keyToSortKey.get(rule.sourceFieldKey);
         if (!next) return null;
-        return { ...rule, sourceFieldKey: next };
+        const srcPortable = portableFields.find((pf) => pf.portableKey === rule.sourceFieldKey);
+        let nextValue = rule.value;
+        if (nextValue && srcPortable?.options?.length) {
+          const matchByKey = srcPortable.options.find(
+            (o) => o.portableOptionKey === nextValue && o.label !== nextValue,
+          );
+          if (matchByKey) nextValue = matchByKey.label;
+        }
+        return {
+          ...rule,
+          sourceFieldKey: next,
+          ...(nextValue !== undefined ? { value: nextValue } : {}),
+        };
       })
       .filter((r): r is NonNullable<typeof r> => r != null);
     if (!remappedRules.length) {
@@ -910,9 +994,17 @@ export function normalizeImportedFormConfig(
     return { ok: false, errors: [valErrors[0]] };
   }
 
-  // Protected fields must exist
+  // Protected fields must exist (on B2B Company forms, `company_tax_information` with `showCompany !== false` satisfies `company`)
   for (const t of protectedTypes) {
-    if (!filtered.some((f) => f.type === t)) {
+    const hasDirect = filtered.some((f) => f.type === t);
+    const hasCtiCompany =
+      t === "company" &&
+      filtered.some((f) => {
+        if (f.type !== "company_tax_information") return false;
+        const cti = asRecord(f.companyTaxInformation);
+        return !cti || cti.showCompany !== false;
+      });
+    if (!hasDirect && !hasCtiCompany) {
       return {
         ok: false,
         errors: [`Imported form is missing protected field type: ${t}`],

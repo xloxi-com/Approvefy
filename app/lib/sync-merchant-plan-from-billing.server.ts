@@ -1,7 +1,8 @@
 import prisma from "../db.server";
 import {
+  getCachedOrFreshBillingSnapshot,
   invalidateAppSubscriptionCache,
-  queryActiveAppSubscriptionPlan,
+  persistVerifiedBillingState,
   warmBillingCaches,
   type AdminGraphql,
 } from "./app-subscription.server";
@@ -14,6 +15,7 @@ import { normalizeMerchantPlan } from "./merchant-plan";
 import { enforceFormPlanLimitsForShop } from "./enforce-plan-limits.server";
 import { enforceSettingsPlanLimitsForShop } from "./enforce-settings-plan-limits.server";
 import { getCache, invalidateCache, shopKey } from "./cache.server";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
 export type { AdminGraphql };
 export { planFromRecurringUsd } from "./app-subscription.server";
@@ -36,7 +38,19 @@ export async function syncMerchantPlanFromActiveSubscription(
   if (!shop?.trim()) return null;
 
   const shopKeyNorm = shop.trim().toLowerCase();
+  return dedupeRequestInflight(
+    "plan-sync",
+    `${shopKeyNorm}:${options?.force ? "force" : "warm"}`,
+    () => syncMerchantPlanFromActiveSubscriptionOnce(admin, shop, shopKeyNorm, options),
+  );
+}
 
+async function syncMerchantPlanFromActiveSubscriptionOnce(
+  admin: { graphql: AdminGraphql },
+  shop: string,
+  shopKeyNorm: string,
+  options?: SyncMerchantPlanOptions,
+): Promise<MerchantPlanId | null> {
   if (!options?.force) {
     const cachedPlan = getCache<MerchantPlanId>(shopKey(shopKeyNorm, "merchantPlan"));
     const cachedBilling = getCache<boolean>(shopKey(shopKeyNorm, "billingStatus"));
@@ -48,8 +62,16 @@ export async function syncMerchantPlanFromActiveSubscription(
     }
   }
 
-  const detected = await queryActiveAppSubscriptionPlan(admin, shop);
+  const snapshot = await getCachedOrFreshBillingSnapshot(
+    admin,
+    shopKeyNorm,
+    Boolean(options?.force),
+  );
+  const detected = snapshot.plan;
   warmBillingCaches(shop, detected);
+  if (snapshot.ok) {
+    await persistVerifiedBillingState(shopKeyNorm, detected);
+  }
   if (!detected) return null;
 
   let previousPlan: MerchantPlanId | null = null;

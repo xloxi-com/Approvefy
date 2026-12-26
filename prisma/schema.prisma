@@ -112,6 +112,9 @@ model AppSettings {
   shopCountryCode          String?
   /// basic | standard | premium — gates features (Shopify Billing can update later).
   merchantPlan             String   @default("standard")
+  /// Last Shopify-verified ACTIVE plan. Null until billing is confirmed; never a free entitlement.
+  billingVerifiedPlan      String?
+  billingVerifiedAt        DateTime?
   /// Phase 03C additive opt-in V2 B2B access settings JSON (strictB2bMode defaults to false when null/unset).
   b2bAccessSettings        Json?
   /// Phase 03C additive cached Shopify Customer Accounts version ("classic" | "new" | "unknown").

@@ -56,10 +56,13 @@ before(async () => {
 after(() => harness?.kill());
 
 async function renderedHtml(pathname, scenario = "") {
-  const res = await fetch(`${baseUrl}${pathname}?customer=guest&${scenario}`);
+  const prefix = /(?:^|&)customer=/.test(scenario) ? "" : "customer=guest&";
+  const res = await fetch(`${baseUrl}${pathname}?${prefix}${scenario}`);
   assert.equal(res.status, 200, `${pathname} rendered with an error`);
   return res.text();
 }
+
+const priceVisScripts = (html) => count(html, /<script[^>]*\ssrc="\/ext-assets\/price-visibility\.js"/g);
 
 const count = (html, re) => (html.match(re) || []).length;
 const formScripts = (html) => count(html, /<script[^>]*\ssrc="\/ext-assets\/registration-form\.js"/g);
@@ -104,4 +107,118 @@ test("checkout guard loads on every storefront page while the app embed is on", 
       assert.equal(guardScripts(await renderedHtml(pathname, scenario)), 1, `${pathname} ${scenario}`);
     }
   }
+});
+
+test("price visibility stays off by default and does not inject hide CSS", async () => {
+  const html = await renderedHtml("/products/widget");
+  assert.equal(priceVisScripts(html), 0);
+  assert.doesNotMatch(html, /approvefy-pv-restrict/);
+});
+
+test("price visibility hides guest prices in Liquid without waiting for JavaScript", async () => {
+  const html = await renderedHtml("/products/widget", "priceVis=1&priceMode=logged_in&hideBuy=1");
+  assert.match(html, /approvefy-price-visibility-css/);
+  assert.match(html, /approvefy-pv-restrict/);
+  assert.equal(priceVisScripts(html), 1);
+  assert.match(html, /cta:\s*"login"/);
+});
+
+test("logged-in customers see prices in logged-in mode", async () => {
+  const html = await renderedHtml("/products/widget", "priceVis=1&priceMode=logged_in&customer=approved");
+  assert.equal(priceVisScripts(html), 0);
+  assert.match(html, /showPrice:\s*true/);
+});
+
+test("Approvefy-approved mode requires verified price_access, not tags", async () => {
+  const guest = await renderedHtml("/", "priceVis=1&priceMode=approvefy_approved");
+  assert.match(guest, /cta:\s*"login"/);
+  assert.match(guest, /loginText:\s*"Log in to see price"/);
+
+  const taggedOnly = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=unregistered",
+  );
+  assert.match(taggedOnly, /cta:\s*"register"/);
+  assert.match(taggedOnly, /registerText:\s*"Apply for wholesale access"/);
+  assert.match(taggedOnly, /registerUrl:\s*"\/pages\/customer-registration"/);
+  assert.equal(priceVisScripts(taggedOnly), 1);
+
+  const pending = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=pending",
+  );
+  assert.match(pending, /cta:\s*"pending"/);
+  assert.match(pending, /pendingMessage:\s*"Approval pending"/);
+
+  const processing = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=processing",
+  );
+  assert.match(processing, /cta:\s*"pending"/);
+
+  const rejected = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=rejected",
+  );
+  assert.match(rejected, /cta:\s*"restricted"/);
+  assert.match(rejected, /restrictedMessage:\s*"Access restricted"/);
+
+  const revoked = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=revoked",
+  );
+  assert.match(revoked, /cta:\s*"restricted"/);
+
+  const approved = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=approved",
+  );
+  assert.equal(priceVisScripts(approved), 0);
+  assert.match(approved, /showPrice:\s*true/);
+});
+
+test("theme editor does not hide prices so merchants can still edit the theme", async () => {
+  const html = await renderedHtml("/products/widget", "priceVis=1&design=1");
+  assert.equal(priceVisScripts(html), 0);
+  assert.doesNotMatch(html, /approvefy-price-visibility-css/);
+});
+
+function priceVisCss(html) {
+  const match = html.match(/<style id="approvefy-price-visibility-css">([\s\S]*?)<\/style>/);
+  return match ? match[1] : "";
+}
+
+test("Horizon cart unit prices and estimated totals hide without waiting for checkout settings", async () => {
+  const html = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in");
+  const css = priceVisCss(html);
+  assert.match(css, /cart-items__unit-price-wrapper/);
+  assert.match(css, /cart-items__price/);
+  assert.match(css, /cart-totals__total-value/);
+  assert.match(html, /hidePurchaseButtons:\s*false/);
+  assert.doesNotMatch(css, /#checkout/);
+  assert.doesNotMatch(css, /cart__checkout-button/);
+  assert.doesNotMatch(html, /Liquid error/);
+  assert.match(html, /__APPROVEFY_APP_EMBED_ENABLED/);
+  const body = html.slice(html.search(/<body[^>]*>/i));
+  assert.doesNotMatch(body.replace(/<!--[\s\S]*?-->/g, ""), /^\s*<body[^>]*>\s*-->/);
+});
+
+test("cart checkout stays visible unless Hide purchase buttons is on", async () => {
+  const shown = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in");
+  assert.doesNotMatch(priceVisCss(shown), /display:\s*none\s*!important/);
+
+  const hidden = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in&hideBuy=1");
+  const css = priceVisCss(hidden);
+  assert.match(hidden, /hidePurchaseButtons:\s*true/);
+  assert.match(css, /#checkout/);
+  assert.match(css, /cart__checkout-button/);
+  assert.match(css, /button\[name="checkout"\]/);
+  assert.match(css, /display:\s*none\s*!important/);
+});
+
+test("approved customers keep native cart prices and checkout", async () => {
+  const html = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in&customer=approved");
+  assert.equal(priceVisScripts(html), 0);
+  assert.doesNotMatch(html, /approvefy-price-visibility-css/);
+  assert.match(html, /showPrice:\s*true/);
 });

@@ -63,10 +63,15 @@ export const COMPANY_FORM_EXCLUDED_FIELD_TYPES = new Set<string>();
 export const REMOVED_FORM_FIELD_TYPES = new Set(["vat_number"]);
 
 export function normalizeFormFieldType(raw: unknown): string {
-    return String(raw ?? "")
+    const key = String(raw ?? "")
         .trim()
         .toLowerCase()
-        .replace(/\s+/g, "_");
+        .replace(/[\s-]+/g, "_")
+        .replace(/_\/_/g, "_");
+    if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
+    if (key === "state_province" || key === "province") return "state";
+    if (key === "zip" || key === "postal_code" || key === "postcode" || key === "zip_postal_code") return "zip_code";
+    return key;
 }
 
 export function isCompanyFormOnlyFieldType(raw: unknown): boolean {

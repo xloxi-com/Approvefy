@@ -3,18 +3,11 @@
  */
 import prisma from "../db.server";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
-/** Coalesce concurrent identical reads within one warm lambda (avoids duplicate pool waits). */
-const inflightReads = new Map<string, Promise<unknown>>();
-
+/** Coalesce concurrent identical reads. Workers keep this request-scoped. */
 function dedupeInflight<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const pending = inflightReads.get(key);
-  if (pending) return pending as Promise<T>;
-  const promise = load().finally(() => {
-    inflightReads.delete(key);
-  });
-  inflightReads.set(key, promise);
-  return promise;
+  return dedupeRequestInflight("cached-settings", key, load);
 }
 
 export type CachedAppSettingsRow = {
@@ -27,6 +20,8 @@ export type CachedAppSettingsRow = {
   themeSettings: unknown;
   customerApprovalSettings: unknown;
   privacySettings: unknown;
+  customerAccountsVersion: string | null;
+  b2bAccessSettings: unknown;
   merchantPlan: string;
 };
 
@@ -56,6 +51,8 @@ const appSettingsSelect = {
   themeSettings: true,
   customerApprovalSettings: true,
   privacySettings: true,
+  customerAccountsVersion: true,
+  b2bAccessSettings: true,
   merchantPlan: true,
 } as const;
 
@@ -132,9 +129,10 @@ export async function getCachedFormConfig(
           return row;
         }
       }
+      // Same resolution as the storefront snapshot publisher: enabled default first.
       row = (await prisma.formConfig.findFirst({
         where: { shop },
-        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+        orderBy: [{ enabled: "desc" }, { isDefault: "desc" }, { createdAt: "asc" }],
         select: formConfigSelect,
       } as never)) as CachedFormConfigRow | null;
       if (row) setCache(cacheKey, row, CACHE_TTL.formConfig);

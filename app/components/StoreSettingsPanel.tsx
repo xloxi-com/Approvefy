@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useFetcher } from "react-router";
 import {
   describeCustomerAccountsCompatibility,
@@ -6,6 +6,7 @@ import {
 } from "../lib/storefront-auth";
 import type { SettingsStoreUiStrings } from "../lib/settings-ui-i18n";
 import type { CustomerApprovalSettings } from "../routes/app.settings";
+import { classifyPriceVisibilityTheme } from "../lib/price-visibility";
 import {
   readPolarisCheckboxChecked,
   readPolarisFieldValue,
@@ -75,6 +76,23 @@ export function resolveRegistrationPageHref(
   return `https://${host}${path}`;
 }
 
+function StoreDisclosure({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <details>
+      <summary>
+        <s-text type="strong">{heading}</s-text>
+      </summary>
+      <s-box paddingBlockStart="small">{children}</s-box>
+    </details>
+  );
+}
+
 export function StoreSettingsPanel({
   storeUi,
   settings,
@@ -85,6 +103,8 @@ export function StoreSettingsPanel({
   postLoginDestinationWarning,
   customerAccountMenuIntegration = null,
   registerMenuLabel = "Register",
+  publishedThemeName = null,
+  themeSetupCheckAvailable = false,
 }: {
   storeUi: SettingsStoreUiStrings;
   settings: CustomerApprovalSettings;
@@ -95,10 +115,10 @@ export function StoreSettingsPanel({
   postLoginDestinationWarning?: string | null;
   /** @deprecated Kept for call-site compatibility; unused after legacy experience UI removal. */
   appEmbedEnabled?: boolean;
-  /** @deprecated Kept for call-site compatibility; unused after legacy experience UI removal. */
   themeSetupCheckAvailable?: boolean;
   customerAccountMenuIntegration?: CustomerAccountMenuIntegrationUi | null;
   registerMenuLabel?: string;
+  publishedThemeName?: string | null;
 }) {
   const menuFetcher = useFetcher<MenuActionData>();
   const [selectedHandle, setSelectedHandle] = useState(
@@ -122,6 +142,16 @@ export function StoreSettingsPanel({
     storeDomain,
     settings.guestCheckoutRedirectUrl,
   );
+  const themeCompat = classifyPriceVisibilityTheme(publishedThemeName);
+  const themeStatus = themeSetupCheckAvailable ? themeCompat.status : "partial";
+  const themeBadgeTone =
+    themeStatus === "verified" ? "info" : themeStatus === "unsupported" ? "critical" : "warning";
+  const themeBadgeLabel =
+    themeStatus === "verified"
+      ? storeUi.priceThemeStatusVerified
+      : themeStatus === "unsupported"
+        ? storeUi.priceThemeStatusUnsupported
+        : storeUi.priceThemeStatusPartial;
 
   const destination = registrationDestination;
   const showDestinationWarning = Boolean(destination && !destination.ok && destination.warning);
@@ -151,6 +181,7 @@ export function StoreSettingsPanel({
   const registerPresent = selectedMenu?.hasRegisterLink === true;
   const showMenuDestinationWarning =
     Boolean(destination && destination.targetsRegistrationPage && !destination.ok);
+  const priceFieldsDisabled = settings.priceRestrictionEnabled !== true;
 
   function refreshMenuStatus() {
     const fd = new FormData();
@@ -184,7 +215,6 @@ export function StoreSettingsPanel({
     <s-stack gap="base">
       <SettingsSectionCard
         heading={storeUi.customerLoginHeading}
-        subheading={storeUi.customerLoginSectionHelp}
         badge={<s-badge tone={authCompat.tone}>{authCompat.label}</s-badge>}
       >
         <s-stack gap="small">
@@ -215,13 +245,158 @@ export function StoreSettingsPanel({
         </s-stack>
       </SettingsSectionCard>
 
-      <SettingsSectionCard
-        heading={storeUi.customerAccountHeading}
-        subheading={storeUi.customerAccountSectionHelp}
-      >
+      <SettingsSectionCard heading={storeUi.priceVisibilityHeading}>
         <s-stack gap="small">
-          <s-paragraph color="subdued">{storeUi.nativeAccountMenuSignedInNote}</s-paragraph>
+          <s-checkbox
+            label={storeUi.priceRestrictionEnableLabel}
+            checked={settings.priceRestrictionEnabled === true}
+            onChange={(e) => {
+              const priceRestrictionEnabled = readPolarisCheckboxChecked(e);
+              setSettings((prev) => ({
+                ...prev,
+                priceRestrictionEnabled,
+              }));
+            }}
+          />
+          <s-choice-list
+            label={storeUi.priceVisibilityWhoCanSeeLabel}
+            name="priceVisibilityMode"
+            values={[settings.priceVisibilityMode || "logged_in"]}
+            disabled={priceFieldsDisabled}
+            onChange={(e) => {
+              const selected = Array.from((e.currentTarget.values ?? []) as string[])[0];
+              const priceVisibilityMode =
+                selected === "shopify_b2b" || selected === "approvefy_approved"
+                  ? selected
+                  : "logged_in";
+              setSettings((prev) => ({
+                ...prev,
+                priceVisibilityMode,
+              }));
+            }}
+          >
+            <s-choice value="logged_in">{storeUi.priceVisibilityLoggedIn}</s-choice>
+            <s-choice value="shopify_b2b">{storeUi.priceVisibilityShopifyB2b}</s-choice>
+            <s-choice value="approvefy_approved">{storeUi.priceVisibilityApprovefyApproved}</s-choice>
+          </s-choice-list>
+          <s-checkbox
+            label={storeUi.priceHidePurchaseLabel}
+            details={storeUi.priceHidePurchaseHelp}
+            checked={settings.hidePurchaseButtons === true}
+            disabled={priceFieldsDisabled}
+            onChange={(e) => {
+              const hidePurchaseButtons = readPolarisCheckboxChecked(e);
+              setSettings((prev) => ({
+                ...prev,
+                hidePurchaseButtons,
+              }));
+            }}
+          />
+          <s-paragraph color="subdued">{storeUi.priceVisibilitySecurityNotice}</s-paragraph>
+          <s-paragraph color="subdued">{storeUi.priceVisibilityCheckoutNotice}</s-paragraph>
+          <s-stack
+            direction="inline"
+            gap="small"
+            alignItems="center"
+            accessibilityLabel={storeUi.priceThemeCompatHeading}
+          >
+            <s-text>
+              {publishedThemeName
+                ? `${storeUi.priceThemeNameLabel}: ${publishedThemeName}`
+                : storeUi.priceThemeNameUnknown}
+            </s-text>
+            <s-badge tone={themeBadgeTone}>{themeBadgeLabel}</s-badge>
+          </s-stack>
+          <s-paragraph color="subdued">{storeUi.priceThemeCompatHelp}</s-paragraph>
+          <StoreDisclosure heading={storeUi.priceCustomizeMessagesHeading}>
+            <s-stack gap="small">
+              <s-text-field
+                label={storeUi.priceLoginButtonTextLabel}
+                value={settings.priceLoginButtonText || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceLoginButtonText = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceLoginButtonText,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceRegisterButtonTextLabel}
+                value={settings.priceRegisterButtonText || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceRegisterButtonText = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceRegisterButtonText,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.pricePendingMessageLabel}
+                value={settings.pricePendingApprovalMessage || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const pricePendingApprovalMessage = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    pricePendingApprovalMessage,
+                  }));
+                }}
+              />
+            </s-stack>
+          </StoreDisclosure>
+          <StoreDisclosure heading={storeUi.priceAdvancedThemeHeading}>
+            <s-stack gap="small">
+              <s-text-field
+                label={storeUi.priceCustomPriceSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomPriceSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomPriceSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomPriceSelectors,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceCustomCardSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomCardSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomCardSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomCardSelectors,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceCustomPurchaseSelectorsLabel}
+                details={storeUi.priceCustomSelectorsHelp}
+                value={settings.priceCustomPurchaseSelectors || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceCustomPurchaseSelectors = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceCustomPurchaseSelectors,
+                  }));
+                }}
+              />
+            </s-stack>
+          </StoreDisclosure>
+        </s-stack>
+      </SettingsSectionCard>
 
+      <SettingsSectionCard heading={storeUi.customerAccountHeading}>
+        <s-stack gap="small">
+          <s-paragraph color="subdued">{storeUi.customerAccountSectionHelp}</s-paragraph>
           {liveIntegration?.missingScopes?.length ? (
             <s-banner tone="warning" heading={storeUi.nativeAccountMenuScopesHeading}>
               <s-paragraph>
@@ -326,13 +501,13 @@ export function StoreSettingsPanel({
           </s-stack>
 
           {(liveIntegration?.manualSetupSteps?.length || 0) > 0 ? (
-            <s-banner tone="info" heading={storeUi.nativeAccountMenuManualHeading}>
+            <StoreDisclosure heading={storeUi.nativeAccountMenuManualHeading}>
               <s-stack gap="small">
                 {liveIntegration!.manualSetupSteps.map((step) => (
                   <s-paragraph key={step}>{step}</s-paragraph>
                 ))}
               </s-stack>
-            </s-banner>
+            </StoreDisclosure>
           ) : null}
 
           <s-checkbox
@@ -402,7 +577,6 @@ export function StoreSettingsPanel({
 
       <SettingsSectionCard
         heading={storeUi.registrationPageHeading}
-        subheading={storeUi.registrationPageSectionHelp}
         badge={<s-badge tone={publishedBadgeTone}>{publishedBadgeLabel}</s-badge>}
       >
         <s-stack gap="small">

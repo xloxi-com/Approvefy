@@ -382,6 +382,26 @@ function defaultRecoveryParentDir(repoRoot = REPO_ROOT) {
   return path.resolve(repoRoot, "..");
 }
 
+/**
+ * Debian/Ubuntu PostgreSQL packages default unix_socket_directories to
+ * /var/run/postgresql, which an unprivileged CI runner cannot write. Keep
+ * sockets inside the owned cluster directory. Windows already defaults to no
+ * Unix sockets, so leave that platform unchanged.
+ */
+function confineClusterUnixSockets(dataDir) {
+  if (process.platform === "win32") return;
+  const confFile = path.join(dataDir, "postgresql.conf");
+  if (!fs.existsSync(confFile)) {
+    throw new Error("postgresql.conf is missing from the isolated cluster data directory.");
+  }
+  const socketDir = path.resolve(dataDir).replace(/\\/g, "/").replace(/'/g, "''");
+  fs.appendFileSync(
+    confFile,
+    `\n# Keep Unix sockets inside the owned cluster directory.\nunix_socket_directories = '${socketDir}'\n`,
+    "utf8"
+  );
+}
+
 module.exports = {
   REPO_ROOT,
   STAGING_ROOT,
@@ -400,6 +420,7 @@ module.exports = {
   defaultRecoveryParentDir,
   parseBitLockerStatus,
   findEscapingReparsePoint,
+  confineClusterUnixSockets,
 };
 
 if (process.env.APPROVEFY_RECOVERY_NETWORK_ISOLATE === "1") {

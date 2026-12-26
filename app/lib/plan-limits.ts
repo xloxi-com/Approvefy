@@ -2,7 +2,7 @@ import type { MerchantPlanId } from "./merchant-plan";
 import { planIsAtLeast } from "./merchant-plan";
 
 /**
- * Plan capability gates — aligned with APPROVEFY-FEATURES-AND-PRICING.txt feature comparison table.
+ * Plan capability gates across Basic, Standard, and Premium tiers.
  * Safe for client and server (no DB access).
  */
 

@@ -34,6 +34,7 @@ export type FormBuilderLivePreviewCanvasProps = {
   dateFormatPlaceholders: Record<string, string>;
   errorColor?: string;
   resolveFieldKey: (field: LivePreviewFormField) => string;
+  previewValues?: Record<string, unknown>;
   onPreviewValueChange: (key: string, value: string) => void;
   previousStepLabel: string;
   nextStepLabel: string;
@@ -75,6 +76,7 @@ export function FormBuilderLivePreviewCanvas({
   dateFormatPlaceholders,
   errorColor,
   resolveFieldKey,
+  previewValues,
   onPreviewValueChange,
   previousStepLabel,
   nextStepLabel,
@@ -199,21 +201,29 @@ export function FormBuilderLivePreviewCanvas({
             ) : null}
             <div className="form-fields-grid">
               {previewFieldsToShow.length === 0 ? emptyFieldsLabel : null}
-              {previewFieldsToShow.map((field, i) => (
-                <FormBuilderLivePreviewField
-                  key={field.sortKey || `${field.type}-${i}`}
-                  field={field}
-                  index={i}
-                  shopCountryCode={shopCountryCode}
-                  countryOptions={countryOptions}
-                  phoneDialByCode={phoneDialByCode}
-                  phoneFlagCdn={phoneFlagCdn}
-                  dateFormatPlaceholders={dateFormatPlaceholders}
-                  theme={{ errorColor }}
-                  fieldKey={resolveFieldKey(field)}
-                  onPreviewValueChange={onPreviewValueChange}
-                />
-              ))}
+              {previewFieldsToShow.map((field, i) => {
+                const resolvedKey = resolveFieldKey(field);
+                return (
+                  <FormBuilderLivePreviewField
+                    key={field.sortKey || `${field.type}-${i}`}
+                    field={field}
+                    index={i}
+                    shopCountryCode={shopCountryCode}
+                    countryOptions={countryOptions}
+                    phoneDialByCode={phoneDialByCode}
+                    phoneFlagCdn={phoneFlagCdn}
+                    dateFormatPlaceholders={dateFormatPlaceholders}
+                    theme={{ errorColor }}
+                    fieldKey={resolvedKey}
+                    previewValue={
+                      previewValues && resolvedKey && previewValues[resolvedKey] != null
+                        ? String(previewValues[resolvedKey])
+                        : undefined
+                    }
+                    onPreviewValueChange={onPreviewValueChange}
+                  />
+                );
+              })}
             </div>
             {multiStep && previewStepCount > 1 ? (
               <div className="form-step-nav approvefy-step-nav-wrap">

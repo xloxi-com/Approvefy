@@ -23,6 +23,7 @@ import { after, before, describe, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { extractFunctions, loadTsModule } from "../lib/load-ts.mjs";
+import { findFunctionRunnerBinary as locateFunctionRunner } from "../lib/find-function-runner.mjs";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -65,21 +66,7 @@ const WASM_PATH = path.join(
   "checkout-validation.wasm",
 );
 
-function findFunctionRunnerBinary() {
-  const searchDirs = [
-    path.join(process.env.APPDATA || "", "npm", "node_modules", "@shopify", "cli", "bin"),
-    path.join(repoRoot, "node_modules", "@shopify", "cli", "bin"),
-    path.join(process.env.LOCALAPPDATA || "", "shopify-cli-nodejs", "Cache", "function-runner"),
-  ];
-  for (const dir of searchDirs) {
-    if (!dir || !fs.existsSync(dir)) continue;
-    const found = fs.readdirSync(dir).find((f) => /^function-runner.*(\.exe)?$/i.test(f));
-    if (found) return path.join(dir, found);
-  }
-  return null;
-}
-
-const FUNCTION_RUNNER_BIN = findFunctionRunnerBinary();
+const FUNCTION_RUNNER_BIN = locateFunctionRunner(repoRoot);
 
 function runWasmStrictB2bCheck(customerId, companyId, locationId, contactId, grantsJson) {
   assert.ok(fs.existsSync(WASM_PATH), "Compiled WASM missing");
@@ -457,6 +444,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = { URL, URLSearchParams, window: { location: { pathname: "/", origin: "https://example.myshopify.com" } } };
@@ -507,6 +496,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = {
@@ -528,6 +519,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
         focused: false,
         getAttribute(k) { return this.attrs[k] ?? null; },
         setAttribute(k, v) { this.attrs[k] = String(v); },
+        removeAttribute(k) { delete this.attrs[k]; },
         classList: {
           toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
           contains(c) { return classes.has(c); },

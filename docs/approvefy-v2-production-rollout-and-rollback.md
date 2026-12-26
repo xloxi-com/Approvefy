@@ -1,55 +1,196 @@
-# Approvefy V2 — Staged Production Rollout & Rollback Plan
+# Approvefy — Cloudflare Production Cutover & Rollback Plan
 
-> **Date:** 2026-12-04 | **Status:** **PLAN ONLY — PRODUCTION DEPLOYMENT NOT AUTHORIZED**
-> **Hard Gate:** Do NOT begin Stage 1 until:
-> 1. Urgent Production Containment (`docs/approvefy-v2-production-containment-plan.md`) is completed and verified.
-> 2. Live Dev-Store & Non-Prod Supabase Integration Tests (`docs/approvefy-v2-live-integration-test-plan.md`) all PASS.
-> 3. Supabase Dashboard **PITR retention** is confirmed by the owner.
+> **Date:** 2026-12-21  
+> **Status:** PREPARATION ONLY — production migrations, Worker deploy, Shopify URL changes, and live traffic switch are **not authorized**.  
+> **Baseline:** `feat/cloudflare-workers-migration` @ `bf4be809cc4ee6a94e89d06122405325510f5e5b`  
+> **Live runtime until cutover:** `https://approvefy.vercel.app`  
+> **Shopify production client:** `d915bdc3b1b08393f68636970989c5e8`
 
----
+This document replaces the 2026-12-04 V2-on-Vercel rollout plan. Keep the current Vercel production deployment intact as the rollback target.
 
-## 1. Candidate Production Configuration Patches (NOT Applied to Protected Files)
+## Release-risk exception
 
-### Candidate Patch A: `vercel.json`
-- Remove the static `/api/config` `Cache-Control: public, s-maxage=300` header override so `app/routes/api.config.tsx` (`Cache-Control: private, no-store`) governs caching.
+The owner accepted skipping the full production-data restore rehearsal.
 
-### Candidate Patch B: `shopify.app.toml` / `shopify.app.customer-b2b.toml`
-- Update `webhooks.api_version = "2026-10"` (preserving existing `client_id`, `application_url`, `app_proxy`, and storefront network access declarations).
-- Add `read_validations,write_validations` to `access_scopes.scopes` when releasing the native Cart & Checkout Validation Function (note: adding scopes triggers a one-time merchant reauthorization prompt in Shopify Admin; existing merchants who have not yet reauthorized remain safely in Checkout Protection `off` mode with zero checkout disruption).
+- Restore rehearsal status: **SKIPPED**
+- Restore rehearsal passed: **no / NOT PASSED**
+- Encrypted backups remain mandatory. Integrity checks do not equal a restore rehearsal.
 
----
+Residual risk: backup checksums and authenticated decrypt were verified, but restore-to-PostgreSQL and storage rehydrate were not rehearsed.
 
-## 2. Staged Production Deployment Order
+Synthetic local migration tests, dump magic checks, AFYENC1 header checks, and backup checksums do **not** prove successful production-data restoration. Treat the skipped restore rehearsal as an accepted release-risk exception, not as restore evidence.
 
-1. **Stage 0 — Pre-Deployment Fresh Backup & PITR Confirmation:**
-   - Capture fresh encrypted production PostgreSQL backup (`pg-backup`) and Supabase Storage backup (`storage-backup`) off-repo; verify `SHA256SUMS.txt`.
-   - Confirm Supabase PITR retention window and restore target readiness.
-2. **Stage 1 — Environment Variables (Vercel Production):**
-   - Verify `APPROVEFY_ENCRYPTION_KEY` (>= 32 random bytes) is set alongside `SHOPIFY_API_SECRET`.
-   - Confirm `SHOPIFY_APP_URL`, `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
-3. **Stage 2 — Additive Database Migration (`26` -> `27`):**
-   - Run `prisma migrate deploy` against production `DIRECT_URL` ONLY after Stage 0 backup checksums pass.
-   - Migration `20261204153000_phase03c_additive_b2b_audit_and_files` is strictly additive (`ADD COLUMN`, new tables `ApprovalAuditLog` & `RegistrationFile`, day-1 RLS deny-by-default); zero existing columns or rows altered or dropped.
-   - Verify `Strict B2B Mode` remains `false` (`off`) by default for every existing merchant.
-4. **Stage 3 — Application & Theme/Function Extension Release:**
-   - Deploy V2 React Router build (`api_version = "2026-10"`, 0 REST calls, Commit-Before-Grant outbox, patched dependencies).
-   - Deploy Shopify App version including `extensions/registration-form` (rebuilt assets verified) and `extensions/checkout-validation` (`2026-10` WASM, `46,283` B).
-5. **Stage 4 — Private Storage Cutover:**
-   - Verify authenticated file downloads in Admin, then execute Stage 3B of `docs/approvefy-v2-production-containment-plan.md` (`public = false` on `b2b-uploads`, drop public `SELECT` policy).
-6. **Stage 5 — Post-Deploy Smoke Tests & Monitoring:**
-   - Verify `/api/config` returns `Cache-Control: private, no-store`.
-   - Verify existing merchant storefront registration form loads, Login/Register tabs render, OTP handoff redirects cleanly, and existing SMTP credentials decrypt.
-   - Verify Checkout Protection defaults to `off` for existing merchants; test opt-in Legacy Tag and Strict B2B on a designated pilot merchant only.
-   - Monitor Vercel function logs, PostgreSQL error rate, Shopify GraphQL throttling/userErrors, and `ApprovalAuditLog` failure events for 48 hours.
+## Invariants
 
----
+- Preserve all existing merchants, customers, registrations, forms, files, sessions, subscription plans, and encryption keys.
+- Preserve production Supabase project `yxdupqvjaubmqrolppkx` and private bucket `b2b-uploads`.
+- Preserve Shopify production app identity. Do not create a replacement production app.
+- Do not change Register menu behavior.
+- Do not weaken encryption, backup, or isolation controls.
+- Do not DROP additive V2 tables or columns during rollback.
+- Do not point Hyperdrive at the Supabase transaction pooler (`:6543`).
+- Do not reuse preview Hyperdrive `1c8fe8a2a9034ada83d59e8bad200b45` or any other application's Hyperdrive ID.
+- Keep `approvefy-production` cron triggers unset until Vercel is no longer receiving merchant traffic.
 
-## 3. Emergency Checkout Disable & Zero-Destruction Rollback Procedure
+## Production hostname
 
-### Emergency Checkout Protection Disable (< 60 seconds, zero deployment required)
-- In Shopify Admin -> Approvefy -> Settings -> Checkout Protection -> click **Disable Protection** (or directly in Shopify Admin -> Settings -> Checkout -> Checkout rules -> toggle off `Approvefy Checkout Protection`). Buyers can check out immediately with zero code rollback.
+`wrangler.jsonc` production env currently sets:
 
-### Application Rollback (Without Destructive Schema Removal)
-1. **Vercel Rollback:** Promote the previous known-good production deployment in Vercel Dashboard (instant).
-2. **Shopify App Version Rollback:** Release the prior Shopify App version via Shopify CLI / Partner Dashboard if an extension regression occurs.
-3. **Database Rollback Policy:** **DO NOT** run `DROP TABLE` or `DROP COLUMN` on migration `20261204153000_phase03c_additive_b2b_audit_and_files` — all new columns are nullable/defaulted and backward-compatible with V1 code. Only restore from the Stage 0 encrypted backup in a catastrophic data-corruption event.
+- Worker name: `approvefy-production`
+- `workers_dev`: `false`
+- `preview_urls`: `false`
+- `SHOPIFY_APP_URL`: `https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME`
+
+Required before deploy:
+
+1. Owner selects one HTTPS origin for the production Worker.
+2. Attach that hostname to `approvefy-production` as a Cloudflare custom domain or Worker route on an owned zone.
+3. Set production `SHOPIFY_APP_URL` to that origin, with no trailing slash.
+4. Use the same origin for Shopify `application_url`, auth redirects, webhook URIs, and app proxy URL.
+
+`https://approvefy-production.nirojannirojan68.workers.dev` is not a valid production hostname while `workers_dev` is `false`.
+
+Production deploy and runtime fail closed while `SHOPIFY_APP_URL` remains the placeholder, uses `workers.dev`, or while the Hyperdrive ID remains `REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID`. Run `npm run validate:cloudflare:production` only after the owner selects the hostname and the production Hyperdrive ID exists. CI may still compile the production Worker bundle with placeholders.
+
+Leave production Shopify TOML files on Vercel until the cutover authorization step that changes live URLs.
+
+## Hyperdrive origin
+
+Official Cloudflare guidance:
+
+- Hyperdrive requires a public hostname/IP. Private, loopback, and link-local addresses are rejected.
+- Hyperdrive documents public IPv6 origins, including recommended IPv6 allocation for Fly Postgres.
+- For Supabase, use the **direct** connection `db.<ref>.supabase.co:5432`. Hyperdrive pools connections itself.
+- Production direct host currently resolves to public IPv6 only.
+
+Prepared create command, to run only after cutover authorization:
+
+```bash
+npx wrangler hyperdrive create approvefy-production-db --connection-string="postgresql://USER:PASSWORD@db.yxdupqvjaubmqrolppkx.supabase.co:5432/postgres" --caching-disabled --sslmode require
+```
+
+If create fails with Hyperdrive error `2009`/`2010` against the direct IPv6 host, stop. The officially supported alternative is a public TCP path that preserves a real PostgreSQL session, such as a Cloudflare Tunnel public hostname. Do **not** fall back to the transaction pooler on port `6543`: that mode does not preserve prepared statements or session features required by this app. Session-mode pooler is IPv4-reachable, but Cloudflare's Supabase guide says not to stack Hyperdrive on a pooler.
+
+App locks use transaction-level `pg_advisory_xact_lock`, which Hyperdrive supports.
+
+## Duplicate execution controls
+
+Current live production:
+
+- `vercel.json` has no cron schedule.
+- Live `GET /api/internal/flow-outbox-drain` returns 404; the drain route is not serving on the current Vercel release.
+- Production Shopify TOMLs send traffic only to Vercel URLs.
+- Request-scoped background tasks run only on the runtime that handled the request.
+
+During migration:
+
+1. Keep Worker cron disabled (`wrangler.jsonc` has no `triggers.crons`; `scheduled()` is fail-closed unless `APPROVEFY_FLOW_OUTBOX_CRON_ENABLED=1`).
+2. Do not add Vercel cron.
+3. Do not register the same production webhook URI on both Vercel and the Worker.
+4. Switch Shopify URLs in one app-version release after Worker smoke checks.
+5. Enable Worker cron only after Shopify production traffic is on the Worker and Vercel is idle.
+
+Billing on the current production app is verified from Shopify Admin API reads. Preview has `app_subscriptions/update`; production TOMLs in this repo do not. After URL switch, billing continues to be confirmed by live Shopify reads on the Worker.
+
+## Fresh encrypted backup immediately before cutover
+
+Run these only after cutover authorization, immediately before production migrations. Output stays off-repo.
+
+Database:
+
+```powershell
+$env:APPROVEFY_ALLOW_DB_BACKUP = "1"
+$env:APPROVEFY_BACKUP_PASSPHRASE_FILE = "D:\Code Project\shopify apps\Approvefy\Approvefy\_approvefy-v2-backups\_keys\approvefy-backup-passphrase.key"
+node scripts/db-backup/prepare-pg-backup.cjs --execute --confirm-read-only-source-backup --out-dir="D:\Code Project\shopify apps\Approvefy\Approvefy\_approvefy-v2-backups\prod-db"
+```
+
+Storage:
+
+```powershell
+powershell -File scripts/db-backup/run-storage-backup.ps1
+```
+
+Then verify:
+
+- `SHA256SUMS.txt` matches every artifact
+- AFYENC1 headers are valid
+- In-memory authenticated decrypt succeeds
+- Dump magic is `PGDMP`
+- Storage object count matches the live private bucket
+- Record the dump SHA-256 for `npm run db:migrate -- --confirm-production-migration --backup-checksum=<sha256>`
+
+Do not restore these backups unless a later catastrophic-corruption authorization is given.
+
+## Cutover sequence
+
+Execute only after separate owner authorization.
+
+1. Complete the manual preview QA checklist.
+2. Confirm the production hostname and set `SHOPIFY_APP_URL`.
+3. Take and verify fresh encrypted DB and storage backups.
+4. Confirm Vercel is still serving. Keep the current Vercel production deployment.
+5. Apply additive Prisma migrations to production direct URL only. Confirm 36 migrations and unchanged merchant counts: 23 shops, 526 registrations, 26 form configs, existing sessions, files, and plans.
+6. Create production Hyperdrive `approvefy-production-db` and put its ID in `wrangler.jsonc`.
+7. Set production Worker secrets from the existing production values. Do not rotate keys.
+8. Build with `npm run build:cloudflare:production` and deploy `approvefy-production` only.
+9. Smoke the Worker on the owner-selected hostname.
+10. Release one Shopify app version that points production URLs at the Worker hostname. Keep client `d915bdc3b1b08393f68636970989c5e8`.
+11. Confirm merchant admin, storefront registration, webhooks, files, and billing reads.
+12. Keep Vercel deployed and reachable for rollback.
+
+Required production Worker secrets, names only:
+
+- `SHOPIFY_API_KEY`
+- `SHOPIFY_API_SECRET`
+- `APPROVEFY_ENCRYPTION_KEY`
+- `APPROVEFY_RATE_LIMIT_PEPPER`
+- `SUPABASE_URL`
+- `SUPABASE_SECRET_KEY`
+
+Optional until live email is verified: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `DEEPL_AUTH_KEY`.  
+`CRON_SECRET` only if cron is later enabled.
+
+Production `SUPABASE_URL` must be the production project. Preview storage, preview allowlists, and preview billing flags must stay unset.
+
+## Rollback
+
+Keep the current Vercel production deployment available for the entire cutover window.
+
+### Before Shopify URL change
+
+1. Leave production Shopify URLs on `https://approvefy.vercel.app`.
+2. Disable or delete only `approvefy-production`.
+3. Keep additive schema in place. Current Vercel code ignores the new tables and defaulted columns.
+4. Do not restore backups.
+
+### After Shopify URL change
+
+1. Release the previous Shopify app version that points application URL, redirects, webhooks, and app proxy back to Vercel.
+2. Confirm Vercel is serving merchant traffic again.
+3. Leave additive schema in place. Do not DROP tables or columns.
+4. Keep `APPROVEFY_ENCRYPTION_KEY` and `SHOPIFY_API_SECRET` unchanged so existing ciphertext still decrypts.
+5. If the Worker already wrote V2-only rows, prefer fix-forward on the Worker. URL rollback still serves existing merchant records stored in the original columns. V2-only columns and tables remain in PostgreSQL and are ignored by the current Vercel release until a later compatible deploy.
+6. Keep Worker cron disabled during URL rollback so Vercel and the Worker cannot both drain jobs. Do not leave the same production webhook URI registered on both runtimes.
+
+### Catastrophic data corruption only
+
+Restore from the fresh encrypted backup only after separate restore authorization. Do not restore as a routine rollback.
+
+## Manual preview QA checklist
+
+Complete these yourself. Automated unsigned HTTP checks are not a substitute. Do not mark this list passed without owner confirmation.
+
+Preview app: **Approvefy Preview** on `test-kqnmlfaz.myshopify.com`  
+Preview origin: `https://approvefy-preview.nirojannirojan68.workers.dev`
+
+1. Open the preview app from Shopify Admin and confirm the embedded home page loads.
+2. Open Customers, Settings, Form Builder, and Pricing. Confirm existing preview data renders.
+3. Unlock the password-protected test storefront and submit a registration through `/pages/customer-registration` and `/apps/customer-approval`.
+4. Approve one registration and reject another. Confirm both Admin and storefront states update.
+5. As an approved customer, hard-refresh the storefront and confirm the approved experience remains.
+6. Upload a private registration file and confirm only an authorized merchant download succeeds.
+7. Confirm preview billing simulation stays on the preview app and does not charge a live production plan.
+8. Repeat the core Admin and storefront flows on mobile and desktop.
+9. Confirm a second shop cannot use the preview Worker.
+10. Confirm production Admin on a live merchant store still opens `https://approvefy.vercel.app`.
+11. Confirm the live storefront Register menu is unchanged.

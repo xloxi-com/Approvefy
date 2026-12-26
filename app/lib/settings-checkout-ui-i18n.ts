@@ -8,6 +8,15 @@ import { normalizeLangCode } from "./languages";
 export type SettingsCheckoutUiStrings = {
   statusHeading: string;
   statusSubheading: string;
+  statusActive: string;
+  statusPending: string;
+  statusInactive: string;
+  statusError: string;
+  statusSummaryActive: string;
+  statusSummaryPending: string;
+  statusSummaryInactive: string;
+  statusSummaryError: string;
+  customizeMessagesHeading: string;
   permissionNeededHeading: string;
   permissionNeededBody: string;
   shopifyPlanLabel: string;
@@ -85,6 +94,15 @@ export type SettingsCheckoutUiStrings = {
 const EN: SettingsCheckoutUiStrings = {
   statusHeading: "Protection status",
   statusSubheading: "Live status from Shopify checkout validation.",
+  statusActive: "Active",
+  statusPending: "Pending",
+  statusInactive: "Inactive",
+  statusError: "Error",
+  statusSummaryActive: "Shopify confirmed native checkout validation is on.",
+  statusSummaryPending: "Waiting for Shopify to confirm checkout protection.",
+  statusSummaryInactive: "Native checkout protection is off.",
+  statusSummaryError: "Checkout protection is not confirmed active. Review the details below.",
+  customizeMessagesHeading: "Customize messages",
   permissionNeededHeading: "Permission needed",
   permissionNeededBody: "Re-authorize Approvefy to grant:",
   shopifyPlanLabel: "Shopify plan",
@@ -168,6 +186,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   fr: {
     statusHeading: "État de la protection",
     statusSubheading: "État en direct de la validation Shopify du paiement.",
+    statusActive: "Actif",
+    statusPending: "En attente",
+    statusInactive: "Inactif",
+    statusError: "Erreur",
+    statusSummaryActive: "Shopify a confirmé que la validation native du paiement est activée.",
+    statusSummaryPending: "En attente de la confirmation Shopify de la protection du paiement.",
+    statusSummaryInactive: "La protection native du paiement est désactivée.",
+    statusSummaryError: "La protection du paiement n’est pas confirmée comme active. Consultez les détails ci-dessous.",
+    customizeMessagesHeading: "Personnaliser les messages",
     permissionNeededHeading: "Autorisation requise",
     permissionNeededBody: "Réautorisez Approvefy pour accorder :",
     shopifyPlanLabel: "Forfait Shopify",
@@ -251,6 +278,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   de: {
     statusHeading: "Schutzstatus",
     statusSubheading: "Live-Status der Shopify-Checkout-Validierung.",
+    statusActive: "Aktiv",
+    statusPending: "Ausstehend",
+    statusInactive: "Inaktiv",
+    statusError: "Fehler",
+    statusSummaryActive: "Shopify hat bestätigt, dass die native Checkout-Validierung aktiv ist.",
+    statusSummaryPending: "Warten auf die Shopify-Bestätigung des Checkout-Schutzes.",
+    statusSummaryInactive: "Der native Checkout-Schutz ist aus.",
+    statusSummaryError: "Der Checkout-Schutz ist nicht als aktiv bestätigt. Prüfen Sie die Details unten.",
+    customizeMessagesHeading: "Nachrichten anpassen",
     permissionNeededHeading: "Berechtigung erforderlich",
     permissionNeededBody: "Autorisieren Sie Approvefy erneut für:",
     shopifyPlanLabel: "Shopify-Plan",
@@ -334,6 +370,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   es: {
     statusHeading: "Estado de protección",
     statusSubheading: "Estado en vivo de la validación de pago de Shopify.",
+    statusActive: "Activo",
+    statusPending: "Pendiente",
+    statusInactive: "Inactivo",
+    statusError: "Error",
+    statusSummaryActive: "Shopify confirmó que la validación nativa del pago está activa.",
+    statusSummaryPending: "Esperando la confirmación de Shopify de la protección de pago.",
+    statusSummaryInactive: "La protección nativa del pago está desactivada.",
+    statusSummaryError: "La protección de pago no está confirmada como activa. Revise los detalles siguientes.",
+    customizeMessagesHeading: "Personalizar mensajes",
     permissionNeededHeading: "Permiso necesario",
     permissionNeededBody: "Vuelva a autorizar Approvefy para conceder:",
     shopifyPlanLabel: "Plan de Shopify",
@@ -417,6 +462,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   it: {
     statusHeading: "Stato protezione",
     statusSubheading: "Stato live della validazione checkout Shopify.",
+    statusActive: "Attivo",
+    statusPending: "In attesa",
+    statusInactive: "Inattivo",
+    statusError: "Errore",
+    statusSummaryActive: "Shopify ha confermato che la validazione checkout nativa è attiva.",
+    statusSummaryPending: "In attesa della conferma Shopify della protezione checkout.",
+    statusSummaryInactive: "La protezione checkout nativa è disattivata.",
+    statusSummaryError: "La protezione checkout non è confermata come attiva. Controlla i dettagli sotto.",
+    customizeMessagesHeading: "Personalizza messaggi",
     permissionNeededHeading: "Autorizzazione necessaria",
     permissionNeededBody: "Riautorizza Approvefy per concedere:",
     shopifyPlanLabel: "Piano Shopify",
@@ -500,6 +554,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   nl: {
     statusHeading: "Beschermingsstatus",
     statusSubheading: "Live status van Shopify-checkoutvalidatie.",
+    statusActive: "Actief",
+    statusPending: "In behandeling",
+    statusInactive: "Inactief",
+    statusError: "Fout",
+    statusSummaryActive: "Shopify heeft bevestigd dat native checkoutvalidatie aan staat.",
+    statusSummaryPending: "Wachten op Shopify-bevestiging van checkoutbescherming.",
+    statusSummaryInactive: "Native checkoutbescherming is uit.",
+    statusSummaryError: "Checkoutbescherming is niet als actief bevestigd. Bekijk de details hieronder.",
+    customizeMessagesHeading: "Berichten aanpassen",
     permissionNeededHeading: "Machtiging nodig",
     permissionNeededBody: "Autoriseer Approvefy opnieuw voor:",
     shopifyPlanLabel: "Shopify-abonnement",
@@ -583,6 +646,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   pl: {
     statusHeading: "Status ochrony",
     statusSubheading: "Bieżący status walidacji kasy Shopify.",
+    statusActive: "Aktywne",
+    statusPending: "Oczekujące",
+    statusInactive: "Nieaktywne",
+    statusError: "Błąd",
+    statusSummaryActive: "Shopify potwierdziło, że natywna walidacja kasy jest włączona.",
+    statusSummaryPending: "Oczekiwanie na potwierdzenie ochrony kasy przez Shopify.",
+    statusSummaryInactive: "Natywna ochrona kasy jest wyłączona.",
+    statusSummaryError: "Ochrona kasy nie jest potwierdzona jako aktywna. Sprawdź szczegóły poniżej.",
+    customizeMessagesHeading: "Dostosuj komunikaty",
     permissionNeededHeading: "Wymagane uprawnienie",
     permissionNeededBody: "Ponownie autoryzuj Approvefy, aby przyznać:",
     shopifyPlanLabel: "Plan Shopify",
@@ -665,6 +737,15 @@ const BY_LANG: Record<string, Partial<SettingsCheckoutUiStrings>> = {
   pt: {
     statusHeading: "Estado da proteção",
     statusSubheading: "Estado em direto da validação de checkout da Shopify.",
+    statusActive: "Ativo",
+    statusPending: "Pendente",
+    statusInactive: "Inativo",
+    statusError: "Erro",
+    statusSummaryActive: "A Shopify confirmou que a validação nativa de checkout está ativa.",
+    statusSummaryPending: "A aguardar a confirmação da Shopify da proteção de checkout.",
+    statusSummaryInactive: "A proteção nativa de checkout está desligada.",
+    statusSummaryError: "A proteção de checkout não está confirmada como ativa. Reveja os detalhes abaixo.",
+    customizeMessagesHeading: "Personalizar mensagens",
     permissionNeededHeading: "Permissão necessária",
     permissionNeededBody: "Reautorize a Approvefy para conceder:",
     shopifyPlanLabel: "Plano Shopify",

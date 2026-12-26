@@ -310,7 +310,9 @@ test("valid-token loadSession performs zero lease touches", async () => {
 
 test("shopify.server wires FencedPrismaSessionStorage", () => {
   const src = read("app/shopify.server.ts");
-  assert.match(src, /FencedPrismaSessionStorage/);
+  const factory = read("app/lib/shopify-session-storage.server.ts");
+  assert.match(src, /createShopifySessionStorage/);
+  assert.match(factory, /FencedPrismaSessionStorage/);
   assert.doesNotMatch(src, /sessionStorage:\s*new PrismaSessionStorage/);
 });
 
@@ -343,7 +345,7 @@ test("credential redaction preserved on diagnostic route", () => {
   assert.match(diag, /Arbitrary GraphQL documents are rejected/);
 });
 
-test("staging migration count is 35", () => {
+test("staging migration count is 36", () => {
   const psql = resolvePgToolBinary("psql").binaryPath;
   const r = spawnSync(
     psql,
@@ -364,5 +366,5 @@ test("staging migration count is 35", () => {
     { encoding: "utf8" },
   );
   assert.equal(r.status, 0);
-  assert.equal(r.stdout.trim(), "35");
+  assert.equal(r.stdout.trim(), "36");
 });

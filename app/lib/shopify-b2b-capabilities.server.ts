@@ -19,6 +19,7 @@ import {
   type CustomerAccountsVersion,
 } from "./b2b-persistence.server";
 import { classifyAndSanitizeShopifyError } from "./b2b-approval-state";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
 export type CapabilityAdminGraphQL = {
   graphql: (
@@ -43,6 +44,19 @@ export interface ShopB2bCapabilities {
  * and read access to B2B Companies without performing any mutation.
  */
 export async function inspectShopB2bCapabilities(
+  admin: CapabilityAdminGraphQL,
+  shop: string,
+  opts?: { persistCustomerAccountsVersion?: boolean; db?: typeof prisma },
+): Promise<ShopB2bCapabilities> {
+  const normalizedShop = normalizeTenantShop(shop);
+  return dedupeRequestInflight(
+    "b2b-capabilities",
+    `${normalizedShop}:${opts?.persistCustomerAccountsVersion === true ? "persist" : "read"}`,
+    () => inspectShopB2bCapabilitiesOnce(admin, normalizedShop, opts),
+  );
+}
+
+async function inspectShopB2bCapabilitiesOnce(
   admin: CapabilityAdminGraphQL,
   shop: string,
   opts?: { persistCustomerAccountsVersion?: boolean; db?: typeof prisma },

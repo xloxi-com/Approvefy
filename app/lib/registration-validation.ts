@@ -3,6 +3,7 @@
  * No Prisma, Shopify, email, Flow, or storage side effects.
  */
 
+import { resolveCountryCode } from "./country-code";
 import {
   buildConditionalValueMap,
   evaluateAllVisibility,
@@ -13,14 +14,25 @@ import {
 } from "./conditional-logic";
 import { getCustomFieldSubmitName } from "./custom-field-translations";
 import {
+  asStringList,
   evaluateFieldValidation,
   fieldValidationForPersistence,
 } from "./field-validation";
+import {
+  shouldRelaxAddressFieldRequired,
+  validateInternationalPostalCode,
+} from "./international-address";
 import {
   buildTextFormatByFieldKey,
   getTextFormatErrorMessage,
   validateTextFormatValue,
 } from "./text-format";
+import {
+  findCompanyTaxConfigInFields,
+  getCompanyTaxFieldSubmitName,
+  getCompanyTaxFieldsForCountry,
+  normalizeCountryCode,
+} from "./company-tax-information";
 import { validateStoredRegistrationPhone } from "./registration-phone";
 
 export type CoreFieldRequirements = {
@@ -137,6 +149,14 @@ export function stripHiddenCustomFieldValues(
   for (let i = 0; i < metas.length; i++) {
     const field = metas[i];
     const type = normalizeFieldTypeKey(field.type);
+    if (type === "company_tax_information") {
+      if (!isFieldApplicable(field, metas, valuesByFieldKey, visibility)) {
+        for (const k of Object.keys(out)) {
+          if (k.startsWith("cti_")) delete out[k];
+        }
+      }
+      continue;
+    }
     if (BUILTIN_SKIP_STRIP.has(type)) continue;
     if (isFieldApplicable(field, metas, valuesByFieldKey, visibility)) continue;
     const key = resolveFieldKey(field);
@@ -166,11 +186,23 @@ export function resolveSubmitNameForRegistrationField(
   if (type === "company_id") return "companyId";
   if (type === "tax_id") return "taxId";
   if (type === "address") return "address";
+  if (type === "address2") return "address2";
   if (type === "city") return "city";
   if (type === "state") return "state";
   if (type === "zip_code") return "zipCode";
-  if (type === "country") return "country";
+  if (type === "country") {
+    const secondary = getCustomFieldSubmitName(field, index);
+    return secondary || "country";
+  }
   if (type === "password") return "password";
+  if (type === "company_tax_information") return "companyTaxInformation";
+  if (type === "newsletter") {
+    const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
+    if (tk && /^custom_field_[a-z0-9]+$/i.test(tk)) return tk;
+    const label = String(field.label ?? "").trim() || "newsletter";
+    const slug = label.toLowerCase().replace(/\s+/g, "_");
+    return `custom_${slug}_${index}`;
+  }
   return (
     getCustomFieldSubmitName(field, index) ||
     resolveFieldKey({
@@ -197,9 +229,11 @@ export function lookupRegistrationFieldValue(
     label: typeof field.label === "string" ? field.label : null,
   });
   const tk = String(field.translationKey || "").trim();
+  const liquidFallback = `custom_${index}`;
   if (Object.prototype.hasOwnProperty.call(bag, submitName)) return bag[submitName];
   if (fieldKey && Object.prototype.hasOwnProperty.call(bag, fieldKey)) return bag[fieldKey];
   if (tk && Object.prototype.hasOwnProperty.call(bag, tk)) return bag[tk];
+  if (Object.prototype.hasOwnProperty.call(bag, liquidFallback)) return bag[liquidFallback];
   return undefined;
 }
 
@@ -213,6 +247,7 @@ export type RegistrationSubmissionValues = {
   taxId?: string;
   password?: string;
   address?: string;
+  address2?: string;
   city?: string;
   state?: string;
   zipCode?: string;
@@ -227,6 +262,13 @@ export type PureRegistrationValidationResult = {
   applicableValues: Record<string, unknown>;
   visibility: Record<string, boolean>;
   coreRequirements: CoreFieldRequirements;
+  /** How many checks actually ran, so summaries never report unevaluated categories as passed. */
+  checks: {
+    required: number;
+    advanced: number;
+    /** Applicable fields whose advanced checks were skipped because a required value was missing. */
+    advancedBlocked: number;
+  };
 };
 
 /**
@@ -239,6 +281,7 @@ export function validateRegistrationSubmissionPure(
   opts?: { allowPassword?: boolean },
 ): PureRegistrationValidationResult {
   const issues: RegistrationFieldIssue[] = [];
+  const checks = { required: 0, advanced: 0, advancedBlocked: 0 };
   const email = String(values.email || "").trim();
   const firstName = String(values.firstName || "").trim();
   const lastName = String(values.lastName || "").trim();
@@ -248,11 +291,57 @@ export function validateRegistrationSubmissionPure(
   const taxId = String(values.taxId || "").trim();
   const password = String(values.password || "");
   const address = String(values.address || "").trim();
+  const address2 = String(values.address2 || "").trim();
   const city = String(values.city || "").trim();
   const state = String(values.state || "").trim();
   const zipCode = String(values.zipCode || "").trim();
-  const country = String(values.country || "").trim();
+  const rawCountry = String(values.country || "").trim();
+  const resolvedCountry = rawCountry ? resolveCountryCode(rawCountry) : null;
+  if (rawCountry) checks.advanced++;
+  if (rawCountry && !resolvedCountry) {
+    issues.push({
+      field: "country",
+      message: "Select a valid country.",
+      category: "option",
+    });
+  }
+  const country = resolvedCountry || rawCountry;
   let customFields: Record<string, string> = { ...(values.customFields || {}) };
+  if (address2 && !customFields.address2) {
+    customFields.address2 = address2;
+  }
+
+  for (let fi = 0; fi < fields.length; fi++) {
+    const rf = fields[fi];
+    if (!rf || typeof rf !== "object") continue;
+    const fObj = rf as Record<string, unknown>;
+    if (normalizeFieldTypeKey(fObj.type) !== "country") continue;
+    const sn = resolveSubmitNameForRegistrationField(fObj, fi);
+    if (sn === "country") continue;
+    const fk = resolveFieldKey({
+      type: "country",
+      sortKey: typeof fObj.sortKey === "string" ? fObj.sortKey : null,
+      translationKey: typeof fObj.translationKey === "string" ? fObj.translationKey : null,
+      label: typeof fObj.label === "string" ? fObj.label : null,
+    });
+    const rawSecondary = String(customFields[sn] ?? (fk ? customFields[fk] : "") ?? "").trim();
+    if (!rawSecondary) continue;
+    checks.advanced++;
+    const normSecondary = resolveCountryCode(rawSecondary);
+    if (!normSecondary) {
+      issues.push({
+        field: sn,
+        fieldKey: fk,
+        message: "Select a valid country.",
+        category: "option",
+      });
+    } else {
+      customFields[sn] = normSecondary;
+      if (fk && Object.prototype.hasOwnProperty.call(customFields, fk)) {
+        customFields[fk] = normSecondary;
+      }
+    }
+  }
 
   const payloadForConditions: Record<string, unknown> = {
     email,
@@ -264,6 +353,7 @@ export function validateRegistrationSubmissionPure(
     taxId,
     password,
     address,
+    address2: customFields.address2 || address2,
     city,
     state,
     zipCode,
@@ -283,6 +373,12 @@ export function validateRegistrationSubmissionPure(
   }
 
   const coreReq = getCoreFieldRequirementsFromConfig(fields, conditionalValues);
+  for (const [coreKey, isRequired] of Object.entries(coreReq)) {
+    if (isRequired && (coreKey !== "password" || opts?.allowPassword !== false)) checks.required++;
+  }
+  if (email) checks.advanced++;
+  if (phone) checks.advanced++;
+  if (password && opts?.allowPassword !== false) checks.advanced++;
   if (coreReq.email && !email) {
     issues.push({
       field: "email",
@@ -338,6 +434,16 @@ export function validateRegistrationSubmissionPure(
       message: "Password is required.",
       category: "required",
     });
+  } else if (
+    opts?.allowPassword !== false &&
+    password &&
+    (password.length < 8 || password.length > 256)
+  ) {
+    issues.push({
+      field: "password",
+      message: "Password must be between 8 and 256 characters.",
+      category: "format",
+    });
   }
 
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -360,14 +466,33 @@ export function validateRegistrationSubmissionPure(
 
   const textFormatByKey = buildTextFormatByFieldKey(fields);
   for (const [fieldKey, formatKey] of textFormatByKey) {
-    const rawValue = customFields[fieldKey];
+    let rawValue: unknown = customFields[fieldKey];
+    let resolvedKeyForIssue = fieldKey;
+    if (rawValue === undefined) {
+      for (let fi = 0; fi < fields.length; fi++) {
+        const rf = fields[fi];
+        if (!rf || typeof rf !== "object") continue;
+        const fObj = rf as Record<string, unknown>;
+        if (resolveSubmitNameForRegistrationField(fObj, fi) === fieldKey) {
+          rawValue = lookupRegistrationFieldValue(fObj, fi, customFields);
+          resolvedKeyForIssue = resolveFieldKey({
+            type: normalizeFieldTypeKey(fObj.type),
+            sortKey: typeof fObj.sortKey === "string" ? fObj.sortKey : null,
+            translationKey: typeof fObj.translationKey === "string" ? fObj.translationKey : null,
+            label: typeof fObj.label === "string" ? fObj.label : null,
+          });
+          break;
+        }
+      }
+    }
     if (typeof rawValue !== "string") continue;
     const trimmed = rawValue.trim();
     if (!trimmed) continue;
+    checks.advanced++;
     if (!validateTextFormatValue(trimmed, formatKey)) {
       issues.push({
         field: fieldKey,
-        fieldKey,
+        fieldKey: resolvedKeyForIssue,
         message: getTextFormatErrorMessage(formatKey),
         category: "format",
       });
@@ -384,6 +509,7 @@ export function validateRegistrationSubmissionPure(
     taxId,
     password,
     address,
+    address2: customFields.address2 || address2,
     city,
     state,
     zipCode,
@@ -396,6 +522,7 @@ export function validateRegistrationSubmissionPure(
     if (!rawField || typeof rawField !== "object") continue;
     const field = rawField as Record<string, unknown>;
     const type = normalizeFieldTypeKey(field.type);
+    if (!type || type === "heading" || type === "company_tax_information") continue;
     const meta = metas.find(
       (m) =>
         resolveFieldKey(m) ===
@@ -413,7 +540,14 @@ export function validateRegistrationSubmissionPure(
     if (!applicable) continue;
 
     const validation = fieldValidationForPersistence(field.validation);
-    if (!validation && type !== "checkbox" && field.required !== true) continue;
+    const hasBuiltinTypeCheck =
+      type === "zip_code" ||
+      type === "number" ||
+      type === "date" ||
+      type === "url" ||
+      type === "dropdown" ||
+      type === "radio";
+    if (!validation && !hasBuiltinTypeCheck && type !== "checkbox" && field.required !== true) continue;
 
     const submitName = resolveSubmitNameForRegistrationField(field, fi);
     const rawVal = lookupRegistrationFieldValue(field, fi, builtinSubmit);
@@ -429,17 +563,142 @@ export function validateRegistrationSubmissionPure(
             label: typeof field.label === "string" ? field.label : null,
           });
 
-    if (field.required === true) {
-      const empty =
-        rawVal == null ||
-        (typeof rawVal === "string" && !rawVal.trim()) ||
-        (Array.isArray(rawVal) && rawVal.length === 0);
-      if (empty && type !== "checkbox") {
+    const isCoreField =
+      type === "email" ||
+      type === "first_name" ||
+      type === "last_name" ||
+      type === "phone" ||
+      type === "company" ||
+      type === "company_id" ||
+      type === "tax_id" ||
+      type === "password";
+    const effectiveRequired =
+      field.required === true && !shouldRelaxAddressFieldRequired(field, type, country);
+    const hasAdvancedRules = Boolean(validation && validation.rules.length > 0);
+
+    if (effectiveRequired && !isCoreField && type !== "checkbox") {
+      checks.required++;
+      let missing: boolean;
+      if (type === "newsletter") {
+        const rawStr = typeof rawVal === "string" ? rawVal.trim() : "";
+        let hasChan = false;
+        if (rawStr) {
+          try {
+            const parsed = JSON.parse(rawStr) as unknown;
+            hasChan = Array.isArray(parsed)
+              ? parsed.some((x) => String(x || "").trim() !== "")
+              : rawStr !== "[]" && rawStr !== "false";
+          } catch {
+            hasChan = rawStr !== "false";
+          }
+        } else if (Array.isArray(rawVal)) {
+          hasChan = rawVal.some((x) => String(x || "").trim() !== "");
+        }
+        missing = !hasChan;
+      } else {
+        missing =
+          rawVal == null ||
+          (typeof rawVal === "string" && !rawVal.trim()) ||
+          (Array.isArray(rawVal) && rawVal.length === 0);
+      }
+      if (missing) {
         issues.push({
           field: submitName,
           fieldKey: fieldKeyForIssue,
           message: `${String(field.label || submitName)} is required.`,
           category: "required",
+        });
+        if (hasAdvancedRules) checks.advancedBlocked++;
+        continue;
+      }
+    }
+    if (type === "checkbox" && (effectiveRequired || Number(field.minRequired) > 0)) {
+      checks.required++;
+    }
+
+    const trimmedScalar =
+      typeof rawVal === "string"
+        ? rawVal.trim()
+        : typeof rawVal === "number" || typeof rawVal === "boolean"
+          ? String(rawVal)
+          : "";
+    if (trimmedScalar && hasBuiltinTypeCheck) checks.advanced++;
+
+    if (trimmedScalar && type === "zip_code") {
+      const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
+      if (!zipCheck.ok) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: zipCheck.message,
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "number") {
+      if (!/^-?\d+(?:\.\d+)?$/.test(trimmedScalar) || !Number.isFinite(Number(trimmedScalar))) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid number.",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "date") {
+      const isoMatch = trimmedScalar.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+      const normalizedIso = isoMatch
+        ? `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`
+        : "";
+      const dt = normalizedIso ? new Date(`${normalizedIso}T00:00:00Z`) : null;
+      if (!dt || Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== normalizedIso) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid date (YYYY-MM-DD).",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && type === "url") {
+      let validHttpUrl = false;
+      try {
+        const parsedUrl = new URL(trimmedScalar);
+        const proto = parsedUrl.protocol.replace(/:$/, "").toLowerCase();
+        validHttpUrl = proto === "http" || proto === "https";
+      } catch {
+        validHttpUrl = false;
+      }
+      if (!validHttpUrl) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Enter a valid http:// or https:// URL.",
+          category: "format",
+        });
+        continue;
+      }
+    }
+    if (trimmedScalar && (type === "dropdown" || type === "radio") && Array.isArray(field.options) && field.options.length > 0) {
+      const allowedOpts = new Set<string>();
+      for (const opt of field.options) {
+        if (typeof opt === "string") allowedOpts.add(opt.trim());
+        else if (opt && typeof opt === "object") {
+          const rec = opt as Record<string, unknown>;
+          for (const k of ["id", "value", "label", "text"]) {
+            if (typeof rec[k] === "string" && rec[k].trim()) allowedOpts.add(rec[k].trim());
+          }
+        }
+      }
+      if (allowedOpts.size > 0 && !allowedOpts.has(trimmedScalar)) {
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message: "Select a valid option.",
+          category: "option",
         });
         continue;
       }
@@ -449,12 +708,38 @@ export function validateRegistrationSubmissionPure(
 
     const result = evaluateFieldValidation(validation, rawVal, {
       fieldType: type,
-      required: field.required === true,
+      required: effectiveRequired,
       textFormat: typeof field.textFormat === "string" ? field.textFormat : undefined,
       minRequired: typeof field.minRequired === "number" ? field.minRequired : undefined,
       options: Array.isArray(field.options) ? field.options : undefined,
       applicable: true,
     });
+    const requiredIssue = result.ok
+      ? undefined
+      : result.issues.find((i) => i.category === "required");
+    if (requiredIssue) {
+      if (hasAdvancedRules) checks.advancedBlocked++;
+      // Core fields already reported their own required issue above.
+      const alreadyReported = issues.some(
+        (i) =>
+          i.category === "required" && (i.field === submitName || i.fieldKey === fieldKeyForIssue),
+      );
+      if (!alreadyReported) {
+        const selectedCount = asStringList(rawVal).filter((s) => s.trim()).length;
+        issues.push({
+          field: submitName,
+          fieldKey: fieldKeyForIssue,
+          message:
+            selectedCount === 0
+              ? `${String(field.label || submitName)} is required.`
+              : requiredIssue.message,
+          ruleType: requiredIssue.ruleType,
+          category: "required",
+        });
+      }
+      continue;
+    }
+    if (hasAdvancedRules && (type === "checkbox" || trimmedScalar)) checks.advanced++;
     if (!result.ok) {
       issues.push({
         field: submitName,
@@ -466,12 +751,64 @@ export function validateRegistrationSubmissionPure(
     }
   }
 
-  const hasAnyAddressField = [address, city, state, zipCode].some((v) => v !== "");
+  const ctiFieldIdx = fields.findIndex((rf) => {
+    if (!rf || typeof rf !== "object") return false;
+    const o = rf as Record<string, unknown>;
+    return normalizeFieldTypeKey(o.type) === "company_tax_information" && o.enabled !== false;
+  });
+  if (ctiFieldIdx >= 0) {
+    const ctiRaw = fields[ctiFieldIdx] as Record<string, unknown>;
+    const ctiKey = resolveFieldKey({
+      type: "company_tax_information",
+      sortKey: typeof ctiRaw.sortKey === "string" ? ctiRaw.sortKey : null,
+      translationKey: typeof ctiRaw.translationKey === "string" ? ctiRaw.translationKey : null,
+      label: typeof ctiRaw.label === "string" ? ctiRaw.label : null,
+    });
+    const ctiMeta = metas.find((m) => resolveFieldKey(m) === ctiKey);
+    const ctiApplicable = ctiMeta
+      ? isFieldApplicable(ctiMeta, metas, conditionalValues, visibilityMap)
+      : true;
+    const ctiConfig = ctiApplicable ? findCompanyTaxConfigInFields([ctiRaw]) : null;
+    if (ctiConfig) {
+      if (ctiConfig.address.enabled && zipCode) {
+        checks.advanced++;
+        const zipCheck = validateInternationalPostalCode(zipCode, country);
+        if (!zipCheck.ok && !issues.some((i) => i.field === "zipCode")) {
+          issues.push({
+            field: "zipCode",
+            message: zipCheck.message,
+            category: "format",
+          });
+        }
+      }
+      const cc = normalizeCountryCode(country);
+      if (cc) {
+        for (const subField of getCompanyTaxFieldsForCountry(ctiConfig, cc)) {
+          if (!subField.required) continue;
+          checks.required++;
+          const subKey = getCompanyTaxFieldSubmitName(subField.key, cc);
+          const subVal = customFields[subKey];
+          if (!subVal || !String(subVal).trim()) {
+            issues.push({
+              field: subKey,
+              fieldKey: subKey,
+              message: `${subField.label || subKey} is required.`,
+              category: "required",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const effectiveAddress2 = String(customFields.address2 || address2 || "").trim();
+  const hasAnyAddressField = [address, effectiveAddress2, city, state, zipCode].some((v) => v !== "");
+  if (hasAnyAddressField) checks.required++;
   if (hasAnyAddressField && !country) {
     issues.push({
       field: "country",
       message: "Country is required when address is provided.",
-      category: "address",
+      category: "required",
     });
   }
 
@@ -487,6 +824,7 @@ export function validateRegistrationSubmissionPure(
       companyId,
       taxId,
       address,
+      ...(effectiveAddress2 ? { address2: effectiveAddress2 } : {}),
       city,
       state,
       zipCode,
@@ -495,5 +833,6 @@ export function validateRegistrationSubmissionPure(
     },
     visibility,
     coreRequirements: coreReq,
+    checks,
   };
 }

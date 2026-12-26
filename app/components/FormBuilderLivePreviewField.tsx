@@ -9,6 +9,7 @@ import {
   type CompanyTaxInformationConfig,
   type CompanyTaxCustomField,
 } from "../lib/company-tax-information";
+import { isPostalCodeOptionalForCountry } from "../lib/international-address";
 import { getTextFormatPlaceholder } from "../lib/text-format";
 import {
   normalizeNewsletterChannelEnabled,
@@ -17,6 +18,7 @@ import {
   type MarketingChannel,
   type NewsletterChannelEnabled,
 } from "../lib/marketing-consent";
+import { readPolarisCheckboxChecked } from "../lib/polaris-field-events";
 
 export type LivePreviewOption =
   | string
@@ -486,7 +488,7 @@ function PreviewCompanyTaxInformation({
             <input type="text" placeholder="City" style={theme.inputStyle} />
           </s-grid-item>
           <s-grid-item gridColumn="span 6">
-            <FieldLabel label="Postal Code" required theme={theme} />
+            <FieldLabel label="Postal Code" required={!isPostalCodeOptionalForCountry(country, { compositeBlock: true })} theme={theme} />
             <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
           </s-grid-item>
         </s-grid>
@@ -562,11 +564,12 @@ export function FormBuilderLivePreviewField({
   field,
   index,
   shopCountryCode,
-  countryOptions,
-  phoneDialByCode,
+  countryOptions = [],
+  phoneDialByCode = {},
   phoneFlagCdn = "https://flagcdn.com/24x18/",
   dateFormatPlaceholders = {},
   theme,
+  previewValue,
   fieldKey,
   onPreviewValueChange,
 }: Props) {
@@ -575,6 +578,37 @@ export function FormBuilderLivePreviewField({
   const emitPreview = (value: string) => {
     if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, value);
   };
+  const preferredCountry = useMemo(() => {
+    const preferred = String(field.phoneCountryCode || shopCountryCode || "")
+      .trim()
+      .toUpperCase();
+    return countryOptions.some((o) => o.value === preferred) ? preferred : "";
+  }, [field.phoneCountryCode, shopCountryCode, countryOptions]);
+
+  useEffect(() => {
+    if (type === "country" && previewValue === undefined && preferredCountry) {
+      if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, preferredCountry);
+    }
+  }, [type, previewValue, preferredCountry, fieldKey, onPreviewValueChange]);
+
+  const selectedCheckboxValues = useMemo(() => {
+    if (!previewValue || !previewValue.trim()) return [];
+    const trimmed = previewValue.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x ?? "").trim()).filter(Boolean);
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }, [previewValue]);
 
   if (type === "heading") {
     return (
@@ -641,7 +675,8 @@ export function FormBuilderLivePreviewField({
       ) : type === "country" ? (
         <select
           className="custom-country-select"
-          defaultValue=""
+          key={`preview-country-${fieldKey || index}-${field.phoneCountryCode || shopCountryCode || "none"}`}
+          value={previewValue !== undefined ? previewValue : preferredCountry}
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
         >
@@ -661,8 +696,9 @@ export function FormBuilderLivePreviewField({
             <label key={j} className="custom-radio-item">
               <input
                 type="radio"
-                name={`preview-r-${index}`}
+                name={`preview-r-${fieldKey || index}`}
                 value={opt}
+                {...(previewValue !== undefined ? { checked: previewValue === opt } : {})}
                 onChange={() => emitPreview(opt)}
               />
               <span className="custom-option-label-text">{opt}</span>
@@ -674,9 +710,23 @@ export function FormBuilderLivePreviewField({
           {(livePreviewOptionLabels(field.options).length
             ? livePreviewOptionLabels(field.options)
             : ["Option 1", "Option 2"]
-          ).map((opt, j) => (
-            <s-checkbox key={j} label={opt} />
-          ))}
+          ).map((opt, j) => {
+            const isChecked = selectedCheckboxValues.includes(opt);
+            return (
+              <s-checkbox
+                key={j}
+                label={opt}
+                checked={isChecked}
+                onChange={(e: Event) => {
+                  const nextChecked = readPolarisCheckboxChecked(e);
+                  const next = nextChecked
+                    ? [...selectedCheckboxValues.filter((x) => x !== opt), opt]
+                    : selectedCheckboxValues.filter((x) => x !== opt);
+                  emitPreview(next.length ? JSON.stringify(next) : "");
+                }}
+              />
+            );
+          })}
         </s-stack>
       ) : type === "newsletter" ? (
         <s-stack gap="small-200">

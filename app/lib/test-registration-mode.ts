@@ -26,6 +26,7 @@ import type { MerchantPlanId } from "./merchant-plan";
 import { sanitizeFormFieldsJsonForPlan } from "./merchant-plan";
 import { planAllowsFileUpload, planAllowsMultiStepForm } from "./plan-limits";
 import {
+  resolveSubmitNameForRegistrationField,
   validateRegistrationSubmissionPure,
   type RegistrationFieldIssue,
   type RegistrationSubmissionValues,
@@ -46,11 +47,15 @@ export type TestResultStatus =
   | "not_tested"
   | "simulated";
 
+/** Why a category is `not_tested`: skipped because an earlier check failed, or nothing to evaluate. */
+export type TestResultNotTestedReason = "blocked" | "not_applicable";
+
 export type TestResultCategory = {
   id: string;
   label: string;
   status: TestResultStatus;
   detail: string;
+  reason?: TestResultNotTestedReason;
 };
 
 export type TestRegistrationRunInput = {
@@ -98,10 +103,11 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
     company: "Example Trading Ltd.",
     companyId: "12345678",
     taxId: "GB123456789",
-    address: "100 Example Street",
-    city: "Example City",
-    state: "EX",
-    zipCode: "EX1 1AA",
+    address: "100 High Street",
+    address2: "Suite 200",
+    city: "London",
+    state: "",
+    zipCode: "SW1A 1AA",
     country: "GB",
     customFields: {},
   };
@@ -121,16 +127,25 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
     });
     if (!key) continue;
 
-    if (type === "dropdown" || type === "radio") {
+    if (type === "country") {
+      const tk = typeof f.translationKey === "string" ? f.translationKey.trim() : "";
+      if (tk && /^custom_field_[a-z0-9]+$/i.test(tk) && values.customFields) {
+        values.customFields[tk] = "DE";
+        if (key !== tk) values.customFields[key] = "DE";
+      }
+    } else if (type === "dropdown" || type === "radio") {
       const opts = Array.isArray(f.options) ? f.options : [];
       const first = opts[0];
       const label =
         typeof first === "string"
           ? first
           : first && typeof first === "object"
-            ? String((first as { label?: string; text?: string }).label ||
-                (first as { text?: string }).text ||
-                "")
+            ? String(
+                (first as { label?: string; text?: string; value?: string }).label ??
+                  (first as { text?: string }).text ??
+                  (first as { value?: string }).value ??
+                  "",
+              )
             : "";
       if (label && values.customFields) values.customFields[key] = label;
     } else if (type === "checkbox") {
@@ -141,7 +156,12 @@ export function generateSyntheticSampleValues(fields: unknown[]): RegistrationSu
             typeof o === "string"
               ? o
               : o && typeof o === "object"
-                ? String((o as { label?: string }).label || "")
+                ? String(
+                    (o as { label?: string; text?: string; value?: string }).label ??
+                      (o as { text?: string }).text ??
+                      (o as { value?: string }).value ??
+                      "",
+                  )
                 : "",
           )
           .filter(Boolean);
@@ -182,8 +202,38 @@ function pushCategory(
   label: string,
   status: TestResultStatus,
   detail: string,
+  reason?: TestResultNotTestedReason,
 ) {
-  categories.push({ id, label, status, detail });
+  categories.push(reason ? { id, label, status, detail, reason } : { id, label, status, detail });
+}
+
+/** Test mode never uploads: simulated file metadata stands in for the uploaded-file value. */
+function withSimulatedFileValues(
+  fields: unknown[],
+  values: RegistrationSubmissionValues,
+  fileMeta: TestRegistrationRunInput["fileMeta"],
+): RegistrationSubmissionValues {
+  if (!fileMeta?.length) return values;
+  const customFields = { ...(values.customFields || {}) };
+  fields.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") return;
+    const f = raw as Record<string, unknown>;
+    if (normalizeFieldTypeKey(f.type) !== "file_upload") return;
+    const key = resolveFieldKey({
+      type: "file_upload",
+      sortKey: typeof f.sortKey === "string" ? f.sortKey : null,
+      translationKey: typeof f.translationKey === "string" ? f.translationKey : null,
+      label: typeof f.label === "string" ? f.label : null,
+    });
+    const files = fileMeta.find((m) => m.fieldKey === key)?.files || [];
+    if (!files.length) return;
+    const submitName = resolveSubmitNameForRegistrationField(f, index);
+    if (String(customFields[submitName] ?? "").trim()) return;
+    customFields[submitName] = JSON.stringify(
+      files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
+    );
+  });
+  return { ...values, customFields };
 }
 
 /**
@@ -309,11 +359,27 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
   // Create-idempotency markers may exist on FormConfig for durable concurrency.
   // They are stripped from merchant-facing tag lists elsewhere and are never applied
   // as customer tags — do not surface a Test Registration warning when present in input.
-  const validation = validateRegistrationSubmissionPure(fields, input.values, {
-    allowPassword: false,
-  });
+  const validation = validateRegistrationSubmissionPure(
+    fields,
+    withSimulatedFileValues(fields, input.values, input.fileMeta),
+    { allowPassword: false },
+  );
 
-  if (validation.ok) {
+  // Every issue lands in exactly one bucket: required, or advanced (rules, formats, options).
+  const reqIssues = validation.issues.filter((i) => i.category === "required");
+  const advIssues = validation.issues.filter(
+    (i) => i.category !== "required" && i.category !== "config",
+  );
+  const { checks } = validation;
+  if (reqIssues.length) {
+    pushCategory(
+      categories,
+      "required",
+      "Required fields",
+      "failed",
+      reqIssues.map((i) => i.message).join(" "),
+    );
+  } else if (checks.required > 0) {
     pushCategory(
       categories,
       "required",
@@ -321,35 +387,49 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       "passed",
       "All applicable required fields are satisfied.",
     );
-    pushCategory(
-      categories,
-      "advanced",
-      "Advanced validation",
-      valCfgErrors.length ? "failed" : "passed",
-      valCfgErrors.length
-        ? valCfgErrors[0]
-        : "Field values passed advanced validation rules.",
-    );
   } else {
-    const reqIssues = validation.issues.filter((i) => i.category === "required");
-    const advIssues = validation.issues.filter((i) =>
-      ["validation", "format", "option"].includes(i.category),
-    );
     pushCategory(
       categories,
       "required",
       "Required fields",
-      reqIssues.length ? "failed" : "passed",
-      reqIssues.length
-        ? reqIssues.map((i) => i.message).join(" ")
-        : "Required fields OK.",
+      "not_tested",
+      "No applicable required fields in this configuration.",
+      "not_applicable",
     );
+  }
+  if (advIssues.length || valCfgErrors.length) {
     pushCategory(
       categories,
       "advanced",
       "Advanced validation",
-      advIssues.length || valCfgErrors.length ? "failed" : "passed",
-      advIssues[0]?.message || valCfgErrors[0] || "Advanced validation OK.",
+      "failed",
+      advIssues.map((i) => i.message).join(" ") || valCfgErrors[0],
+    );
+  } else if (checks.advancedBlocked > 0) {
+    pushCategory(
+      categories,
+      "advanced",
+      "Advanced validation",
+      "not_tested",
+      `Advanced rules on ${checks.advancedBlocked} field(s) were not evaluated because required values are missing.`,
+      "blocked",
+    );
+  } else if (checks.advanced > 0) {
+    pushCategory(
+      categories,
+      "advanced",
+      "Advanced validation",
+      "passed",
+      "Field values passed advanced validation rules.",
+    );
+  } else {
+    pushCategory(
+      categories,
+      "advanced",
+      "Advanced validation",
+      "not_tested",
+      "No advanced validation rules applied to the submitted values.",
+      "not_applicable",
     );
   }
 
@@ -449,6 +529,7 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       "Approval prediction",
       "not_tested",
       "Approval outcome not evaluated because validation failed.",
+      "blocked",
     );
   } else if (mode === "auto") {
     simulatedDecision = evaluateAutomaticApprovalRules(null, { valuesByFieldKey: {} }, { approvalMode: "auto" });
@@ -525,6 +606,7 @@ export function runTestRegistration(input: TestRegistrationRunInput): TestRegist
       "Flow eligibility",
       "not_tested",
       "Flow eligibility not evaluated because validation failed. No FlowOutbox rows or live triggers were created.",
+      "blocked",
     );
   } else {
     const wouldAuto =

@@ -11,6 +11,13 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const previewBuild = process.argv.includes("--preview");
+const productionBuild = process.argv.includes("--production");
+if (previewBuild && productionBuild) {
+  console.error("[build-cloudflare] Use either --preview or --production, not both.");
+  process.exit(1);
+}
+
 function run(command, args, extraEnv = {}) {
   const result = spawnSync(command, args, {
     stdio: "inherit",
@@ -43,13 +50,20 @@ const build = spawnSync(
   {
     stdio: "inherit",
     shell: false,
-    env: {
-      ...process.env,
-      APPROVEFY_RUNTIME: "cloudflare",
-      NODE_ENV: "production",
-      // Never copy local `.env` secrets into the Worker build output.
-      CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
-    },
+    env: (() => {
+      const nextEnv = {
+        ...process.env,
+        APPROVEFY_RUNTIME: "cloudflare",
+        APPROVEFY_PREVIEW_BUILD: previewBuild ? "1" : "0",
+        NODE_ENV: "production",
+        // Never copy local `.env` secrets into the Worker build output.
+        CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
+      };
+      // Vite + Cloudflare plugin flatten wrangler env at build time.
+      if (productionBuild) nextEnv.CLOUDFLARE_ENV = "production";
+      else delete nextEnv.CLOUDFLARE_ENV;
+      return nextEnv;
+    })(),
   },
 );
 

@@ -6,6 +6,8 @@
  * No eval / dynamic code. No DB migration — stored on FormConfig.fields JSON.
  */
 
+import { resolveCountryCode } from "./country-code";
+
 export const CONDITIONAL_LOGIC_VERSION = 1 as const;
 
 export const CONDITIONAL_MAX_RULES_PER_FIELD = 10;
@@ -124,10 +126,14 @@ function clip(s: string, max: number): string {
 }
 
 export function normalizeFieldTypeKey(type: unknown): string {
-  return String(type || "")
+  const key = String(type || "")
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
+  if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
+  if (key === "state_province" || key === "province") return "state";
+  if (key === "zip" || key === "postal_code" || key === "postcode") return "zip_code";
+  return key;
 }
 
 /**
@@ -407,7 +413,9 @@ export function normalizeCompareValue(
       .join("\u0001");
   }
   let s = String(raw).trim();
-  if (t === "country") s = s.toUpperCase();
+  if (t === "country") {
+    s = s ? (resolveCountryCode(s) || s.toUpperCase()) : "";
+  }
   if (t === "email") s = s.toLowerCase();
   return s;
 }
@@ -422,28 +430,95 @@ function toNumber(s: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Resolve canonical option value (`value ?? label ?? text`) from a field's `options` array.
+ * Preserves full backward compatibility when an older saved rule stored `option.id`.
+ */
+export function resolveConditionalOptionValue(
+  options: unknown,
+  rawValue: string | undefined,
+): string {
+  const target = typeof rawValue === "string" ? rawValue.trim() : "";
+  if (!target || !Array.isArray(options) || options.length === 0) return target;
+
+  for (const opt of options) {
+    if (typeof opt === "string") {
+      if (opt.trim() === target) return target;
+      continue;
+    }
+    if (opt && typeof opt === "object") {
+      const rec = opt as Record<string, unknown>;
+      const canonical = String(rec.value ?? rec.label ?? rec.text ?? "").trim();
+      if (canonical && canonical === target) return canonical;
+    }
+  }
+
+  for (const opt of options) {
+    if (!opt || typeof opt !== "object") continue;
+    const rec = opt as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    if (id && id === target) {
+      const canonical = String(rec.value ?? rec.label ?? rec.text ?? id).trim();
+      if (canonical) return canonical;
+    }
+  }
+
+  return target;
+}
+
+function parseCheckboxSelectionList(raw: unknown): string[] | null {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x ?? "").trim()).filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x ?? "").trim()).filter(Boolean);
+        }
+      } catch {
+        // Fall through to scalar comparison when not valid JSON array.
+      }
+    }
+  }
+  return null;
+}
+
 export function evaluateRule(
   operator: ConditionalOperator,
   sourceType: string,
   sourceValue: unknown,
   compareValue: string | undefined,
+  sourceOptions?: unknown,
 ): boolean {
   const type = normalizeFieldTypeKey(sourceType);
-  const left = normalizeCompareValue(type, sourceValue);
-  const right = normalizeCompareValue(type, compareValue ?? "");
+  const resolvedCompare = resolveConditionalOptionValue(sourceOptions, compareValue);
+  const normalizedSource =
+    typeof sourceValue === "string" && (type === "radio" || type === "dropdown")
+      ? resolveConditionalOptionValue(sourceOptions, sourceValue)
+      : sourceValue;
+  const left = normalizeCompareValue(type, normalizedSource);
+  const right = normalizeCompareValue(type, resolvedCompare);
+  const checkboxList = type === "checkbox" ? parseCheckboxSelectionList(sourceValue) : null;
 
   switch (operator) {
     case "is_empty":
+      if (checkboxList != null) return checkboxList.length === 0;
       return isEmptyValue(left);
     case "is_not_empty":
+      if (checkboxList != null) return checkboxList.length > 0;
       return !isEmptyValue(left);
     case "is_checked":
-      // checkbox multi: non-empty means at least one; boolean true; "true"/"on"/"1"
+      // checkbox multi: non-empty array or JSON array means at least one; boolean true; "true"/"on"/"1"
       if (typeof sourceValue === "boolean") return sourceValue;
+      if (checkboxList != null) return checkboxList.length > 0;
       if (Array.isArray(sourceValue)) return sourceValue.length > 0;
       return left === "true" || left === "on" || left === "1" || left === "yes";
     case "is_not_checked":
-      return !evaluateRule("is_checked", sourceType, sourceValue, compareValue);
+      return !evaluateRule("is_checked", sourceType, sourceValue, compareValue, sourceOptions);
     case "equals":
       return left === right;
     case "not_equals":
@@ -457,14 +532,21 @@ export function evaluateRule(
     case "ends_with":
       return left.endsWith(right);
     case "includes": {
+      if (checkboxList != null) {
+        return checkboxList
+          .map((item) => resolveConditionalOptionValue(sourceOptions, item))
+          .includes(right);
+      }
       const parts = left ? left.split("\u0001") : [];
       if (Array.isArray(sourceValue)) {
-        return sourceValue.map((x) => String(x).trim()).includes(right);
+        return sourceValue
+          .map((x) => resolveConditionalOptionValue(sourceOptions, String(x).trim()))
+          .includes(right);
       }
       return parts.includes(right) || left === right;
     }
     case "not_includes":
-      return !evaluateRule("includes", sourceType, sourceValue, compareValue);
+      return !evaluateRule("includes", sourceType, sourceValue, compareValue, sourceOptions);
     case "gt":
     case "lt":
     case "gte":
@@ -538,7 +620,7 @@ export function isFieldVisible(args: {
     }
     const rawVal = values[rule.sourceFieldKey];
     results.push(
-      evaluateRule(rule.operator, normalizeFieldTypeKey(src.type), rawVal, rule.value),
+      evaluateRule(rule.operator, normalizeFieldTypeKey(src.type), rawVal, rule.value, src.options),
     );
   }
 
@@ -625,6 +707,7 @@ export const BUILTIN_SUBMIT_NAME_BY_TYPE: Record<string, string> = {
   tax_id: "taxId",
   password: "password",
   address: "address",
+  address2: "address2",
   zip_code: "zipCode",
   city: "city",
   state: "state",
@@ -640,22 +723,44 @@ export function buildConditionalValueMap(
   payload: Record<string, unknown>,
 ): ValueMap {
   const values: ValueMap = {};
-  for (const f of fields) {
+  let seenPrimaryCountry = false;
+  for (let idx = 0; idx < fields.length; idx++) {
+    const f = fields[idx];
     const key = resolveFieldKey(f);
     const type = normalizeFieldTypeKey(f.type);
-    const submit =
-      BUILTIN_SUBMIT_NAME_BY_TYPE[type] ||
-      (String(f.translationKey || "").trim() &&
-      /^custom_field_[a-z0-9]+$/i.test(String(f.translationKey).trim())
-        ? String(f.translationKey).trim()
-        : null);
+    const tk = String(f.translationKey || "").trim();
+    const hasCustomKey = tk && /^custom_field_[a-z0-9]+$/i.test(tk);
+    const slug = String(f.label || type || "field")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "_");
+    const legacySlugName = `custom_${slug}_${idx}`;
+    const liquidIndexName = `custom_${idx}`;
+    let submit: string | null = null;
+    if (type === "country") {
+      if (!seenPrimaryCountry && !hasCustomKey) {
+        seenPrimaryCountry = true;
+        submit = "country";
+      } else if (!seenPrimaryCountry && hasCustomKey) {
+        seenPrimaryCountry = true;
+        submit = Object.prototype.hasOwnProperty.call(payload, tk) ? tk : "country";
+      } else {
+        submit = hasCustomKey ? tk : `custom_country_${key}`;
+      }
+    } else {
+      submit = BUILTIN_SUBMIT_NAME_BY_TYPE[type] || (hasCustomKey ? tk : null);
+    }
     let raw: unknown = undefined;
     if (submit && Object.prototype.hasOwnProperty.call(payload, submit)) {
       raw = payload[submit];
     } else if (Object.prototype.hasOwnProperty.call(payload, key)) {
       raw = payload[key];
-    } else if (f.translationKey && Object.prototype.hasOwnProperty.call(payload, f.translationKey)) {
-      raw = payload[f.translationKey];
+    } else if (tk && Object.prototype.hasOwnProperty.call(payload, tk)) {
+      raw = payload[tk];
+    } else if (Object.prototype.hasOwnProperty.call(payload, legacySlugName)) {
+      raw = payload[legacySlugName];
+    } else if (Object.prototype.hasOwnProperty.call(payload, liquidIndexName)) {
+      raw = payload[liquidIndexName];
     }
     values[key] = raw;
   }

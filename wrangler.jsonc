@@ -11,7 +11,9 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
   },
   "upload_source_maps": true,
   "vars": {
@@ -20,10 +22,14 @@
     "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
     // Isolated preview hostname only. Production Shopify URLs stay on Vercel.
     "SHOPIFY_APP_URL": "https://approvefy-preview.nirojannirojan68.workers.dev",
-    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations",
     "APPROVEFY_DISABLE_OUTBOUND_EMAIL": "1",
     "APPROVEFY_PREVIEW_ALLOWED_SHOP": "test-kqnmlfaz.myshopify.com",
-    "APPROVEFY_DURABLE_RATE_LIMIT": "1"
+    "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+    "APPROVEFY_WORKER_NAME": "approvefy-preview",
+    "APPROVEFY_PREVIEW_BUILD": "1",
+    "APPROVEFY_PREVIEW_BUILD_TARGET": "preview",
+    "APPROVEFY_PREVIEW_TEST_BILLING": "1"
   },
   // Required Worker secrets are listed in docs/cloudflare-isolated-preview-plan.md
   // and `.dev.vars.example`. Do not commit secret values.
@@ -36,5 +42,46 @@
       // Local wrangler only. Isolated staging Postgres, never production.
       "localConnectionString": "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging"
     }
-  ]
+  ],
+  // Production Worker is prepared here and must not be deployed until the owner
+  // approves the release gate. Build with CLOUDFLARE_ENV=production.
+  "env": {
+    "production": {
+      "name": "approvefy-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "head_sampling_rate": 1 },
+        "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+      },
+      "placement": {
+        "region": "aws:ap-southeast-1"
+      },
+      "vars": {
+        "APPROVEFY_RUNTIME": "cloudflare",
+        "NODE_ENV": "production",
+        "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
+        // Owner-selected HTTPS origin. workers.dev stays unpublished (`workers_dev: false`).
+        // Replace this placeholder before any production deploy. Do not reuse the preview hostname.
+        "SHOPIFY_APP_URL": "https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME",
+        "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+        "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+        "APPROVEFY_WORKER_NAME": "approvefy-production",
+        "APPROVEFY_PREVIEW_BUILD": "0",
+        "APPROVEFY_PREVIEW_BUILD_TARGET": "production"
+      },
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE",
+          // Fail closed until a production Hyperdrive config is created for the
+          // existing production Supabase project. Never reuse preview or other apps.
+          // Use the production direct Postgres origin on port 5432, not the pooler.
+          // Create with --caching-disabled --sslmode require. Query caching must stay off
+          // so sessions, billing, and post-write reads remain fresh.
+          "id": "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID"
+        }
+      ]
+    }
+  }
 }
