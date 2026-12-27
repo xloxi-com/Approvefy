@@ -22,6 +22,7 @@ import {
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
+import { useHydrated } from "../lib/hydration-safe-date";
 import { getAnalytics, invalidateAnalyticsCache } from "../models/registration-analytics.server";
 import {
   getCustomers,
@@ -200,9 +201,11 @@ function toLocalDateString(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+const CALENDAR_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
 function parseLocalDate(value: string | null | undefined): Date | null {
   if (!value) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  const match = CALENDAR_DAY_RE.exec(value.trim());
   if (match) {
     const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     return Number.isNaN(d.getTime()) ? null : d;
@@ -211,12 +214,17 @@ function parseLocalDate(value: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function formatDisplayDate(value: string | null | undefined): string {
+/**
+ * Timestamps fall on different calendar days in UTC (SSR) and the merchant's time zone, so they use
+ * UTC fields until hydration; `YYYY-MM-DD` calendar days are the same everywhere.
+ */
+function formatDisplayDate(value: string | null | undefined, hydrated = true): string {
   const d = parseLocalDate(value);
   if (!d) return "";
-  const day = String(d.getDate()).padStart(2, "0");
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const year = d.getFullYear();
+  const utc = !hydrated && !CALENDAR_DAY_RE.test(value!.trim());
+  const day = String(utc ? d.getUTCDate() : d.getDate()).padStart(2, "0");
+  const month = String((utc ? d.getUTCMonth() : d.getMonth()) + 1).padStart(2, "0");
+  const year = utc ? d.getUTCFullYear() : d.getFullYear();
   return `${day}/${month}/${year}`;
 }
 
@@ -889,6 +897,7 @@ export default function Index() {
     analyticsFailed,
     formConfigured,
   } = useLoaderData<typeof loader>();
+  const hydrated = useHydrated();
   const adminUi = useAdminUiStrings();
   const adminUiLanguage = useAdminUiLanguage();
   const custUi = useMemo(
@@ -1647,9 +1656,9 @@ export default function Index() {
           </s-stack>
         );
       case "dateJoin":
-        return <s-text>{formatDisplayDate(createdAt)}</s-text>;
+        return <s-text>{formatDisplayDate(createdAt, hydrated)}</s-text>;
       case "dateUpdated":
-        return <s-text>{formatDisplayDate(updatedAt || createdAt)}</s-text>;
+        return <s-text>{formatDisplayDate(updatedAt || createdAt, hydrated)}</s-text>;
       case "action": {
         const rowActions = planCustomerDashboardRowActions({
           canApprove: statusDesc.canApprove,

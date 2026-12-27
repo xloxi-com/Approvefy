@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { loadTsModule } from "../lib/load-ts.mjs";
+import esbuild from "esbuild";
+import { extractFunctions, loadTsModule } from "../lib/load-ts.mjs";
 
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -56,6 +57,32 @@ describe("Admin SSR/hydration stability (React #418/#425/#423)", () => {
     for (const rel of adminTsx) {
       assert.doesNotMatch(read(rel), /\.toLocale(?:Date|Time)?String\(/, rel);
     }
+  });
+
+  test("customers list timestamps use UTC days until hydration; calendar days are zone-free", () => {
+    const rel = "app/routes/app.customers._index.tsx";
+    const src = read(rel);
+    const re = /const CALENDAR_DAY_RE = [^;]+;/.exec(src)?.[0];
+    assert.ok(re);
+    const { code } = esbuild.transformSync(
+      `${re}\n${extractFunctions(rel, ["parseLocalDate", "formatDisplayDate"])}\nreturn formatDisplayDate;`,
+      { loader: "ts" },
+    );
+    const formatDisplayDate = new Function(code)();
+    const previousTz = process.env.TZ;
+    process.env.TZ = "Asia/Colombo";
+    try {
+      assert.equal(formatDisplayDate("2026-12-26T20:00:00.000Z", false), "26/12/2026");
+      assert.equal(formatDisplayDate("2026-12-26T20:00:00.000Z", true), "27/12/2026");
+      assert.equal(formatDisplayDate("2026-12-27", false), "27/12/2026");
+      assert.equal(formatDisplayDate("2026-12-27", true), "27/12/2026");
+      assert.equal(formatDisplayDate("", false), "");
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+    assert.match(src, /formatDisplayDate\(createdAt, hydrated\)/);
+    assert.match(src, /formatDisplayDate\(updatedAt \|\| createdAt, hydrated\)/);
   });
 
   test("style elements never take CSS as a text child", () => {
