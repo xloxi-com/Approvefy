@@ -15,6 +15,8 @@ const PRODUCTION_HYPERDRIVE_PLACEHOLDER =
   "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID";
 const PRODUCTION_HOSTNAME_PLACEHOLDER =
   "REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME";
+const PRODUCTION_WORKERS_DEV_HOSTNAME =
+  "approvefy-production.nirojannirojan68.workers.dev";
 
 function stripJsoncComments(source) {
   let out = "";
@@ -73,8 +75,11 @@ function validateProductionWranglerConfig(wrangler) {
 
   const productionBlock = wrangler.slice(productionIndex);
   const uncommented = stripJsoncComments(wrangler);
-  if (!/"workers_dev"\s*:\s*false/.test(productionBlock)) {
-    return "approvefy-production workers_dev must remain false.";
+  if (!/"workers_dev"\s*:\s*true/.test(stripJsoncComments(productionBlock))) {
+    return "approvefy-production workers_dev must be true.";
+  }
+  if (/"routes?"\s*:|custom_domain/.test(stripJsoncComments(productionBlock))) {
+    return "approvefy-production must not declare routes or custom domains while it serves on workers.dev.";
   }
   if (/"preview_urls"\s*:\s*true/.test(productionBlock)) {
     return "approvefy-production preview_urls must remain false.";
@@ -112,7 +117,6 @@ function validateProductionWranglerConfig(wrangler) {
   if (
     !hostname ||
     hostname.includes(PRODUCTION_HOSTNAME_PLACEHOLDER) ||
-    /workers\.dev/i.test(hostname) ||
     /approvefy-preview/i.test(hostname) ||
     !/^https:\/\//i.test(hostname)
   ) {
@@ -127,11 +131,8 @@ function validateProductionWranglerConfig(wrangler) {
   if (!appHost || hostname !== `https://${appHost}`) {
     return "approvefy-production SHOPIFY_APP_URL must be a bare https origin without a path or trailing slash.";
   }
-  const routeMatch = stripJsoncComments(productionBlock).match(
-    /"pattern"\s*:\s*"([^"]+)"\s*,\s*"custom_domain"\s*:\s*true/,
-  );
-  if (!routeMatch || routeMatch[1].toLowerCase() !== appHost) {
-    return "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.";
+  if (appHost !== PRODUCTION_WORKERS_DEV_HOSTNAME) {
+    return `approvefy-production SHOPIFY_APP_URL must be https://${PRODUCTION_WORKERS_DEV_HOSTNAME}.`;
   }
 
   const hyperdriveMatch = stripJsoncComments(productionBlock).match(

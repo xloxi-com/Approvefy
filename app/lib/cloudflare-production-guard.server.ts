@@ -4,7 +4,8 @@
  * Preview Workers stay locked to the isolated preview identity.
  * Any other Cloudflare Worker must not inherit preview billing, preview
  * allowlists, preview Storage, preview Shopify identity, preview Hyperdrive,
- * a workers.dev production hostname, or an unresolved production placeholder.
+ * any workers.dev hostname other than the production Worker's own origin, or
+ * an unresolved production placeholder.
  */
 
 export const PRODUCTION_SUPABASE_REF = "yxdupqvjaubmqrolppkx";
@@ -16,6 +17,8 @@ export const PRODUCTION_HYPERDRIVE_PLACEHOLDER =
   "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID";
 export const PRODUCTION_HOSTNAME_PLACEHOLDER =
   "REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME";
+export const PRODUCTION_WORKERS_DEV_ORIGIN =
+  "https://approvefy-production.nirojannirojan68.workers.dev";
 export const PRODUCTION_SHOPIFY_CLIENT_ID = "d915bdc3b1b08393f68636970989c5e8";
 export const PREVIEW_SHOPIFY_CLIENT_ID = "d45d785991a477fcd9ce2bdca1d1d691";
 
@@ -70,7 +73,10 @@ export function productionHostnameFailure(
   ) {
     return "production-placeholder-hostname";
   }
-  if (host === "workers.dev" || host.endsWith(".workers.dev")) {
+  if (
+    (host === "workers.dev" || host.endsWith(".workers.dev")) &&
+    parsed.origin !== PRODUCTION_WORKERS_DEV_ORIGIN
+  ) {
     return "production-workers-dev-hostname";
   }
   if (host.includes("approvefy-preview") || host === "approvefy.vercel.app") {

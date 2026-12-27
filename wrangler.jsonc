@@ -48,13 +48,10 @@
   "env": {
     "production": {
       "name": "approvefy-production",
-      "workers_dev": false,
+      // Production serves only on its workers.dev origin. No routes or custom
+      // domains; Vercel production URLs stay live until the Shopify cutover.
+      "workers_dev": true,
       "preview_urls": false,
-      // Custom domain on the xloxi.com zone. Cloudflare can only attach it once the
-      // zone is active; Vercel production URLs stay live until the Shopify cutover.
-      "routes": [
-        { "pattern": "approvefy-app.xloxi.com", "custom_domain": true }
-      ],
       "observability": {
         "enabled": true,
         "logs": { "enabled": true, "head_sampling_rate": 1 },
@@ -67,9 +64,8 @@
         "APPROVEFY_RUNTIME": "cloudflare",
         "NODE_ENV": "production",
         "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
-        // Owner-selected HTTPS origin. workers.dev stays unpublished (`workers_dev: false`).
-        // Must match the custom domain route above. Do not reuse the preview hostname.
-        "SHOPIFY_APP_URL": "https://approvefy-app.xloxi.com",
+        // Must be exactly this Worker's workers.dev origin. Do not reuse the preview hostname.
+        "SHOPIFY_APP_URL": "https://approvefy-production.nirojannirojan68.workers.dev",
         "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
         "APPROVEFY_DURABLE_RATE_LIMIT": "1",
         "APPROVEFY_WORKER_NAME": "approvefy-production",

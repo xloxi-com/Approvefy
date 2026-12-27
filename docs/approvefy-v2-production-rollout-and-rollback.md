@@ -37,20 +37,19 @@ Synthetic local migration tests, dump magic checks, AFYENC1 header checks, and b
 `wrangler.jsonc` production env currently sets:
 
 - Worker name: `approvefy-production`
-- `workers_dev`: `false`
+- `workers_dev`: `true`
 - `preview_urls`: `false`
-- `SHOPIFY_APP_URL`: `https://approvefy-app.xloxi.com`
-- Custom domain route: `approvefy-app.xloxi.com` (`custom_domain: true`)
+- `SHOPIFY_APP_URL`: `https://approvefy-production.nirojannirojan68.workers.dev`
+- Routes / custom domains: none
 - Hyperdrive: `approvefy-production-db` (`34c1e8a0cceb4244bac22898f8407995`)
 
-Required before deploy:
+Production uses Cloudflare's free `workers.dev` subdomain. The planned `approvefy-app.xloxi.com` custom domain was dropped, so no DNS, nameserver, or `xloxi.com` zone change is required for this cutover. `approvefy.xloxi.com` (legal pages) is unaffected.
 
-1. The `xloxi.com` zone must be active on Cloudflare (registrar nameservers switched from `dns-parking.com` to the assigned Cloudflare nameservers) with every existing record (apex, `www`, `approvefy`, MX, SPF/DKIM/DMARC TXT) present first. Cloudflare can only attach the custom domain on an active zone.
-2. Use the same origin for Shopify `application_url`, auth redirects, webhook URIs, and app proxy URL at cutover.
+At cutover, use `https://approvefy-production.nirojannirojan68.workers.dev` for Shopify `application_url`, auth redirects, webhook URIs, and app proxy URL in one app version.
 
-`https://approvefy-production.nirojannirojan68.workers.dev` is not a valid production hostname while `workers_dev` is `false`.
+`npm run validate:cloudflare:production` fails closed unless `workers_dev` is `true`, no `route`/`routes`/`custom_domain` is declared, and `SHOPIFY_APP_URL` is exactly `https://approvefy-production.nirojannirojan68.workers.dev` (no path, trailing slash, preview host, other `workers.dev` subdomain, or placeholder). It also rejects a placeholder, preview, or malformed Hyperdrive ID. The runtime guard returns 403 for any other `workers.dev` origin, including other accounts, other subdomains, and non-default ports. The validator must pass before any production deploy.
 
-Production deploy and runtime fail closed if `SHOPIFY_APP_URL` is a placeholder, uses `workers.dev`, has a path or trailing slash, does not match the custom domain route, or if the Hyperdrive ID is a placeholder. `npm run validate:cloudflare:production` must pass before any production deploy.
+Moving to a custom domain later requires a separate change to `wrangler.jsonc`, the validator, the runtime guard, and a new Shopify app version.
 
 Leave production Shopify TOML files on Vercel until the cutover authorization step that changes live URLs.
 
@@ -135,15 +134,15 @@ Do not restore these backups unless a later catastrophic-corruption authorizatio
 Execute only after separate owner authorization.
 
 1. Complete the manual preview QA checklist.
-2. Confirm the production hostname and set `SHOPIFY_APP_URL`.
+2. Confirm `SHOPIFY_APP_URL` is `https://approvefy-production.nirojannirojan68.workers.dev` and `npm run validate:cloudflare:production` passes.
 3. Take and verify fresh encrypted DB and storage backups.
 4. Confirm Vercel is still serving. Keep the current Vercel production deployment.
 5. Apply additive Prisma migrations to production direct URL only. Confirm 36 migrations and unchanged merchant counts: 23 shops, 526 registrations, 26 form configs, existing sessions, files, and plans.
 6. Create production Hyperdrive `approvefy-production-db` and put its ID in `wrangler.jsonc`.
 7. Set production Worker secrets from the existing production values. Do not rotate keys.
 8. Build with `npm run build:cloudflare:production` and deploy `approvefy-production` only.
-9. Smoke the Worker on the owner-selected hostname.
-10. Release one Shopify app version that points production URLs at the Worker hostname. Keep client `d915bdc3b1b08393f68636970989c5e8`.
+9. Smoke the Worker on `https://approvefy-production.nirojannirojan68.workers.dev`.
+10. Release one Shopify app version that points production URLs at `https://approvefy-production.nirojannirojan68.workers.dev`. Keep client `d915bdc3b1b08393f68636970989c5e8`.
 11. Confirm merchant admin, storefront registration, webhooks, files, and billing reads.
 12. Keep Vercel deployed and reachable for rollback.
 
@@ -167,14 +166,27 @@ Status: **NOT READY**. Nothing below was changed in Cloudflare, DNS, Shopify, or
 
 ### `npm run validate:cloudflare:production` blockers
 
-The validator stops at the first failure. The committed `wrangler.jsonc` passes with `https://approvefy-app.xloxi.com`, the matching `approvefy-app.xloxi.com` custom domain route, and Hyperdrive `34c1e8a0cceb4244bac22898f8407995`. It fails closed on placeholder, `workers.dev`, preview, or pathful hostnames; a missing or mismatched custom domain route; and a placeholder, preview, or malformed Hyperdrive ID.
+The validator stops at the first failure. The committed `wrangler.jsonc` passes with `workers_dev: true`, no routes, `SHOPIFY_APP_URL` `https://approvefy-production.nirojannirojan68.workers.dev`, and Hyperdrive `34c1e8a0cceb4244bac22898f8407995`. It fails closed on `workers_dev` not `true`; any `route`, `routes`, or `custom_domain`; a placeholder, preview, pathful, or any other hostname; and a placeholder, preview, or malformed Hyperdrive ID.
+
+### Remaining blockers (2026-12-28, `workers.dev` hostname)
+
+DNS, nameservers, and the `xloxi.com` zone are no longer blockers. Still required, each only after owner authorization:
+
+1. Manual preview QA checklist signed off by the owner.
+2. Fresh encrypted DB and storage backups, verified.
+3. Additive Prisma migrations applied to production.
+4. Production Worker secrets set from existing production values (no rotation).
+5. Confirm the `nirojannirojan68` `workers.dev` subdomain is enabled on the account, then deploy `approvefy-production` and smoke `https://approvefy-production.nirojannirojan68.workers.dev`.
+6. One Shopify app version switching `application_url`, auth redirects, webhooks, and app proxy to that origin.
+
+Once deployed, the `workers.dev` URL is publicly reachable before the Shopify switch. The runtime guard still returns 403 until every production secret and identity check passes.
 
 ### Runtime guard (`app/lib/cloudflare-production-guard.server.ts`)
 
 The production Worker returns 403 for every request unless all of these hold:
 
 - `APPROVEFY_RUNTIME=cloudflare`, `APPROVEFY_WORKER_NAME=approvefy-production`, `APPROVEFY_PREVIEW_BUILD` not true, `APPROVEFY_PREVIEW_BUILD_TARGET` not `preview`
-- `SHOPIFY_APP_URL` is a real HTTPS origin (no placeholder, no `workers.dev`, no preview or Vercel host)
+- `SHOPIFY_APP_URL` is a real HTTPS origin (no placeholder, no preview or Vercel host, and no `workers.dev` origin other than exactly `https://approvefy-production.nirojannirojan68.workers.dev`)
 - `SHOPIFY_API_KEY` is the production client `d915bdc3b1b08393f68636970989c5e8`
 - `SUPABASE_URL` is the production project `yxdupqvjaubmqrolppkx`
 - The `HYPERDRIVE` connection is not preview, local staging, the `:6543` pooler, or the placeholder

@@ -68,19 +68,19 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(wrangler, /"APPROVEFY_PREVIEW_BUILD": "0"/);
     const productionBlock = wrangler.slice(wrangler.indexOf('"approvefy-production"'));
     assert.match(productionBlock, /"id": "34c1e8a0cceb4244bac22898f8407995"/);
-    assert.match(productionBlock, /"SHOPIFY_APP_URL": "https:\/\/approvefy-app\.xloxi\.com"/);
-    assert.match(productionBlock, /"pattern": "approvefy-app\.xloxi\.com", "custom_domain": true/);
+    assert.match(
+      productionBlock,
+      /"SHOPIFY_APP_URL": "https:\/\/approvefy-production\.nirojannirojan68\.workers\.dev"/,
+    );
+    assert.doesNotMatch(stripJsoncComments(productionBlock), /"routes?"\s*:|custom_domain/);
+    assert.doesNotMatch(wrangler, /approvefy-app\.xloxi\.com/);
     assert.doesNotMatch(wrangler, /REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID|REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME/);
     assert.doesNotMatch(
       wrangler.slice(0, wrangler.indexOf('"env"')),
-      /approvefy-app\.xloxi\.com|34c1e8a0cceb4244bac22898f8407995/,
+      /approvefy-production\.nirojannirojan68\.workers\.dev|34c1e8a0cceb4244bac22898f8407995/,
     );
-    assert.match(productionBlock, /"workers_dev": false/);
+    assert.match(productionBlock, /"workers_dev": true/);
     assert.match(productionBlock, /"preview_urls": false/);
-    assert.doesNotMatch(
-      productionBlock,
-      /"SHOPIFY_APP_URL": "https:\/\/[^"]*workers\.dev/,
-    );
     assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_TEST_BILLING/);
     assert.doesNotMatch(productionBlock, /APPROVEFY_PREVIEW_ALLOWED_SHOP/);
     assert.doesNotMatch(productionBlock, /1c8fe8a2a9034ada83d59e8bad200b45/);
@@ -89,7 +89,7 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(read("workers/app.ts"), /assertCloudflareRuntimeIsolation/);
     assert.match(read("workers/app.ts"), /Hyperdrive is not configured/);
     assert.match(read("workers/app.ts"), /Production Hyperdrive binding is invalid/);
-    assert.match(read("scripts/validate-cloudflare-production-config.cjs"), /workers_dev must remain false/);
+    assert.match(read("scripts/validate-cloudflare-production-config.cjs"), /workers_dev must be true/);
     assert.equal(
       JSON.parse(read("package.json")).scripts["validate:cloudflare:production"],
       "node scripts/validate-cloudflare-production-config.cjs",
@@ -266,8 +266,24 @@ describe("Cloudflare dual-runtime compatibility", () => {
         ...productionFixture,
         SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev",
       }),
-      "production-workers-dev-hostname",
+      null,
     );
+    for (const otherWorkersDev of [
+      "https://approvefy.nirojannirojan68.workers.dev",
+      "https://approvefy-production.attacker.workers.dev",
+      "https://evil.approvefy-production.nirojannirojan68.workers.dev",
+      "https://approvefy-production.nirojannirojan68.workers.dev:8443",
+      "https://workers.dev",
+    ]) {
+      assert.equal(
+        guard.cloudflareIsolationFailure({
+          ...productionFixture,
+          SHOPIFY_APP_URL: otherWorkersDev,
+        }),
+        "production-workers-dev-hostname",
+        otherWorkersDev,
+      );
+    }
     assert.equal(
       guard.cloudflareIsolationFailure({
         ...productionFixture,
@@ -357,13 +373,10 @@ describe("Cloudflare dual-runtime compatibility", () => {
       "env": {
         "production": {
           "name": "approvefy-production",
-          "workers_dev": false,
+          "workers_dev": true,
           "preview_urls": false,
-          "routes": [
-            { "pattern": "production-worker.example.invalid", "custom_domain": true }
-          ],
           "vars": {
-            "SHOPIFY_APP_URL": "https://production-worker.example.invalid",
+            "SHOPIFY_APP_URL": "https://approvefy-production.nirojannirojan68.workers.dev",
             "APPROVEFY_WORKER_NAME": "approvefy-production",
             "APPROVEFY_PREVIEW_BUILD": "0"
           },
@@ -378,24 +391,46 @@ describe("Cloudflare dual-runtime compatibility", () => {
       }
     }`;
     assert.equal(validateProductionWranglerConfig(validSynthetic), null);
+    const wrongHostMessage =
+      "approvefy-production SHOPIFY_APP_URL must be https://approvefy-production.nirojannirojan68.workers.dev.";
+    for (const wrongHost of [
+      "https://approvefy-app.xloxi.com",
+      "https://approvefy.nirojannirojan68.workers.dev",
+      "https://approvefy-production.attacker.workers.dev",
+    ]) {
+      assert.equal(
+        validateProductionWranglerConfig(
+          validSynthetic.replace("https://approvefy-production.nirojannirojan68.workers.dev", wrongHost),
+        ),
+        wrongHostMessage,
+        wrongHost,
+      );
+    }
+    const routesMessage =
+      "approvefy-production must not declare routes or custom domains while it serves on workers.dev.";
     assert.equal(
       validateProductionWranglerConfig(
         validSynthetic.replace(
-          '"pattern": "production-worker.example.invalid"',
-          '"pattern": "other-host.example.invalid"',
+          '"preview_urls": false,',
+          '"preview_urls": false, "routes": [{ "pattern": "approvefy-app.xloxi.com", "custom_domain": true }],',
         ),
       ),
-      "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.",
-    );
-    assert.equal(
-      validateProductionWranglerConfig(validSynthetic.replace(/"routes": \[[^\]]*\],/, "")),
-      "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.",
+      routesMessage,
     );
     assert.equal(
       validateProductionWranglerConfig(
         validSynthetic.replace(
-          '"SHOPIFY_APP_URL": "https://production-worker.example.invalid"',
-          '"SHOPIFY_APP_URL": "https://production-worker.example.invalid/"',
+          '"preview_urls": false,',
+          '"preview_urls": false, "route": "approvefy-production.nirojannirojan68.workers.dev/*",',
+        ),
+      ),
+      routesMessage,
+    );
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          "https://approvefy-production.nirojannirojan68.workers.dev",
+          "https://approvefy-production.nirojannirojan68.workers.dev/",
         ),
       ),
       "approvefy-production SHOPIFY_APP_URL must be a bare https origin without a path or trailing slash.",
@@ -403,7 +438,16 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.equal(
       validateProductionWranglerConfig(
         validSynthetic.replace(
-          "https://production-worker.example.invalid",
+          "https://approvefy-production.nirojannirojan68.workers.dev",
+          "https://approvefy-preview.nirojannirojan68.workers.dev",
+        ),
+      ),
+      "approvefy-production hostname is missing, unresolved, or invalid. Keep the owner-selected hostname placeholder until the owner chooses it.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          "https://approvefy-production.nirojannirojan68.workers.dev",
           "https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME",
         ),
       ),
@@ -420,9 +464,13 @@ describe("Cloudflare dual-runtime compatibility", () => {
     );
     assert.equal(
       validateProductionWranglerConfig(
-        validSynthetic.replace('"workers_dev": false', '"workers_dev": true'),
+        validSynthetic.replace('"workers_dev": true', '"workers_dev": false'),
       ),
-      "approvefy-production workers_dev must remain false.",
+      "approvefy-production workers_dev must be true.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(validSynthetic.replace('"workers_dev": true,', "")),
+      "approvefy-production workers_dev must be true.",
     );
     for (const flag of [
       "SKIP_APP_SUBSCRIPTION_REQUIREMENT",
