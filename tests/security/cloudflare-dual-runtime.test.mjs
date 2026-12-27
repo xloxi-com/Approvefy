@@ -65,10 +65,16 @@ describe("Cloudflare dual-runtime compatibility", () => {
     assert.match(wrangler, /test-kqnmlfaz\.myshopify\.com/);
     assert.match(wrangler, /APPROVEFY_DURABLE_RATE_LIMIT/);
     assert.match(wrangler, /"name": "approvefy-production"/);
-    assert.match(wrangler, /REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID/);
-    assert.match(wrangler, /REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME/);
     assert.match(wrangler, /"APPROVEFY_PREVIEW_BUILD": "0"/);
     const productionBlock = wrangler.slice(wrangler.indexOf('"approvefy-production"'));
+    assert.match(productionBlock, /"id": "34c1e8a0cceb4244bac22898f8407995"/);
+    assert.match(productionBlock, /"SHOPIFY_APP_URL": "https:\/\/approvefy-app\.xloxi\.com"/);
+    assert.match(productionBlock, /"pattern": "approvefy-app\.xloxi\.com", "custom_domain": true/);
+    assert.doesNotMatch(wrangler, /REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID|REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME/);
+    assert.doesNotMatch(
+      wrangler.slice(0, wrangler.indexOf('"env"')),
+      /approvefy-app\.xloxi\.com|34c1e8a0cceb4244bac22898f8407995/,
+    );
     assert.match(productionBlock, /"workers_dev": false/);
     assert.match(productionBlock, /"preview_urls": false/);
     assert.doesNotMatch(
@@ -331,17 +337,16 @@ describe("Cloudflare dual-runtime compatibility", () => {
   test("Wrangler host scan ignores comments and production validator fails closed", () => {
     const wrangler = read("wrangler.jsonc");
     const commentOnly = wrangler.replace(
-      "// Use the production direct Postgres origin on port 5432, not the pooler.",
+      "// approvefy-production-db: production Supabase direct Postgres origin on port",
       "// Origin: db.example-ref.supabase.co:5432 (direct, not pooler 6543).",
     );
     const embeddedHost = `${stripJsoncComments(wrangler)}\n{"SUPABASE_URL":"https://example-ref.supabase.co"}`;
+    assert.notEqual(commentOnly, wrangler);
     assert.equal(/supabase\.co/.test(commentOnly), true);
     assert.doesNotMatch(stripJsoncComments(commentOnly), /supabase\.co/);
     assert.match(stripJsoncComments(embeddedHost), /supabase\.co/);
-    assert.equal(
-      validateProductionWranglerConfig(commentOnly),
-      "approvefy-production hostname is missing, unresolved, or invalid. Keep the owner-selected hostname placeholder until the owner chooses it.",
-    );
+    assert.equal(validateProductionWranglerConfig(wrangler), null);
+    assert.equal(validateProductionWranglerConfig(commentOnly), null);
     assert.equal(
       validateProductionWranglerConfig(embeddedHost),
       "wrangler.jsonc must not embed Supabase hostnames in configuration values.",
@@ -354,6 +359,9 @@ describe("Cloudflare dual-runtime compatibility", () => {
           "name": "approvefy-production",
           "workers_dev": false,
           "preview_urls": false,
+          "routes": [
+            { "pattern": "production-worker.example.invalid", "custom_domain": true }
+          ],
           "vars": {
             "SHOPIFY_APP_URL": "https://production-worker.example.invalid",
             "APPROVEFY_WORKER_NAME": "approvefy-production",
@@ -370,6 +378,28 @@ describe("Cloudflare dual-runtime compatibility", () => {
       }
     }`;
     assert.equal(validateProductionWranglerConfig(validSynthetic), null);
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          '"pattern": "production-worker.example.invalid"',
+          '"pattern": "other-host.example.invalid"',
+        ),
+      ),
+      "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(validSynthetic.replace(/"routes": \[[^\]]*\],/, "")),
+      "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.",
+    );
+    assert.equal(
+      validateProductionWranglerConfig(
+        validSynthetic.replace(
+          '"SHOPIFY_APP_URL": "https://production-worker.example.invalid"',
+          '"SHOPIFY_APP_URL": "https://production-worker.example.invalid/"',
+        ),
+      ),
+      "approvefy-production SHOPIFY_APP_URL must be a bare https origin without a path or trailing slash.",
+    );
     assert.equal(
       validateProductionWranglerConfig(
         validSynthetic.replace(
@@ -407,9 +437,5 @@ describe("Cloudflare dual-runtime compatibility", () => {
         flag,
       );
     }
-    assert.match(
-      validateProductionWranglerConfig(wrangler) || "",
-      /hostname is missing, unresolved, or invalid/,
-    );
   });
 });

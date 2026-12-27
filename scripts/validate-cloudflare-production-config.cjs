@@ -118,6 +118,21 @@ function validateProductionWranglerConfig(wrangler) {
   ) {
     return "approvefy-production hostname is missing, unresolved, or invalid. Keep the owner-selected hostname placeholder until the owner chooses it.";
   }
+  let appHost = "";
+  try {
+    appHost = new URL(hostname).hostname.toLowerCase();
+  } catch {
+    appHost = "";
+  }
+  if (!appHost || hostname !== `https://${appHost}`) {
+    return "approvefy-production SHOPIFY_APP_URL must be a bare https origin without a path or trailing slash.";
+  }
+  const routeMatch = stripJsoncComments(productionBlock).match(
+    /"pattern"\s*:\s*"([^"]+)"\s*,\s*"custom_domain"\s*:\s*true/,
+  );
+  if (!routeMatch || routeMatch[1].toLowerCase() !== appHost) {
+    return "approvefy-production custom domain route must match the SHOPIFY_APP_URL hostname.";
+  }
 
   const hyperdriveMatch = stripJsoncComments(productionBlock).match(
     /"id"\s*:\s*"([^"]+)"/,

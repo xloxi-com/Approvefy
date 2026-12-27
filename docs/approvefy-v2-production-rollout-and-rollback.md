@@ -39,18 +39,18 @@ Synthetic local migration tests, dump magic checks, AFYENC1 header checks, and b
 - Worker name: `approvefy-production`
 - `workers_dev`: `false`
 - `preview_urls`: `false`
-- `SHOPIFY_APP_URL`: `https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME`
+- `SHOPIFY_APP_URL`: `https://approvefy-app.xloxi.com`
+- Custom domain route: `approvefy-app.xloxi.com` (`custom_domain: true`)
+- Hyperdrive: `approvefy-production-db` (`34c1e8a0cceb4244bac22898f8407995`)
 
 Required before deploy:
 
-1. Owner selects one HTTPS origin for the production Worker.
-2. Attach that hostname to `approvefy-production` as a Cloudflare custom domain or Worker route on an owned zone.
-3. Set production `SHOPIFY_APP_URL` to that origin, with no trailing slash.
-4. Use the same origin for Shopify `application_url`, auth redirects, webhook URIs, and app proxy URL.
+1. The `xloxi.com` zone must be active on Cloudflare (registrar nameservers switched from `dns-parking.com` to the assigned Cloudflare nameservers) with every existing record (apex, `www`, `approvefy`, MX, SPF/DKIM/DMARC TXT) present first. Cloudflare can only attach the custom domain on an active zone.
+2. Use the same origin for Shopify `application_url`, auth redirects, webhook URIs, and app proxy URL at cutover.
 
 `https://approvefy-production.nirojannirojan68.workers.dev` is not a valid production hostname while `workers_dev` is `false`.
 
-Production deploy and runtime fail closed while `SHOPIFY_APP_URL` remains the placeholder, uses `workers.dev`, or while the Hyperdrive ID remains `REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID`. Run `npm run validate:cloudflare:production` only after the owner selects the hostname and the production Hyperdrive ID exists. CI may still compile the production Worker bundle with placeholders.
+Production deploy and runtime fail closed if `SHOPIFY_APP_URL` is a placeholder, uses `workers.dev`, has a path or trailing slash, does not match the custom domain route, or if the Hyperdrive ID is a placeholder. `npm run validate:cloudflare:production` must pass before any production deploy.
 
 Leave production Shopify TOML files on Vercel until the cutover authorization step that changes live URLs.
 
@@ -167,14 +167,7 @@ Status: **NOT READY**. Nothing below was changed in Cloudflare, DNS, Shopify, or
 
 ### `npm run validate:cloudflare:production` blockers
 
-The validator stops at the first failure. Against the committed `wrangler.jsonc`:
-
-| Order | Failure | Cause | Owner action |
-|---|---|---|---|
-| 1 | `approvefy-production hostname is missing, unresolved, or invalid` | `env.production.vars.SHOPIFY_APP_URL` is `https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME` | Choose an HTTPS origin on an owned zone (not `workers.dev`, not `approvefy-preview`, not `approvefy.vercel.app`), attach it to `approvefy-production`, set it without a trailing slash |
-| 2 | `approvefy-production Hyperdrive binding is missing or invalid` | `env.production.hyperdrive[0].id` is `REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID` (hidden until 1 is fixed) | Create `approvefy-production-db` against the production direct origin (`:5432`, `--caching-disabled --sslmode require`) and set its 32-hex ID |
-
-With a synthetic hostname and a synthetic 32-hex ID substituted in memory, the validator passes, so there are no other file-level blockers. Keep both placeholders until the owner supplies real values.
+The validator stops at the first failure. The committed `wrangler.jsonc` passes with `https://approvefy-app.xloxi.com`, the matching `approvefy-app.xloxi.com` custom domain route, and Hyperdrive `34c1e8a0cceb4244bac22898f8407995`. It fails closed on placeholder, `workers.dev`, preview, or pathful hostnames; a missing or mismatched custom domain route; and a placeholder, preview, or malformed Hyperdrive ID.
 
 ### Runtime guard (`app/lib/cloudflare-production-guard.server.ts`)
 

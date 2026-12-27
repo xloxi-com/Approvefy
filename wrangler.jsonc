@@ -50,6 +50,11 @@
       "name": "approvefy-production",
       "workers_dev": false,
       "preview_urls": false,
+      // Custom domain on the xloxi.com zone. Cloudflare can only attach it once the
+      // zone is active; Vercel production URLs stay live until the Shopify cutover.
+      "routes": [
+        { "pattern": "approvefy-app.xloxi.com", "custom_domain": true }
+      ],
       "observability": {
         "enabled": true,
         "logs": { "enabled": true, "head_sampling_rate": 1 },
@@ -63,8 +68,8 @@
         "NODE_ENV": "production",
         "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
         // Owner-selected HTTPS origin. workers.dev stays unpublished (`workers_dev: false`).
-        // Replace this placeholder before any production deploy. Do not reuse the preview hostname.
-        "SHOPIFY_APP_URL": "https://REPLACE_WITH_OWNER_SELECTED_PRODUCTION_HOSTNAME",
+        // Must match the custom domain route above. Do not reuse the preview hostname.
+        "SHOPIFY_APP_URL": "https://approvefy-app.xloxi.com",
         "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
         "APPROVEFY_DURABLE_RATE_LIMIT": "1",
         "APPROVEFY_WORKER_NAME": "approvefy-production",
@@ -74,12 +79,11 @@
       "hyperdrive": [
         {
           "binding": "HYPERDRIVE",
-          // Fail closed until a production Hyperdrive config is created for the
-          // existing production Supabase project. Never reuse preview or other apps.
-          // Use the production direct Postgres origin on port 5432, not the pooler.
-          // Create with --caching-disabled --sslmode require. Query caching must stay off
+          // approvefy-production-db: production Supabase direct Postgres origin on port
+          // 5432, not the pooler. Never reuse preview or other apps.
+          // Created with --caching-disabled --sslmode require. Query caching must stay off
           // so sessions, billing, and post-write reads remain fresh.
-          "id": "REPLACE_WITH_PRODUCTION_APPROVEFY_HYPERDRIVE_ID"
+          "id": "34c1e8a0cceb4244bac22898f8407995"
         }
       ]
     }
