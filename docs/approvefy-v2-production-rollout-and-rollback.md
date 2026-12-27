@@ -170,14 +170,32 @@ The validator stops at the first failure. The committed `wrangler.jsonc` passes 
 
 ### Remaining blockers (2026-12-28, `workers.dev` hostname)
 
-DNS, nameservers, and the `xloxi.com` zone are no longer blockers. Still required, each only after owner authorization:
+DNS, nameservers, and the `xloxi.com` zone are no longer blockers. Done: encrypted DB and storage backups verified (production data unchanged since), `workers.dev` subdomain enabled, production build and Wrangler dry run pass, Shopify cutover patch prepared off-repo. Still required, each only after owner authorization:
 
-1. Manual preview QA checklist signed off by the owner.
-2. Fresh encrypted DB and storage backups, verified.
+1. Owner acceptance of the unresolved credential risks below (rotation is not authorized).
+2. Manual preview QA items that need a signed-in browser (below).
 3. Additive Prisma migrations applied to production.
-4. Production Worker secrets set from existing production values (no rotation).
-5. Confirm the `nirojannirojan68` `workers.dev` subdomain is enabled on the account, then deploy `approvefy-production` and smoke `https://approvefy-production.nirojannirojan68.workers.dev`.
-6. One Shopify app version switching `application_url`, auth redirects, webhooks, and app proxy to that origin.
+4. Production Worker secrets uploaded from the current production values with the first deploy, then smoke `https://approvefy-production.nirojannirojan68.workers.dev`.
+5. One Shopify app version switching `application_url`, auth redirects, webhooks, and app proxy to that origin.
+
+### Backup passphrase escrow (no password manager)
+
+The passphrase key file is sealed (scrypt N=2^17, AES-256-GCM) under a generated 160-bit recovery code. Sealed copies: Google Drive (`My Drive\Approvefy-Escrow`, off-machine) and `I:\Approvefy-Escrow\sealed` (separate physical disk). The recovery code is in an owner-only file on `I:` and must also be copied to paper kept away from the computer. Both sealed copies verified MATCH against the key file on 2026-12-28. To verify or restore, use the bundled `approvefy-passphrase-escrow.cjs` (`verify` / `restore`); see `RECOVERY-README.txt` next to the sealed file.
+
+### Credential exposure risk register (2026-12-28)
+
+Values appeared in local AI-assistant transcripts (and so reached the assistant provider). Rotation is not authorized; values are unchanged.
+
+| Credential | Mitigated | Unresolved |
+|---|---|---|
+| Database password | Removed from local transcripts; no unexpected roles, triggers, functions, publications or sessions; row counts unchanged; Worker reaches the DB only through Hyperdrive | Provider-side copy; full database access if misused |
+| Supabase secret key | Removed from local transcripts; bucket private, object count and bytes unchanged | Provider-side copy; full storage and RLS-bypass access |
+| Shopify client secret | Removed from local transcripts | Provider-side copy; could forge App Proxy, webhook and session-token signatures. Rotation plan above needs dual-secret verification first |
+| Resend key (original, full access) | Removed from local transcripts; Worker uses a new sending-only key that was never exposed; no unexpected sends | Still used by Vercel; revoke after cutover |
+| DeepL key | Removed from local transcripts; usage negligible | Quota misuse only |
+| Encryption key and peppers (new) | Never written outside `.env`; not used for any ciphertext yet | Seen by the assistant session on 2026-12-28 |
+
+`.env` is owner-only (protected ACL). Production secret values are absent from git history, the working tree, build output and logs.
 
 Once deployed, the `workers.dev` URL is publicly reachable before the Shopify switch. The runtime guard still returns 403 until every production secret and identity check passes.
 
