@@ -255,6 +255,7 @@ function assertLiveRecoveryIdentity({ psqlPath, database, port, marker, dataDir,
     psqlPath,
     [
       "-X",
+      "-w",
       "-h",
       RECOVERY_CLIENT_HOST,
       "-p",

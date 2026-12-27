@@ -397,6 +397,45 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     }
   });
 
+  test("rehearsal cluster requires SCRAM-SHA-256 and never passes the password as an argument", () => {
+    const secret = "f".repeat(64);
+    const pwFile = path.join("R:", "rehearsal", "ws", "temp", "initdb-pwfile");
+    const args = rehearsal.buildInitdbArgs({
+      dataDir: path.join("R:", "rehearsal", "ws", "pgdata"),
+      pwFile,
+      marker: "approvefy_recovery_feedfacecafebeef",
+    });
+    assert.ok(args.includes("--auth-host=scram-sha-256"));
+    assert.ok(args.includes("--auth-local=scram-sha-256"));
+    assert.ok(args.includes(`--pwfile=${pwFile}`));
+    assert.ok(args.includes("password_encryption=scram-sha-256"));
+    assert.equal(args.includes("-A"), false);
+    assert.equal(args.some((a) => /trust/i.test(a)), false);
+    assert.equal(args.join(" ").includes(secret), false);
+
+    const strict = rehearsal.evaluateRecoveryHba(rehearsal.recoveryHbaConf());
+    assert.deepEqual({ ok: strict.ok, ruleCount: strict.ruleCount, trustRules: strict.trustRules }, { ok: true, ruleCount: 1, trustRules: 0 });
+    for (const extra of [
+      "host all all 127.0.0.1/32 trust",
+      "local all all trust",
+      "host all all 0.0.0.0/0 scram-sha-256",
+      "host all all ::1/128 scram-sha-256",
+      "host all postgres 127.0.0.1/32 md5",
+      "host all anon 127.0.0.1/32 scram-sha-256",
+      "host replication all 127.0.0.1/32 scram-sha-256",
+    ]) {
+      assert.equal(rehearsal.evaluateRecoveryHba(`${rehearsal.recoveryHbaConf()}${extra}\n`).ok, false, extra);
+    }
+    assert.equal(rehearsal.evaluateRecoveryHba("# comments only\n").ok, false);
+
+    assert.equal(rehearsal.pgpassLine("55439", secret), `127.0.0.1:55439:*:postgres:${secret}\n`);
+    assert.equal(rehearsal.redactSecret(`prisma failed near ${secret}.`, secret), "prisma failed near [redacted].");
+
+    const src = fs.readFileSync(path.join(repoRoot, "scripts", "db-backup", "run-isolated-recovery-rehearsal.cjs"), "utf8");
+    assert.doesNotMatch(src, /"-A",\s*"trust"/);
+    assert.doesNotMatch(src, /PGPASSWORD\s*[:=]\s*clusterPassword/);
+  });
+
   test("loopback-only network isolation refuses non-loopback sockets", () => {
     const isolated = rehearsal.buildIsolatedRecoveryEnv();
     const probe = spawnSync(
@@ -445,6 +484,16 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     let source = null;
     try {
       source = createSourceCluster(fixtureRoot);
+      const trustVerdict = rehearsal.verifyPasswordAuthenticationEnforced({
+        psqlPath: tool("psql"),
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        port: SOURCE_PORT,
+        tempDir: fixtureRoot,
+        dataDir: source.dataDir,
+      });
+      assert.equal(trustVerdict.ok, false, "a trust-auth cluster must fail the SCRAM enforcement check");
+      assert.equal(trustVerdict.unauthenticatedRejected, false);
+      assert.ok(trustVerdict.trustRules > 0);
       const sourceDb = "approvefy_disposable_source_20261220";
       assert.equal(psql(SOURCE_PORT, "postgres", `CREATE DATABASE "${sourceDb}";`).status, 0);
 
@@ -526,6 +575,17 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
         storageManifest: { registration_file_count: 0 },
       });
       assert.equal(report.ok, true, (report.errors || []).join("; "));
+      assert.deepEqual(report.authentication, {
+        method: "scram-sha-256",
+        unauthenticatedRejected: true,
+        wrongPasswordRejected: true,
+        trustRules: 0,
+        activeRules: 1,
+        liveRulesAllScram: true,
+        passwordStoredAsScram: true,
+        ok: true,
+      });
+      assert.doesNotMatch(JSON.stringify(report), /[0-9a-f]{64}/);
       assert.equal(report.cleanup.ok, true);
       assert.equal(report.cleanup.secureErasure, false);
       assert.equal(report.cleanup.portReleased, true);
