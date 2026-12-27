@@ -151,6 +151,9 @@ const STATE_JS = `(() => ({
   formPresent: !!document.querySelector('.custom-registration-form-el'),
   statusPanels: document.querySelectorAll('.approvefy-status-panel').length,
   formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea').length,
+  unlabeledInputs: [...document.querySelectorAll('#custom-registration-form .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), #custom-registration-form .custom-form-field textarea')]
+    .filter((el) => el.getBoundingClientRect().width > 0 && !el.closest('label') && !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby'))
+    .map((el) => el.name || el.type),
   container: !!document.querySelector('#custom-registration-container'),
   notice: (document.querySelector('.approvefy-embed-required-notice') || {}).textContent || '',
   pendingScreen: !!document.querySelector('.approvefy-pending-notice, .approvefy-success-screen, .approvefy-approved-screen'),
@@ -309,7 +312,8 @@ const EXPECT = {
   "cart checkout / approved": (s) => !s.after.modal && s.after.path === "/checkout",
   "home / guest": (s) => s.state.accountHref === "/pages/customer-registration" && s.state.guardRan,
   "home / approved": (s) => s.state.accountHref === "/account" && s.state.guardRan,
-  "registration page / guest": (s, e) => s.state.formRendered && s.state.formInputs > 0 && e.flagRequests <= 2,
+  "registration page / guest": (s, e) =>
+    s.state.formRendered && s.state.formInputs > 0 && s.state.unlabeledInputs.length === 0 && e.flagRequests <= 2,
   // Flag images in closed dropdown lists are lazy; opening a list must still show its flags (needs internet: flagcdn.com).
   "registration page phone dropdown / guest": (s) =>
     !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,

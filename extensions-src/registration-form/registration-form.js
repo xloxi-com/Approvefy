@@ -2869,6 +2869,23 @@
     });
   }
 
+  var approvefyFieldIdSeq = 0;
+  // Field labels are rendered without `for`; link each to its text control so screen readers
+  // announce it and tapping the label focuses the input. Option groups wrap inputs in labels already.
+  function linkFieldLabels(scope) {
+    if (!scope || !scope.querySelectorAll) return;
+    scope.querySelectorAll('.custom-form-field > label:not([for])').forEach(function (label) {
+      var wrap = label.parentNode;
+      var control = wrap.querySelector('input[type=tel]') || [].find.call(
+        wrap.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea'),
+        function (el) { return !el.closest('label'); }
+      );
+      if (!control) return;
+      control.id = control.id || 'approvefy-field-' + (++approvefyFieldIdSeq);
+      label.htmlFor = control.id;
+    });
+  }
+
   function initConditionalLogic(form, fieldsConfig) {
     if (!form || form.getAttribute('data-approvefy-cond-bound') === '1') {
       applyConditionalVisibility(form, fieldsConfig);
@@ -5661,6 +5678,7 @@
     } catch (condErr) {
       console.warn('[Approvefy] conditional logic init skipped', condErr);
     }
+    linkFieldLabels(form);
     
     const currentStepCount = approvefyInstanceGlobals.__registrationFormSteps || 1;
     var updateStepUI;
@@ -7035,6 +7053,7 @@
         html += '<div class="custom-field-error" style="display:none;"></div></div>';
       });
       mount.innerHTML = html;
+      linkFieldLabels(mount);
     }
 
     function syncAllCompanyTaxBlocks(formEl) {
