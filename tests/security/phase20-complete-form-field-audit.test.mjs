@@ -606,6 +606,8 @@ test("6. Liquid-first rendering + storefront JS Country/Dropdown/Address/Keyboar
     "emitHiddenFieldEvents",
     "toggleDynamicRequiredInput",
     "syncAddressFieldsForCountry",
+    "clearKbFocus",
+    "focusKbOption",
     "moveKbListFocus",
     "setCountrySelectDropdownUI",
     "parseDateByFormat",

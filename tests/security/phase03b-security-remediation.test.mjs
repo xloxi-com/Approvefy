@@ -333,6 +333,8 @@ describe("Phase 03B — 3. Cross-Tenant Authorization, Safe Company Lifecycle, S
     assert.match(regSrc, /checkRegisterShopRateLimit/);
     assert.match(regSrc, /checkRegisterEmailRateLimit/);
     assert.match(regSrc, /parseRegistrationFormData/);
+    // Storefront submits through the same-origin App Proxy path; no cross-origin reads of responses.
+    assert.equal(regSrc.includes("Access-Control-Allow-Origin"), false);
 
     const phoneSrc = readAppFile("app/routes/api.check-phone.tsx");
     assert.match(phoneSrc, /checkPhoneRateLimits/);

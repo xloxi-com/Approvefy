@@ -45,7 +45,6 @@ function mountLoginFixture() {
     "extractApprovefyLocalePrefix",
     "currentApprovefyLocalePrefix",
     "stripApprovefyLocalePrefix",
-    "withApprovefyLocalePrefix",
     "markApprovefyPendingPostLogin",
     "clearApprovefyPendingPostLogin",
     "isApprovefyValidEmailSyntax",

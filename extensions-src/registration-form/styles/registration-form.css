@@ -1193,10 +1193,12 @@ body.template-customers-register #MainContent:has([data-approvefy-registration-r
   .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }
   .custom-registration-form-el .company-tax-information-block { padding: 14px; }
 
-  .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea),
+  /* iOS zooms on focus below 16px; selectors must match the base input rule's specificity to win. */
+  .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select, textarea),
   .custom-select-trigger,
   .custom-country-select-trigger,
-  .custom-dropdown-search { font-size: 16px; }
+  .custom-form-field .custom-dropdown-search,
+  .custom-dropdown-search { font-size: max(16px, var(--approvefy-input-font-size, 14px)); }
 
   :is(.custom-radio-item, .custom-checkbox-item) { min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px); padding: 2px 0; }
   .custom-file-upload-zone { min-height: 112px; padding: 22px 14px; }

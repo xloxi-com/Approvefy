@@ -608,6 +608,9 @@ function themeVariableBlock(theme: ThemeSettings): string {
   return `${approvefyFormRoot()} {\n${lines}\n}`;
 }
 
+const MOBILE_TEXT_CONTROLS =
+  ' .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea)';
+
 export function buildThemeCss(theme: ThemeSettings): string {
   const accentRgb = hexToRgb(theme.accentColor) ?? "0, 49, 40";
   const errorRgb = hexToRgb(theme.errorColor) ?? "220, 38, 38";
@@ -787,6 +790,16 @@ ${approvefyFormRoot(" .custom-message.error")} {
 ${approvefyFormRoot(" .approvefy-approved-card__accent")},
 ${approvefyFormRoot(" .approvefy-success-card")} {
   --approvefy-success-accent: var(--approvefy-success-color);
+}
+
+/* iOS Safari zooms into focused controls under 16px; larger merchant sizes are kept. */
+@media (max-width: 640px) {
+${approvefyFormRoot(MOBILE_TEXT_CONTROLS)},
+${approvefyFormEl(MOBILE_TEXT_CONTROLS)},
+${approvefyFormEl(" .custom-select-trigger")},
+${approvefyFormEl(" .custom-country-select-trigger")} {
+  font-size: max(16px, var(--approvefy-input-font-size));
+}
 }`;
 
   const customOnlyDensity = inherit

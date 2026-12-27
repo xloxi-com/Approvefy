@@ -136,8 +136,15 @@ async function exerciseRegistrationRetry(cdp) {
   await fill('2025550142');
   await clickSelector(cdp, '[data-approvefy-submit], #custom-submit-btn');
   const successful = !!(await waitFor(cdp, `!!document.querySelector('.approvefy-status-panel') && !document.querySelector('.custom-registration-form-el')`, 8000));
-  await evaluate(cdp, "window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))");
-  await sleep(700);
+  // A real hidden -> visible cycle longer than the 2 s revalidation threshold.
+  const setVisibility = (state) => evaluate(cdp, `Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${state === "hidden"} });
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await setVisibility("hidden");
+  await sleep(2300);
+  await setVisibility("visible");
+  await evaluate(cdp, "window.dispatchEvent(new Event('focus'))");
+  await sleep(1500);
   const successState = await evaluate(cdp, STATE_JS);
   const requests = (await (await fetch(`${origin}/__log`)).json()).filter((entry) => entry.method === "POST" && entry.path.startsWith("/apps/customer-approval/register")).length;
   return { conflict, conflictState, successful, successState, requests };

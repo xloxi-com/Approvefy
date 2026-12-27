@@ -439,7 +439,6 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "extractApprovefyLocalePrefix",
       "currentApprovefyLocalePrefix",
       "stripApprovefyLocalePrefix",
-      "withApprovefyLocalePrefix",
       "markApprovefyPendingPostLogin",
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
@@ -450,7 +449,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     ]);
     const sandbox = { URL, URLSearchParams, window: { location: { pathname: "/", origin: "https://example.myshopify.com" } } };
     vm.runInNewContext(
-      `${code}\nthis.exports = { sanitizeApprovefyReturnTo, extractApprovefyLocalePrefix, isApprovefyValidEmailSyntax, buildApprovefyShopifyLoginHref, bindApprovefyAuthTabsAndLogin, withApprovefyLocalePrefix };`,
+      `${code}\nthis.exports = { sanitizeApprovefyReturnTo, extractApprovefyLocalePrefix, isApprovefyValidEmailSyntax, buildApprovefyShopifyLoginHref, bindApprovefyAuthTabsAndLogin, stripApprovefyLocalePrefix };`,
       sandbox,
     );
     const fn = sandbox.exports;
@@ -461,7 +460,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.equal(fn.sanitizeApprovefyReturnTo("/fr/products/b2b-kit", "/"), "/fr/products/b2b-kit");
     assert.equal(fn.isApprovefyValidEmailSyntax("bad-email"), false);
     assert.equal(fn.isApprovefyValidEmailSyntax("buyer@company.example"), true);
-    assert.equal(fn.withApprovefyLocalePrefix("/pages/customer-registration", "/"), "/pages/customer-registration");
+    assert.equal(fn.stripApprovefyLocalePrefix("/pages/customer-registration", "/"), "/pages/customer-registration");
 
     const otpUrl = fn.buildApprovefyShopifyLoginHref({
       accountVersion: "new",
@@ -491,7 +490,6 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "extractApprovefyLocalePrefix",
       "currentApprovefyLocalePrefix",
       "stripApprovefyLocalePrefix",
-      "withApprovefyLocalePrefix",
       "markApprovefyPendingPostLogin",
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",

@@ -102,11 +102,6 @@
     return rest.charAt(0) === '/' ? rest : '/' + rest;
   }
 
-  // eslint-disable-next-line no-unused-vars -- kept for storefront locale helper contracts
-  function withApprovefyLocalePrefix(relativePath, fallback) {
-    return stripApprovefyLocalePrefix(relativePath, fallback);
-  }
-
   function markApprovefyPendingPostLogin(returnToPath) {
     try {
       if (typeof sessionStorage === 'undefined') return;
@@ -1450,6 +1445,13 @@
       });
   }
 
+  function remountAndInit() {
+    var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
+    if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
+    approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
+    return init(shop);
+  }
+
   function reconcileCachedConfigWithNetwork(cachedConfig, initSeq) {
     // Fingerprint before init() normalizes `cachedConfig` in place; comparing the normalized object
     // never matches the raw network payload and re-renders + refetches in an endless loop.
@@ -1463,10 +1465,7 @@
         if (isRegistrationFormDirty()) return;
         configPromise = wireConfigPromise(Promise.resolve(latestConfig), locale, null);
         publishPageConfigPromise(null, configPromise);
-        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
-        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
-        init(shop);
+        remountAndInit();
       } catch (bgErr) {
         void bgErr;
       }
@@ -1609,6 +1608,9 @@
     if (!el.id) el.id = 'afy-opt-' + (++kbOptionUid);
     if (hostEl && hostEl.setAttribute) hostEl.setAttribute('aria-activedescendant', el.id);
   }
+  function clearKbFocus(list) {
+    list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+  }
   function moveKbListFocus(list, items, delta, hostEl) {
     if (!items.length) return;
     var cur = null;
@@ -1623,11 +1625,9 @@
         : (cur ? items.indexOf(cur) + delta : (delta > 0 ? 0 : items.length - 1));
     if (idx < 0) idx = items.length - 1;
     if (idx >= items.length) idx = 0;
-    list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+    clearKbFocus(list);
     var target = items[idx];
-    target.classList.add('kb-focus');
-    if (!target.id) target.id = 'afy-opt-' + (++kbOptionUid);
-    if (hostEl && hostEl.setAttribute) hostEl.setAttribute('aria-activedescendant', target.id);
+    focusKbOption(target, hostEl);
     if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
   }
 
@@ -1909,10 +1909,7 @@
     if (isRegistrationFormDirty()) return;
     fetchFreshConfig().then(function () {
       if (isRegistrationFormDirty()) return;
-      var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
-      if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
-      init(shop);
+      remountAndInit();
     });
   }
 
@@ -2055,10 +2052,7 @@
         approvefyInstanceGlobals.__approvefyPreserveResolvedUi = nextState !== 'loading_error';
         configPromise = Promise.resolve(fresh);
         publishPageConfigPromise(null, configPromise);
-        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
-        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
-        return init(shop);
+        return remountAndInit();
       })
       .catch(function (err) {
         if (/HTTP 401|HTTP 403/.test(String((err && err.message) || '')) || !registrationIdentityIsStable()) {
@@ -2124,10 +2118,7 @@
         ) {
           return null;
         }
-        var inlineBlock = document.querySelector('[data-approvefy-registration-block]');
-        if (inlineBlock) inlineBlock.removeAttribute('data-approvefy-mounted');
-        approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
-        return init(shop);
+        return remountAndInit();
       })
       .catch(function () {
         void 0;
@@ -2873,16 +2864,12 @@
   // Field labels are rendered without `for`; link each to its text control so screen readers
   // announce it and tapping the label focuses the input. Option groups wrap inputs in labels already.
   function linkFieldLabels(scope) {
-    if (!scope || !scope.querySelectorAll) return;
     scope.querySelectorAll('.custom-form-field > label:not([for])').forEach(function (label) {
       var wrap = label.parentNode;
-      var control = wrap.querySelector('input[type=tel]') || [].find.call(
-        wrap.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea'),
-        function (el) { return !el.closest('label'); }
-      );
-      if (!control) return;
-      control.id = control.id || 'approvefy-field-' + (++approvefyFieldIdSeq);
-      label.htmlFor = control.id;
+      var control = wrap.querySelector('input[type=tel]') || [].find.call(wrap.querySelectorAll('input,select,textarea'), function (el) {
+        return !/^(hidden|checkbox|radio|file)$/.test(el.type) && !el.closest('label');
+      });
+      if (control) label.htmlFor = control.id = control.id || 'approvefy-field-' + ++approvefyFieldIdSeq;
     });
   }
 
@@ -6825,7 +6812,7 @@
         function selectItems() { return Array.prototype.slice.call(list.querySelectorAll('.custom-select-item')); }
 
         function close(focusTrigger) {
-          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          clearKbFocus(list);
           trigger.removeAttribute('aria-activedescendant');
           trigger.classList.remove('open');
           trigger.setAttribute('aria-expanded', 'false');
@@ -6840,7 +6827,7 @@
           trigger.setAttribute('aria-expanded', 'true');
           approvefyPortDropdown(list, trigger, { matchTrigger: true });
           var act = list.querySelector('.custom-select-item.active') || list.querySelector('.custom-select-item');
-          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          clearKbFocus(list);
           focusKbOption(act, trigger);
         }
 
@@ -6908,7 +6895,7 @@
         }
 
         function close(focusTrigger) {
-          list.querySelectorAll('.kb-focus').forEach(function (it) { it.classList.remove('kb-focus'); });
+          clearKbFocus(list);
           trigger.removeAttribute('aria-activedescendant');
           if (searchInput) searchInput.removeAttribute('aria-activedescendant');
           trigger.classList.remove('open');
@@ -7734,10 +7721,7 @@
     root: instanceRoot || null,
     primary: !!isPrimaryInstance,
     reinit: function () {
-      var block = document.querySelector('[data-approvefy-registration-block]');
-      if (block) block.removeAttribute('data-approvefy-mounted');
-      approvefyInstanceGlobals.__approvefyRegistrationFormMounted = false;
-      return init(shop);
+      return remountAndInit();
     },
     dispose: function () {
       // Bumping both sequences makes every pending init / config continuation of this block a no-op.

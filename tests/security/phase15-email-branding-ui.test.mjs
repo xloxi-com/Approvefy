@@ -238,10 +238,10 @@ test("storefront assets unchanged by branding UI work", () => {
   // +419 B: Liquid-first forms mount the Log in / Sign up tabs around the server-rendered form (180,190 B; 54,748 B gzip).
   // Guest submit state lifecycle, auth tabs and upload accessibility.
   // +428 B: field labels linked to their controls (label for / input id) for screen readers.
-  assert.equal(js.length, 180836);
+  assert.equal(js.length, 179828);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
-  assert.equal(css.length, 48838);
-  assert.equal(zlib.gzipSync(js).length, 54936);
+  assert.equal(css.length, 49060);
+  assert.equal(zlib.gzipSync(js).length, 54791);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

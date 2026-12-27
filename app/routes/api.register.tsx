@@ -141,7 +141,6 @@ function buildGeneratedRegistrationEmail(shop: string): string {
 
 const registerJsonHeaders = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
 } as const;
 
 /** App proxy may receive GET when the URL is opened directly; registration is POST-only. */
@@ -179,7 +178,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*"
                     }
                 }
             );
@@ -244,7 +242,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -303,7 +300,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 404,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -330,7 +326,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -346,7 +341,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -387,7 +381,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 400,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -503,7 +496,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         status: 400,
                                         headers: {
                                             "Content-Type": "application/json",
-                                            "Access-Control-Allow-Origin": "*",
                                         },
                                     },
                                 );
@@ -526,7 +518,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -550,7 +541,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         status: 400,
                                         headers: {
                                             "Content-Type": "application/json",
-                                            "Access-Control-Allow-Origin": "*",
                                         },
                                     },
                                 );
@@ -570,7 +560,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -583,7 +572,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         error: `Invalid file type for "${file.name || key}". Only JPG, PNG, and PDF are allowed.`
                                     }), {
                                         status: 400,
-                                        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+                                        headers: { "Content-Type": "application/json" }
                                     });
                                 }
                                 if ((file.size ?? 0) > MAX_FILE_SIZE) {
@@ -591,7 +580,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         error: `File "${file.name || key}" exceeds the 25 MB size limit.`
                                     }), {
                                         status: 400,
-                                        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+                                        headers: { "Content-Type": "application/json" }
                                     });
                                 }
                             }
@@ -618,7 +607,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                     status: 400,
                                     headers: {
                                         "Content-Type": "application/json",
-                                        "Access-Control-Allow-Origin": "*",
                                     },
                                 },
                             );
@@ -632,7 +620,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -647,7 +634,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 JSON.stringify({ error: "Direct upload is not enabled for this shop." }),
                 {
                     status: 403,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -656,7 +643,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 JSON.stringify({ error: "Missing registration attempt credential for file uploads." }),
                 {
                     status: 401,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -672,7 +659,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }),
                 {
                     status: 403,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -690,7 +677,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (!loaded.ok) {
                 return new Response(JSON.stringify({ error: loaded.error }), {
                     status: loaded.status,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 });
             }
             pendingClaimIntents = loaded.intents;
@@ -806,7 +793,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -902,7 +888,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
             });
         }
@@ -920,7 +905,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -1036,7 +1020,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1050,7 +1033,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1065,7 +1047,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1082,7 +1063,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1107,7 +1087,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1139,7 +1118,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -1169,7 +1147,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1185,7 +1162,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -1202,7 +1178,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
             });
         }
@@ -1282,7 +1257,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             });
                         }
@@ -1291,7 +1265,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             });
                         }
@@ -1323,7 +1296,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -1340,7 +1312,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     }
                 );
@@ -1353,7 +1324,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*",
                 },
             });
         }
@@ -1367,7 +1337,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     }
                 );
@@ -1419,7 +1388,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1461,7 +1429,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1630,7 +1597,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         }),
                         {
                             status: 400,
-                            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                            headers: { "Content-Type": "application/json" },
                         }
                     );
                 }
@@ -1811,7 +1778,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 403,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1825,7 +1791,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1839,7 +1804,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1853,7 +1817,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 409,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1866,7 +1829,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -1883,7 +1845,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
             });
         }
@@ -1954,7 +1915,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 409,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -2161,7 +2121,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 200,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );

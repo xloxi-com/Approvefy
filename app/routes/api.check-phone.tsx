@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
+import { appProxyRejection } from "../lib/app-proxy-rejection";
 import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
 import { checkPhoneExists } from "../models/approval.server";
 import { normalizeRegistrationPhone } from "../lib/registration-phone";
@@ -17,7 +18,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     "Vercel-CDN-Cache-Control": "no-store",
   };
   try {
-    const { admin, session } = await authenticate.public.appProxy(request);
+    const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+      const rejected = appProxyRejection(error, { taken: false, error: "Unauthorized" }, noCacheHeaders);
+      if (rejected) return rejected;
+      throw error;
+    });
+    if (auth instanceof Response) return auth;
+    const { admin, session } = auth;
     if (!admin || !session?.shop) {
       return new Response(
         JSON.stringify({ taken: false, error: "Unauthorized" }),

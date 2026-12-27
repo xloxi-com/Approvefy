@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { appProxyRejection } from "../lib/app-proxy-rejection";
 import {
     DEFAULT_TRANSLATIONS_BY_LANG,
     DEFAULT_TRANSLATIONS_EN,
@@ -198,7 +199,17 @@ function localizeLoggedInCheckoutBlockedMessage<
 export const loader = async ({ request }: LoaderFunctionArgs) => {
     const configStartedAt = performance.now();
     try {
-        const { admin, session } = await authenticate.public.appProxy(request);
+        const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+            const rejected = appProxyRejection(
+                error,
+                { fields: [], error: "Invalid App Proxy signature" },
+                CONFIG_JSON_NO_CACHE,
+            );
+            if (rejected) return rejected;
+            throw error;
+        });
+        if (auth instanceof Response) return auth;
+        const { admin, session } = auth;
         const configAuthMs = performance.now() - configStartedAt;
         const url = new URL(request.url);
         const verifiedShop = session?.shop?.trim() || "";
