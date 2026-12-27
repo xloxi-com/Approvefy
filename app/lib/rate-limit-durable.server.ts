@@ -177,10 +177,22 @@ function retryAfterFromWindow(windowStart: Date, windowSeconds: number, now = ne
   return Math.max(1, Math.ceil((endMs - now.getTime()) / 1000));
 }
 
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("rate_limit_deadline")), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
 /**
- * Atomic multi-dimension increment (single round trip).
+ * Atomic multi-dimension increment: one autocommit statement (single round trip).
  * Dimensions are sorted by scope name for deterministic lock ordering.
  * Rejected attempts still increment (anti-retry-storm).
+ *
+ * Must stay a single statement: an interactive transaction holds the bucket row lock across
+ * client round trips until COMMIT, so a burst on one hot key queues past the lock timeout
+ * and fails closed while the database is healthy.
  */
 export async function incrementDurableRateLimits(
   dims: IncrementDim[],
@@ -203,68 +215,78 @@ export async function incrementDurableRateLimits(
     const s = a.scope.localeCompare(b.scope);
     return s !== 0 ? s : a.keyHash.localeCompare(b.keyHash);
   });
+  const dimKey = (scope: string, keyHash: string) => `${scope}\u0000${keyHash}`;
+  if (new Set(ordered.map((d) => dimKey(d.scope, d.keyHash))).size !== ordered.length) {
+    return { ok: false, error: "invalid_scope" };
+  }
 
   const db = opts.db ?? prisma;
   const timeoutMs = Math.max(50, Math.min(2000, opts.timeoutMs ?? RATE_LIMIT_STATEMENT_TIMEOUT_MS));
 
   try {
-    // Sorted single-row upserts in one short transaction → deterministic lock order, no deadlocks.
-    const results = await db.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true)`;
-        const out: Array<{
-          scope: RateLimitScope;
-          count: number;
-          windowStart: Date;
-          expiresAt: Date;
-          limit: number;
-          windowSeconds: number;
-        }> = [];
-        for (const d of ordered) {
-          const id = `rl_${randomBytes(12).toString("hex")}`;
-          const rows = await tx.$queryRaw<
-            Array<{ count: number; windowStart: Date; expiresAt: Date }>
-          >`
-            INSERT INTO "RateLimitBucket" AS b
-              ("id", "shop", "scope", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
-            VALUES (
-              ${id},
-              ${shop},
-              ${d.scope},
-              ${d.keyHash},
-              to_timestamp(
-                floor(extract(epoch from NOW()) / ${d.windowSeconds}::double precision)
-                  * ${d.windowSeconds}::double precision
-              ),
-              1,
-              to_timestamp(
-                floor(extract(epoch from NOW()) / ${d.windowSeconds}::double precision)
-                  * ${d.windowSeconds}::double precision
-              ) + make_interval(secs => ${d.windowSeconds + RATE_LIMIT_GRACE_SECONDS}),
-              NOW(),
-              NOW()
-            )
-            ON CONFLICT ("shop", "scope", "keyHash", "windowStart")
-            DO UPDATE SET
-              "count" = LEAST(${RATE_LIMIT_COUNT_SATURATION}, b."count" + 1),
-              "updatedAt" = NOW()
-            RETURNING b."count", b."windowStart", b."expiresAt"
-          `;
-          const row = rows[0];
-          if (!row) throw new Error("missing_upsert_row");
-          out.push({
-            scope: d.scope,
-            count: Number(row.count) || 0,
-            windowStart: new Date(row.windowStart),
-            expiresAt: new Date(row.expiresAt),
-            limit: d.limit,
-            windowSeconds: d.windowSeconds,
-          });
-        }
-        return out;
-      },
-      { timeout: timeoutMs + 800, maxWait: 1000 },
+    // lock_timeout is read when a row-lock wait starts, so the CTE bounds this statement's waits.
+    const rows = await withDeadline(
+      db.$queryRaw<
+        Array<{ scope: string; keyHash: string; count: number; windowStart: Date; expiresAt: Date }>
+      >`
+        WITH settings AS MATERIALIZED (
+          SELECT set_config('lock_timeout', ${String(timeoutMs)}, true) AS lock_timeout
+        ),
+        dims AS (
+          SELECT
+            d.ord,
+            d.id,
+            d.scope,
+            d."keyHash",
+            d.window_seconds,
+            to_timestamp(
+              floor(extract(epoch from NOW()) / d.window_seconds::double precision)
+                * d.window_seconds::double precision
+            ) AS window_start
+          FROM unnest(
+            ${ordered.map(() => `rl_${randomBytes(12).toString("hex")}`)}::text[],
+            ${ordered.map((d) => d.scope)}::text[],
+            ${ordered.map((d) => d.keyHash)}::text[],
+            ${ordered.map((d) => d.windowSeconds)}::int[]
+          ) WITH ORDINALITY AS d(id, scope, "keyHash", window_seconds, ord)
+          CROSS JOIN settings
+        )
+        INSERT INTO "RateLimitBucket" AS b
+          ("id", "shop", "scope", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
+        SELECT
+          dims.id,
+          ${shop},
+          dims.scope,
+          dims."keyHash",
+          dims.window_start,
+          1,
+          dims.window_start
+            + make_interval(secs => (dims.window_seconds + ${RATE_LIMIT_GRACE_SECONDS})::double precision),
+          NOW(),
+          NOW()
+        FROM dims
+        ORDER BY dims.ord
+        ON CONFLICT ("shop", "scope", "keyHash", "windowStart")
+        DO UPDATE SET
+          "count" = LEAST(${RATE_LIMIT_COUNT_SATURATION}, b."count" + 1),
+          "updatedAt" = NOW()
+        RETURNING b."scope", b."keyHash", b."count", b."windowStart", b."expiresAt"
+      `,
+      timeoutMs + 800,
     );
+    const byDim = new Map(rows.map((row) => [dimKey(row.scope, row.keyHash), row]));
+    const results = ordered.map((d) => {
+      const row = byDim.get(dimKey(d.scope, d.keyHash));
+      if (!row) throw new Error("missing_upsert_row");
+      return {
+        scope: d.scope,
+        count: Number(row.count) || 0,
+        windowStart: new Date(row.windowStart),
+        expiresAt: new Date(row.expiresAt),
+        limit: d.limit,
+        windowSeconds: d.windowSeconds,
+      };
+    });
     return { ok: true, results };
   } catch {
     return { ok: false, error: "db" };

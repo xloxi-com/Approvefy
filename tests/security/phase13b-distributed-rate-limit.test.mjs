@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -418,6 +419,139 @@ test(
       await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
       await durable.deleteRateLimitBucketsForShop(otherShop, db).catch(() => {});
       await db.$disconnect();
+    }
+  },
+);
+
+/** TCP proxy adding one-way latency per chunk, emulating a slower runner or a remote database. */
+function startLatencyProxy(targetUrl, delayMs) {
+  const target = new URL(targetUrl);
+  const server = net.createServer((client) => {
+    const upstream = net.connect(Number(target.port || 5432), target.hostname);
+    const pipe = (from, to) =>
+      from.on("data", (buf) => setTimeout(() => to.writable && to.write(buf), delayMs));
+    pipe(client, upstream);
+    pipe(upstream, client);
+    const end = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    for (const socket of [client, upstream]) {
+      socket.on("error", end);
+      socket.on("close", end);
+    }
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      const proxied = new URL(targetUrl);
+      proxied.hostname = "127.0.0.1";
+      proxied.port = String(server.address().port);
+      resolve({ url: proxied.toString(), close: () => server.close() });
+    }),
+  );
+}
+
+test(
+  "isolated staging PG: hot-key bursts stay exact when every database round trip is slow",
+  { skip: !stagingReady },
+  async () => {
+    // Holding the row lock across client round trips made the last waiters hit the lock
+    // timeout and fail closed on slow links; the increment must not depend on client latency.
+    const proxy = await startLatencyProxy(staging.STAGING_DB_URL, 10);
+    const db = new PrismaClient({ datasources: { db: { url: proxy.url } } });
+    const shop = `rl-lat-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.myshopify.com`;
+    try {
+      await waitForDurableWindowRoom(db, 60, 15_000);
+      for (let burst = 0; burst < 3; burst++) {
+        const keyHash = `v1:latency-burst-${burst}`;
+        const settled = await Promise.all(
+          Array.from({ length: 12 }, () =>
+            durable.incrementDurableRateLimits(
+              [{ scope: "register_shop", keyHash, limit: 5, windowSeconds: 60 }],
+              { shop, db },
+            ),
+          ),
+        );
+        assert.deepEqual(
+          settled.map((r) => r.ok),
+          Array(12).fill(true),
+          `burst ${burst}: every increment must be counted, not failed closed`,
+        );
+        assert.deepEqual(
+          settled.map((r) => r.results[0].count).sort((a, b) => a - b),
+          Array.from({ length: 12 }, (_, i) => i + 1),
+        );
+      }
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await db.$disconnect();
+      proxy.close();
+    }
+  },
+);
+
+test(
+  "isolated staging PG: a held bucket lock fails closed within the bound and rolls back every dimension",
+  { skip: !stagingReady },
+  async () => {
+    const db = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const holder = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const shop = `rl-lock-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.myshopify.com`;
+    const shopDim = { scope: "check_phone_shop", keyHash: "v1:lock-shop", limit: 60, windowSeconds: 60 };
+    const phoneDim = { scope: "check_phone_hash", keyHash: "v1:lock-phone", limit: 10, windowSeconds: 60 };
+    const countFor = async (scope) => {
+      const rows = await db.$queryRaw`
+        SELECT COALESCE(SUM("count"), 0)::int AS n FROM "RateLimitBucket" WHERE shop = ${shop} AND scope = ${scope}
+      `;
+      return Number(rows[0].n);
+    };
+    try {
+      await waitForDurableWindowRoom(db, 60, 15_000);
+      assert.deepEqual(
+        await durable.incrementDurableRateLimits([shopDim, shopDim], { shop, db }),
+        { ok: false, error: "invalid_scope" },
+      );
+      const seeded = await durable.incrementDurableRateLimits([shopDim], { shop, db });
+      assert.equal(seeded.ok, true);
+      assert.equal(seeded.results[0].count, 1);
+
+      let locked;
+      let release;
+      const lockTaken = new Promise((resolve) => (locked = resolve));
+      const released = new Promise((resolve) => (release = resolve));
+      const holding = holder.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "RateLimitBucket" WHERE shop = ${shop} AND scope = 'check_phone_shop' FOR UPDATE`;
+          locked();
+          await released;
+        },
+        { timeout: 15_000, maxWait: 5_000 },
+      );
+      await lockTaken;
+      const started = Date.now();
+      // check_phone_hash sorts first, so it is inserted before the statement blocks on the held row.
+      const blocked = await durable.incrementDurableRateLimits([shopDim, phoneDim], { shop, db, timeoutMs: 200 });
+      const elapsed = Date.now() - started;
+      release();
+      await holding;
+      assert.deepEqual(blocked, { ok: false, error: "db" });
+      assert.ok(elapsed < 1_000, `lock wait must stay bounded, took ${elapsed} ms`);
+      assert.equal(await countFor("check_phone_hash"), 0, "failed statement must not keep partial dimensions");
+      assert.equal(await countFor("check_phone_shop"), 1);
+
+      const after = await durable.incrementDurableRateLimits([shopDim, phoneDim], { shop, db });
+      assert.equal(after.ok, true);
+      assert.deepEqual(
+        after.results.map((r) => [r.scope, r.count]),
+        [
+          ["check_phone_hash", 1],
+          ["check_phone_shop", 2],
+        ],
+      );
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await db.$disconnect();
+      await holder.$disconnect();
     }
   },
 );
