@@ -23,6 +23,7 @@ const REQUIRED_LIQUID_FILES = [
   "blocks/app-embed.liquid",
   "blocks/header-register.liquid",
   "blocks/registration-form.liquid",
+  "snippets/account-entry-redirect.liquid",
   "snippets/approvefy-phone-country-options.liquid",
   "snippets/approvefy-phone-dial.liquid",
   "snippets/approvefy-proxy-base.liquid",

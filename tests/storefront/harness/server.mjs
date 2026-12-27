@@ -166,6 +166,25 @@ function parseScenario(req, url) {
     liquidSnap: pick("liquidSnap", "0") === "1",
     authTabs: pick("authTabs", "1") === "1",
     submitRetry: pick("submitRetry", "0") === "1",
+    guard: pick("guard", "0") === "1",
+    guardExp: pick("guardExp", "direct_registration"),
+    guardDest: pick("guardDest", "/pages/customer-registration"),
+    // Dawn order: content_for_header (app embeds) precedes the theme stylesheets.
+    embedFirst: pick("embedFirst", "0") === "1",
+  };
+}
+
+/** Admin-synced `checkout_guard` metafield snapshot (checkoutGuardPayloadFromSettings shape). */
+function checkoutGuardSnapshot(scenario) {
+  return {
+    redirectGuestsFromCheckout: false,
+    blockLoggedInWithoutApprovedTag: false,
+    guestCheckoutRedirectUrl: scenario.guardDest,
+    loggedInCheckoutBlockedMessage: "",
+    approvedTag: "status:approved",
+    customerAccountExperience: scenario.guardExp,
+    redirectSignInLinksToFormPage: scenario.guardExp === "direct_registration",
+    registrationDestinationAvailable: true,
   };
 }
 
@@ -255,13 +274,14 @@ async function renderPage(pathname, scenario) {
       permanent_domain: SHOP,
       address: { country_code: "US" },
       metafields:
-        priceVisibility || scenario.liquidSnap
+        priceVisibility || scenario.liquidSnap || scenario.guard
           ? {
               approvefy: {
                 ...(priceVisibility ? { price_visibility: { value: priceVisibility } } : {}),
                 ...(scenario.liquidSnap
                   ? { storefront_form: { value: storefrontFormSnapshot(scenario.authTabs) } }
                   : {}),
+                ...(scenario.guard ? { checkout_guard: { value: checkoutGuardSnapshot(scenario) } } : {}),
               },
             }
           : {},
@@ -273,7 +293,7 @@ async function renderPage(pathname, scenario) {
     },
     customer,
     routes: {
-      root_url: "/",
+      root_url: scenario.root || "/",
       account_url: "/account",
       account_login_url: "/account/login",
       storefront_login_url: "/account/login",
@@ -281,6 +301,7 @@ async function renderPage(pathname, scenario) {
     pages: {
       contact: { url: "/pages/contact" },
       "customer-registration": { url: "/pages/customer-registration" },
+      wholesale: { url: "/pages/wholesale" },
     },
     request: {
       design_mode: scenario.design,
@@ -343,12 +364,11 @@ async function renderPage(pathname, scenario) {
       }).observe({ type: 'layout-shift', buffered: true });
     } catch (e) {}
   })();
-  window.Shopify = { shop: ${JSON.stringify(SHOP)}, designMode: ${scenario.design}, routes: { root: "/" } };
+  window.Shopify = { shop: ${JSON.stringify(SHOP)}, designMode: ${scenario.design}, routes: { root: ${JSON.stringify(scenario.root || "/")} } };
   window.ShopifyAnalytics = { meta: { page: { customerId: ${customerId === null ? "undefined" : customerId} } } };
   window.__st = { cid: ${customerId === null ? "undefined" : customerId} };
 </script>
-<link rel="stylesheet" href="/theme/base.css">
-${embedHtml}
+${scenario.embedFirst ? `${embedHtml}\n<link rel="stylesheet" href="/theme/base.css">` : `<link rel="stylesheet" href="/theme/base.css">\n${embedHtml}`}
 </head>
 <body>
 <div id="shopify-section-header" class="shopify-section shopify-section-group-header-group section-header">
@@ -470,6 +490,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && p === "/cart") {
       res.writeHead(302, { Location: "/checkout" });
       return res.end();
+    }
+    // Markets locale prefix (`/fr/...`): Shopify serves the same template with routes.root_url "/fr".
+    const localized = p.match(/^\/(fr|de)(\/.*)?$/);
+    if (localized && PAGES[localized[2] || "/"]) {
+      const scenario = { ...parseScenario(req, url), root: `/${localized[1]}` };
+      const html = await renderPage(localized[2] || "/", scenario);
+      return send(req, res, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, html);
     }
     if (PAGES[p]) {
       const html = await renderPage(p, parseScenario(req, url));

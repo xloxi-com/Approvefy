@@ -107,7 +107,7 @@ test("delivered production Liquid is already a fixed point of the optimizer", as
     }
   };
   await walk(dir);
-  assert.equal(files.length, 12);
+  assert.equal(files.length, 13);
   for (const file of files) {
     const current = await readFile(file, "utf8");
     assert.equal(optimizeLiquidSource(current), current, path.relative(root, file));

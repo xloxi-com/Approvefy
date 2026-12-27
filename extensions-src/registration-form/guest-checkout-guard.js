@@ -2924,25 +2924,31 @@
     return null;
   }
 
-  function go(dest) {
+  function go(dest, replaceEntry) {
     var d = String(dest || '').trim();
     if (!d) return;
+    var url;
     if (d.indexOf('http://') === 0 || d.indexOf('https://') === 0 || d.indexOf('//') === 0) {
-      window.location.href = d.indexOf('//') === 0 ? 'https:' + d : d;
-      return;
-    }
-    var root = '/';
-    try {
-      if (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) {
-        root = window.Shopify.routes.root;
+      url = d.indexOf('//') === 0 ? 'https:' + d : d;
+    } else {
+      var root = '/';
+      try {
+        if (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) {
+          root = window.Shopify.routes.root;
+        }
+      } catch (eRoot) {
+        void eRoot;
       }
-    } catch (eRoot) {
-      void eRoot;
+      var path = d.indexOf('/') === 0 ? d : '/' + d;
+      var base = String(root || '/');
+      if (base.charAt(base.length - 1) !== '/') base += '/';
+      url = base + path.replace(/^\//, '');
     }
-    var path = d.indexOf('/') === 0 ? d : '/' + d;
-    var base = String(root || '/');
-    if (base.charAt(base.length - 1) !== '/') base += '/';
-    window.location.href = base + path.replace(/^\//, '');
+    if (replaceEntry) {
+      window.location.replace(url);
+    } else {
+      window.location.href = url;
+    }
   }
 
   var CHECKOUT_BLOCK_MODAL_ID = 'approvefy-checkout-block-modal';
@@ -3407,7 +3413,8 @@
       var destNav = signInRedirectDestinationForNavigation();
       var destHref = localeAwareStorefrontPath(destNav);
       if (destNav && !isAlreadyOnRedirectDestination(destHref) && !isAlreadyOnRedirectDestination(destNav)) {
-        go(destNav);
+        // Replace: a history entry for the account page would make Back re-enter this redirect.
+        go(destNav, true);
       }
     }
     if (guardConfig !== null) {

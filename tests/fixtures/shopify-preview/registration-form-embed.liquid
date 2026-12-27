@@ -13,7 +13,7 @@ elsif request.page_type == 'page' and page.handle == 'customer-registration'
 assign approvefy_form_assets_in_head = true
 endif
 endif
-%} {% unless request.design_mode or customer %} {%- liquid
+%} {% unless request.design_mode or customer or entry_redirect != blank %} {%- liquid
 assign approvefy_preload_locale = request.locale.iso_code | default: 'en' | downcase | split: '-' | first
 assign approvefy_preload_form_id = block.settings.form_id | default: '' | strip
 assign approvefy_preload_url = approvefy_proxy_base | append: '/config?shop=' | append: shop.permanent_domain | append: '&locale=' | append: approvefy_preload_locale

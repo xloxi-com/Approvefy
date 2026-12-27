@@ -1,0 +1,31 @@
+{% # theme-check-disable UndefinedObject %} {% doc %} Redirects guests on the native register page before it renders, only when the synced checkout_guard confirms it; guest-checkout-guard.js covers all other cases. {% enddoc %} {% liquid
+assign dest = ''
+unless request.design_mode or customer or request.page_type != 'customers/register'
+assign g = nil
+if app.metafields["$app:approvefy"].checkout_guard != blank
+assign g = app.metafields["$app:approvefy"].checkout_guard.value
+elsif app.metafields.approvefy.checkout_guard != blank
+assign g = app.metafields.approvefy.checkout_guard.value
+elsif shop.metafields.approvefy.checkout_guard != blank
+assign g = shop.metafields.approvefy.checkout_guard.value
+endif
+if g.customerAccountExperience == 'direct_registration' and g.registrationDestinationAvailable != false and g.redirectSignInLinksToFormPage != false
+assign d = g.guestCheckoutRedirectUrl | default: '' | strip
+assign lower = d | downcase
+assign c0 = d | slice: 0
+assign c1 = d | slice: 1
+if c0 == '/' and c1 != '/'
+unless lower contains '/account' or d contains '<' or d contains '>'
+assign dest = d
+assign p = lower | split: '?' | first | split: '#' | first
+if p contains '/pages/'
+assign h = p | remove_first: '/pages/' | split: '/' | first
+if h == blank or pages[h] == blank
+assign dest = ''
+endif
+endif
+endunless
+endif
+endif
+endunless
+%}{% if dest != blank %}<script>(function(){var d={{ dest | json }}.replace(/[\t\n\r]/g,'');if(!/^\/(?![\/\\])/.test(d)||d.indexOf('\\')!==-1)return;var k='approvefy_entry_redirect',n=Date.now();try{if(n-(+sessionStorage.getItem(k)||0)<3000)return;sessionStorage.setItem(k,String(n));}catch(e){}var r={{ routes.root_url | default: '/' | json }};if(r.slice(-1)!=='/')r+='/';if(window.stop)window.stop();location.replace(r+d.slice(1));})();</script>{% endif %}

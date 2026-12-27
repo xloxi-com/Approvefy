@@ -57,6 +57,8 @@ async function setScenario(cdp, scenario) {
     liquidSnap: scenario.liquidSnap ? "1" : "0",
     authTabs: scenario.authTabs === false ? "0" : "1",
     submitRetry: scenario.submitRetry ? "1" : "0",
+    guard: scenario.guard ? "1" : "0",
+    guardDest: scenario.guardDest || "/pages/customer-registration",
   });
   await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
   await cdp.send("Network.clearBrowserCache");
@@ -93,6 +95,53 @@ async function load(cdp, pagePath, settleMs) {
   perf.scriptMs = Math.round((metric(after, "ScriptDuration") - metric(before, "ScriptDuration")) * 1000);
   perf.taskMs = Math.round((metric(after, "TaskDuration") - metric(before, "TaskDuration")) * 1000);
   return perf;
+}
+
+/** Per-document lifecycle and request events, filled by listeners registered once in main(). */
+const docEvents = [];
+
+/**
+ * Opens a native account page from a previous storefront page and reports, for that document only,
+ * whether it painted and what it requested before the browser left it, plus the Back behaviour.
+ */
+async function exerciseAccountEntry(cdp, sc) {
+  const home = sc.path.startsWith("/fr/") ? "/fr/" : "/";
+  let loaded = cdp.once("Page.loadEventFired");
+  await cdp.send("Page.navigate", { url: origin + home });
+  await loaded;
+  await fetch(`${origin}/__reset`);
+  docEvents.length = 0;
+  await cdp.send("Page.navigate", { url: origin + sc.path });
+  await sleep(2500);
+  const entryDoc = docEvents.find(
+    (e) => e.k === "req" && e.type === "Document" && new URL(e.url).pathname === sc.path,
+  );
+  const painted = docEvents.some(
+    (e) => e.k === "life" && e.loaderId === entryDoc?.loaderId && /^first(Contentful)?Paint$/.test(e.name),
+  );
+  const log = await (await fetch(`${origin}/__log`)).json();
+  const entryIdx = log.findIndex((l) => l.path.startsWith(sc.path));
+  const nextDocIdx = log.findIndex((l, i) => i > entryIdx && /^\/(?:(?:fr|de)\/)?pages\//.test(l.path));
+  const servedWhileOnEntry = log.slice(entryIdx + 1, nextDocIdx === -1 ? log.length : nextDocIdx);
+  const finalPath = await evaluate(cdp, "location.pathname");
+  const history = await cdp.send("Page.getNavigationHistory");
+  const inHistory = history.entries.some((e) => new URL(e.url).pathname === sc.path);
+  let backPath = null;
+  if (history.currentIndex > 0) {
+    loaded = cdp.once("Page.loadEventFired");
+    await cdp.send("Page.navigateToHistoryEntry", { entryId: history.entries[history.currentIndex - 1].id });
+    await Promise.race([loaded, sleep(3000)]);
+    await sleep(800);
+    backPath = await evaluate(cdp, "location.pathname");
+  }
+  return {
+    painted,
+    finalPath,
+    inHistory,
+    backPath,
+    configServed: servedWhileOnEntry.filter((l) => l.path.startsWith("/apps/customer-approval/config")).length,
+    cartServed: servedWhileOnEntry.filter((l) => l.path.startsWith("/cart.js")).length,
+  };
 }
 
 async function clickSelector(cdp, selector) {
@@ -307,6 +356,21 @@ const SCENARIOS = [
   },
   { name: "home / theme editor", customer: "guest", path: "/", design: true },
   { name: "registration page / theme editor", customer: "guest", path: "/pages/customer-registration", design: true },
+  // Native register page with the Admin-synced checkout_guard snapshot (entry: per-document checks).
+  { name: "register redirect / guest, synced", entry: true, customer: "guest", guard: true, path: "/account/register" },
+  { name: "register redirect / guest, locale", entry: true, customer: "guest", guard: true, path: "/fr/account/register" },
+  {
+    name: "register redirect / custom destination",
+    entry: true,
+    customer: "guest",
+    guard: true,
+    guardDest: "/pages/wholesale",
+    path: "/account/register",
+  },
+  { name: "register redirect / guest, no snapshot", entry: true, customer: "guest", path: "/account/register" },
+  { name: "register redirect / approved", entry: true, customer: "approved", guard: true, path: "/account/register" },
+  { name: "register redirect / embed disabled", entry: true, customer: "guest", guard: true, embedOff: true, path: "/account/register" },
+  { name: "register redirect / theme editor", entry: true, customer: "guest", guard: true, design: true, path: "/account/register" },
 ];
 
 /** Security-critical expectations that must hold for every build. */
@@ -363,6 +427,21 @@ const EXPECT = {
   // "turn on" notice never shows; the observable contract is only that the form runtime stays off.
   "registration page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
   "registration page / embed disabled": (s) => /app embed/.test(s.state.notice) && !s.state.regScriptRan,
+  // Synced snapshot: the register document never paints or fetches config, and Back skips it.
+  "register redirect / guest, synced": ({ entry: e }) =>
+    !e.painted && e.finalPath === "/pages/customer-registration" && !e.inHistory && e.backPath === "/" &&
+    e.configServed === 0 && e.cartServed === 0,
+  "register redirect / guest, locale": ({ entry: e }) =>
+    !e.painted && e.finalPath === "/fr/pages/customer-registration" && !e.inHistory && e.backPath === "/fr/" &&
+    e.configServed === 0,
+  "register redirect / custom destination": ({ entry: e }) =>
+    !e.painted && e.finalPath === "/pages/wholesale" && !e.inHistory && e.backPath === "/" && e.configServed === 0,
+  // Without a snapshot the runtime guard still redirects (after paint), and no longer traps Back.
+  "register redirect / guest, no snapshot": ({ entry: e }) =>
+    e.finalPath === "/pages/customer-registration" && !e.inHistory && e.backPath === "/",
+  "register redirect / approved": ({ entry: e }) => e.painted && e.finalPath === "/account/register",
+  "register redirect / embed disabled": ({ entry: e }) => e.painted && e.finalPath === "/account/register",
+  "register redirect / theme editor": ({ entry: e }) => e.painted && e.finalPath === "/account/register",
 };
 
 function summarizeRequests(perf) {
@@ -407,12 +486,30 @@ async function main() {
   await cdp.send("Network.enable");
   await cdp.send("Performance.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
+  cdp.on("Page.lifecycleEvent", (p) => docEvents.push({ k: "life", name: p.name, loaderId: p.loaderId }));
+  cdp.on("Network.requestWillBeSent", (p) =>
+    docEvents.push({ k: "req", url: p.request.url, type: p.type, loaderId: p.loaderId }),
+  );
 
   const results = [];
   let failures = 0;
   try {
     const only = arg("--only", "");
     for (const sc of SCENARIOS.filter((s) => !only || s.name.includes(only))) {
+      if (sc.entry) {
+        await setScenario(cdp, sc);
+        const behaviour = { entry: await exerciseAccountEntry(cdp, sc) };
+        const pass = !!EXPECT[sc.name](behaviour);
+        if (!pass) failures++;
+        results.push({ name: sc.name, behaviour, pass });
+        const e = behaviour.entry;
+        console.log(
+          `${pass ? "PASS" : "FAIL"}  ${sc.name.padEnd(40)} painted=${e.painted} final=${e.finalPath} ` +
+            `inHistory=${e.inHistory} back=${e.backPath} config=${e.configServed} cart=${e.cartServed}`,
+        );
+        continue;
+      }
       const samples = [];
       let behaviour = null;
       for (let i = 0; i < runs; i++) {
