@@ -56,6 +56,7 @@ async function setScenario(cdp, scenario) {
     countryField: scenario.countryField ? "1" : "0",
     liquidSnap: scenario.liquidSnap ? "1" : "0",
     authTabs: scenario.authTabs === false ? "0" : "1",
+    submitRetry: scenario.submitRetry ? "1" : "0",
   });
   await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
   await cdp.send("Network.clearBrowserCache");
@@ -108,11 +109,47 @@ async function clickSelector(cdp, selector) {
   return true;
 }
 
+async function exerciseRegistrationRetry(cdp) {
+  const fill = (number) => evaluate(cdp, `(() => {
+    const form = document.querySelector('.custom-registration-form-el');
+    if (!form) return false;
+    for (const input of form.querySelectorAll('input:not([type=hidden])')) {
+      const name = input.name;
+      if (input.type === 'email' || name === 'email') input.value = 'qa@example.com';
+      else if (input.type === 'tel' || name === 'phone') input.value = '${number}';
+      else if (name === 'firstName' || name === 'first_name') input.value = 'Test';
+      else if (name === 'lastName' || name === 'last_name') input.value = 'Customer';
+      else continue;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return true;
+  })()`);
+  await fill('2025550141');
+  await clickSelector(cdp, '[data-approvefy-submit], #custom-submit-btn');
+  const conflict = !!(await waitFor(cdp, `(() => {
+    const form = document.querySelector('.custom-registration-form-el');
+    return !!form && !form.querySelector('[data-approvefy-submit], #custom-submit-btn')?.disabled &&
+      /already registered/i.test(form.textContent);
+  })()`, 8000));
+  const conflictState = await evaluate(cdp, STATE_JS);
+  await fill('2025550142');
+  await clickSelector(cdp, '[data-approvefy-submit], #custom-submit-btn');
+  const successful = !!(await waitFor(cdp, `!!document.querySelector('.approvefy-status-panel') && !document.querySelector('.custom-registration-form-el')`, 8000));
+  await evaluate(cdp, "window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))");
+  await sleep(700);
+  const successState = await evaluate(cdp, STATE_JS);
+  const requests = (await (await fetch(`${origin}/__log`)).json()).filter((entry) => entry.method === "POST" && entry.path.startsWith("/apps/customer-approval/register")).length;
+  return { conflict, conflictState, successful, successState, requests };
+}
+
 const STATE_JS = `(() => ({
   path: location.pathname,
   modal: !!document.getElementById('approvefy-checkout-block-modal'),
   accountHref: (document.getElementById('header-account-link') || {}).getAttribute ? document.getElementById('header-account-link').getAttribute('href') : null,
   formRendered: !!document.querySelector('#custom-registration-form'),
+  formPresent: !!document.querySelector('.custom-registration-form-el'),
+  statusPanels: document.querySelectorAll('.approvefy-status-panel').length,
   formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea').length,
   container: !!document.querySelector('#custom-registration-container'),
   notice: (document.querySelector('.approvefy-embed-required-notice') || {}).textContent || '',
@@ -243,6 +280,7 @@ const SCENARIOS = [
     liquidSnap: true,
     authTabs: false,
   },
+  { name: "liquid-first registration retry / guest", customer: "guest", path: "/pages/customer-registration", liquidSnap: true, submitRetry: true },
   { name: "block on custom page / guest", customer: "guest", path: "/pages/wholesale" },
   { name: "block on custom page / approved", customer: "approved", path: "/pages/wholesale" },
   { name: "block on custom page / form disabled", customer: "guest", path: "/pages/wholesale", formOff: true },
@@ -304,6 +342,9 @@ const EXPECT = {
     s.state.liquidRendered && s.state.authTabs === 1 && s.state.loginPanelShown && !s.state.registerPanelShown,
   "liquid-first registration tabs off / guest": (s) =>
     s.state.liquidRendered && s.state.authTabs === 0 && !s.state.loginPanelShown,
+  "liquid-first registration retry / guest": (s) =>
+    s.retry.conflict && s.retry.conflictState.formPresent && !s.retry.conflictState.pendingScreen && s.retry.conflictState.statusPanels === 0 &&
+    s.retry.successful && !s.retry.successState.formPresent && s.retry.successState.statusPanels === 1 && s.retry.successState.authTabs === 0 && s.retry.requests === 2,
   "block on custom page / guest": (s) => s.state.formRendered && s.state.formInputs > 0,
   "block on custom page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
   "account register / guest": (s) => s.state.container,
@@ -393,7 +434,8 @@ async function main() {
             if (sc.dropdown) dropdown = await evaluate(cdp, OPEN_LIST_FLAGS_JS);
           }
           const country = sc.country ? await exerciseCountryDropdown(cdp) : null;
-          behaviour = { state, after, dropdown, country };
+          const retry = sc.submitRetry ? await exerciseRegistrationRetry(cdp) : null;
+          behaviour = { state, after, dropdown, country, retry };
         }
       }
       const s0 = samples[0];

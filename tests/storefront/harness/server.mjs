@@ -165,6 +165,7 @@ function parseScenario(req, url) {
     locale: pick("locale", "en"),
     liquidSnap: pick("liquidSnap", "0") === "1",
     authTabs: pick("authTabs", "1") === "1",
+    submitRetry: pick("submitRetry", "0") === "1",
   };
 }
 
@@ -440,6 +441,13 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify(payload),
         configLatencyMs,
       );
+    }
+    if (req.method === "POST" && p === "/apps/customer-approval/register" && parseScenario(req, url).submitRetry) {
+      const attempt = requestLog.filter((entry) => entry.method === "POST" && entry.path.startsWith(p)).length;
+      const payload = attempt === 1
+        ? { success: false, error: "phone_already_registered" }
+        : { success: true, registrationId: "harness-registration", approved: false, afterSubmit: "message" };
+      return send(req, res, attempt === 1 ? 409 : 200, { "Content-Type": "application/json" }, JSON.stringify(payload));
     }
     if (p === "/apps/customer-approval/check-phone") {
       return send(req, res, 200, { "Content-Type": "application/json" }, JSON.stringify({ exists: false }));

@@ -228,7 +228,7 @@
       while (rootEl.firstChild) registerPanel.appendChild(rootEl.firstChild);
       rootEl.appendChild(registerPanel);
     }
-    rootEl.insertAdjacentHTML('afterbegin', tabsHtml + (loginPanelHtml || ''));
+    (rootEl.querySelector('[data-approvefy-eligibility-form]') || rootEl).insertAdjacentHTML('afterbegin', tabsHtml + (loginPanelHtml || ''));
   }
 
   function bindApprovefyAuthTabsAndLogin(rootEl, authOpts) {
@@ -2032,6 +2032,7 @@
       refreshConfigAndForm();
       return;
     }
+    if (!cfg.customerLoggedIn && preservedState === 'guest_submitted') return;
     if (!preservedState) {
       refreshConfigAndForm();
       return;
@@ -4063,11 +4064,12 @@
 
   function paintStatusIntoMount(mount, htmlStr) {
     var liquidRoot = liquidRegistrationRoot(mount);
-    if (!liquidRoot) {
+    if (!liquidRoot || !liquidRoot.querySelector('[data-approvefy-eligibility-form]')) {
       mount.innerHTML = htmlStr;
       return;
     }
     hideCustomerStateChrome(mount, false);
+    clearLiquidStatusMode(liquidRoot);
     setFormHoldHidden(mount, true);
     var tmp = document.createElement('div');
     tmp.innerHTML = htmlStr;
@@ -5184,7 +5186,7 @@
         }
         ctn.outerHTML = htmlStr;
       }
-      stampResolvedRegistrationUi(uiKind);
+      stampResolvedRegistrationUi(cfg.customerLoggedIn ? uiKind : 'guest_submitted');
       if (existingRegisterForm) existingRegisterForm.style.display = 'none';
       hideThemePageIntroForPostSubmit();
       try { wireStatusRefreshHandlers(document); } catch (eWire) { void eWire; }
@@ -6070,6 +6072,7 @@
         } else if (file._uploadState === 'complete' || file.intentId) {
           statusSuffix = ' (' + (t('uploadComplete') || 'Upload complete') + ')';
         }
+        nameSpan.title = file.name;
         nameSpan.textContent = file.name + statusSuffix;
         var removeBtn = document.createElement('button');
         removeBtn.type = 'button';
@@ -7578,6 +7581,7 @@
           (data.success === true || data.success === 'true') &&
           persistedRegistrationId.length > 0;
         if (okSuccess) {
+          registrationSucceeded = true;
           // First-sign-in form: honor Shopify's absolute continue URL when present.
           var shopifyContinue =
             typeof window.__approvefyShopifyFirstSignInContinueUrl === 'string'
@@ -7597,7 +7601,6 @@
             setLoggedInPendingSubmittedSession();
             clearStoredApprovalConfigCache();
             mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
-            registrationSucceeded = true;
           } else {
           // Prefer server copy (auto vs manual, custom success text); do not let generic t('success_message') override API message.
           var serverLine =
@@ -7614,7 +7617,6 @@
           mountLoggedInPendingHtml(
             buildGuestRegistrationSuccessHtml(successMsg, { showLogin: isAutoApproved }),
           );
-          registrationSucceeded = true;
           try {
             var successRoot =
               document.querySelector('.approvefy-status-panel') ||
@@ -7671,7 +7673,7 @@
           }
         }
       } catch (error) {
-        showMessage(tOr('errorOccurred', 'An error occurred. Please try again.') + ' ' + (error.message || ''), 'error');
+        if (!registrationSucceeded) showMessage(tOr('errorOccurred', 'An error occurred. Please try again.') + ' ' + (error.message || ''), 'error');
       } finally {
         if (!registrationSucceeded) form._approvefySubmitInFlight = false;
         if (submitBtn) {

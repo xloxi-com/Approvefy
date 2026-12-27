@@ -6,6 +6,7 @@ import { shouldUseShopifyBoundary } from "../lib/route-error";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
+import { canPreviewCustomerFile, fetchCustomerFilePreview } from "../lib/customer-file-preview";
 import { CustomerApprovalActivity } from "../components/CustomerApprovalActivity";
 import {
   customerActionErrorKeyFromEnglish,
@@ -1159,6 +1160,54 @@ export default function CustomerDetailPage() {
     }
   }, [buildAuthenticatedFileProxyUrl, cdUi.downloadFailed]);
 
+  const [filePreview, setFilePreview] = useState<{
+    registrationId: string; name: string; source: string; url?: string; mime?: string; failed?: boolean;
+  } | null>(null);
+  const previewModalRef = useRef<OverlayModalElement | null>(null);
+  const previewRequestRef = useRef<{ controller: AbortController; url?: string } | null>(null);
+
+  const releasePreview = useCallback(() => {
+    const request = previewRequestRef.current;
+    previewRequestRef.current = null;
+    request?.controller.abort();
+    if (request?.url) URL.revokeObjectURL(request.url);
+  }, []);
+
+  useEffect(() => {
+    setFilePreview(null);
+    return releasePreview;
+  }, [activeRegistrationParamId, releasePreview]);
+
+  const closeFilePreview = useCallback(() => {
+    releasePreview();
+    setFilePreview(null);
+  }, [releasePreview]);
+
+  const activePreview = filePreview?.registrationId === activeRegistrationParamId ? filePreview : null;
+  const previewOpen = activePreview !== null;
+  useEffect(() => {
+    const modal = previewModalRef.current;
+    if (previewOpen) modal?.showOverlay?.();
+    else modal?.hideOverlay?.();
+  }, [previewOpen]);
+
+  const handleFileView = useCallback(async (source: string, name: string) => {
+    releasePreview();
+    const request: { controller: AbortController; url?: string } = { controller: new AbortController() };
+    previewRequestRef.current = request;
+    setFilePreview({ registrationId: activeRegistrationParamId, name, source });
+    try {
+      const blob = await fetchCustomerFilePreview(
+        buildAuthenticatedFileProxyUrl(source, name, true), request.controller.signal,
+      );
+      if (previewRequestRef.current !== request) return;
+      request.url = URL.createObjectURL(blob);
+      setFilePreview({ registrationId: activeRegistrationParamId, name, source, url: request.url, mime: blob.type });
+    } catch {
+      if (previewRequestRef.current === request) setFilePreview({ registrationId: activeRegistrationParamId, name, source, failed: true });
+    }
+  }, [activeRegistrationParamId, buildAuthenticatedFileProxyUrl, releasePreview]);
+
   const initialFormState = registrationFormStateFromLoader(data);
   const [firstName, setFirstName] = useState(initialFormState.firstName);
   const [lastName, setLastName] = useState(initialFormState.lastName);
@@ -1520,6 +1569,7 @@ export default function CustomerDetailPage() {
           value={serializeNewsletterSelectedChannels(selectedValues)}
         />
         <s-choice-list
+          name={`newsletter-choice-${apiKey}`}
           label={label}
           details={helpText}
           multiple
@@ -1652,7 +1702,7 @@ export default function CustomerDetailPage() {
               const fname = file.name || `File ${idx + 1}`;
               const sizeKb = typeof file.size === "number" ? (file.size / 1024).toFixed(1) + " KB" : "";
               const mime = file.type || "";
-              const isImage = mime.startsWith("image/");
+              const canView = !mime || canPreviewCustomerFile(mime);
 
               return (
                 <s-box
@@ -1663,13 +1713,9 @@ export default function CustomerDetailPage() {
                 >
                   <s-stack direction="inline" gap="base" justifyContent="space-between" alignItems="center">
                     <s-stack direction="inline" gap="small" alignItems="center">
-                      {isImage && file.url ? (
-                        <s-thumbnail src={buildAuthenticatedFileProxyUrl(file.url, fname, true)} alt={fname} size="small" />
-                      ) : (
-                        <s-box padding="small-200" background="base" border="base" borderRadius="base">
-                          <s-icon type="file" />
-                        </s-box>
-                      )}
+                      <s-box padding="small-200" background="base" border="base" borderRadius="base">
+                        <s-icon type="file" />
+                      </s-box>
                       <s-stack gap="small-400">
                         <s-text type="strong">{fname}</s-text>
                         <s-text color="subdued">
@@ -1681,18 +1727,16 @@ export default function CustomerDetailPage() {
                     <s-button-group>
                       {file.url ? (
                         <>
-                          <s-button
-                            slot="secondary-actions"
-                            href={buildAuthenticatedFileProxyUrl(file.url, fname, true)}
-                            target="_blank"
-                          >
-                            View
-                          </s-button>
+                          {canView ? (
+                            <s-button slot="secondary-actions" onClick={() => void handleFileView(file.url!, fname)}>
+                              {cdUi.viewFile}
+                            </s-button>
+                          ) : null}
                           <s-button
                             slot="secondary-actions"
                             onClick={() => handleDownload(file.url!, fname)}
                           >
-                            Download
+                            {cdUi.download}
                           </s-button>
                         </>
                       ) : (
@@ -1700,7 +1744,7 @@ export default function CustomerDetailPage() {
                           slot="secondary-actions"
                           href={`/app/customer-file/${encodeURIComponent(data.id as string)}?field=${encodeURIComponent(key)}&index=${idx}`}
                         >
-                          Download
+                          {cdUi.download}
                         </s-button>
                       )}
                     </s-button-group>
@@ -2666,6 +2710,7 @@ export default function CustomerDetailPage() {
                           value={b2bCheckoutToDraft ? "true" : "false"}
                         />
                         <s-choice-list
+                          name="b2bOrderSubmissionChoice"
                           label={cdUi.orderSubmission}
                           values={[b2bCheckoutToDraft ? "draft" : "auto"]}
                           onChange={(e) => {
@@ -2745,6 +2790,33 @@ export default function CustomerDetailPage() {
             </s-grid>
           </s-query-container>
         </Form>
+
+        <s-modal
+          id="customer-file-preview-modal"
+          ref={(el) => { previewModalRef.current = el as OverlayModalElement | null; }}
+          size="large"
+          heading={activePreview?.name || cdUi.viewFile}
+          onHide={closeFilePreview}
+        >
+          {activePreview?.failed ? (
+            <s-banner tone="critical">{cdUi.filePreviewFailed}</s-banner>
+          ) : activePreview?.url ? (
+            activePreview.mime === "application/pdf" ? (
+              <iframe src={activePreview.url} title={activePreview.name} style={{ width: "100%", height: "60vh", border: 0 }} />
+            ) : (
+              <img src={activePreview.url} alt={activePreview.name} style={{ display: "block", maxWidth: "100%", maxHeight: "60vh", margin: "auto", objectFit: "contain" }} />
+            )
+          ) : (
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-spinner accessibilityLabel={cdUi.filePreviewLoading} />
+              <s-text>{cdUi.filePreviewLoading}</s-text>
+            </s-stack>
+          )}
+          <s-button slot="primary-action" onClick={() => activePreview && void handleDownload(activePreview.source, activePreview.name)} disabled={!activePreview}>
+            {cdUi.download}
+          </s-button>
+          <s-button slot="secondary-actions" onClick={closeFilePreview}>{cdUi.cancel}</s-button>
+        </s-modal>
 
         <s-modal
           id="delete-customer-modal"
@@ -2868,6 +2940,7 @@ export default function CustomerDetailPage() {
           <s-stack gap="base">
             <s-paragraph>{cdUi.companyReviewBody}</s-paragraph>
             <s-choice-list
+              name="companyDestinationChoice"
               label={cdUi.companyDestination}
               values={[selectedCompanyOption]}
               onChange={(e) => {

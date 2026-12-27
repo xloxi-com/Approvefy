@@ -236,10 +236,11 @@ test("storefront assets unchanged by branding UI work", () => {
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
   // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
   // +419 B: Liquid-first forms mount the Log in / Sign up tabs around the server-rendered form (180,190 B; 54,748 B gzip).
-  assert.equal(js.length, 180190);
+  // Guest submit state lifecycle, auth tabs and upload accessibility.
+  assert.equal(js.length, 180408);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
-  assert.equal(css.length, 48571);
-  assert.equal(zlib.gzipSync(js).length, 54748);
+  assert.equal(css.length, 48838);
+  assert.equal(zlib.gzipSync(js).length, 54814);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

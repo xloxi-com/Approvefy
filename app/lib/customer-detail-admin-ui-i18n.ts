@@ -60,6 +60,8 @@ export type CustomerDetailUiStrings = {
   deleteConfirmBody: string;
   download: string;
   viewFile: string;
+  filePreviewLoading: string;
+  filePreviewFailed: string;
   deleteChooseHow: string;
   deleteShopifyOnly: string;
   deleteShopifyOnlyHelp: string;
@@ -160,6 +162,8 @@ const EN: CustomerDetailUiStrings = {
   "deleteConfirmBody": "This cannot be undone.",
   "download": "Download",
   "viewFile": "View file",
+  "filePreviewLoading": "Loading preview…",
+  "filePreviewFailed": "Unable to preview this file. Try downloading it instead.",
   "deleteChooseHow": "Choose how you want to delete this customer. This action cannot be undone.",
   "deleteShopifyOnly": "Delete from Shopify only",
   "deleteShopifyOnlyHelp": "Remove from Shopify customers and Companies. App records will remain.",
@@ -263,6 +267,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Cette action est irréversible.",
   "download": "Télécharger",
   "viewFile": "Voir le fichier",
+  "filePreviewLoading": "Chargement de l’aperçu…",
+  "filePreviewFailed": "Impossible d’afficher ce fichier. Essayez de le télécharger.",
   "deleteChooseHow": "Choisissez comment supprimer ce client. Cette action est irréversible.",
   "deleteShopifyOnly": "Supprimer de Shopify uniquement",
   "deleteShopifyOnlyHelp": "Supprimer des clients et des entreprises Shopify. Les enregistrements de l'application resteront.",
@@ -362,6 +368,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Dies kann nicht rückgängig gemacht werden.",
   "download": "Herunterladen",
   "viewFile": "Datei anzeigen",
+  "filePreviewLoading": "Vorschau wird geladen…",
+  "filePreviewFailed": "Dateivorschau nicht verfügbar. Laden Sie die Datei herunter.",
   "deleteChooseHow": "Wählen Sie, wie dieser Kunde gelöscht werden soll. Dies kann nicht rückgängig gemacht werden.",
   "deleteShopifyOnly": "Nur aus Shopify löschen",
   "deleteShopifyOnlyHelp": "Aus Shopify-Kunden und -Unternehmen entfernen. App-Datensätze bleiben erhalten.",
@@ -461,6 +469,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Esta acción no se puede deshacer.",
   "download": "Descargar",
   "viewFile": "Ver archivo",
+  "filePreviewLoading": "Cargando vista previa…",
+  "filePreviewFailed": "No se puede mostrar el archivo. Intente descargarlo.",
   "deleteChooseHow": "Elija cómo eliminar este cliente. Esta acción no se puede deshacer.",
   "deleteShopifyOnly": "Eliminar solo de Shopify",
   "deleteShopifyOnlyHelp": "Eliminar de clientes y empresas de Shopify. Los registros de la app permanecerán.",
@@ -560,6 +570,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Questa azione non può essere annullata.",
   "download": "Scarica",
   "viewFile": "Visualizza file",
+  "filePreviewLoading": "Caricamento anteprima…",
+  "filePreviewFailed": "Impossibile visualizzare il file. Prova a scaricarlo.",
   "deleteChooseHow": "Scegli come eliminare questo cliente. Questa azione non può essere annullata.",
   "deleteShopifyOnly": "Elimina solo da Shopify",
   "deleteShopifyOnlyHelp": "Rimuovi da clienti e aziende Shopify. I record dell'app resteranno.",
@@ -659,6 +671,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Dit kan niet ongedaan worden gemaakt.",
   "download": "Downloaden",
   "viewFile": "Bestand bekijken",
+  "filePreviewLoading": "Voorbeeld laden…",
+  "filePreviewFailed": "Kan dit bestand niet weergeven. Probeer het te downloaden.",
   "deleteChooseHow": "Kies hoe u deze klant wilt verwijderen. Dit kan niet ongedaan worden gemaakt.",
   "deleteShopifyOnly": "Alleen uit Shopify verwijderen",
   "deleteShopifyOnlyHelp": "Verwijder uit Shopify-klanten en -bedrijven. App-records blijven behouden.",
@@ -758,6 +772,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Tej operacji nie można cofnąć.",
   "download": "Pobierz",
   "viewFile": "Zobacz plik",
+  "filePreviewLoading": "Wczytywanie podglądu…",
+  "filePreviewFailed": "Nie można wyświetlić pliku. Spróbuj go pobrać.",
   "deleteChooseHow": "Wybierz sposób usunięcia tego klienta. Tej operacji nie można cofnąć.",
   "deleteShopifyOnly": "Usuń tylko z Shopify",
   "deleteShopifyOnlyHelp": "Usuń z klientów i firm Shopify. Rekordy aplikacji pozostaną.",
@@ -857,6 +873,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Esta ação não pode ser anulada.",
   "download": "Transferir",
   "viewFile": "Ver ficheiro",
+  "filePreviewLoading": "A carregar pré-visualização…",
+  "filePreviewFailed": "Não foi possível pré-visualizar o ficheiro. Tente descarregá-lo.",
   "deleteChooseHow": "Escolha como eliminar este cliente. Esta ação não pode ser anulada.",
   "deleteShopifyOnly": "Eliminar apenas do Shopify",
   "deleteShopifyOnlyHelp": "Remover de clientes e empresas Shopify. Os registos da app permanecem.",
