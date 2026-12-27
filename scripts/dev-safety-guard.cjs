@@ -58,6 +58,7 @@ const KNOWN_PROD_APP_HOSTS = new Set([
   "approvefy.vercel.app",
   "approvefy-prod.vercel.app",
   "approvefy-app.vercel.app",
+  "approvefy-production.nirojannirojan68.workers.dev",
 ]);
 
 const KNOWN_PROD_SHOPIFY_CONFIG_FILES = new Set([

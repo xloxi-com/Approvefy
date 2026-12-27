@@ -197,10 +197,10 @@ The production Worker returns 403 for every request unless all of these hold:
 
 Committed Worker vars (`wrangler.jsonc` `env.production.vars`): `APPROVEFY_RUNTIME`, `NODE_ENV`, `SUPABASE_UPLOAD_BUCKET`, `SHOPIFY_APP_URL`, `SCOPES`, `APPROVEFY_DURABLE_RATE_LIMIT`, `APPROVEFY_WORKER_NAME`, `APPROVEFY_PREVIEW_BUILD`, `APPROVEFY_PREVIEW_BUILD_TARGET`. Binding: `HYPERDRIVE`.
 
-Required secrets (values from the existing production deployment; do not rotate):
+Required secrets (production values only; never copy preview values):
 
 - `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`
-- `APPROVEFY_ENCRYPTION_KEY` (at least 32 chars; must equal the current production key or stored ciphertext becomes unreadable)
+- `APPROVEFY_ENCRYPTION_KEY` (at least 32 chars). Vercel never had one: the pre-V2 release derives its SMTP key from `SHOPIFY_API_SECRET`, and V2 still decrypts those legacy `enc:` rows with `SHOPIFY_API_SECRET`. The key was generated on 2026-12-28 and protects every `enc:v2:` value written after cutover. Escrow it with the backup passphrase and never regenerate it.
 - `APPROVEFY_RATE_LIMIT_PEPPER` (at least 32 chars; production-like runtimes do not derive it, so durable rate limiting fails closed without it)
 - `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (legacy `SUPABASE_SERVICE_ROLE_KEY` is still read as a fallback)
 
@@ -232,8 +232,22 @@ Keep the current Vercel production deployment available for the entire cutover w
 2. Confirm Vercel is serving merchant traffic again.
 3. Leave additive schema in place. Do not DROP tables or columns.
 4. Keep `APPROVEFY_ENCRYPTION_KEY` and `SHOPIFY_API_SECRET` unchanged so existing ciphertext still decrypts.
-5. If the Worker already wrote V2-only rows, prefer fix-forward on the Worker. URL rollback still serves existing merchant records stored in the original columns. V2-only columns and tables remain in PostgreSQL and are ignored by the current Vercel release until a later compatible deploy.
-6. Keep Worker cron disabled during URL rollback so Vercel and the Worker cannot both drain jobs. Do not leave the same production webhook URI registered on both runtimes.
+5. SMTP passwords saved on the Worker are `enc:v2:` and the pre-V2 release cannot read them. With the production `DIRECT_URL`, `APPROVEFY_ENCRYPTION_KEY`, and `SHOPIFY_API_SECRET` in the environment, run `node scripts/db-rollback/smtp-v2-to-legacy.cjs` (read-only dry run). Then run `APPROVEFY_ALLOW_SMTP_ROLLBACK_REENCRYPT=1 node scripts/db-rollback/smtp-v2-to-legacy.cjs --execute --confirm-vercel-rollback`. The script converts only `SmtpSettings` rows. It verifies each new value with the pre-V2 algorithm, updates a row only if it is unchanged, and changes nothing if any row fails to decrypt. This is the only V2 ciphertext the pre-V2 release reads (`gdpr-dsar` values live in a V2-only table).
+6. For other V2-only rows, prefer fix-forward on the Worker. URL rollback still serves existing merchant records stored in the original columns. V2-only columns and tables remain in PostgreSQL and are ignored by the current Vercel release until a later compatible deploy.
+7. Keep Worker cron disabled during URL rollback so Vercel and the Worker cannot both drain jobs. Do not leave the same production webhook URI registered on both runtimes.
+
+### Shopify client secret rotation (after cutover; separate approval)
+
+`SHOPIFY_API_SECRET` currently does three jobs: Shopify OAuth and request verification, the key for legacy `enc:` SMTP rows, and the fallback key for `enc:v2:`. Shopify's documented zero-downtime rotation ([Manage your app credentials](https://shopify.dev/docs/apps/build/authentication-authorization/manage-credentials)) works like this. The new secret is created alongside the old one, and both stay active. Webhooks are signed with the oldest unrevoked secret until it is revoked. Every stored access token stays pinned to the old secret until it is refreshed or exchanged. Revoking early makes merchants lose access. Order:
+
+1. Re-encrypt every legacy `enc:` `SmtpSettings` password to `enc:v2:` under `APPROVEFY_ENCRYPTION_KEY`. Then confirm no stored ciphertext depends on `SHOPIFY_API_SECRET`. After this step, Vercel rollback needs the converter above.
+2. Ship verification that accepts both the old and new secrets (webhook HMAC, App Proxy signature, session-token JWT) and logs which secret verified each request. Neither `@shopify/shopify-app-react-router` nor this app supports two secrets today, so this is a code change with tests.
+3. Dev Dashboard → Apps → Approvefy → Settings → Credentials → Rotate → Generate new secret. Do not revoke the old one.
+4. Set the new secret as `SHOPIFY_API_SECRET` on the Worker. Keep the old one only in the dual-verification secret.
+5. Re-pin every store's offline token (`expiringOfflineAccessTokens` is on): run a `grant_type=refresh_token` pass per store, or let the refresh cycle and token exchange finish. Confirm every `Session` row was refreshed after the rotation time.
+6. Revoke the old secret. Keep accepting it for at least one hour, until the logs show no requests verifying with it. Then remove it.
+
+Vercel cannot be used as a rollback target once step 4 starts, unless it gets the same secret and dual verification.
 
 ### Catastrophic data corruption only
 

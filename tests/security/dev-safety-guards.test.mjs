@@ -86,6 +86,12 @@ describe("Development safety guard (fail-closed)", () => {
       env: { ...MOCK_LOCAL_ENV, SHOPIFY_APP_URL: "https://approvefy.vercel.app/app" },
     });
     assert.equal(prodUrlRes.ok, false);
+
+    const workerProdUrlRes = guard.evaluateDevSafety({
+      mode: "localhost",
+      env: { ...MOCK_LOCAL_ENV, SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev/app" },
+    });
+    assert.equal(workerProdUrlRes.ok, false);
   });
 
   test("blocks shopify-dev when --config is omitted (defaults to production shopify.app.toml) or names a prod TOML", () => {
