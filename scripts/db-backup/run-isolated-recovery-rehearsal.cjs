@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { extractArgValue } = require("../dev-safety-guard.cjs");
-const { resolvePgToolBinary } = require("./backup-guard.cjs");
+const { resolvePgToolBinary, isPathInsideDir } = require("./backup-guard.cjs");
 const {
   verifyFileChecksum,
   inspectEncryptedFileHeader,
@@ -33,8 +33,10 @@ const {
   assertPathInsideRecoveryRoot,
   installLoopbackOnlyNetwork,
   isReparsePoint,
+  canonicalPath,
   confineClusterUnixSockets,
   REPO_ROOT,
+  STAGING_ROOT,
 } = require("./recovery-workspace.cjs");
 const {
   DEFAULT_RECOVERY_PORT,
@@ -577,6 +579,38 @@ function runPrismaMigrate(env, databaseUrl) {
   });
 }
 
+/**
+ * Chooses the directory that will hold the single-use rehearsal workspace.
+ * `--recovery-parent-dir` lets the owner point at a dedicated encrypted volume
+ * (for example a BitLocker VHDX drive letter); it only selects the location,
+ * and the same encryption-at-rest verification still runs against it.
+ */
+function resolveRecoveryParentDir(argv, options = {}, repoRoot = REPO_ROOT) {
+  if (options.parentDir) return { ok: true, parentDir: options.parentDir, errors: [] };
+  const requested = String(extractArgValue(argv, ["--recovery-parent-dir"]) || "").trim();
+  if (!requested) return { ok: true, parentDir: defaultRecoveryParentDir(repoRoot), errors: [] };
+
+  const errors = [];
+  if (!path.isAbsolute(requested)) {
+    errors.push("--recovery-parent-dir must be an absolute path (for example R:\\rehearsal).");
+  } else if (!fs.existsSync(requested) || !fs.statSync(requested).isDirectory()) {
+    errors.push("--recovery-parent-dir must be an existing directory.");
+  } else if (isReparsePoint(requested)) {
+    errors.push("--recovery-parent-dir must not be a symbolic link, junction, or mounted folder.");
+  } else {
+    const resolved = canonicalPath(requested);
+    const forbidden = [
+      ["the Git repository", repoRoot],
+      ["the shared staging directory", STAGING_ROOT],
+      ["the backup store", path.resolve(repoRoot, "..", "_approvefy-v2-backups")],
+    ];
+    for (const [label, dir] of forbidden) {
+      if (isPathInsideDir(resolved, dir)) errors.push(`--recovery-parent-dir must not be inside ${label}.`);
+    }
+  }
+  return { ok: errors.length === 0, parentDir: errors.length ? null : path.resolve(requested), errors };
+}
+
 function encryptionPathsFor(parentDir, root) {
   const paths = [parentDir];
   if (root) {
@@ -612,7 +646,12 @@ function runIsolatedRecoveryRehearsal(options = {}) {
   const suffix = options.suffix || randomHex(4);
   const database = options.database || `approvefy_disposable_rehearsal_${stamp}_${suffix}`;
   const marker = options.marker || `approvefy_recovery_${randomHex(8)}`;
-  const parentDir = options.parentDir || defaultRecoveryParentDir(repoRoot);
+  const parent = resolveRecoveryParentDir(argv, options, repoRoot);
+  if (!parent.ok) {
+    report.errors.push(...parent.errors);
+    return report;
+  }
+  const parentDir = parent.parentDir;
   const recoveryUrl = `postgresql://postgres@${RECOVERY_CLIENT_HOST}:${port}/${database}`;
 
   if (!RECOVERY_DB_NAME_PATTERN.test(database) || !RECOVERY_MARKER_VALUE_PATTERN.test(marker)) {
@@ -933,7 +972,17 @@ function main() {
   console.log("[APPROVEFY ISOLATED RECOVERY] Validation succeeded. No sensitive values were printed.");
   if (report.mode === "validate") {
     console.log("Dry-run complete. Re-run with explicit synthetic or owner-authorized flags to execute.");
+    return;
   }
+  const summary = {
+    rowCountsBeforeMigrate: report.counts && report.counts.before,
+    rowCountsAfterSanitize: report.counts && report.counts.after,
+    migrations: report.migrations,
+    restrictedRoles: report.restrictedRoles,
+    storage: report.storage,
+    cleanup: report.cleanup,
+  };
+  console.log(JSON.stringify(summary, null, 2));
 }
 
 if (require.main === module) {
@@ -949,6 +998,7 @@ module.exports = {
   evaluateRecoveryAuthorization,
   evaluateBackupBoundAuthorization,
   verifyBackupArtifacts,
+  resolveRecoveryParentDir,
   localMigrationChecksums,
   runIsolatedRecoveryRehearsal,
   assertRecoveryPortFreeSync,

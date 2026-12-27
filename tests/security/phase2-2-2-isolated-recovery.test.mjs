@@ -334,6 +334,69 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     assert.ok(cli.errors.some((e) => /production CLI/i.test(e)));
   });
 
+  test("--recovery-parent-dir only relocates the workspace and rejects unsafe locations", () => {
+    const resolve = (dir) => rehearsal.resolveRecoveryParentDir([`--recovery-parent-dir=${dir}`], {}, repoRoot);
+    assert.equal(rehearsal.resolveRecoveryParentDir([], {}, repoRoot).parentDir, path.resolve(repoRoot, ".."));
+    assert.equal(resolve("relative/dir").ok, false);
+    assert.equal(resolve(path.join(os.tmpdir(), `approvefy-missing-${Date.now()}`)).ok, false);
+    assert.match(resolve(repoRoot).errors.join(" "), /Git repository/);
+    assert.match(resolve(path.join(repoRoot, "scripts")).errors.join(" "), /Git repository/);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-recovery-parent-"));
+    const target = path.join(tmp, "real");
+    const link = path.join(tmp, "link");
+    fs.mkdirSync(target);
+    try {
+      fs.symlinkSync(target, link, "junction");
+      assert.match(resolve(link).errors.join(" "), /symbolic link, junction/);
+
+      const accepted = resolve(target);
+      assert.equal(accepted.ok, true, accepted.errors.join("; "));
+      assert.equal(accepted.parentDir, path.resolve(target));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("--recovery-parent-dir is still subject to encryption-at-rest verification", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-recovery-parent-enc-"));
+    try {
+      const checked = [];
+      const allowed = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${tmp}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: (p) => {
+          checked.push(path.resolve(p));
+          return allowSyntheticEncryption();
+        },
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(allowed.ok, true, allowed.errors.join("; "));
+      assert.deepEqual(checked, [path.resolve(tmp)]);
+
+      const denied = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${tmp}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: denyEncryption,
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(denied.ok, false);
+      assert.ok(denied.errors.some((e) => /encrypt/i.test(e)));
+      assert.deepEqual(fs.readdirSync(tmp), []);
+
+      const unsafe = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${repoRoot}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: allowSyntheticEncryption,
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(unsafe.ok, false);
+      assert.ok(unsafe.errors.some((e) => /Git repository/.test(e)));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("loopback-only network isolation refuses non-loopback sockets", () => {
     const isolated = rehearsal.buildIsolatedRecoveryEnv();
     const probe = spawnSync(
