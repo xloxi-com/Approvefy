@@ -476,6 +476,33 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     }
   });
 
+  test("migration checksums tolerate only CRLF/LF differences, matching Prisma", () => {
+    const local = rehearsal.localMigrationChecksums(repoRoot);
+    assert.ok(local.length > 0);
+    const sha = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+    const migDir = path.join(repoRoot, "prisma", "migrations");
+    const lf = (name) => fs.readFileSync(path.join(migDir, name, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+
+    const exact = new Map(local.map((m) => [m.name, m.sha256]));
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, exact), { mismatched: [], lineEndingOnly: 0 });
+
+    const crlf = new Map(local.map((m) => [m.name, sha(lf(m.name).replace(/\n/g, "\r\n"))]));
+    const crlfResult = rehearsal.compareMigrationChecksums(local, crlf);
+    assert.deepEqual(crlfResult.mismatched, []);
+    assert.equal(crlfResult.lineEndingOnly, local.filter((m) => crlf.get(m.name) !== m.sha256).length);
+
+    const [first, second, third] = local;
+    const tampered = new Map(exact);
+    tampered.set(first.name, sha(`${lf(first.name)}\n-- edited after apply\n`));
+    tampered.set(second.name, sha(`${lf(second.name)} `.replace(/\n/g, "\r\n")));
+    tampered.delete(third.name);
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, tampered).mismatched, [first.name, second.name, third.name]);
+
+    const arbitrary = new Map(exact);
+    arbitrary.set(first.name, "0".repeat(64));
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, arbitrary).mismatched, [first.name]);
+  });
+
   test("synthetic restore, migration, sanitization, RLS checks, interrupted cleanup, and staging preservation", () => {
     const before = stagingSnapshot();
     const parent = path.resolve(repoRoot, "..");
@@ -505,6 +532,11 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       const prismaEntry = path.join(repoRoot, "node_modules", "prisma", "build", "index.js");
       const migrated = run(process.execPath, [prismaEntry, "migrate", "deploy"], { cwd: repoRoot, env: prismaEnv });
       assert.equal(migrated.status, 0, migrated.stderr || migrated.stdout);
+      const [crlfMigration] = rehearsal.localMigrationChecksums(repoRoot);
+      assert.equal(psql(SOURCE_PORT, sourceDb, `
+        UPDATE public."_prisma_migrations" SET checksum = '${crlfMigration.lineEndingChecksums[1]}'
+        WHERE migration_name = '${crlfMigration.name}';
+      `).status, 0);
 
       assert.equal(psql(SOURCE_PORT, sourceDb, `
         INSERT INTO public."AppSettings" ("id","shop","defaultLanguage","languageOptions","merchantPlan","createdAt","updatedAt")
@@ -575,6 +607,8 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
         storageManifest: { registration_file_count: 0 },
       });
       assert.equal(report.ok, true, (report.errors || []).join("; "));
+      assert.equal(report.migrations.applied, report.migrations.local);
+      assert.equal(report.migrations.lineEndingOnlyChecksums, 1);
       assert.deepEqual(report.authentication, {
         method: "scram-sha-256",
         unauthenticatedRejected: true,

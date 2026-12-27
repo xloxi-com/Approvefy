@@ -342,8 +342,32 @@ function localMigrationChecksums(repoRoot = REPO_ROOT) {
     .sort();
   return entries.map((name) => {
     const file = path.join(dir, name, "migration.sql");
-    return { name, sha256: sha256File(file) };
+    const lf = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    const hash = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+    return {
+      name,
+      sha256: sha256File(file),
+      lineEndingChecksums: [hash(lf), hash(lf.replace(/\n/g, "\r\n"))],
+    };
   });
+}
+
+// Prisma records the checksum of migration.sql as it was on disk and treats CRLF and LF forms
+// of the same script as unmodified; migrations first applied from a CRLF checkout before the
+// eol=lf policy are recorded with CRLF hashes. Any other difference is a modified migration.
+function compareMigrationChecksums(localMigrations, appliedMap) {
+  const mismatched = [];
+  let lineEndingOnly = 0;
+  for (const mig of localMigrations) {
+    const recorded = appliedMap.get(mig.name);
+    if (recorded === mig.sha256) continue;
+    if (recorded && mig.lineEndingChecksums.includes(recorded)) {
+      lineEndingOnly += 1;
+      continue;
+    }
+    mismatched.push(mig.name);
+  }
+  return { mismatched, lineEndingOnly };
 }
 
 function psql(psqlPath, env, port, database, sql) {
@@ -1058,10 +1082,11 @@ function runIsolatedRecoveryRehearsal(options = {}) {
           return [row.slice(0, idx), row.slice(idx + 1)];
         })
     );
-    for (const mig of localMigrations) {
-      if (appliedMap.get(mig.name) !== mig.sha256) {
-        throw new Error("Restored migration checksum does not match the local migration file.");
-      }
+    const checksumCheck = compareMigrationChecksums(localMigrations, appliedMap);
+    if (checksumCheck.mismatched.length > 0) {
+      throw new Error(
+        `Restored migration checksum does not match the local migration file: ${checksumCheck.mismatched.join(", ")}.`
+      );
     }
 
     const roleCheck = restrictedRoleChecks(tools.psql, isolatedEnv, port, database, metadata);
@@ -1077,7 +1102,11 @@ function runIsolatedRecoveryRehearsal(options = {}) {
 
     report.ok = roleCheck.ok && storage.ok;
     report.counts = { before: beforeCounts, after: afterCounts };
-    report.migrations = { applied: Number(applied), local: localMigrations.length };
+    report.migrations = {
+      applied: Number(applied),
+      local: localMigrations.length,
+      lineEndingOnlyChecksums: checksumCheck.lineEndingOnly,
+    };
     report.restrictedRoles = {
       ok: roleCheck.ok,
       failureCount: roleCheck.failures.length,
@@ -1165,6 +1194,7 @@ module.exports = {
   redactSecret,
   verifyPasswordAuthenticationEnforced,
   localMigrationChecksums,
+  compareMigrationChecksums,
   runIsolatedRecoveryRehearsal,
   assertRecoveryPortFreeSync,
   DEFAULT_RECOVERY_PORT,
