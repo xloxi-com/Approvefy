@@ -16,7 +16,8 @@ const ALWAYS_KEEP_SERVER_MODULES = [
   "app-proxy-path.server",
 ];
 
-export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {}) {
+/** `stubs` maps a `*.server` module basename to ESM source used instead of the empty stub. */
+export async function loadTsModule(relativeEntry, { keepServerModules = [], stubs = {} } = {}) {
   const entry = path.join(repoRoot, relativeEntry);
   const keep = new Set([
     path.basename(entry, ".ts"),
@@ -39,7 +40,10 @@ export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {
             if (keep.has(path.basename(args.path))) return undefined;
             return { path: args.path, namespace: "server-stub" };
           });
-          build.onLoad({ filter: /.*/, namespace: "server-stub" }, () => ({ contents: "module.exports = {};", loader: "js" }));
+          build.onLoad({ filter: /.*/, namespace: "server-stub" }, (args) => {
+            const custom = stubs[path.basename(args.path)];
+            return custom ? { contents: custom, loader: "js" } : { contents: "module.exports = {};", loader: "js" };
+          });
         },
       },
     ],

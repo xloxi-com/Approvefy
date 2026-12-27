@@ -517,6 +517,9 @@ export async function shopHasActiveAppSubscription(
     if (snapshot.ok) await persistVerifiedBillingState(key, snapshot.plan);
     return true;
   }
+  // Cache Shopify's verified "no subscription" before the Preview simulated-plan check so that
+  // check (re-read on every cached-false hit) doesn't repeat the Admin API query each request.
+  if (snapshot.ok) setCache(cacheKey, false, INACTIVE_BILLING_CACHE_TTL_MS);
 
   try {
     const preview = await import("./preview-test-billing.server");
