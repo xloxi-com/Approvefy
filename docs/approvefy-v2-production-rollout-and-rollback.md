@@ -117,7 +117,16 @@ Then verify:
 - In-memory authenticated decrypt succeeds
 - Dump magic is `PGDMP`
 - Storage object count matches the live private bucket
-- Record the dump SHA-256 for `npm run db:migrate -- --confirm-production-migration --backup-checksum=<sha256>`
+- Record the SHA-256 of the encrypted dump (`approvefy-public-<timestamp>.dump.afyenc`) from the snapshot's `SHA256SUMS.txt`
+
+Production migration command (cutover step 5 only; do not run before authorization). `--backup-file` must be the encrypted `.dump.afyenc` archive, and `--backup-checksum` must be the SHA-256 of that same file. The guard re-hashes the file and blocks on any mismatch. `DATABASE_URL` and `DIRECT_URL` must both point at production `yxdupqvjaubmqrolppkx`, with `DIRECT_URL` on the direct port `5432`.
+
+```powershell
+$env:APPROVEFY_ALLOW_DB_MIGRATE = "1"
+$env:APPROVEFY_MIGRATE_TARGET = "production"
+$env:APPROVEFY_PRODUCTION_BACKUP_VERIFIED = "1"
+npm run db:migrate -- --confirm-production-migration --backup-file="D:\Code Project\shopify apps\Approvefy\Approvefy\_approvefy-v2-backups\prod-db\pg-backup-<timestamp>\approvefy-public-<timestamp>.dump.afyenc" --backup-checksum=<sha256-of-that-.dump.afyenc>
+```
 
 Do not restore these backups unless a later catastrophic-corruption authorization is given.
 

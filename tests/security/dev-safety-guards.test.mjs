@@ -236,6 +236,25 @@ describe("Development safety guard (fail-closed)", () => {
     }
   });
 
+  test("db:migrate passes only Prisma options through after the production guard", () => {
+    const { toPrismaMigrateArgs } = require("../../scripts/safe-db-migrate.cjs");
+    const sha = "a".repeat(64);
+    assert.deepEqual(
+      toPrismaMigrateArgs([
+        "--confirm-production-migration",
+        "--backup-file=D:\\backups\\prod db\\approvefy-public.dump.afyenc",
+        `--backup-checksum=${sha}`,
+        "--schema",
+        "prisma/schema.prisma",
+      ]),
+      ["--schema", "prisma/schema.prisma"],
+    );
+    assert.deepEqual(
+      toPrismaMigrateArgs(["--backup-file", "D:\\backups\\x.dump.afyenc", "--backup-checksum", sha, "--confirm-production-migration"]),
+      [],
+    );
+  });
+
   test("rejects denylisted prod hosts, wildcard allowlists, split DATABASE_URL/DIRECT_URL, and SSH-tunnel db-reset", () => {
     const denylisted = guard.evaluateDevSafety({
       mode: "localhost",
