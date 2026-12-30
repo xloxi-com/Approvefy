@@ -628,7 +628,7 @@ async function main() {
       `[APPROVEFY V2 DEV] Local Preview tunnel hostname does not resolve: ${host} (${lookup.reason}).`,
     );
     console.error(
-      "  Restart isolated preview. Embedded admin and App Proxy stay down while this hostname is unpublished.",
+      "  Keep this preview running. Quick Tunnel DNS can stay NXDOMAIN for several minutes after the hostname is issued.",
     );
   };
 
@@ -652,7 +652,7 @@ async function main() {
       console.log(`[APPROVEFY V2 DEV] Tunnel DNS published for ${host}`);
     } else {
       console.error(
-        `[APPROVEFY V2 DEV] Tunnel DNS did not publish for ${host} (${ready.reason}). Restart isolated preview.`,
+        `[APPROVEFY V2 DEV] Tunnel DNS did not publish for ${host} (${ready.reason}). Keep this preview running and retry the hostname.`,
       );
     }
   })();

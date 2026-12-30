@@ -33,7 +33,7 @@ test("offline token refresh Response 500 is logged as Response, not Unknown erro
   assert.doesNotMatch(register, /Unknown error/);
 });
 
-test("appProxyAuthFailure maps refresh 500 to JSON 503 and keeps signature 400", async () => {
+test("appProxyAuthFailure maps refresh 500 to JSON 409 and keeps signature 400", async () => {
   const headers = { "Content-Type": "application/json" };
   const unavailable = rejection.appProxyAuthFailure(
     new Response(undefined, { status: 500, statusText: "Internal Server Error" }),
@@ -43,7 +43,7 @@ test("appProxyAuthFailure maps refresh 500 to JSON 503 and keeps signature 400",
     },
     headers,
   );
-  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.status, 409);
   assert.deepEqual(await unavailable.json(), { error: "error_message" });
 
   const unauthorized = rejection.appProxyAuthFailure(
@@ -93,6 +93,8 @@ test("local preview runner waits for tunnel DNS and warns that hosted preview ne
   assert.match(runner, /invalid_grant/);
   assert.match(runner, /shopify app dev clean --config=staging-dev/);
   assert.match(runner, /Tunnel hostname does not resolve|tunnel hostname does not resolve/);
+  assert.match(runner, /Keep this preview running/);
+  assert.doesNotMatch(runner, /Restart isolated preview\. Embedded admin/);
   assert.equal(
     tunnel.hostnameFromAppUrl("https://requests-antonio-accordingly-convicted.trycloudflare.com"),
     "requests-antonio-accordingly-convicted.trycloudflare.com",
@@ -153,4 +155,10 @@ test("tunnel DNS helper reports NXDOMAIN without throwing", async () => {
   });
   assert.equal(result.ok, false);
   assert.equal(result.reason, "ENOTFOUND");
+});
+
+test("tunnel DNS helper includes DoH fallback for Quick Tunnel publication lag", () => {
+  const src = read("scripts/staging/lib/preview-tunnel-health.cjs");
+  assert.match(src, /cloudflare-dns.com\/dns-query/);
+  assert.equal(typeof tunnel.lookupHostnameDoH, "function");
 });

@@ -207,6 +207,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 {
                     unauthorized: { fields: [], error: "Invalid App Proxy signature" },
                     unavailable: { fields: [], error: "Failed to load config" },
+                    unavailableStatus: 200,
                 },
                 CONFIG_JSON_NO_CACHE,
             );

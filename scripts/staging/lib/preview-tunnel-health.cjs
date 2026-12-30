@@ -67,13 +67,44 @@ function readDevPreviewTunnelHost(repoRoot, options = {}) {
   return readDevPreviewSession(repoRoot, options)?.host || "";
 }
 
-async function lookupHostname(hostname, lookup = dns.lookup) {
+async function lookupHostnameDoH(hostname) {
   const host = String(hostname || "").trim().toLowerCase();
   if (!host) return { ok: false, reason: "missing-host" };
+  const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`;
+  const response = await fetch(url, { headers: { accept: "application/dns-json" } });
+  if (!response.ok) return { ok: false, reason: `doh-http-${response.status}` };
+  const json = await response.json();
+  const answers = Array.isArray(json?.Answer) ? json.Answer.filter((row) => row && row.type === 1 && row.data) : [];
+  if (json?.Status === 0 && answers.length > 0) {
+    return { ok: true, address: String(answers[0].data), via: "doh" };
+  }
+  return { ok: false, reason: json?.Status === 3 ? "NXDOMAIN" : `doh-status-${json?.Status ?? "unknown"}` };
+}
+
+async function lookupHostname(hostname, lookup) {
+  const host = String(hostname || "").trim().toLowerCase();
+  if (!host) return { ok: false, reason: "missing-host" };
+  if (typeof lookup === "function") {
+    try {
+      const result = await lookup(host);
+      const address = result && typeof result === "object" ? result.address : "";
+      return address ? { ok: true, address } : { ok: false, reason: "empty-address" };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error && error.code ? String(error.code) : "lookup-failed",
+      };
+    }
+  }
   try {
-    const result = await lookup(host);
+    const result = await dns.lookup(host);
     const address = result && typeof result === "object" ? result.address : "";
-    return address ? { ok: true, address } : { ok: false, reason: "empty-address" };
+    if (address) return { ok: true, address, via: "system" };
+  } catch {
+    /* System DNS can cache NXDOMAIN while authoritative DoH already has the record. */
+  }
+  try {
+    return await lookupHostnameDoH(host);
   } catch (error) {
     return {
       ok: false,
@@ -103,5 +134,6 @@ module.exports = {
   readDevPreviewSession,
   readDevPreviewTunnelHost,
   lookupHostname,
+  lookupHostnameDoH,
   waitForTunnelDns,
 };

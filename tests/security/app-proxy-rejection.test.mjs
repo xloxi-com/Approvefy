@@ -49,12 +49,12 @@ for (const route of routes) {
     assert.equal(route.softFail(await res.json()), true);
   });
 
-  test(`${route.file} returns JSON 503 when offline token refresh throws Response 500`, async () => {
+  test(`${route.file} returns storefront-safe JSON when offline token refresh throws Response 500`, async () => {
     const res = await call(route, refreshFailedShopify);
-    assert.equal(res.status, 503);
+    assert.equal(res.status, route.file.endsWith("api.config.tsx") ? 200 : 409);
     assert.match(res.headers.get("content-type") || "", /application\/json/);
     const body = await res.json();
     assert.equal(typeof body, "object");
-    assert.notEqual(res.status, 200);
+    assert.ok(res.status < 500);
   });
 }
