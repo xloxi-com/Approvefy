@@ -42,7 +42,8 @@
 }
 
 /* 1. Post-submit section hiding (minimal global selectors) */
-body.template-customers-register #MainContent:has([data-approvefy-registration-root].approvefy-form-active) form[action*="/account"],
+body.template-customers-register #MainContent:has(#custom-registration-container.approvefy-form-active) form[action*="/account"],
+body.template-customers-register #MainContent:has(.shopify-section:not([data-approvefy-hidden-on-register]) [data-approvefy-registration-block] [data-approvefy-registration-root].approvefy-form-active) form[action*="/account"],
 .shopify-section[data-approvefy-hidden-for-success="1"],
 [data-approvefy-hidden-for-success="1"],
 :is(#MainContent, main):has([data-approvefy-registration-block] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-block])),

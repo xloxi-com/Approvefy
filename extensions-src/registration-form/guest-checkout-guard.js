@@ -692,6 +692,12 @@
     if (resolveCustomerLoggedIn()) {
       return false;
     }
+    // Without a resolved Admin/config snapshot, keep native register/login.
+    // Redirecting guests off /account/register after a failed config load hides
+    // the native Shopify form and can land them on an empty destination page.
+    if (!guardConfig) {
+      return false;
+    }
     if (typeof resolveCustomerAccountExperienceMode === 'function') {
       if (resolveCustomerAccountExperienceMode() !== 'direct_registration') {
         return false;

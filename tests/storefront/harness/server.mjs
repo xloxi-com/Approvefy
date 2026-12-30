@@ -165,6 +165,9 @@ function parseScenario(req, url) {
     b2b: pick("b2b", "0") === "1",
     locale: pick("locale", "en"),
     liquidSnap: pick("liquidSnap", "0") === "1",
+    registerBlock: pick("registerBlock", "0") === "1",
+    configFail: pick("configFail", "0") === "1",
+    keepNativeRegister: pick("keepNativeRegister", "0") === "1",
     authTabs: pick("authTabs", "1") === "1",
     submitRetry: pick("submitRetry", "0") === "1",
     guard: pick("guard", "0") === "1",
@@ -324,14 +327,15 @@ async function renderPage(pathname, scenario) {
   }
 
   let content;
-  if (page.block) {
+  if (page.block || (page.pageType === "customers/register" && scenario.registerBlock)) {
     const block = readBlock("registration-form.liquid");
     const blockHtml = await engine.parseAndRender(
       block.src,
       { ...globals, block: { settings: { ...block.defaults } } },
       { globals },
     );
-    content = `<div id="shopify-section-template--main" class="shopify-section"><div class="page-width"><h1 class="main-page-title">${page.title}</h1></div></div>
+    const nativeRegister = page.pageType === "customers/register" && page.body ? page.body() : "";
+    content = `<div id="shopify-section-template--main" class="shopify-section"><div class="page-width"><h1 class="main-page-title">${page.title}</h1>${nativeRegister}</div></div>
       <div id="shopify-section-template--apps" class="shopify-section"><div id="shopify-block-approvefy" class="shopify-block shopify-app-block">${blockHtml}</div></div>`;
   } else {
     content = `<div class="shopify-section">${page.body()}</div>`;
@@ -371,7 +375,7 @@ async function renderPage(pathname, scenario) {
 </script>
 ${scenario.embedFirst ? `${embedHtml}\n<link rel="stylesheet" href="/theme/base.css">` : `<link rel="stylesheet" href="/theme/base.css">\n${embedHtml}`}
 </head>
-<body>
+<body${page.pageType === "customers/register" ? ' class="template-customers-register"' : ""}>
 <div id="shopify-section-header" class="shopify-section shopify-section-group-header-group section-header">
   <header class="header">
     <a href="/" class="header__heading-link" rel="home">Harness Store</a>
@@ -445,11 +449,20 @@ const server = http.createServer(async (req, res) => {
       const customerId = url.searchParams.get("customerShopifyId");
       const payload = { ...mockConfig };
       const configScenario = parseScenario(req, url);
+      if (configScenario.configFail) {
+        return send(req, res, 500, { "Content-Type": "application/json", "Cache-Control": "no-store" }, JSON.stringify({ error: "config unavailable" }));
+      }
       if (configScenario.countryField) payload.fields = [...mockConfig.fields, COUNTRY_FIELD];
       payload.customerApprovalSettings = {
         ...mockConfig.customerApprovalSettings,
         showAuthTabsOnRegistration: configScenario.authTabs,
+        ...(configScenario.keepNativeRegister
+          ? { redirectSignInLinksToFormPage: false, registrationDestinationAvailable: false }
+          : {}),
       };
+      if (configScenario.keepNativeRegister) {
+        payload.registrationDestinationAvailable = false;
+      }
       if (customerId) {
         payload.loggedInCustomerHasPendingRegistration = customerId === "9001002";
         payload.storefrontCustomerTags = customerId === "9001001" ? ["status:approved"] : ["status:pending"];

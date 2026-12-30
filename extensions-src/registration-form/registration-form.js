@@ -1474,7 +1474,33 @@
 
   var approvefyInitSeq = 0;
 
+  function isInsideApprovefyRegistrationBlock(el) {
+    return !!(el && el.closest && el.closest('[data-approvefy-registration-block]'));
+  }
+
+  function getPageLevelRegistrationContainer() {
+    var byId = document.getElementById('custom-registration-container');
+    if (byId && !isInsideApprovefyRegistrationBlock(byId)) return byId;
+    var nodes = document.querySelectorAll(
+      '[data-approvefy-registration-root], [data-approvefy-liquid-rendered="1"], [id^="custom-registration-container"]',
+    );
+    for (var i = 0; i < nodes.length; i++) {
+      if (!isInsideApprovefyRegistrationBlock(nodes[i])) return nodes[i];
+    }
+    return null;
+  }
+
   function getRegistrationFormElement(rootEl) {
+    if (!(rootEl && rootEl.querySelector) && isAccountRegisterPagePath()) {
+      var pageContainer = getPageLevelRegistrationContainer();
+      if (pageContainer) {
+        var pageForm =
+          pageContainer.querySelector('form[data-approvefy-liquid-form]') ||
+          pageContainer.querySelector('form.custom-registration-form-el') ||
+          pageContainer.querySelector('form[id^="custom-registration-form"]');
+        if (pageForm) return pageForm;
+      }
+    }
     var scope = rootEl && rootEl.querySelector ? rootEl : document;
     return (
       scope.querySelector('form[data-approvefy-liquid-form]') ||
@@ -1485,6 +1511,10 @@
   }
 
   function getRegistrationContainerElement(rootEl) {
+    if (!(rootEl && rootEl.querySelector) && isAccountRegisterPagePath()) {
+      var pageLevel = getPageLevelRegistrationContainer();
+      if (pageLevel) return pageLevel;
+    }
     var scope = rootEl && rootEl.querySelector ? rootEl : document;
     return (
       scope.querySelector('[data-approvefy-registration-root]') ||
@@ -3930,9 +3960,53 @@
     return normalizeComparePathForRegistration(window.location.pathname).indexOf('/account/register') !== -1;
   }
 
-  /** App embed injects the form on /account/register — hide duplicate section-block loaders. */
-  function reconcileRegisterPageSectionBlocks() {
-    if (!isAccountRegisterPagePath()) return;
+  function isVisiblyRenderedRegistrationNode(el) {
+    if (!el) return false;
+    if (el.closest && el.closest('[data-approvefy-hidden-on-register="1"]')) return false;
+    try {
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    } catch (eVis) {
+      void eVis;
+    }
+    return el.offsetWidth > 0 || el.offsetHeight > 0 || (el.getClientRects && el.getClientRects().length > 0);
+  }
+
+  function hasVisiblePageLevelRegistrationUi() {
+    var page = getPageLevelRegistrationContainer();
+    if (!page || isInsideApprovefyRegistrationBlock(page)) return false;
+    if (!isVisiblyRenderedRegistrationNode(page)) return false;
+    return !!page.querySelector(
+      'form, .approvefy-status-panel, .approvefy-success-screen, .approvefy-pending-notice, .approvefy-form-recovery, [data-approvefy-awaiting-config]',
+    );
+  }
+
+  function hasVisibleBlockRegistrationUi() {
+    var blocks = document.querySelectorAll('[data-approvefy-registration-block]');
+    for (var i = 0; i < blocks.length; i++) {
+      var block = blocks[i];
+      var section = (block.closest && block.closest('.shopify-section')) || block;
+      if (section.getAttribute && section.getAttribute('data-approvefy-hidden-on-register') === '1') continue;
+      if (!isVisiblyRenderedRegistrationNode(block) && !isVisiblyRenderedRegistrationNode(section)) continue;
+      if (
+        block.querySelector(
+          'form.custom-registration-form-el, form[data-approvefy-liquid-form], .approvefy-status-panel, .approvefy-success-screen',
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function unhideRegisterPageSectionBlocks() {
+    document.querySelectorAll('[data-approvefy-hidden-on-register="1"]').forEach(function (el) {
+      el.style.removeProperty('display');
+      el.removeAttribute('data-approvefy-hidden-on-register');
+    });
+  }
+
+  function hideRegisterPageSectionBlocks() {
     document.querySelectorAll('[data-approvefy-registration-block]').forEach(function (block) {
       var section = block.closest('.shopify-section');
       var target = section || block;
@@ -3947,6 +4021,33 @@
         }
       }
     });
+  }
+
+  /** Hide duplicate section blocks only after a visible page-level register form exists. */
+  function reconcileRegisterPageSectionBlocks() {
+    if (!isAccountRegisterPagePath()) return;
+    if (hasVisiblePageLevelRegistrationUi()) {
+      hideRegisterPageSectionBlocks();
+      return;
+    }
+    unhideRegisterPageSectionBlocks();
+  }
+
+  function findNativeRegisterForm(mainContent) {
+    var scope = mainContent || document.querySelector('#MainContent') || document.querySelector('main') || document;
+    return scope.querySelector('form[action*="/account"]');
+  }
+
+  function syncRegisterPageVisibility(existingRegisterForm) {
+    if (!isAccountRegisterPagePath()) return;
+    reconcileRegisterPageSectionBlocks();
+    var nativeForm = existingRegisterForm || findNativeRegisterForm();
+    if (!nativeForm) return;
+    if (hasVisiblePageLevelRegistrationUi() || hasVisibleBlockRegistrationUi()) {
+      nativeForm.style.display = 'none';
+      return;
+    }
+    nativeForm.style.removeProperty('display');
   }
 
   function isDedicatedRegistrationPagePath(cas) {
@@ -4155,10 +4256,15 @@
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
     // Block-suffixed Liquid IDs (custom-registration-container-<blockId>) must still
     // qualify as liquid-first — exact #custom-registration-container misses first paint.
-    var liquidContainer =
-      (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
-      document.querySelector('[data-approvefy-liquid-rendered="1"]');
-    var liquidSnapshot = liquidContainer ? readLiquidStorefrontSnapshot() : null;
+    var liquidContainer = isRegisterPage
+      ? (function () {
+          var pageLevel = getPageLevelRegistrationContainer();
+          return pageLevel && pageLevel.getAttribute('data-approvefy-liquid-rendered') === '1' ? pageLevel : null;
+        })()
+      : (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
+        document.querySelector('[data-approvefy-liquid-rendered="1"]');
+    var liquidSnapshot =
+      liquidContainer || isRegisterPage ? readLiquidStorefrontSnapshot() : null;
     var selectedFormId = readEmbedFormId();
     var liquidFirstMode = !!(
       liquidContainer &&
@@ -4168,10 +4274,10 @@
     if (cfg.customerLoggedIn && !approvefyInstanceGlobals.__approvefyPreserveResolvedUi) {
       paintRegistrationInitializing(inlineRoot);
     }
-    if (liquidFirstMode && inlineRoot) {
+    if (liquidFirstMode && inlineRoot && isInline) {
       markInlineRegistrationMounted(inlineRoot);
       setApprovefyFormActiveState(true, inlineRoot);
-      var existingLiquidForm = getRegistrationFormElement();
+      var existingLiquidForm = getRegistrationFormElement(inlineRoot);
       if (
         inlineRoot.getAttribute('data-approvefy-mounted') === '1' &&
         existingLiquidForm &&
@@ -4251,6 +4357,25 @@
           backendCustomCss = String(config.customCss);
         }
       }
+    } else if (
+      isRegisterPage &&
+      liquidSnapshot &&
+      (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
+    ) {
+      // Register page blocks are duplicates of the page-level form. Use the snapshot for
+      // page-level markup instead of enhancing the hidden/duplicate block HTML.
+      config = configFromLiquidSnapshot(liquidSnapshot);
+      if (config) {
+        hasConfig = Array.isArray(config.fields) && config.fields.length > 0;
+        approvefyInstanceGlobals.__registrationFormType = (config.formType || '').toLowerCase();
+        approvefyInstanceGlobals.__registrationFormSteps = 1;
+        if (config.translations && typeof config.translations === 'object') {
+          backendTranslations = config.translations;
+        }
+        if (typeof config.customCss === 'string' && config.customCss.trim().length > 0) {
+          backendCustomCss = String(config.customCss);
+        }
+      }
     }
 
     // NOTE: redirectSignInLinksToFormPage=false must NOT bounce visitors off the
@@ -4267,7 +4392,7 @@
       if (mustAwaitCustomerAuth) {
         networkConfig = await configPromise;
         if (initSeq !== approvefyInitSeq) return;
-      } else if (liquidFirstMode) {
+      } else if (liquidFirstMode || (isRegisterPage && config && hasConfig && !cfg.customerLoggedIn)) {
         if (cachedConfig && typeof cachedConfig === 'object') {
           networkConfig = cachedConfig;
           if (!isShopifyDesignMode()) {
@@ -4287,10 +4412,10 @@
               if (fresh.translations && typeof fresh.translations === 'object') {
                 backendTranslations = fresh.translations;
               }
-              enableLiquidSubmitWhenReady(getRegistrationFormElement());
+              if (liquidFirstMode) enableLiquidSubmitWhenReady(getRegistrationFormElement());
             })
             .catch(function () {
-              enableLiquidSubmitWhenReady(getRegistrationFormElement());
+              if (liquidFirstMode) enableLiquidSubmitWhenReady(getRegistrationFormElement());
             });
         }
       } else if (cachedConfig && typeof cachedConfig === 'object') {
@@ -4303,7 +4428,7 @@
       }
 
       if (networkConfig && typeof networkConfig === 'object') {
-        if (liquidFirstMode && config) {
+        if ((liquidFirstMode || isRegisterPage) && config) {
           config = Object.assign({}, config, networkConfig, {
             fields: Array.isArray(networkConfig.fields) && networkConfig.fields.length
               ? networkConfig.fields
@@ -4386,12 +4511,28 @@
         paintRegistrationLoadError(inlineRoot);
         return;
       }
-      if (liquidFirstMode && config) {
-        hasConfig = true;
-        liquidEnhanceOnly = true;
+      if ((liquidFirstMode || isRegisterPage) && config) {
+        hasConfig = Array.isArray(config.fields) ? config.fields.length > 0 || hasConfig : hasConfig || liquidFirstMode;
+        if (liquidFirstMode) liquidEnhanceOnly = true;
       }
     } finally {
-      reconcileRegisterPageSectionBlocks();
+      syncRegisterPageVisibility(existingRegisterForm);
+    }
+
+    if (
+      isRegisterPage &&
+      !liquidEnhanceOnly &&
+      !formFieldsHTML &&
+      config &&
+      Array.isArray(config.fields) &&
+      config.fields.length > 0 &&
+      !(config.formPlanLocked || (config.formNotFound && readEmbedFormId()))
+    ) {
+      var registerSnapResult = buildFormFieldsHTML(config.fields, config);
+      formFieldsHTML = registerSnapResult.html;
+      hasConfig = formFieldsHTML.length > 0;
+      approvefyInstanceGlobals.__registrationFormSteps = registerSnapResult.steps;
+      approvefyInstanceGlobals.__registrationFormType = (config.formType || '').toLowerCase();
     }
 
     if (initSeq !== approvefyInitSeq) return;
@@ -4478,9 +4619,9 @@
 
     // If there is no active configuration, leave the native Shopify form as-is (register page), or show a message in the section block.
     if (!hasConfig) {
-      setApprovefyFormActiveState(false, inlineRoot);
+      setApprovefyFormActiveState(false, isInline ? inlineRoot : null);
       if (isRegisterPage) {
-        reconcileRegisterPageSectionBlocks();
+        syncRegisterPageVisibility(existingRegisterForm);
       }
       if (isInline && inlineRoot) {
         var mountEmpty = inlineRoot.querySelector('.approvefy-registration-mount');
@@ -5191,7 +5332,7 @@
         ctn.outerHTML = htmlStr;
       }
       stampResolvedRegistrationUi(cfg.customerLoggedIn ? uiKind : 'guest_submitted');
-      if (existingRegisterForm) existingRegisterForm.style.display = 'none';
+      syncRegisterPageVisibility(existingRegisterForm);
       hideThemePageIntroForPostSubmit();
       try { wireStatusRefreshHandlers(document); } catch (eWire) { void eWire; }
     }
@@ -5214,7 +5355,7 @@
         paintStatusIntoMount(approvedMount, approvedHTML);
         markInlineRegistrationMounted(inlineRoot);
         stampResolvedRegistrationUi('approved');
-        if (existingRegisterForm) existingRegisterForm.style.display = 'none';
+        syncRegisterPageVisibility(existingRegisterForm);
         hideThemePageIntroForPostSubmit();
         return;
       }
@@ -5530,7 +5671,7 @@
       });
     }
     if (isRegisterPage) {
-      reconcileRegisterPageSectionBlocks();
+      syncRegisterPageVisibility(existingRegisterForm);
     }
     approvefyInstanceGlobals.__approvefyRegistrationFormMounted = true;
     if (typeof window.requestAnimationFrame === 'function') {

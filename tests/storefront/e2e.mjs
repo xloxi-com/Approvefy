@@ -55,6 +55,9 @@ async function setScenario(cdp, scenario) {
     embedOff: scenario.embedOff ? "1" : "0",
     countryField: scenario.countryField ? "1" : "0",
     liquidSnap: scenario.liquidSnap ? "1" : "0",
+    registerBlock: scenario.registerBlock ? "1" : "0",
+    configFail: scenario.configFail ? "1" : "0",
+    keepNativeRegister: scenario.keepNativeRegister ? "1" : "0",
     authTabs: scenario.authTabs === false ? "0" : "1",
     submitRetry: scenario.submitRetry ? "1" : "0",
     guard: scenario.guard ? "1" : "0",
@@ -211,6 +214,17 @@ const STATE_JS = `(() => ({
     .filter((el) => el.getBoundingClientRect().width > 0 && !el.closest('label') && !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby'))
     .map((el) => el.name || el.type),
   container: !!document.querySelector('#custom-registration-container'),
+  visibleCustomForm: (() => {
+    const page = document.querySelector('#custom-registration-container');
+    const block = document.querySelector('[data-approvefy-registration-block]');
+    const visible = (el) => !!(el && el.getBoundingClientRect().height > 40);
+    return visible(page) || visible(block);
+  })(),
+  nativeRegisterVisible: (() => {
+    const native = document.querySelector('#MainContent form[action*="/account"], main form[action*="/account"]');
+    return !!(native && native.getBoundingClientRect().height > 0);
+  })(),
+  hiddenRegisterBlock: !!document.querySelector('[data-approvefy-hidden-on-register="1"]'),
   notice: (document.querySelector('.approvefy-embed-required-notice') || {}).textContent || '',
   pendingScreen: !!document.querySelector('.approvefy-pending-notice, .approvefy-success-screen, .approvefy-approved-screen'),
   regScriptRan: !!window.__approvefyRegistrationScriptLoaded,
@@ -344,7 +358,10 @@ const SCENARIOS = [
   { name: "block on custom page / approved", customer: "approved", path: "/pages/wholesale" },
   { name: "block on custom page / form disabled", customer: "guest", path: "/pages/wholesale", formOff: true },
   { name: "block on custom page / theme editor", customer: "guest", path: "/pages/wholesale", design: true },
-  { name: "account register / guest", customer: "guest", path: "/account/register" },
+  { name: "account register / guest", customer: "guest", path: "/account/register", keepNativeRegister: true },
+  { name: "account register with block / guest", customer: "guest", path: "/account/register", registerBlock: true, keepNativeRegister: true },
+  { name: "account register with block liquid-first / guest", customer: "guest", path: "/account/register", registerBlock: true, liquidSnap: true, keepNativeRegister: true },
+  { name: "account register native fallback / guest", customer: "guest", path: "/account/register", configFail: true },
   { name: "registration page / form disabled", customer: "guest", path: "/pages/customer-registration", formOff: true },
   // The block polls for the embed for ~2 s of timers, which 4x CPU throttling stretches past the settle time.
   {
@@ -422,7 +439,10 @@ const EXPECT = {
     s.retry.successful && !s.retry.successState.formPresent && s.retry.successState.statusPanels === 1 && s.retry.successState.authTabs === 0 && s.retry.requests === 2,
   "block on custom page / guest": (s) => s.state.formRendered && s.state.formInputs > 0,
   "block on custom page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
-  "account register / guest": (s) => s.state.container,
+  "account register / guest": (s) => s.state.path === "/account/register" && s.state.container && s.state.visibleCustomForm && !s.state.nativeRegisterVisible,
+  "account register with block / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible,
+  "account register with block liquid-first / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible,
+  "account register native fallback / guest": (s) => s.state.path === "/account/register" && s.state.nativeRegisterVisible && !s.state.visibleCustomForm,
   // `enable_custom_registration | default: true` turns `false` into `true` in Liquid, so the block's
   // "turn on" notice never shows; the observable contract is only that the form runtime stays off.
   "registration page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
