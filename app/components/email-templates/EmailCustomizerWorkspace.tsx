@@ -63,6 +63,7 @@ type Props = {
   defaultLanguage: string;
   deeplConfigured: boolean;
   planLanguageLocked?: boolean;
+  classicCustomerAccounts?: boolean;
 };
 
 const FIELD_SUFFIX: Record<EmailTranslatableField, string> = {
@@ -106,6 +107,7 @@ export function EmailCustomizerWorkspace({
   defaultLanguage,
   deeplConfigured,
   planLanguageLocked = false,
+  classicCustomerAccounts = false,
 }: Props) {
   const adminUi = useAdminUiStrings();
   const adminUiLanguage = useAdminUiLanguage();
@@ -165,8 +167,9 @@ export function EmailCustomizerWorkspace({
       resolveEffectiveEmailContent(kind, draft, {
         locale: editLang,
         defaultLanguage: defaultLanguage || "en",
+        classicActivation: classicCustomerAccounts && kind === "approval",
       }),
-    [draft, defaultLanguage, editLang, kind],
+    [classicCustomerAccounts, draft, defaultLanguage, editLang, kind],
   );
 
   useEffect(() => {
@@ -704,6 +707,8 @@ export function EmailCustomizerWorkspace({
             storeDomain={storeDomain}
             locale={editLang}
             defaultLanguage={defaultLanguage}
+            includeActivation={classicCustomerAccounts && kind === "approval"}
+            classicActivation={classicCustomerAccounts && kind === "approval"}
           />
         </s-box>
       </s-stack>

@@ -16,6 +16,7 @@ import type { EmailKind, EmailRenderModel, StoreBrandSnapshot } from "./types";
 
 export type ResolveEmailOptions = {
   locale?: string | null;
+  classicActivation?: boolean;
 };
 
 function casRecord(cas: unknown): Record<string, unknown> {
@@ -125,6 +126,7 @@ export function resolveEmailRenderModel(
     };
   }
 
+  const classicActivation = options?.classicActivation === true;
   const heading = resolveEffectiveCopyField(kind, "heading", readString(o, `${p}HeaderTitle`), locale).value;
   const message = resolveEffectiveCopyField(
     kind,
@@ -132,8 +134,16 @@ export function resolveEmailRenderModel(
     readString(o, `${p}Body`),
     locale,
     templateBody,
+    classicActivation,
   ).value;
-  const buttonText = resolveEffectiveCopyField(kind, "buttonText", readString(o, `${p}ButtonText`), locale).value;
+  const buttonText = resolveEffectiveCopyField(
+    kind,
+    "buttonText",
+    readString(o, `${p}ButtonText`),
+    locale,
+    "",
+    classicActivation,
+  ).value;
   const buttonUrl = resolveEffectiveCopyField(kind, "buttonUrl", readString(o, `${p}ButtonUrl`), locale).value;
   const notificationFooter = readString(o, `${p}FooterText`);
   const footerText = notificationFooter

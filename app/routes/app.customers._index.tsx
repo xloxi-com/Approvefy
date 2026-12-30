@@ -641,6 +641,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                   admin,
                   shopForEmail,
                   String(approveRes.shopifyCustomerId),
+                  { registrationStatus: "approved" },
                 );
               }
             })

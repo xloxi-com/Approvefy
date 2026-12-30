@@ -1124,12 +1124,15 @@ export async function dispatchRegistrationNotification(
     typeof customData.language === "string" ? customData.language.trim() : "";
 
   let activationUrl = input.activationUrl ?? null;
+  let classicInviteSent = false;
   if (input.kind === "approval" && !activationUrl && reg.customerId) {
     const activation = await resolveClassicCustomerActivation(admin, String(reg.customerId), {
       shop,
       sendInviteIfActivationUnavailable: true,
+      registrationStatus: reg.status,
     });
     activationUrl = activation.activationUrl;
+    classicInviteSent = activation.inviteSent;
   }
 
   let result: { sent: boolean; reason?: string };
@@ -1174,9 +1177,12 @@ export async function dispatchRegistrationNotification(
     input.kind === "approval" &&
     !result.sent &&
     deliveryStatus !== "suppressed" &&
+    !classicInviteSent &&
     reg.customerId
   ) {
-    await inviteClassicCustomerIfNotEnabled(admin, shop, String(reg.customerId));
+    await inviteClassicCustomerIfNotEnabled(admin, shop, String(reg.customerId), {
+      registrationStatus: reg.status,
+    });
   }
 
   const nowIso = new Date().toISOString();

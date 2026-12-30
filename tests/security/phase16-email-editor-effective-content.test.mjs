@@ -156,11 +156,12 @@ test("storefront assets unchanged", () => {
   // Classic password hydration waits for customerAuth and keeps the configured field.
   // Phone country list uses padded items instead of the native select popup.
   // Classic registration no longer collects a discarded password; leftover Liquid fields are stripped.
-  assert.equal(js.length, 187017);
+  // Classic activation success copy and pending login restriction.
+  assert.equal(js.length, 187303);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
   // Phone country list padding.
   assert.equal(css.length, 50266);
-  assert.equal(zlib.gzipSync(js).length, 56520);
+  assert.equal(zlib.gzipSync(js).length, 56561);
 });

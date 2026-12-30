@@ -405,6 +405,64 @@ export function supportedEmailCopyLanguages(): string[] {
   return Object.keys(COPY);
 }
 
+const CLASSIC_APPROVAL_COPY: Record<string, Pick<EmailBuiltinCopy, "message" | "buttonText">> = {
+  en: {
+    message:
+      "Hello {{ customer.first_name }},\n\nYour customer account at {{ shop.name }} has been approved. Use the button below to activate your account and set a password. After that, you can log in with your email and password.\n\nThe {{ shop.name }} team",
+    buttonText: "Activate Account & Set Password",
+  },
+  fr: {
+    message:
+      "Bonjour {{ customer.first_name }},\n\nVotre compte client chez {{ shop.name }} a été approuvé. Utilisez le bouton ci-dessous pour activer votre compte et définir un mot de passe. Vous pourrez ensuite vous connecter.\n\nL'équipe {{ shop.name }}",
+    buttonText: "Activer le compte et définir le mot de passe",
+  },
+  de: {
+    message:
+      "Guten Tag {{ customer.first_name }},\n\nIhr Kundenkonto bei {{ shop.name }} wurde genehmigt. Aktivieren Sie Ihr Konto über die Schaltfläche unten und legen Sie ein Passwort fest. Danach können Sie sich anmelden.\n\nDas Team von {{ shop.name }}",
+    buttonText: "Konto aktivieren und Passwort festlegen",
+  },
+  es: {
+    message:
+      "Hola {{ customer.first_name }},\n\nTu cuenta de cliente en {{ shop.name }} ha sido aprobada. Usa el botón de abajo para activar tu cuenta y establecer una contraseña. Después podrás iniciar sesión.\n\nEl equipo de {{ shop.name }}",
+    buttonText: "Activar cuenta y establecer contraseña",
+  },
+  it: {
+    message:
+      "Ciao {{ customer.first_name }},\n\nIl tuo account cliente su {{ shop.name }} è stato approvato. Usa il pulsante qui sotto per attivare l'account e impostare una password. Poi potrai accedere.\n\nIl team di {{ shop.name }}",
+    buttonText: "Attiva account e imposta password",
+  },
+  nl: {
+    message:
+      "Hallo {{ customer.first_name }},\n\nJe klantaccount bij {{ shop.name }} is goedgekeurd. Gebruik de knop hieronder om je account te activeren en een wachtwoord in te stellen. Daarna kun je inloggen.\n\nHet team van {{ shop.name }}",
+    buttonText: "Account activeren en wachtwoord instellen",
+  },
+  pl: {
+    message:
+      "Dzień dobry {{ customer.first_name }},\n\nTwoje konto klienta w {{ shop.name }} zostało zatwierdzone. Użyj przycisku poniżej, aby aktywować konto i ustawić hasło. Następnie możesz się zalogować.\n\nZespół {{ shop.name }}",
+    buttonText: "Aktywuj konto i ustaw hasło",
+  },
+  pt: {
+    message:
+      "Olá {{ customer.first_name }},\n\nA sua conta de cliente em {{ shop.name }} foi aprovada. Use o botão abaixo para ativar a conta e definir uma palavra-passe. Depois poderá iniciar sessão.\n\nA equipa {{ shop.name }}",
+    buttonText: "Ativar conta e definir palavra-passe",
+  },
+};
+
+export function classicApprovalEmailCopy(
+  locale: string | null | undefined,
+): Pick<EmailBuiltinCopy, "message" | "buttonText"> {
+  const code = normalizeLangCode(locale || "") || "en";
+  return CLASSIC_APPROVAL_COPY[code] || CLASSIC_APPROVAL_COPY.en;
+}
+
+function matchesClassicApprovalCopy(field: EmailCopyField, folded: string): boolean {
+  if (field !== "message" && field !== "buttonText") return false;
+  for (const lang of Object.keys(CLASSIC_APPROVAL_COPY)) {
+    if (norm(CLASSIC_APPROVAL_COPY[lang][field]) === folded) return true;
+  }
+  return false;
+}
+
 /** True when the stored string is empty or still a built-in / legacy default. */
 export function isUncustomizedEmailField(
   kind: EmailKind,
@@ -422,5 +480,6 @@ export function isUncustomizedEmailField(
     }
   }
   if (matchesCopyPack(COPY, kind, field, folded)) return true;
+  if (kind === "approval" && matchesClassicApprovalCopy(field, folded)) return true;
   return matchesCopyPack(PREVIOUS_COPY, kind, field, folded);
 }

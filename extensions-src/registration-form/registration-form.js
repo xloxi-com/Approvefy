@@ -962,6 +962,10 @@
   };
 
   var UNDER_REVIEW_DEFAULT_MSG = 'Thank you for registering. Your application is currently under review.';
+  var CLASSIC_PENDING_DEFAULT_MSG =
+    'Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.';
+  var CLASSIC_APPROVED_DEFAULT_MSG =
+    'Your registration has been approved. Check your email, select Activate Account & Set Password, then log in with the password you create.';
   var APP_UNDER_REVIEW_HEADING = 'Application under review';
   var PLAN_LIMIT_DEFAULT_MSG = 'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
   var TRANSLATIONS = {
@@ -5098,7 +5102,7 @@
           resolveStatusLine(
             'approvedAccountMessage',
             classicActivation
-              ? 'Your registration has been approved. Check your email to activate your Shopify account and set a password, then log in.'
+              ? CLASSIC_APPROVED_DEFAULT_MSG
               : 'Your registration has been approved. You can now access your customer account.',
             [],
           ),
@@ -5139,21 +5143,26 @@
       }
 
       var isGuestSub = status === 'guest_submitted';
+      var classicPending = isClassicCustomerAccountsConfig(config);
       return mkStatusPres(
         isGuestSub ? 'guest_submitted' : 'pending',
         resolveStatusLine('registrationPendingHeading', APP_UNDER_REVIEW_HEADING, [pendingTitle]),
-        resolveStatusLine('registrationPendingMessage', UNDER_REVIEW_DEFAULT_MSG, [
-          successOverride,
-          pendingMsg,
-          tOr('pendingSubmittedAccountMessage', ''),
-          tOr('registrationPendingMessage', ''),
-          tOr('success_message', ''),
-        ]),
+        resolveStatusLine(
+          'registrationPendingMessage',
+          classicPending ? CLASSIC_PENDING_DEFAULT_MSG : UNDER_REVIEW_DEFAULT_MSG,
+          [
+            successOverride,
+            pendingMsg,
+            tOr('pendingSubmittedAccountMessage', ''),
+            tOr('registrationPendingMessage', ''),
+            tOr('success_message', ''),
+          ],
+        ),
         storefrontHomeHref(),
         contLbl,
         false,
-        isGuestSub ? 'login' : 'refresh',
-        isGuestSub ? shopifyLoginHref : '',
+        isGuestSub && !classicPending ? 'login' : 'refresh',
+        isGuestSub && !classicPending ? shopifyLoginHref : '',
         chkLbl
       );
     }

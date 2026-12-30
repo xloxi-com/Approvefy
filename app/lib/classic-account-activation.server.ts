@@ -137,11 +137,23 @@ async function shopUsesClassicCustomerAccounts(
   return isClassicCustomerAccounts(version);
 }
 
+/** Activation links may be issued only after the registration is approved. */
+export function canIssueClassicActivation(status: string | null | undefined): boolean {
+  return String(status || "").trim().toLowerCase() === "approved";
+}
+
 export async function resolveClassicCustomerActivation(
   admin: ClassicActivationAdmin,
   customerGid: string,
-  opts?: { shop?: string; sendInviteIfActivationUnavailable?: boolean },
+  opts?: {
+    shop?: string;
+    sendInviteIfActivationUnavailable?: boolean;
+    registrationStatus?: string | null;
+  },
 ): Promise<ClassicActivationResult> {
+  if (!canIssueClassicActivation(opts?.registrationStatus)) {
+    return { activationUrl: null, state: null, inviteSent: false };
+  }
   if (!(await shopUsesClassicCustomerAccounts(admin, opts?.shop))) {
     return { activationUrl: null, state: null, inviteSent: false };
   }
@@ -169,7 +181,9 @@ export async function inviteClassicCustomerIfNotEnabled(
   admin: ClassicActivationAdmin,
   shop: string,
   customerGid: string,
+  opts?: { registrationStatus?: string | null },
 ): Promise<boolean> {
+  if (!canIssueClassicActivation(opts?.registrationStatus)) return false;
   if (!(await shopUsesClassicCustomerAccounts(admin, shop))) return false;
   const state = await readShopifyCustomerAccountState(admin, customerGid);
   if (state === "ENABLED") return false;

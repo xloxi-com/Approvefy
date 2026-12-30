@@ -29,6 +29,8 @@ import {
 } from "../lib/email-v2/email-translate.server";
 import { coreLanguageName } from "../lib/languages";
 import { shouldUseShopifyBoundary } from "../lib/route-error";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { isClassicCustomerAccounts } from "../lib/storefront-auth";
 
 function parseLanguageOptions(raw: unknown): Array<{ code: string; name: string }> {
   if (!Array.isArray(raw)) return [{ code: "en", name: "English" }];
@@ -58,6 +60,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
   const planLocked = !planAllowsSmtpAndEmailCustomization(merchantPlan);
   const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
+  const classicCustomerAccounts = isClassicCustomerAccounts(
+    await resolveStorefrontCustomerAccountsVersion(admin, shop),
+  );
   const ctx = await loadEmailCustomizerContext(admin, shop, kind);
 
   const settingsRow = await prisma.appSettings.findUnique({
@@ -106,6 +111,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     languages,
     defaultLanguage,
     deeplConfigured: getTranslationProviderStatus().configured,
+    classicCustomerAccounts,
   };
 };
 
@@ -156,14 +162,20 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const cas = { ...ctx.cas, ...draft };
     const vars = buildEmailPreviewLiquidVars({
       shopDisplayName: ctx.brand.shopName,
-      includeActivation: kind === "approval",
+      includeActivation: kind === "approval" && isClassicCustomerAccounts(
+        await resolveStorefrontCustomerAccountsVersion(admin, shop),
+      ),
     });
+    const classicActivation =
+      kind === "approval" &&
+      isClassicCustomerAccounts(await resolveStorefrontCustomerAccountsVersion(admin, shop));
     const { html } = await buildOutboundEmailPayload(
       kind,
       cas,
       ctx.template,
       ctx.brand,
       vars,
+      { classicActivation },
     );
     return { ok: true, previewHtml: html };
   }
@@ -174,7 +186,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (!draft) return { error: "Invalid draft." };
     const ctx = await loadEmailCustomizerContext(admin, shop, kind);
     const cas = { ...ctx.cas, ...draft };
-    const result = await sendCustomizerTestEmail(shop, kind, testEmail, cas, ctx.brand);
+    const result = await sendCustomizerTestEmail(shop, kind, testEmail, cas, ctx.brand, {
+      classicActivation:
+        kind === "approval" &&
+        isClassicCustomerAccounts(await resolveStorefrontCustomerAccountsVersion(admin, shop)),
+    });
     if (!result.ok) return { error: result.error };
     if (result.renderOnly) return { ok: true, renderOnly: true, message: result.error };
     return { ok: true, testSent: true };
@@ -245,6 +261,7 @@ export default function EmailCustomizerRoute() {
       languages={data.languages}
       defaultLanguage={data.defaultLanguage}
       deeplConfigured={data.deeplConfigured}
+      classicCustomerAccounts={data.classicCustomerAccounts === true}
     />
   );
 }

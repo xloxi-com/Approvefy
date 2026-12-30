@@ -47,6 +47,8 @@ export type CustomerDetailUiStrings = {
   refreshVerificationStatus: string;
   resendRejectionEmail: string;
   resendApprovalEmail: string;
+  resendActivationLink: string;
+  resendActivationHelp: string;
   planResendNote: string;
   planResendBold: string;
   rejectionEmailSent: string;
@@ -149,6 +151,8 @@ const EN: CustomerDetailUiStrings = {
   "refreshVerificationStatus": "Refresh verification status",
   "resendRejectionEmail": "Resend rejection email",
   "resendApprovalEmail": "Resend approval email",
+  "resendActivationLink": "Resend activation link",
+  "resendActivationHelp": "Sends a new Shopify activation link so the customer can set a password. Previous unused links stop working.",
   "planResendNote": "Resending the approval email from this page unlocks after you upgrade (Settings → Pricing).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Rejection email sent.",

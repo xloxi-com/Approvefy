@@ -2247,6 +2247,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                     admin!,
                                     shop,
                                     String(approvedRow.customerId),
+                                    { registrationStatus: "approved" },
                                 );
                             }
                         }
@@ -2259,8 +2260,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 })());
             }
             successMessage = classicCustomerAccounts
-                ? "Thank you for registering! Your account is approved. Check your email to activate your Shopify account and set a password, then log in."
+                ? "Thank you for registering! Your account is approved. Check your email, select Activate Account & Set Password, then log in with the password you create."
                 : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
+        } else if (classicCustomerAccounts) {
+            const pendingCopy = successMessage.trim();
+            const stockPending =
+                !pendingCopy ||
+                /pending approval/i.test(pendingCopy) ||
+                /under review/i.test(pendingCopy) ||
+                /you will receive an email/i.test(pendingCopy);
+            if (stockPending) {
+                successMessage =
+                    "Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.";
+            }
         }
 
         const safeRedirect = sanitizeRegistrationRedirectForResponse(afterSubmit, redirectUrl);

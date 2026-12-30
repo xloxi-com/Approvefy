@@ -265,7 +265,9 @@ export async function sendCustomizerTestEmail(
   toEmail: string,
   casDraft: Record<string, unknown>,
   brand: Awaited<ReturnType<typeof fetchStoreBrandSnapshot>>,
+  opts?: { classicActivation?: boolean },
 ): Promise<{ ok: boolean; error?: string; renderOnly?: boolean }> {
+  const classicActivation = opts?.classicActivation === true && kind === "approval";
   const sampleVars = {
     email: "customer@example.com",
     shopName: brand.shopName || "Northwind",
@@ -275,7 +277,7 @@ export async function sendCustomizerTestEmail(
     customerFirstName: "Alex",
     customerEmail: "customer@example.com",
     currentYear: String(new Date().getFullYear()),
-    activationUrl: "https://example.com/account/activate",
+    ...(classicActivation ? { activationUrl: "https://example.com/account/activate" } : {}),
   };
 
   if (!isValidTestRecipient(toEmail)) {
@@ -286,6 +288,7 @@ export async function sendCustomizerTestEmail(
     try {
       await buildOutboundEmailPayload(kind, casDraft, null, brand, sampleVars, {
         logPrefix: "[Email test render]",
+        classicActivation,
       });
     } catch (err) {
       return {
@@ -321,7 +324,10 @@ export async function sendCustomizerTestEmail(
     template,
     brand,
     sampleVars,
-    { logPrefix: kind === "approval" ? "[Approval Email Test]" : "[Rejection Email Test]" },
+    {
+      logPrefix: kind === "approval" ? "[Approval Email Test]" : "[Rejection Email Test]",
+      classicActivation,
+    },
   );
 
   const result = await withEmailSendTimeout(

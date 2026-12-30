@@ -18,6 +18,8 @@ export type BuildOutboundEmailOptions = {
   locale?: string | null;
   /** Merchant default storefront language. */
   defaultLanguage?: string | null;
+  /** Classic shops: uncustomized approval CTA becomes Activate Account & Set Password. */
+  classicActivation?: boolean;
 };
 
 function applyLiquidToModel(
@@ -70,8 +72,11 @@ export async function buildOutboundEmailPayload(
     opts?.locale,
     opts?.defaultLanguage,
   );
+  const classicActivation =
+    opts?.classicActivation === true || Boolean((opts?.activationUrlFallback || vars.activationUrl || "").trim());
   const base = resolveEmailRenderModel(kind, localizedCas, template, brand, {
     locale: opts?.locale || opts?.defaultLanguage,
+    classicActivation: kind === "approval" && classicActivation,
   });
   let model = applyLiquidToModel(base, vars, opts);
 

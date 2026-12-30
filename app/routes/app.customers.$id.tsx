@@ -31,6 +31,8 @@ import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
 import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { isClassicCustomerAccounts } from "../lib/storefront-auth";
 import {
   describeApprovalStatusForAdmin,
   readWorkflowMeta,
@@ -142,6 +144,7 @@ type LoaderData =
       customDataLabels: Record<string, string>;
       registrationLayout: RegistrationDetailLayoutItem[];
       merchantPlan: MerchantPlanId;
+      classicCustomerAccounts: boolean;
       isCompanyRegistration: boolean;
       paymentTermsOptions: { label: string; value: string }[];
       b2bCompanySettings: ReturnType<typeof readB2bCompanyAdminSettings> | null;
@@ -494,9 +497,10 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const id = decodeURIComponent(rawId);
 
   try {
-    const [details, merchantPlan] = await Promise.all([
+    const [details, merchantPlan, customerAccountsVersion] = await Promise.all([
       getRegistrationDetails(id, shop),
       resolveMerchantPlanForAdmin(admin, shop),
+      resolveStorefrontCustomerAccountsVersion(admin, shop),
     ]);
     if (!details) {
       await appendPersonalDataAccessLog({
@@ -572,6 +576,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       customDataLabels: resolvedCustomDataLabels,
       registrationLayout: resolvedRegistrationLayout,
       merchantPlan,
+      classicCustomerAccounts: isClassicCustomerAccounts(customerAccountsVersion),
       isCompanyRegistration,
       paymentTermsOptions,
       b2bCompanySettings,
@@ -642,6 +647,13 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     }
 
     if (intent === "resendApproval") {
+      if (String(currentRegistration.status || "").toLowerCase() !== "approved") {
+        return {
+          success: false,
+          errorKey: "couldNotSendApproval" as const,
+          resendApproval: true,
+        };
+      }
       const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
       if (!planAllowsResendApprovalEmail(merchantPlan)) {
         return {
@@ -953,7 +965,9 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
             const customerGid =
               approvedShopifyCustomerId || currentRegistration.customerId || "";
             if (!emailed.sent && customerGid) {
-              await inviteClassicCustomerIfNotEnabled(admin, shop, String(customerGid));
+              await inviteClassicCustomerIfNotEnabled(admin, shop, String(customerGid), {
+                registrationStatus: "approved",
+              });
             }
           })
           .catch((err) => console.error("[Approve] Email send failed:", err));
@@ -2585,8 +2599,11 @@ export default function CustomerDetailPage() {
                           disabled={!planAllowsResend || fetcher.state !== "idle" || isActionLocked}
                           loading={isResendingApproval}
                         >
-                          {cdUi.resendApprovalEmail}
+                          {data.classicCustomerAccounts ? cdUi.resendActivationLink : cdUi.resendApprovalEmail}
                         </s-button>
+                        {data.classicCustomerAccounts ? (
+                          <s-paragraph color="subdued">{cdUi.resendActivationHelp}</s-paragraph>
+                        ) : null}
                         {!planAllowsResend ? (
                           <s-paragraph color="subdued">
                             <s-text type="strong">

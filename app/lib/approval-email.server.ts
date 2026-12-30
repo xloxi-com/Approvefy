@@ -102,6 +102,7 @@ export async function sendApprovalEmail(
         logPrefix: "[Approval Email]",
         locale,
         defaultLanguage,
+        classicActivation: Boolean((opts?.activationUrl ?? "").trim()),
       },
     );
 

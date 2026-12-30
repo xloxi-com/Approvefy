@@ -14,6 +14,7 @@ type Props = {
   shopDisplayName?: string;
   storeDomain?: string;
   includeActivation?: boolean;
+  classicActivation?: boolean;
   locale?: string | null;
   defaultLanguage?: string | null;
   title?: string;
@@ -78,6 +79,7 @@ export function EmailLivePreview({
   shopDisplayName = "Store",
   storeDomain,
   includeActivation,
+  classicActivation = false,
   locale = null,
   defaultLanguage = "en",
   title = "Email preview",
@@ -92,6 +94,7 @@ export function EmailLivePreview({
       modelOverride ??
       resolveEmailRenderModel(kind, localized, null, brand ?? null, {
         locale: locale || defaultLanguage,
+        classicActivation: classicActivation && kind === "approval",
       });
     const custom = base.bodyMode === "customHtml";
     const rendered = renderEmailHtml(
@@ -105,6 +108,7 @@ export function EmailLivePreview({
     brand,
     casDraft,
     defaultLanguage,
+    classicActivation,
     includeActivation,
     kind,
     locale,

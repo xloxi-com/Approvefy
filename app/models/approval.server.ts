@@ -1753,6 +1753,7 @@ export async function approveCustomer(
         !companyResult.notificationHandled && companyResult.customerGid
           ? await resolveClassicCustomerActivation(admin, companyResult.customerGid, {
               shop: normalizedShopDomain,
+              registrationStatus: "approved",
             })
           : { activationUrl: null };
       await emitApprovedFlow({
@@ -1938,6 +1939,7 @@ export async function approveCustomer(
       try {
         const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
           shop: normalizedShopDomain,
+          registrationStatus: "approved",
         });
         activationUrl = activation.activationUrl;
       } catch (e) {
@@ -2086,6 +2088,7 @@ export async function approveCustomer(
         !companyResult.notificationHandled && linkedCompanyGid
           ? await resolveClassicCustomerActivation(admin, linkedCompanyGid, {
               shop: normalizedShopDomain,
+              registrationStatus: "approved",
             })
           : { activationUrl: null };
       return {
@@ -2145,6 +2148,7 @@ export async function approveCustomer(
   try {
     const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
       shop: normalizedShopDomain,
+      registrationStatus: "approved",
     });
     activationUrl = activation.activationUrl;
   } catch (e) {
