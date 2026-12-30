@@ -26,8 +26,9 @@ const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 /** Raised for appearance parity card-layout sync + theme CSS refresh helpers. */
 /** Raised for the storefront registration state controller and identity-safe revalidation. */
 /** Raised for the environment-aware App Proxy base resolver. */
+/** Raised for register-page visibility reconcile so a form stays on screen until a replacement exists. */
 const JS_RAW_CEILING = 195_000;
-const JS_GZIP_CEILING = 54_650;
+const JS_GZIP_CEILING = 55_350;
 /** Raised for appearance accent/focus/border-width token wiring in base CSS. */
 const CSS_RAW_CEILING = 51_000;
 

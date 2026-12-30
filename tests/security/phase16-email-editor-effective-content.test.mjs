@@ -152,8 +152,10 @@ test("storefront assets unchanged", () => {
   // +419 B: Liquid-first forms mount the Log in / Sign up tabs around the server-rendered form (180,190 B; 54,748 B gzip).
   // Guest submit state lifecycle, auth tabs and upload accessibility.
   // +428 B: field labels linked to their controls (label for / input id) for screen readers.
-  assert.equal(js.length, 179828);
+  // Register-page visibility reconcile keeps a form visible until a replacement is on screen.
+  assert.equal(js.length, 182701);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
-  assert.equal(css.length, 49060);
-  assert.equal(zlib.gzipSync(js).length, 54791);
+  // Native register hide now requires a visible page-level form or a non-hidden section block.
+  assert.equal(css.length, 49284);
+  assert.equal(zlib.gzipSync(js).length, 55492);
 });
