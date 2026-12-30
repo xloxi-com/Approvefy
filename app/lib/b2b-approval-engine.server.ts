@@ -22,6 +22,10 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
+  inviteClassicCustomerIfNotEnabled,
+  resolveClassicCustomerActivation,
+} from "./classic-account-activation.server";
+import {
   advanceFencedApprovalOperation,
   claimApprovalOperationLease,
   getB2bAccessSettingsForShop,
@@ -1049,6 +1053,7 @@ export async function dispatchRegistrationNotification(
       status: true,
       approvalState: true,
       customData: true,
+      customerId: true,
     },
   });
   if (!reg) {
@@ -1118,6 +1123,15 @@ export async function dispatchRegistrationNotification(
   const registrationLanguage =
     typeof customData.language === "string" ? customData.language.trim() : "";
 
+  let activationUrl = input.activationUrl ?? null;
+  if (input.kind === "approval" && !activationUrl && reg.customerId) {
+    const activation = await resolveClassicCustomerActivation(admin, String(reg.customerId), {
+      shop,
+      sendInviteIfActivationUnavailable: true,
+    });
+    activationUrl = activation.activationUrl;
+  }
+
   let result: { sent: boolean; reason?: string };
   try {
     result =
@@ -1128,7 +1142,7 @@ export async function dispatchRegistrationNotification(
             firstName: reg.firstName?.trim() || "Customer",
             shopName,
             shopEmail,
-            activationUrl: input.activationUrl,
+            activationUrl,
             locale: registrationLanguage || null,
           })
         : await adapter.sendRejection({
@@ -1154,6 +1168,15 @@ export async function dispatchRegistrationNotification(
     deliveryStatus = "suppressed";
   } else if (lowerReason.includes("disabled in settings")) {
     deliveryStatus = "disabled";
+  }
+
+  if (
+    input.kind === "approval" &&
+    !result.sent &&
+    deliveryStatus !== "suppressed" &&
+    reg.customerId
+  ) {
+    await inviteClassicCustomerIfNotEnabled(admin, shop, String(reg.customerId));
   }
 
   const nowIso = new Date().toISOString();

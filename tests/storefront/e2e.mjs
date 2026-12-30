@@ -206,14 +206,14 @@ const STATE_JS = `(() => ({
   path: location.pathname,
   modal: !!document.getElementById('approvefy-checkout-block-modal'),
   accountHref: (document.getElementById('header-account-link') || {}).getAttribute ? document.getElementById('header-account-link').getAttribute('href') : null,
-  formRendered: !!document.querySelector('#custom-registration-form'),
+  formRendered: !!document.querySelector('#custom-registration-form, [id^="custom-registration-form-"]'),
   formPresent: !!document.querySelector('.custom-registration-form-el'),
   statusPanels: document.querySelectorAll('.approvefy-status-panel').length,
-  formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea').length,
-  unlabeledInputs: [...document.querySelectorAll('#custom-registration-form .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), #custom-registration-form .custom-form-field textarea')]
+  formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea, [id^="custom-registration-form-"] input:not([type=hidden]), [id^="custom-registration-form-"] select, [id^="custom-registration-form-"] textarea').length,
+  unlabeledInputs: [...document.querySelectorAll('#custom-registration-form .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), #custom-registration-form .custom-form-field textarea, [id^="custom-registration-form-"] .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), [id^="custom-registration-form-"] .custom-form-field textarea')]
     .filter((el) => el.getBoundingClientRect().width > 0 && !el.closest('label') && !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby'))
     .map((el) => el.name || el.type),
-  container: !!document.querySelector('#custom-registration-container'),
+  container: !!document.querySelector('#custom-registration-container, [id^="custom-registration-container-"]'),
   visibleCustomForm: (() => {
     const page = document.querySelector('#custom-registration-container');
     const block = document.querySelector('[data-approvefy-registration-block]');
@@ -440,8 +440,8 @@ const EXPECT = {
   "block on custom page / guest": (s) => s.state.formRendered && s.state.formInputs > 0,
   "block on custom page / form disabled": (s) => !s.state.regScriptRan && !s.state.formRendered,
   "account register / guest": (s) => s.state.path === "/account/register" && s.state.container && s.state.visibleCustomForm && !s.state.nativeRegisterVisible,
-  "account register with block / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible,
-  "account register with block liquid-first / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible,
+  "account register with block / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible && !s.state.hiddenRegisterBlock,
+  "account register with block liquid-first / guest": (s) => s.state.path === "/account/register" && s.state.visibleCustomForm && s.state.container && !s.state.nativeRegisterVisible && !s.state.hiddenRegisterBlock && s.state.liquidRendered,
   "account register native fallback / guest": (s) => s.state.path === "/account/register" && s.state.nativeRegisterVisible && !s.state.visibleCustomForm,
   // `enable_custom_registration | default: true` turns `false` into `true` in Liquid, so the block's
   // "turn on" notice never shows; the observable contract is only that the form runtime stays off.

@@ -242,13 +242,14 @@ test("storefront assets unchanged by branding UI work", () => {
   // Classic password hydration waits for customerAuth and keeps the configured field.
   // CTI field group no longer injects duplicate section headings.
   // Phone country list uses padded items instead of the native select popup.
-  assert.equal(js.length, 186692);
+  // Register page enhances the Liquid block form in place instead of rebuilding it.
+  assert.equal(js.length, 186823);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
   // Phone country list padding.
   assert.equal(css.length, 50266);
-  assert.equal(zlib.gzipSync(js).length, 56413);
+  assert.equal(zlib.gzipSync(js).length, 56431);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

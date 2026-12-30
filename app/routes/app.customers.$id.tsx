@@ -30,6 +30,7 @@ import {
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
+import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
 import {
   describeApprovalStatusForAdmin,
   readWorkflowMeta,
@@ -942,14 +943,19 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
         const customerFirstName =
           (formData.get("firstName") as string)?.trim() || currentRegistration.firstName?.trim() || "Customer";
         getShopNameAndEmail(admin, shop)
-          .then(({ shopName, shopEmail }) =>
-            sendApprovalEmail(shop, toEmail, {
+          .then(async ({ shopName, shopEmail }) => {
+            const emailed = await sendApprovalEmail(shop, toEmail, {
               shopName,
               shopEmail,
               customerFirstName,
               activationUrl: approvalActivationUrl ?? undefined,
-            })
-          )
+            });
+            const customerGid =
+              approvedShopifyCustomerId || currentRegistration.customerId || "";
+            if (!emailed.sent && customerGid) {
+              await inviteClassicCustomerIfNotEnabled(admin, shop, String(customerGid));
+            }
+          })
           .catch((err) => console.error("[Approve] Email send failed:", err));
       }
     }

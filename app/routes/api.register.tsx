@@ -61,6 +61,7 @@ import {
     type ClaimableIntent,
 } from "../lib/upload-intent.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
+import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sanitizeRegistrationRedirectForResponse } from "../lib/safe-registration-redirect";
 import {
@@ -2228,12 +2229,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 scheduleBackgroundTask((async () => {
                     try {
                         const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
-                        await sendApprovalEmail(shop, email.trim(), {
+                        const emailed = await sendApprovalEmail(shop, email.trim(), {
                             shopName,
                             shopEmail,
                             customerFirstName: firstName?.trim() || "Customer",
                             activationUrl: activationUrl ?? undefined,
                         });
+                        if (!emailed.sent && allowRegistrationPassword) {
+                            const approvedRow = await prisma.registration.findUnique({
+                                where: { id: registration.id },
+                                select: { customerId: true },
+                            });
+                            if (approvedRow?.customerId) {
+                                await inviteClassicCustomerIfNotEnabled(
+                                    admin!,
+                                    shop,
+                                    String(approvedRow.customerId),
+                                );
+                            }
+                        }
                     } catch (emailErr) {
                         console.error(
                             "Auto-approval: customer approved but approval email failed (non-fatal):",
@@ -2242,8 +2256,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     }
                 })());
             }
-            successMessage =
-                "Thank you for registering! Your account is ready. You can log in and start browsing and ordering products.";
+            successMessage = allowRegistrationPassword
+                ? "Thank you for registering! Your account is approved. Check your email to activate your Shopify account and set a password, then log in."
+                : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
         }
 
         const safeRedirect = sanitizeRegistrationRedirectForResponse(afterSubmit, redirectUrl);

@@ -353,7 +353,7 @@ async function renderPage(pathname, scenario) {
   (function () {
     function mark(name) { if (!(name in window.__harness.marks)) window.__harness.marks[name] = Math.round(performance.now()); }
     new MutationObserver(function () {
-      if (document.querySelector('#custom-registration-form')) mark('formRendered');
+      if (document.querySelector('#custom-registration-form, [id^="custom-registration-form-"]')) mark('formRendered');
       if (document.querySelector('.approvefy-embed-required-notice')) mark('blockNotice');
     }).observe(document.documentElement, { childList: true, subtree: true });
     window.__harnessMark = mark;

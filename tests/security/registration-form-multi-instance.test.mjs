@@ -552,10 +552,18 @@ describe("Instance registry lifecycle", () => {
     assert.equal(registry.list()[0].primary, true, "a new primary is elected once the old one is gone");
   });
 
-  test("/account/register keeps a single page-level instance", () => {
+  test("/account/register enhances Registration Form blocks in place", () => {
     const { registry, booted, addBlock } = loadRegistry({ pathname: "/en/account/register" });
-    addBlock("form_a");
-    addBlock("form_b");
+    const b1 = addBlock("form_a");
+    const b2 = addBlock("form_b");
+    registry.mount();
+    registry.mount();
+    assert.equal(booted.length, 2);
+    assert.deepEqual(booted.map((i) => i.root), [b1, b2]);
+  });
+
+  test("/account/register without a block keeps a single page-level instance", () => {
+    const { registry, booted } = loadRegistry({ pathname: "/en/account/register" });
     registry.mount();
     registry.mount();
     assert.equal(booted.length, 1);

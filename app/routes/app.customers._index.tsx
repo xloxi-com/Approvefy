@@ -41,6 +41,7 @@ import { getCustomDataLabelsForShopWithAdmin } from "../lib/form-config-labels.s
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
+import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
 import {
   describeApprovalStatusForAdmin,
   sanitizeDiagnosticMessage,
@@ -629,12 +630,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           getCustomerNotificationRecipient(admin, shopForEmail, id)
             .then(async (recipient) => {
               if (!recipient.email) return;
-              return sendApprovalEmail(shopForEmail, recipient.email, {
+              const emailed = await sendApprovalEmail(shopForEmail, recipient.email, {
                 shopName,
                 shopEmail,
                 customerFirstName: recipient.firstName ?? undefined,
                 activationUrl: activationUrl ?? undefined,
               });
+              if (!emailed.sent && approveRes.shopifyCustomerId) {
+                await inviteClassicCustomerIfNotEnabled(
+                  admin,
+                  shopForEmail,
+                  String(approveRes.shopifyCustomerId),
+                );
+              }
             })
             .catch((err) => console.error("[Approve] Email send failed:", err));
         }

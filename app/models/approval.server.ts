@@ -57,6 +57,7 @@ import {
   executeRejectionOrRevocation,
   reconcileCompanyRegistration,
 } from "../lib/b2b-approval-engine.server";
+import { resolveClassicCustomerActivation } from "../lib/classic-account-activation.server";
 import type { AuditActorType } from "../lib/approval-audit.server";
 import { getValidOfflineAccessTokenForShop } from "../lib/offline-admin.server";
 
@@ -1744,8 +1745,16 @@ export async function approveCustomer(
           companyResolution: opts?.companyResolution,
         },
       );
-      // Phase 07: Deprecated REST PUT /customers/{id}.json password mutation removed.
-      // Classic customers set passwords directly via Shopify's account activation / login flow.
+      // Phase 07: Admin GraphQL customerCreate cannot set a password.
+      // Classic customers activate the Shopify account, then use native login.
+      // Do not regenerate after the company engine already emailed an activation URL:
+      // Shopify invalidates the previous URL when a new one is generated.
+      const companyActivation =
+        !companyResult.notificationHandled && companyResult.customerGid
+          ? await resolveClassicCustomerActivation(admin, companyResult.customerGid, {
+              shop: normalizedShopDomain,
+            })
+          : { activationUrl: null };
       await emitApprovedFlow({
         registrationId,
         previousStatus: reg.status,
@@ -1758,6 +1767,7 @@ export async function approveCustomer(
         customerGid: companyResult.customerGid,
       });
       return {
+        activationUrl: companyActivation.activationUrl,
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
         shopifyCustomerId: companyResult.customerGid,
@@ -1924,20 +1934,12 @@ export async function approveCustomer(
         shopifyCustomerId = createResult.customer.id;
       }
 
-      // Generate activation URL so customer can set their password
+      // Generate activation URL so the customer can set a Shopify password.
       try {
-        const activationRes = await admin.graphql(
-          `#graphql
-          mutation generateActivation($customerId: ID!) {
-            customerGenerateAccountActivationUrl(customerId: $customerId) {
-              accountActivationUrl
-              userErrors { field message }
-            }
-          }`,
-          { variables: { customerId: shopifyCustomerId } }
-        );
-        const activationData = await activationRes.json();
-        activationUrl = activationData.data?.customerGenerateAccountActivationUrl?.accountActivationUrl || null;
+        const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
+          shop: normalizedShopDomain,
+        });
+        activationUrl = activation.activationUrl;
       } catch (e) {
         console.error("Could not generate activation URL:", e);
       }
@@ -2079,10 +2081,18 @@ export async function approveCustomer(
         registrationId: linkedReg.id,
         customerGid: companyResult.customerGid ?? shopifyCustomerId,
       });
+      const linkedCompanyGid = companyResult.customerGid ?? shopifyCustomerId;
+      const linkedCompanyActivation =
+        !companyResult.notificationHandled && linkedCompanyGid
+          ? await resolveClassicCustomerActivation(admin, linkedCompanyGid, {
+              shop: normalizedShopDomain,
+            })
+          : { activationUrl: null };
       return {
+        activationUrl: linkedCompanyActivation.activationUrl,
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
-        shopifyCustomerId: companyResult.customerGid ?? shopifyCustomerId,
+        shopifyCustomerId: linkedCompanyGid,
         shopifyCompanyContactId: companyResult.companyContactGid,
         operationId: companyResult.operationId,
         approvalState: companyResult.approvalState,
@@ -2133,19 +2143,10 @@ export async function approveCustomer(
 
   let activationUrl: string | null = null;
   try {
-    const activationRes = await admin.graphql(
-      `#graphql
-      mutation generateActivation($customerId: ID!) {
-        customerGenerateAccountActivationUrl(customerId: $customerId) {
-          accountActivationUrl
-          userErrors { field message }
-        }
-      }`,
-      { variables: { customerId: shopifyCustomerId } }
-    );
-    const activationData = await activationRes.json();
-    activationUrl =
-      activationData.data?.customerGenerateAccountActivationUrl?.accountActivationUrl || null;
+    const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
+      shop: normalizedShopDomain,
+    });
+    activationUrl = activation.activationUrl;
   } catch (e) {
     console.warn("Could not generate activation URL for existing customer:", e);
   }

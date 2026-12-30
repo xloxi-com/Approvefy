@@ -75,9 +75,14 @@ export async function buildOutboundEmailPayload(
   });
   let model = applyLiquidToModel(base, vars, opts);
 
-  if (kind === "approval" && model.showCta && model.buttonText.trim() && !model.buttonUrl.trim()) {
-    const shopUrl = vars.shopUrl?.trim() || "";
-    if (shopUrl) model = { ...model, buttonUrl: `${shopUrl}/account` };
+  if (kind === "approval" && model.showCta && model.buttonText.trim()) {
+    const activationUrl = (opts?.activationUrlFallback || vars.activationUrl || "").trim();
+    if (activationUrl) {
+      model = { ...model, buttonUrl: activationUrl };
+    } else if (!model.buttonUrl.trim()) {
+      const shopUrl = vars.shopUrl?.trim() || "";
+      if (shopUrl) model = { ...model, buttonUrl: `${shopUrl}/account` };
+    }
   }
 
   const logoUrl = await resolveLogoUrlForEmail(

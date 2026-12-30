@@ -4266,17 +4266,20 @@
     if (initSeq !== approvefyInitSeq) return;
     var inlineRoot = document.querySelector('[data-approvefy-registration-block]');
     var isRegisterPage = isAccountRegisterPagePath();
-    var isInline = !!(inlineRoot && !isRegisterPage);
+    // Keep the Liquid-rendered block form on /account/register so JS does not
+    // replace first paint with a second page-level form.
+    var isInline = !!inlineRoot;
     var onDedicatedRegistrationPage = isDedicatedRegistrationPagePath(null);
     // Block-suffixed Liquid IDs (custom-registration-container-<blockId>) must still
     // qualify as liquid-first — exact #custom-registration-container misses first paint.
-    var liquidContainer = isRegisterPage
-      ? (function () {
-          var pageLevel = getPageLevelRegistrationContainer();
-          return pageLevel && pageLevel.getAttribute('data-approvefy-liquid-rendered') === '1' ? pageLevel : null;
-        })()
-      : (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
+    var liquidContainer = (function () {
+      if (isRegisterPage) {
+        var pageLevel = getPageLevelRegistrationContainer();
+        if (pageLevel && pageLevel.getAttribute('data-approvefy-liquid-rendered') === '1') return pageLevel;
+      }
+      return (inlineRoot && inlineRoot.querySelector('[data-approvefy-liquid-rendered="1"]')) ||
         document.querySelector('[data-approvefy-liquid-rendered="1"]');
+    })();
     var liquidSnapshot =
       liquidContainer || isRegisterPage ? readLiquidStorefrontSnapshot() : null;
     var selectedFormId = readEmbedFormId();
@@ -4373,11 +4376,11 @@
       }
     } else if (
       isRegisterPage &&
+      !inlineRoot &&
       liquidSnapshot &&
       (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
     ) {
-      // Register page blocks are duplicates of the page-level form. Use the snapshot for
-      // page-level markup instead of enhancing the hidden/duplicate block HTML.
+      // Page-level fallback: no Registration Form block is on the theme.
       config = configFromLiquidSnapshot(liquidSnapshot);
       if (config) {
         hasConfig = Array.isArray(config.fields) && config.fields.length > 0;
@@ -5074,10 +5077,18 @@
       if (status === 'approved' || status === 'guest_auto_approved') {
         if (successOverride && isPendingLifecycleMessage(successOverride)) successOverride = '';
         var isGuestAuto = status === 'guest_auto_approved';
+        var classicActivation =
+          !!(config && config.customerAuth && config.customerAuth.collectRegistrationPassword === true);
         return mkStatusPres(
           status,
           resolveStatusLine('approvedAccountHeading', 'Your account is approved', []),
-          resolveStatusLine('approvedAccountMessage', 'Your registration has been approved. You can now access your customer account.', []),
+          resolveStatusLine(
+            'approvedAccountMessage',
+            classicActivation
+              ? 'Your registration has been approved. Check your email to activate your Shopify account and set a password, then log in.'
+              : 'Your registration has been approved. You can now access your customer account.',
+            [],
+          ),
           isGuestAuto ? shopifyLoginHref : storefrontCustomerAccountHref(),
           isGuestAuto ? resolveStatusLine('logInTab', 'Log in', []) : resolveStatusLine('myAccount', 'My account', []),
           true
@@ -8095,8 +8106,9 @@
   function mountApprovefyRegistrationInstances() {
     pruneApprovefyInstances(null);
     var blocks = Array.prototype.slice.call(document.querySelectorAll('[data-approvefy-registration-block]'));
-    // /account/register: the app embed renders one page-level form and hides section blocks.
-    if (approvefyIsAccountRegisterPath() || !blocks.length) {
+    // /account/register: enhance the Liquid block form in place when it exists.
+    // Fall back to one page-level instance only when the theme has no Registration Form block.
+    if (!blocks.length) {
       if (!approvefyInstances.length) bootApprovefyInstance(null);
       return { booted: 1, failed: 0 };
     }
@@ -8142,12 +8154,6 @@
     document.addEventListener('shopify:section:load', function (ev) {
       var section = ev && ev.target;
       if (!section || !section.querySelector || !section.querySelector('[data-approvefy-registration-block]')) return;
-      if (approvefyIsAccountRegisterPath()) {
-        approvefyInstances.forEach(function (inst) {
-          if (!inst.root) inst.reinit();
-        });
-        return;
-      }
       mountApprovefyRegistrationInstances();
     });
     if (isShopifyDesignModeEarly() && typeof MutationObserver === 'function') {
