@@ -1570,6 +1570,13 @@
         pendingRegistrationScreenTitle: (snap.messages && snap.messages.pendingTitle) || '',
         pendingRegistrationScreenMessage: (snap.messages && snap.messages.pendingMessage) || '',
       },
+      customerAuth:
+        snap.customerAuth && typeof snap.customerAuth === 'object'
+          ? {
+              accountVersion: snap.customerAuth.accountVersion || '',
+              collectRegistrationPassword: snap.customerAuth.collectRegistrationPassword === true,
+            }
+          : undefined,
       __fromLiquidSnapshot: true,
       __snapshotRevision: snap.revision,
     };
@@ -3063,7 +3070,16 @@
       }
       return String(auth.accountVersion || '').toLowerCase() === 'classic';
     }
-    return collectRegistrationPasswordFlag === true;
+    if (collectRegistrationPasswordFlag === true) return true;
+    // Classic Liquid snapshots published before customerAuth was included still
+    // carry the merchant password field. New Customer Accounts snapshots omit it.
+    var fields = cfgObj && Array.isArray(cfgObj.fields) ? cfgObj.fields : null;
+    if (fields) {
+      for (var i = 0; i < fields.length; i++) {
+        if (fields[i] && String(fields[i].type || '').toLowerCase() === 'password') return true;
+      }
+    }
+    return false;
   }
 
   function rememberCollectRegistrationPassword(cfgObj) {
@@ -4393,7 +4409,23 @@
         networkConfig = await configPromise;
         if (initSeq !== approvefyInitSeq) return;
       } else if (liquidFirstMode || (isRegisterPage && config && hasConfig && !cfg.customerLoggedIn)) {
-        if (cachedConfig && typeof cachedConfig === 'object') {
+        var snapshotHasAuth = !!(config && config.customerAuth && typeof config.customerAuth.collectRegistrationPassword === 'boolean');
+        if (cachedConfig && typeof cachedConfig === 'object' && cachedConfig.customerAuth) {
+          networkConfig = cachedConfig;
+          if (!isShopifyDesignMode()) {
+            reconcileCachedConfigWithNetwork(cachedConfig, initSeq);
+          }
+        } else if (!snapshotHasAuth && configPromise) {
+          // Snapshot-first guests rebuild the form (CTI / register page). Wait for
+          // live customerAuth so Classic shops keep the configured password field.
+          try {
+            networkConfig = await configPromise;
+            if (initSeq !== approvefyInitSeq) return;
+          } catch (guestCfgErr) {
+            void guestCfgErr;
+            if (cachedConfig && typeof cachedConfig === 'object') networkConfig = cachedConfig;
+          }
+        } else if (cachedConfig && typeof cachedConfig === 'object') {
           networkConfig = cachedConfig;
           if (!isShopifyDesignMode()) {
             reconcileCachedConfigWithNetwork(cachedConfig, initSeq);

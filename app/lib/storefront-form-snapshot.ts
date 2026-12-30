@@ -164,6 +164,15 @@ export type PublicStorefrontFormSnapshot = {
   };
   showAuthTabs: boolean;
   shopCountryCode?: string;
+  /**
+   * Public Classic vs New Customer Accounts password policy.
+   * Liquid/JS use this so Classic shops keep a configured password field
+   * after storefront hydration. Never includes password values.
+   */
+  customerAuth?: {
+    accountVersion: "classic" | "new" | "disabled" | "unknown";
+    collectRegistrationPassword: boolean;
+  };
 };
 
 export type BuildSnapshotInput = {
@@ -194,6 +203,8 @@ export type BuildSnapshotInput = {
    * Defaults to true only when omitted (Classic / legacy callers).
    */
   collectRegistrationPassword?: boolean;
+  /** Confirmed Shopify customer account version for the public snapshot. */
+  accountVersion?: "classic" | "new" | "disabled" | "unknown";
 };
 
 function detectBuiltinSubmit(text: string, packs: Record<string, Record<string, string>>): boolean {
@@ -475,6 +486,18 @@ export function buildPublicStorefrontFormSnapshot(
       successMessage: str(input.messages?.successMessage, 2000),
     },
     showAuthTabs: input.showAuthTabs === true,
+    customerAuth: {
+      accountVersion:
+        input.accountVersion === "classic" ||
+        input.accountVersion === "new" ||
+        input.accountVersion === "disabled" ||
+        input.accountVersion === "unknown"
+          ? input.accountVersion
+          : collectPassword
+            ? "classic"
+            : "new",
+      collectRegistrationPassword: collectPassword,
+    },
   };
   if (input.shopCountryCode) {
     snapshot.shopCountryCode = str(input.shopCountryCode, 8).toUpperCase();
@@ -536,8 +559,13 @@ export function assertSnapshotHasNoSecrets(snapshot: PublicStorefrontFormSnapsho
       return;
     }
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      if (SECRET_KEY_RE.test(k) && k.toLowerCase() !== "password") {
-        // type:"password" is allowed as a field type marker; no value stored.
+      const keyLower = k.toLowerCase();
+      if (
+        SECRET_KEY_RE.test(k) &&
+        keyLower !== "password" &&
+        keyLower !== "collectregistrationpassword"
+      ) {
+        // type:"password" and collectRegistrationPassword are public policy markers; no value stored.
         hits.push(`${path}.${k}`);
       }
       walk(v, `${path}.${k}`);

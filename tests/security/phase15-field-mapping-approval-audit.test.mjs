@@ -77,6 +77,7 @@ test("snapshot omits password when collectRegistrationPassword is false (NCA)", 
   const types = built.snapshot.fields.map((f) => f.type);
   assert.ok(!types.includes("password"), "password must be omitted for NCA");
   assert.ok(types.includes("email"));
+  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, false);
 });
 
 test("snapshot keeps password enabled for Classic when collectRegistrationPassword true", () => {
@@ -87,6 +88,8 @@ test("snapshot keeps password enabled for Classic when collectRegistrationPasswo
   const pw = built.snapshot.fields.find((f) => f.type === "password");
   assert.ok(pw);
   assert.equal(pw.enabled, true);
+  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, true);
+  assert.equal(built.snapshot.customerAuth?.accountVersion, "classic");
 });
 
 test("snapshot publisher wires account-version password policy", () => {

@@ -474,6 +474,7 @@ export async function publishStorefrontFormSnapshot(
     },
     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
     collectRegistrationPassword,
+    accountVersion,
   });
 
   if ("error" in built) {

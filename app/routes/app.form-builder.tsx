@@ -35,7 +35,7 @@ import { COUNTRY_DIAL_BY_CODE, COUNTRY_ENTRIES, COUNTRY_NAME_BY_CODE } from "../
 import { isProtectedCustomerDataFieldType } from "../lib/protected-customer-data-fields";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
 import { inspectShopB2bCapabilities } from "../lib/shopify-b2b-capabilities.server";
 import {
@@ -1639,7 +1639,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const [settingsRow, merchantPlan, customerAccountsVersion, b2bCaps] = await Promise.all([
         getCachedAppSettings(shop),
         resolveMerchantPlanForAdmin(admin, shop),
-        readPersistedCustomerAccountsVersion(shop),
+        resolveStorefrontCustomerAccountsVersion(admin, shop),
         inspectShopB2bCapabilities(admin, shop).catch(() => ({
             b2bCompaniesAccessible: false,
         })),
@@ -2921,11 +2921,12 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                // Password always shows in preview when present (same as storefront / wholesale).
-                if (normalizeFieldType(f.type) === "password") return true;
+                // Classic preview matches storefront: keep the configured password field.
+                // New Customer Accounts stay passwordless even if a legacy field remains.
+                if (normalizeFieldType(f.type) === "password") return collectRegistrationPassword;
                 return f.enabled !== false;
             }),
-        [fields]
+        [fields, collectRegistrationPassword]
     );
     const previewStepCount = useMemo(() => {
         if (!formSupportsMultiStepSettings(formType)) return 1;
