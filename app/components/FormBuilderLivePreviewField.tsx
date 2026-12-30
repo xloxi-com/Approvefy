@@ -401,6 +401,27 @@ function PreviewCtiDynamicField({
   );
 }
 
+function PreviewCtiTextField({
+  label,
+  required,
+  placeholder,
+  theme,
+  className,
+}: {
+  label: string;
+  required?: boolean;
+  placeholder: string;
+  theme: LivePreviewTheme;
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      <FieldLabel label={label} required={required} theme={theme} />
+      <input type="text" placeholder={placeholder} style={theme.inputStyle} />
+    </div>
+  );
+}
+
 function PreviewCompanyTaxInformation({
   field,
   shopCountryCode,
@@ -459,70 +480,92 @@ function PreviewCompanyTaxInformation({
     return match?.fields ?? [];
   }, [cfg.countries, country]);
 
+  const heading = field.label || "Company Tax Information";
+
   return (
-    <s-stack gap="base">
-      <s-stack gap="small-200">
-        <s-heading>{field.label || "Company Tax Information"}</s-heading>
-        <HelpText text={field.helpText} theme={theme} />
-      </s-stack>
+    <div
+      className="custom-form-field field-w-100 company-tax-information-block"
+      data-field-type="company_tax_information"
+      data-cti-address-enabled={cfg.address.enabled ? "true" : "false"}
+      data-cti-country-source={cfg.address.countrySource}
+      data-cti-show-company={cfg.showCompany ? "true" : "false"}
+    >
+      <div className="custom-heading-h3" style={{ color: theme.headingColor }}>
+        {heading}
+      </div>
+      <HelpText text={field.helpText} theme={theme} />
 
       {cfg.showCompany ? (
-        <div>
-          <FieldLabel label="Company" required theme={theme} />
-          <input type="text" placeholder="Company" style={theme.inputStyle} />
-        </div>
+        <PreviewCtiTextField
+          className="custom-form-field field-w-100 company-tax-company-field"
+          label="Company"
+          required
+          placeholder="Company"
+          theme={theme}
+        />
       ) : null}
 
       {cfg.address.enabled ? (
-        <s-grid gridTemplateColumns="repeat(12, 1fr)" gap="base">
-          <s-grid-item gridColumn="span 12">
-            <FieldLabel label="Address Line 1" required theme={theme} />
-            <input type="text" placeholder="Address Line 1" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 12">
-            <FieldLabel label="Address Line 2" theme={theme} />
-            <input type="text" placeholder="Address Line 2" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 6">
-            <FieldLabel label="City" required theme={theme} />
-            <input type="text" placeholder="City" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 6">
-            <FieldLabel label="Postal Code" required={!isPostalCodeOptionalForCountry(country, { compositeBlock: true })} theme={theme} />
-            <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
-          </s-grid-item>
-        </s-grid>
+        <div className="company-tax-address-fields form-fields-grid">
+          <PreviewCtiTextField
+            className="custom-form-field field-w-100"
+            label="Address Line 1"
+            required
+            placeholder="Address Line 1"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-100"
+            label="Address Line 2"
+            placeholder="Address Line 2"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-50"
+            label="City"
+            required
+            placeholder="City"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-50"
+            label="Postal Code"
+            required={!isPostalCodeOptionalForCountry(country, { compositeBlock: true })}
+            placeholder="Postal Code"
+            theme={theme}
+          />
+        </div>
       ) : null}
 
-      <div>
-        <FieldLabel label="Country" required theme={theme} />
-        <select
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          style={theme.inputStyle}
-        >
-          <option value="">Select country</option>
-          {selectOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+      <div className="company-tax-country-field">
+        <div className="custom-form-field field-w-100">
+          <FieldLabel label="Country" required theme={theme} />
+          <select
+            className="custom-country-select"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            style={theme.inputStyle}
+          >
+            <option value="">Select country</option>
+            {selectOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {country && matchFields.length > 0 ? (
-        <s-stack gap="base">
-          <s-heading>{field.label || "Company Tax Information"}</s-heading>
+        <div className="company-tax-dynamic-fields" data-cti-dynamic="true">
           {matchFields.map((f) => (
             <PreviewCtiDynamicField key={f.id || f.key || f.label} field={f} theme={theme} />
           ))}
-        </s-stack>
+        </div>
       ) : country && configuredCodes.length > 0 ? (
-        <s-paragraph color="subdued">
-          No tax fields configured for this country.
-        </s-paragraph>
+        <p className="custom-help-text">No tax fields configured for this country.</p>
       ) : null}
-    </s-stack>
+    </div>
   );
 }
 
