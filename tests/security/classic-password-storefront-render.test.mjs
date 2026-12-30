@@ -181,6 +181,8 @@ test("Form Builder explains Classic password activation and keeps saved password
   assert.match(src, /if \(normalizeFieldType\(opt\.value\) === "password"\)/);
   assert.match(src, /if \(requestedType === "password"\)/);
   assert.match(src, /const isInactivePasswordField = normalizedFieldType === "password"/);
+  assert.match(src, /<s-badge tone="neutral">Inactive<\/s-badge>/);
+  assert.match(src, /fields\.filter\(\s*\(f\) => normalizeFieldType\(f\.type\) !== "password",\s*\)\.length/);
   assert.match(src, /f\.required && normalizeFieldType\(f\.type\) !== "password"/);
   assert.match(src, /currentType === "password" && \(key === "enabled" \|\| key === "required"\)/);
   assert.match(src, /fields\.map\(\(field: FormField, index: number\)/);

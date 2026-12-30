@@ -284,7 +284,7 @@ function getNativeShopifyDestinationDescription(
         case "phone":
             return "Shopify Customer → phone when valid (invalid values retained securely; not force-written).";
         case "password":
-            return "Customers will set their password after approval.";
+            return null;
         case "company":
             return formType === "company"
                 ? "Shopify Company → name (B2B) and customer address company."
@@ -948,9 +948,11 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 isProtectedCustomerDataFieldType(normalizedFieldType)) && (
                                 <s-badge tone="info">{fbUi.protectedField}</s-badge>
                             )}
-                            {!isShownOnStorefront && (
+                            {isInactivePasswordField ? (
+                                <s-badge tone="neutral">Inactive</s-badge>
+                            ) : !isShownOnStorefront ? (
                                 <s-badge tone="neutral">Hidden</s-badge>
-                            )}
+                            ) : null}
                             {isCompanyTaxInformationType(normalizedFieldType) && (
                                 <s-badge tone="neutral">
                                     {(field.companyTaxInformation?.countries?.length ?? 0) > 0
@@ -1064,35 +1066,35 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 placeholder="Placeholder text for input"
                             />
                         )}
-                        <s-stack direction="inline" gap="base" alignItems="center">
-                            {!isCompanyTaxInformationType(normalizedFieldType) && (
+                        {!isInactivePasswordField && (
+                            <s-stack direction="inline" gap="base" alignItems="center">
+                                {!isCompanyTaxInformationType(normalizedFieldType) && (
+                                    <s-checkbox
+                                        label={fbUi.required}
+                                        checked={field.required}
+                                        onChange={(e) =>
+                                            onUpdate(index, "required", readCheckboxChecked(e))
+                                        }
+                                        disabled={
+                                            (field.type || "").toLowerCase() === "heading" ||
+                                            isRequiredLocked
+                                        }
+                                        details={
+                                            isRequiredLocked
+                                                ? "Email is required for customer creation."
+                                                : undefined
+                                        }
+                                    />
+                                )}
                                 <s-checkbox
-                                    label={fbUi.required}
-                                    checked={isInactivePasswordField ? false : field.required}
+                                    label={fbUi.showField}
+                                    checked={isShownOnStorefront}
                                     onChange={(e) =>
-                                        onUpdate(index, "required", readCheckboxChecked(e))
-                                    }
-                                    disabled={
-                                        (field.type || "").toLowerCase() === "heading" ||
-                                        isRequiredLocked ||
-                                        isInactivePasswordField
-                                    }
-                                    details={
-                                        isRequiredLocked
-                                            ? "Email is required for customer creation."
-                                            : undefined
+                                        onUpdate(index, "enabled", readCheckboxChecked(e))
                                     }
                                 />
-                            )}
-                            <s-checkbox
-                                label={fbUi.showField}
-                                checked={isShownOnStorefront}
-                                disabled={isInactivePasswordField}
-                                onChange={(e) =>
-                                    onUpdate(index, "enabled", readCheckboxChecked(e))
-                                }
-                            />
-                        </s-stack>
+                            </s-stack>
+                        )}
 
                         {isInactivePasswordField && (
                             <s-banner tone="info">
@@ -3223,7 +3225,9 @@ export default function FormBuilder() {
         [groupedAddFieldOptions.available],
     );
     const fieldCountSummary = useMemo(() => {
-        const total = fields.length;
+        const total = fields.filter(
+            (f) => normalizeFieldType(f.type) !== "password",
+        ).length;
         const required = fields.filter(
             (f) => f.required && normalizeFieldType(f.type) !== "password",
         ).length;
