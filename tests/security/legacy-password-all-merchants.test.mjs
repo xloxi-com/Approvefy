@@ -258,6 +258,91 @@ test("register API stores the password atomically and never drops it", () => {
   assert.match(src, /storeRegistrationPassword\s*\?\s*"Thank you for registering! Your account is approved/);
 });
 
+const FORM_JS = "extensions-src/registration-form/registration-form.js";
+
+test("older servers reject a guarded password submission instead of dropping it", async () => {
+  const abuse = await loadTsModule("app/lib/registration-abuse.ts");
+  const guard = new Function(`${extractFunctions(FORM_JS, ["guardPasswordSubmission"])}; return guardPasswordSubmission;`)();
+  const trap = abuse.REGISTRATION_HONEYPOT_FIELD;
+  const submit = (fields) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries({ [trap]: "", ...fields })) fd.set(k, v);
+    guard(fd);
+    return fd;
+  };
+  const accepted = (fd) => abuse.evaluateRegistrationHoneypot(fd.get(trap)).ok;
+
+  const guarded = submit({ password: SECRET });
+  assert.equal(guarded.get(trap), workflow.REGISTRATION_PASSWORD_ROLLOUT_GUARD);
+  assert.equal(accepted(guarded), false, "a server without the guard must reject");
+  assert.equal(workflow.consumeRegistrationPasswordRolloutGuard(guarded, trap), true);
+  assert.equal(accepted(guarded), true);
+  assert.equal(guarded.get("password"), SECRET);
+
+  for (const fields of [{}, { password: "" }]) {
+    const plain = submit(fields);
+    assert.equal(workflow.consumeRegistrationPasswordRolloutGuard(plain, trap), false);
+    assert.equal(accepted(plain), true);
+  }
+
+  const spam = submit({ password: SECRET, [trap]: "http://spam.example" });
+  assert.equal(workflow.consumeRegistrationPasswordRolloutGuard(spam, trap), false);
+  assert.equal(accepted(spam), false);
+
+  assert.match(read(FORM_JS), /guardPasswordSubmission\(formData\);[\s\S]{0,200}approvefyAppProxyUrl\('register'/);
+  const route = read("app/routes/api.register.tsx");
+  const consumeAt = route.indexOf("consumeRegistrationPasswordRolloutGuard(formData, REGISTRATION_HONEYPOT_FIELD)");
+  assert.ok(consumeAt > 0 && consumeAt < route.indexOf("evaluateRegistrationHoneypot(formData.get"));
+  assert.match(route, /!formData\.has\("password"\)\) \{\s*return new Response\(JSON\.stringify\(\{ error: REGISTRATION_PASSWORD_STALE_FORM_ERROR/);
+});
+
+test("storefront reconciles a stale password policy from the published snapshot", () => {
+  const src = extractFunctions(FORM_JS, [
+    "shouldCollectPasswordFromConfig", "getEnabledFormFields", "isPasswordField", "configShowsPasswordField",
+    "passwordPolicyChanged", "insertMissingPasswordField", "approvefyCssAttrValue", "getConditionalFieldKey",
+  ]);
+  const api = new Function("buildFieldHTML", `${src}; return { passwordPolicyChanged, insertMissingPasswordField };`)(
+    (f) => `<${f.type}>`,
+  );
+  const cfg = (on, fields = savedFields()) => ({ fields, customerAuth: { accountVersion: "classic", collectRegistrationPassword: on } });
+  assert.equal(api.passwordPolicyChanged(cfg(false), cfg(true)), true);
+  assert.equal(api.passwordPolicyChanged(cfg(true), cfg(false)), true);
+  assert.equal(api.passwordPolicyChanged(cfg(true), cfg(true)), false);
+  assert.equal(api.passwordPolicyChanged(cfg(false), cfg(true, savedFields({ enabled: false }))), false);
+  assert.equal(api.passwordPolicyChanged(cfg(true), { fields: [], error: "Failed to load config" }), false);
+
+  const inserted = [];
+  const node = (name) => ({ insertAdjacentHTML: (where, html) => inserted.push([name, where, html]) });
+  const form = (present) => ({
+    querySelector: (sel) => {
+      if (sel === 'input[name="password"]') return present ? {} : null;
+      if (sel === ".form-fields-grid") return node("grid");
+      return sel === '[data-field-key="email"]' ? node("email") : null;
+    },
+  });
+  api.insertMissingPasswordField(form(false), cfg(false));
+  api.insertMissingPasswordField(form(true), cfg(true));
+  assert.deepEqual(inserted, []);
+  api.insertMissingPasswordField(form(false), cfg(true));
+  api.insertMissingPasswordField(form(false), cfg(true, savedFields().slice(1)));
+  assert.deepEqual(inserted, [["email", "afterend", "<password>"], ["grid", "afterbegin", "<password>"]]);
+
+  const js = read(FORM_JS);
+  assert.match(js, /passwordPolicyChanged\(config, fresh\)/);
+  assert.match(js, /insertMissingPasswordField\(getRegistrationFormElement\(liquidContainer\), config\)/);
+});
+
+test("every admin language has the resend activation copy", async () => {
+  const { getCustomerDetailUiStrings } = await loadTsModule("app/lib/customer-detail-admin-ui-i18n.ts");
+  const en = getCustomerDetailUiStrings("en");
+  for (const lang of ["fr", "de", "es", "it", "nl", "pl", "pt"]) {
+    const strings = getCustomerDetailUiStrings(lang);
+    for (const key of ["resendActivationLink", "resendActivationHelp"]) {
+      assert.ok(strings[key] && strings[key] !== en[key], `${lang}.${key}`);
+    }
+  }
+});
+
 test("a failed password write rolls back the new registration", async () => {
   const quota = await loadTsModule("app/lib/registration-quota-concurrency.server.ts", {
     stubs: { "security.server": "export function sanitizeErrorForLog(e) { return String(e); }" },

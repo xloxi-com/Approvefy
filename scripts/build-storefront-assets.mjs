@@ -67,8 +67,57 @@ export const CSS_ASSET = {
 /** @deprecated Use JS_ASSETS — kept for older tests. */
 export const ASSETS = JS_ASSETS;
 
+/**
+ * Ships the country dial table as one compact string ("AF93AX358...") and expands
+ * it at load. Order and values are unchanged; the source keeps the readable table.
+ */
+export function packCountryPhones(source) {
+  return source.replace(/var COUNTRY_PHONES = \[((?:\{c:'[A-Z]{2}',d:'\+\d+'\},?)+)\];/, (_all, body) => {
+    const packed = Array.from(body.matchAll(/\{c:'([A-Z]{2})',d:'\+(\d+)'\}/g), (m) => m[1] + m[2]).join("");
+    return (
+      `var COUNTRY_PHONES = '${packed}'.match(/[A-Z]{2}\\d+/g).map(function (s) { ` +
+      `return { c: s.slice(0, 2), d: '+' + s.slice(2) }; });`
+    );
+  });
+}
+
+/**
+ * State properties used only inside registration-form.js. Never list a name that
+ * Liquid, another asset, or a string lookup reads.
+ */
+export const PRIVATE_FORM_PROPS = [
+  "_approvefyAnalyticsSessionKey",
+  "_approvefyCtiHooked",
+  "_approvefyFlagErr",
+  "_approvefyHome",
+  "_approvefyOpts",
+  "_approvefyPhoneCleanup",
+  "_approvefyPhoneList",
+  "__approvefyStatusRefreshBound",
+  "_approvefySubmitInFlight",
+  "_approvefyTrigger",
+  "_approvefyUserTouched",
+  "_approvefyUsesPopover",
+  "__approvefyFormPlanLockedMessage",
+  "__approvefyLastConfig",
+  "__approvefyPendingLocaleFieldRestore",
+  "__approvefyPreserveResolvedUi",
+  "__approvefyRegistrationFormMounted",
+];
+
 export async function buildAsset({ src, target }) {
-  const source = await readFile(path.join(root, src), "utf8");
+  const isMainForm = src.endsWith("/registration-form.js");
+  let source = await readFile(path.join(root, src), "utf8");
+  if (isMainForm) {
+    // `catch (e) { void e; }` only silences linters; es2020 supports `catch {}`.
+    // Short names keep a `_afy` prefix so they cannot collide with other DOM properties.
+    source = packCountryPhones(source)
+      .replace(/catch \((\w+)\) \{\s*void \1;\s*\}/g, "catch {}")
+      .replace(
+        new RegExp(`\\.(${PRIVATE_FORM_PROPS.join("|")})\\b`, "g"),
+        (_all, name) => `._afy${PRIVATE_FORM_PROPS.indexOf(name)}`,
+      );
+  }
   const result = await transform(source, {
     loader: "js",
     minify: true,

@@ -28,12 +28,14 @@ import {
     purgeExpiredRegistrationPasswords,
 } from "../lib/registration-password-persist.server";
 import {
+    consumeRegistrationPasswordRolloutGuard,
     evaluateRegistrationPasswordSubmission,
     formHasVisiblePasswordField,
     isLegacyPasswordWorkflowEnabledForShop,
     REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR,
     REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR,
     REGISTRATION_PASSWORD_RETRY_ERROR,
+    REGISTRATION_PASSWORD_STALE_FORM_ERROR,
     type RegistrationPasswordEligibility,
 } from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
@@ -320,6 +322,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             throw err;
         }
 
+        consumeRegistrationPasswordRolloutGuard(formData, REGISTRATION_HONEYPOT_FIELD);
         // Lightweight honeypot — filled trap means bot; no DB/Shopify/email/Flow side effects.
         const honeypot = evaluateRegistrationHoneypot(formData.get(REGISTRATION_HONEYPOT_FIELD));
         if (!honeypot.ok) {
@@ -958,6 +961,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.password && passwordEligibility === "unavailable" && !signedInCustomer) {
             return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_RETRY_ERROR }), {
                 status: 503,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
+        // The field was never rendered, so this form predates password collection.
+        if (coreReq.password && allowRegistrationPassword && !signedInCustomer && !formData.has("password")) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_STALE_FORM_ERROR }), {
+                status: 409,
                 headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
             });
         }

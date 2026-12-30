@@ -34,6 +34,28 @@ export const REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR =
 export const REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR =
   "Enter an email address to register with a password.";
 
+export const REGISTRATION_PASSWORD_STALE_FORM_ERROR =
+  "This form now asks for a password. Refresh the page and try again.";
+
+/**
+ * Sent by the storefront in the honeypot field alongside a password. Server
+ * versions from before this guard silently dropped passwords, but they reject
+ * any filled honeypot before saving anything. While old and new versions overlap
+ * during a deploy or rollback, the customer is asked to retry instead.
+ */
+export const REGISTRATION_PASSWORD_ROLLOUT_GUARD = "afy-pw-guard-v1";
+
+/** Removes the rollout guard so the honeypot check only sees real trap values. */
+export function consumeRegistrationPasswordRolloutGuard(
+  formData: FormData,
+  honeypotField: string,
+): boolean {
+  const values = formData.getAll(honeypotField);
+  if (values.length !== 1 || values[0] !== REGISTRATION_PASSWORD_ROLLOUT_GUARD) return false;
+  formData.set(honeypotField, "");
+  return true;
+}
+
 function normalizeShopDomain(shop: string | null | undefined): string {
   return String(shop || "")
     .trim()

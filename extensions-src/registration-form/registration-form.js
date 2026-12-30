@@ -935,6 +935,7 @@
   var backendCustomCss = '';
   /* Classic Customer Accounts only — updated when api.config customerAuth loads. Fail closed. */
   var collectRegistrationPasswordFlag = false;
+  var passwordPolicyConfig = null;
 
   // Map frontend t() keys to backend translation keys (snake_case)
   var UI_KEY_TO_BACKEND = {
@@ -3106,6 +3107,47 @@
     collectRegistrationPasswordFlag = shouldCollectPasswordFromConfig(cfgObj || {});
   }
 
+  function isPasswordField(f) {
+    return String(f.type || '').toLowerCase() === 'password';
+  }
+
+  /** True when a config both allows and shows a registration password field. */
+  function configShowsPasswordField(cfgObj) {
+    return shouldCollectPasswordFromConfig(cfgObj) && getEnabledFormFields(cfgObj.fields, cfgObj).some(isPasswordField);
+  }
+
+  /** True when live config disagrees with the rendered form about password collection. */
+  function passwordPolicyChanged(renderedCfg, liveCfg) {
+    if (!liveCfg || !liveCfg.customerAuth || !Array.isArray(liveCfg.fields) || !liveCfg.fields.length) return false;
+    return configShowsPasswordField(renderedCfg) !== configShowsPasswordField(liveCfg);
+  }
+
+  /** Adds the password field that a stale Liquid snapshot left out, keeping saved order. */
+  function insertMissingPasswordField(formEl, cfgObj) {
+    if (!formEl || !configShowsPasswordField(cfgObj) || formEl.querySelector('input[name="password"]')) return;
+    var fields = getEnabledFormFields(cfgObj.fields, cfgObj);
+    var idx = fields.findIndex(isPasswordField);
+    var html = buildFieldHTML(fields[idx], idx);
+    var step = fields[idx].step || 1;
+    for (var i = idx - 1; i >= 0; i--) {
+      if ((fields[i].step || 1) !== step) continue;
+      var prev = formEl.querySelector('[data-field-key="' + approvefyCssAttrValue(getConditionalFieldKey(fields[i])) + '"]');
+      if (prev) return prev.insertAdjacentHTML('afterend', html);
+    }
+    var grid = formEl.querySelector('.form-fields-grid');
+    if (grid) grid.insertAdjacentHTML('afterbegin', html);
+  }
+
+  /**
+   * Older servers reject a filled honeypot before saving, so a password sent during
+   * a deploy overlap is retried instead of dropped. A really filled trap is kept.
+   */
+  function guardPasswordSubmission(formData) {
+    if (formData.get('password') && !formData.get('afy_hp_extra')) {
+      formData.set('afy_hp_extra', 'afy-pw-guard-v1');
+    }
+  }
+
   function getEnabledFormFields(fields, cfgObj) {
     if (!fields || !Array.isArray(fields)) return [];
     var collectPassword = shouldCollectPasswordFromConfig(cfgObj);
@@ -4426,7 +4468,8 @@
       // Liquid-first guests: form HTML is already visible. Logged-in customers wait for
       // authenticated shop-scoped customerAuth before any form or status UI is shown.
       var embedFormIdForCache = readEmbedFormId();
-      var cachedConfig = embedFormIdForCache ? null : readCachedConfig();
+      var cachedConfig = passwordPolicyConfig || (embedFormIdForCache ? null : readCachedConfig());
+      passwordPolicyConfig = null;
       var networkConfig = null;
       var mustAwaitCustomerAuth = !!cfg.customerLoggedIn;
       if (mustAwaitCustomerAuth) {
@@ -4469,6 +4512,17 @@
                 backendTranslations = fresh.translations;
               }
               if (liquidFirstMode) enableLiquidSubmitWhenReady(getRegistrationFormElement());
+              // The published snapshot can lag behind a change in password eligibility.
+              if (!isShopifyDesignMode() && passwordPolicyChanged(config, fresh)) {
+                if (!configShowsPasswordField(fresh)) {
+                  collectRegistrationPasswordFlag = false;
+                  stripRegistrationPasswordFields(getRegistrationFormElement());
+                } else if (!isRegistrationFormDirty()) {
+                  // Keep the live config for the remount even when the cache is unavailable.
+                  passwordPolicyConfig = fresh;
+                  remountAndInit();
+                }
+              }
             })
             .catch(function () {
               if (liquidFirstMode) enableLiquidSubmitWhenReady(getRegistrationFormElement());
@@ -5686,6 +5740,7 @@
           }
         }
       }
+      insertMissingPasswordField(getRegistrationFormElement(liquidContainer), config);
       mountLiquidAuthTabs(
         liquidContainer,
         authTabsHtml,
@@ -7891,6 +7946,8 @@
           formData.set('analyticsSessionKey', String(form._approvefyAnalyticsSessionKey));
         }
 
+        guardPasswordSubmission(formData);
+
         const shop = window.Shopify?.shop || (cfg.shop || '');
         
         const response = await fetch(approvefyAppProxyUrl('register', '?shop=' + encodeURIComponent(shop)), {
@@ -7952,6 +8009,8 @@
           // Hide all fields / tabs / submit and show a large success card only.
           // Auto-approval: include Log in button so the customer can sign in immediately.
           clearStoredApprovalConfigCache();
+          // Optional password left blank: show the standard activation instructions.
+          if (!formData.get('password')) collectRegistrationPasswordFlag = false;
           mountLoggedInPendingHtml(
             buildGuestRegistrationSuccessHtml(successMsg, { showLogin: isAutoApproved }),
           );
@@ -7998,6 +8057,8 @@
           } else {
             errMsg = tOr('registrationFailed', 'Registration failed. Please try again.');
           }
+          // Password collection changed after this form loaded; drop the stale cached config.
+          if (response.status === 409) clearStoredApprovalConfigCache();
           if (cfg.customerLoggedIn && isPendingDuplicate) {
             setLoggedInPendingSubmittedSession();
             clearStoredApprovalConfigCache();
