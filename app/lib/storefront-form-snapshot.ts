@@ -6,6 +6,7 @@
 import { sanitizeCompanyTaxInformationConfig } from "./company-tax-information";
 import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-logic";
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
+import { isPasswordFieldVisible } from "./legacy-password-workflow";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = 60_000;
@@ -374,7 +375,8 @@ function pickPublicTranslations(
   const out: Record<string, string> = {};
   const keys = new Set<string>([...PUBLIC_STOREFRONT_UI_KEYS, ...fieldKeys]);
   for (const key of keys) {
-    if (SECRET_KEY_RE.test(key)) continue;
+    // The Password label is public copy; every other secret-like key stays out.
+    if (SECRET_KEY_RE.test(key) && key !== "password") continue;
     const v = str(pack[key] ?? catalogEn[key], 500);
     if (v) out[key] = v;
   }
@@ -401,8 +403,8 @@ export function buildPublicStorefrontFormSnapshot(
     const f = sanitizePublicField(raw);
     if (!f) continue;
     if (f.type === "password") {
-      if (!collectPassword) continue;
-      fields.push(f);
+      if (!collectPassword || !isPasswordFieldVisible(asRecord(raw)?.enabled)) continue;
+      fields.push({ ...f, enabled: true });
       continue;
     }
     if (f.enabled === false) continue;

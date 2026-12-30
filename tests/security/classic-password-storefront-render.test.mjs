@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { Liquid } from "liquidjs";
 import { loadTsModule, extractFunctions } from "../lib/load-ts.mjs";
 
 const root = process.cwd();
@@ -182,12 +183,41 @@ test("Liquid first paint renders Classic password only when collection is enable
   assert.match(liquid, /when 'password'/);
 });
 
+test("Liquid parent form passes the collection gate into the isolated fields snippet", async () => {
+  const { buildPublicStorefrontFormSnapshot } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
+  const engine = new Liquid({
+    root: path.join(root, "extensions/registration-form/snippets"),
+    extname: ".liquid",
+  });
+  engine.registerFilter("asset_url", (v) => v);
+  const render = (value) =>
+    engine.renderFile("approvefy-storefront-form", {
+      block_id: "b1",
+      selected_form_id: "",
+      shop: { metafields: { approvefy: { storefront_form: { value } } } },
+      request: { locale: { iso_code: "nl" }, path: "/pages/customer-registration" },
+    });
+  const { snapshot } = buildPublicStorefrontFormSnapshot(
+    snapshotInput({ collectRegistrationPassword: true, accountVersion: "classic" }),
+  );
+  const on = await render(snapshot);
+  assert.match(on, /<input[^>]*type="password"[^>]*name="password"|<input[^>]*name="password"[^>]*type="password"/);
+  const off = await render({
+    ...snapshot,
+    customerAuth: { accountVersion: "classic", collectRegistrationPassword: false },
+  });
+  assert.match(off, /name="email"/);
+  assert.doesNotMatch(off, /name="password"/);
+  const legacy = await render({ ...snapshot, customerAuth: undefined });
+  assert.doesNotMatch(legacy, /name="password"/);
+});
+
 test("Admin Preview shows a registration password field only when collection is enabled", () => {
   const src = read("app/routes/app.form-builder.tsx");
   assert.match(src, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
   assert.match(
     src,
-    /if \(normalizeFieldType\(f\.type\) === "password"\) return collectRegistrationPassword;/,
+    /if \(normalizeFieldType\(f\.type\) === "password" && !collectRegistrationPassword\) return false;\s*return f\.enabled !== false;/,
   );
 });
 

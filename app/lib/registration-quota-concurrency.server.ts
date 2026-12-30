@@ -116,6 +116,8 @@ export interface PersistNewRegistrationInput {
   now?: Date;
   /** Optional DB client override for isolated integration/unit harnesses. */
   db?: DbClient;
+  /** Runs inside the transaction after insert. Throwing rolls back the whole registration. */
+  afterCreateInTx?: (tx: TxClient, registrationId: string) => Promise<void>;
   /** Optional test-only hook invoked inside the transaction after Registration insert (for rollback verification). */
   afterCreateInTxForTest?: (tx: TxClient, registrationId: string) => Promise<void>;
 }
@@ -289,6 +291,10 @@ export async function persistNewRegistrationAtomically(
             ...(input.now ? { createdAt: input.now } : {}),
           },
         });
+
+        if (input.afterCreateInTx) {
+          await input.afterCreateInTx(tx, created.id);
+        }
 
         // 5. Queue durable FlowOutbox submitted event behind a SAVEPOINT so non-fatal Flow issues
         //    cannot abort the enclosing PostgreSQL transaction while genuine rollback errors still abort.

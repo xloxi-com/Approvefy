@@ -2935,7 +2935,7 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                if (normalizeFieldType(f.type) === "password") return collectRegistrationPassword;
+                if (normalizeFieldType(f.type) === "password" && !collectRegistrationPassword) return false;
                 return f.enabled !== false;
             }),
         [fields, collectRegistrationPassword]
@@ -3193,7 +3193,7 @@ export default function FormBuilder() {
         return getSelectableCustomTypeOptions(customFieldTypeOptionsBase)
             .filter((opt) => {
                 if (normalizeFieldType(opt.value) === "password") {
-                    return collectRegistrationPassword;
+                    if (!collectRegistrationPassword) return false;
                 }
                 if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
                 if (formType === "company" && isCompanyFormExcludedFieldType(opt.value)) return false;

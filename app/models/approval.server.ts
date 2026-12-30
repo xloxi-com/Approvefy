@@ -60,10 +60,30 @@ import {
 import { resolveClassicCustomerActivation } from "../lib/classic-account-activation.server";
 import {
   activateNewClassicCustomerWithStoredPassword,
+  assertStoredRegistrationPasswordUsable,
   deleteStoredRegistrationPassword,
   markCreatedCustomerForPasswordActivation,
   registrationCreatedCustomerForPasswordActivation,
 } from "../lib/legacy-password-approval.server";
+import { isStoredRegistrationPassword } from "../lib/legacy-password-workflow";
+
+/** Stops approval with an explanation when a stored password meets a pre-existing customer. */
+async function rejectStoredPasswordForExistingCustomer(
+  admin: AdminGraphQL,
+  shop: string,
+  registrationId: string,
+  customerGid: string,
+  storedPassword: unknown,
+): Promise<void> {
+  if (!isStoredRegistrationPassword(storedPassword)) return;
+  await activateNewClassicCustomerWithStoredPassword({
+    admin,
+    shop,
+    registrationId,
+    customerGid,
+    createdNewCustomer: false,
+  });
+}
 import type { AuditActorType } from "../lib/approval-audit.server";
 import { getValidOfflineAccessTokenForShop } from "../lib/offline-admin.server";
 
@@ -1418,6 +1438,8 @@ export async function reconcileRegistrationApprovalFromShopify(
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    // A stored password needs the full approval path to activate the account.
+    if (isStoredRegistrationPassword(reg.passwordHash)) return false;
     // Never auto-reconcile B2B company registrations purely via email/tag lookup (must run full company approval).
     if (extractFormTypeFromCustomData(reg.customData) === "company") {
       await reconcileCompanyRegistration(admin, {
@@ -1465,11 +1487,13 @@ export async function reconcileLinkedPendingRegistrationFromShopifyTags(
         note: true,
         company: true,
         customData: true,
+        passwordHash: true,
       },
     });
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    if (isStoredRegistrationPassword(reg.passwordHash)) return false;
     // Never auto-reconcile B2B company registrations purely via customer tag check.
     if (extractFormTypeFromCustomData(reg.customData) === "company") return false;
 
@@ -1811,6 +1835,7 @@ export async function approveCustomer(
           linkedCid,
         );
         if (!resumeCreated) {
+          await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, linkedCid, reg.passwordHash);
           shopifyCustomerId = linkedCid;
           await syncExistingCustomerAndApproveRegistration(
             admin,
@@ -1844,6 +1869,7 @@ export async function approveCustomer(
         emailResolvedGid,
       );
       if (!resumeCreated) {
+        await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, emailResolvedGid, reg.passwordHash);
         shopifyCustomerId = emailResolvedGid;
         await syncExistingCustomerAndApproveRegistration(
           admin,
@@ -1873,6 +1899,9 @@ export async function approveCustomer(
     // Deprecated REST `POST /customers.json` and reversible password writes have been removed;
     // Classic accounts receive an official Shopify `customerGenerateAccountActivationUrl`.
     if (!resumeCreatedCustomer) {
+      if (isStoredRegistrationPassword(reg.passwordHash)) {
+        await assertStoredRegistrationPasswordUsable(admin, normalizedShopDomain, registrationId);
+      }
       const noteForShopify =
         (await getNoteForShopifyCustomer(effectiveReg, shopDomain || reg.shop, labelMap)) || undefined;
       const input: Record<string, unknown> = {
@@ -1909,6 +1938,7 @@ export async function approveCustomer(
               existingByEmail,
             );
             if (!resumeCreated) {
+              await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, existingByEmail, reg.passwordHash);
               shopifyCustomerId = existingByEmail;
               await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
               await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
@@ -1944,6 +1974,7 @@ export async function approveCustomer(
                 existingByEmail,
               );
               if (!resumeCreated) {
+                await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, existingByEmail, reg.passwordHash);
                 shopifyCustomerId = existingByEmail;
                 await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
                 await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
@@ -1984,20 +2015,25 @@ export async function approveCustomer(
       }
     }
 
-      await markCreatedCustomerForPasswordActivation(
-        normalizedShopDomain,
-        registrationId,
-        shopifyCustomerId,
-      );
+      const hasStoredPassword = isStoredRegistrationPassword(reg.passwordHash);
+      if (hasStoredPassword) {
+        await markCreatedCustomerForPasswordActivation(
+          normalizedShopDomain,
+          registrationId,
+          shopifyCustomerId,
+        );
+      }
 
       try {
-        const passwordActivation = await activateNewClassicCustomerWithStoredPassword({
-          admin,
-          shop: normalizedShopDomain,
-          registrationId,
-          customerGid: shopifyCustomerId,
-          createdNewCustomer: true,
-        });
+        const passwordActivation = hasStoredPassword
+          ? await activateNewClassicCustomerWithStoredPassword({
+              admin,
+              shop: normalizedShopDomain,
+              registrationId,
+              customerGid: shopifyCustomerId,
+              createdNewCustomer: true,
+            })
+          : { usedPasswordWorkflow: false };
         if (passwordActivation.usedPasswordWorkflow) {
           activationUrl = null;
         } else {
@@ -2098,9 +2134,18 @@ export async function approveCustomer(
       registrationType: true,
       shop: true,
       customerId: true,
+      status: true,
+      passwordHash: true,
     },
   });
   if (linkedReg) {
+    if (
+      linkedReg.status === "pending" &&
+      isStoredRegistrationPassword(linkedReg.passwordHash) &&
+      readRegistrationType(linkedReg) !== "company"
+    ) {
+      return approveCustomer(admin, `db-${linkedReg.id}`, shopDomain, accessToken, opts);
+    }
     // Phase 04 unification: NEVER allow existing Shopify customer GID approval to bypass verified B2B company approval!
     const linkedType = readRegistrationType(linkedReg);
     if (linkedType === "company") {

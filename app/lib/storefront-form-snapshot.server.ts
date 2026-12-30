@@ -41,7 +41,8 @@ import {
   sanitizeSnapshotPublishError,
 } from "./storefront-form-snapshot-errors";
 import { resolveStorefrontCustomerAccountsVersion } from "./shopify-customer-accounts.server";
-import { resolveCollectRegistrationPassword } from "./legacy-password-permission.server";
+import { resolveRegistrationPasswordEligibility } from "./legacy-password-permission.server";
+import { formHasVisiblePasswordField } from "./legacy-password-workflow";
 
 export {
   isPermanentSnapshotPublishError,
@@ -441,11 +442,19 @@ export async function publishStorefrontFormSnapshot(
   );
   const submitBuiltin = isBuiltinStorefrontSubmit(submitButtonText, formTranslations);
   const accountVersion = await resolveStorefrontCustomerAccountsVersion(admin, shopNorm);
-  const collectRegistrationPassword = await resolveCollectRegistrationPassword(
-    admin,
-    shopNorm,
-    accountVersion,
-  );
+  const passwordEligibility = formHasVisiblePasswordField(resolvedForm.fields)
+    ? await resolveRegistrationPasswordEligibility(admin, shopNorm, accountVersion)
+    : "workflow_disabled";
+  if (passwordEligibility === "unavailable" && accountVersion === "classic") {
+    // Keep the published snapshot through a temporary lookup failure.
+    return {
+      ok: false,
+      error: "Password eligibility is temporarily unavailable",
+      revision,
+      permanent: false,
+    };
+  }
+  const collectRegistrationPassword = passwordEligibility === "eligible";
   const built = buildPublicStorefrontFormSnapshot({
     revision,
     formId: resolvedForm.id,

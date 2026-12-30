@@ -121,7 +121,7 @@ export function getCoreFieldRequirementsFromConfig(
     for (const t of types) {
       const field = byType.get(t);
       if (!field) continue;
-      const enabled = t === "password" ? true : fieldStorefrontEnabled(field.enabled);
+      const enabled = fieldStorefrontEnabled(field.enabled);
       if (!enabled || field.required !== true) return false;
       if (visibility) {
         return isFieldApplicable(field, metas, valuesByFieldKey || {}, visibility);

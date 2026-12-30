@@ -68,6 +68,7 @@ import {
     type ExtendedCustomerAccountsVersion,
 } from "../lib/storefront-auth";
 import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
+import { formHasVisiblePasswordField, isPasswordFieldVisible } from "../lib/legacy-password-workflow";
 import { parsePrivacySettings } from "../lib/privacy-settings";
 import {
     CONFIG_JSON_NO_CACHE,
@@ -837,11 +838,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             persistedAccountsVersion === "unknown"
                 ? await resolveStorefrontCustomerAccountsVersion(admin, shop)
                 : persistedAccountsVersion;
-        const collectRegistrationPassword = await resolveCollectRegistrationPassword(
-            admin,
-            shop,
-            customerAccountsVersion,
-        );
+        // Signed-in customers already have a Shopify account, so they are never asked for one.
+        const collectRegistrationPassword =
+            !guardOnly &&
+            !doPendingRegistrationLookup &&
+            formHasVisiblePasswordField(config.fields) &&
+            (await resolveCollectRegistrationPassword(admin, shop, customerAccountsVersion));
         const b2bSettingsParsed = parseB2bAccessSettings(
             (settings as { b2bAccessSettings?: unknown } | null)?.b2bAccessSettings,
         );
@@ -928,7 +930,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     .trim()
                     .toLowerCase();
                 if (t === "password" && collectRegistrationPassword) {
-                    return { ...o, enabled: o.enabled !== false };
+                    return { ...o, enabled: isPasswordFieldVisible(o.enabled) };
                 }
                 return f;
             });
@@ -1098,6 +1100,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 checkoutProtectionMode: b2bSettingsParsed.checkoutProtectionMode ?? "off",
                 strictB2bMode: b2bSettingsParsed.strictB2bMode === true,
                 directUpload: isDirectUploadEnabled(),
+                collectRegistrationPassword,
             },
         );
         const duration = (ms: number) => Math.max(0, Math.round(ms));

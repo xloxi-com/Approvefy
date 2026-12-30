@@ -22,9 +22,20 @@ import {
 } from "../lib/rate-limit-durable.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import { isClassicCustomerAccounts } from "../lib/storefront-auth";
-import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
-import { persistEncryptedRegistrationPassword } from "../lib/registration-password-persist.server";
-import { isRegistrationPasswordShapeValid } from "../lib/legacy-password-workflow";
+import { resolveRegistrationPasswordEligibility } from "../lib/legacy-password-permission.server";
+import {
+    persistEncryptedRegistrationPassword,
+    purgeExpiredRegistrationPasswords,
+} from "../lib/registration-password-persist.server";
+import {
+    evaluateRegistrationPasswordSubmission,
+    formHasVisiblePasswordField,
+    isLegacyPasswordWorkflowEnabledForShop,
+    REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR,
+    REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR,
+    REGISTRATION_PASSWORD_RETRY_ERROR,
+    type RegistrationPasswordEligibility,
+} from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
@@ -400,7 +411,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const firstName = typeof firstNameRaw === "string" ? firstNameRaw.trim() : "";
         const lastName = typeof lastNameRaw === "string" ? lastNameRaw.trim() : "";
         const passwordRaw = formData.get("password");
-        const password = typeof passwordRaw === "string" ? passwordRaw.trim() : "";
+        // Keep the exact value: the customer will type the same characters at login.
+        const password = typeof passwordRaw === "string" ? passwordRaw : "";
         const phone = ensureE164RegistrationPhone(
           normalizeRegistrationPhone((formData.get("phone") as string) || ""),
         );
@@ -465,27 +477,39 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : null;
         const resolvedFormType = (formConfig?.formType ?? "wholesale").trim().toLowerCase();
         const isCompanyRegistrationForm = resolvedFormType === "company";
-        // Phase 06 Password Policy: NEVER persist passwords for New Customer Accounts, Disabled,
-        // or Unknown account versions — discard unexpected password inputs silently without logging.
+        // Password policy: only eligible Classic stores store a password. Any submitted
+        // password that cannot be stored is rejected explicitly and never logged.
         const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
         const classicCustomerAccounts = isClassicCustomerAccounts(customerAccountsVersion);
-        const allowRegistrationPassword = await resolveCollectRegistrationPassword(
-            admin,
-            shop,
-            customerAccountsVersion,
+        const passwordFieldVisible = formHasVisiblePasswordField(
+            filterFieldsForFormType(Array.isArray(formConfig?.fields) ? formConfig.fields : [], resolvedFormType),
         );
-        if (!allowRegistrationPassword) {
-            void password;
-        } else if (password && !isRegistrationPasswordShapeValid(password)) {
-            return new Response(
-                JSON.stringify({
-                    error: "Enter a password between 5 and 40 characters.",
-                }),
-                {
-                    status: 400,
-                    headers: { "Content-Type": "application/json" },
-                },
-            );
+        const passwordEligibility: RegistrationPasswordEligibility =
+            password || passwordFieldVisible
+                ? await resolveRegistrationPasswordEligibility(admin, shop, customerAccountsVersion)
+                : "workflow_disabled";
+        const allowRegistrationPassword = passwordEligibility === "eligible";
+        const signedInCustomer = /^\d{1,20}$/.test(
+            (new URL(request.url).searchParams.get("logged_in_customer_id") || "").trim(),
+        );
+        const passwordSubmission = evaluateRegistrationPasswordSubmission({
+            password,
+            eligibility: passwordEligibility,
+            fieldVisible: passwordFieldVisible,
+            existingCustomer: signedInCustomer,
+        });
+        if (!passwordSubmission.ok) {
+            return new Response(JSON.stringify({ error: passwordSubmission.error }), {
+                status: passwordSubmission.status,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
+        const storeRegistrationPassword = passwordSubmission.store;
+        if (storeRegistrationPassword && !email) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR }), {
+                status: 400,
+                headers: { "Content-Type": "application/json" },
+            });
         }
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
@@ -931,6 +955,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         );
         const formCustomerTags = normalizeFormCustomerTagsFromDb(formConfig?.customerTags);
         const coreReq = getCoreFieldRequirementsFromConfig(storefrontFields, conditionalValues);
+        if (coreReq.password && passwordEligibility === "unavailable" && !signedInCustomer) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_RETRY_ERROR }), {
+                status: 503,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
         const missingRequired: string[] = [];
         if (coreReq.email && !email) missingRequired.push("email");
         if (coreReq.firstName && !firstName) missingRequired.push("firstName");
@@ -939,7 +969,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.company && !company.trim()) missingRequired.push("company");
         if (coreReq.companyId && !companyId) missingRequired.push("companyId");
         if (coreReq.taxId && !taxId) missingRequired.push("taxId");
-        if (coreReq.password && allowRegistrationPassword && !password) missingRequired.push("password");
+        if (coreReq.password && allowRegistrationPassword && !password && !signedInCustomer) missingRequired.push("password");
 
         // Validate required core fields from storefront form config.
         if (missingRequired.length > 0) {
@@ -1270,6 +1300,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : [];
         // Only a cryptographically verified Shopify customer owner may update an existing pending row.
         const ownerForWrite = verifiedShopifyOwnerGid;
+        if (storeRegistrationPassword && ownerForWrite) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR }), {
+                status: 409,
+                headers: { "Content-Type": "application/json" },
+            });
+        }
 
         const registrationSettingsPromise = shop
             ? getRegistrationAfterSubmitSettings(shop)
@@ -1811,6 +1847,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
                     customerId: ownerForWrite || undefined,
                 },
+                // Stored in the same transaction, so a registration never exists without its password.
+                afterCreateInTx: storeRegistrationPassword
+                    ? async (tx, registrationId) => {
+                          const stored = await persistEncryptedRegistrationPassword({
+                              shop,
+                              registrationId,
+                              password,
+                              collect: allowRegistrationPassword,
+                              db: tx,
+                          });
+                          if (!stored.ok) throw new Error(stored.error);
+                      }
+                    : undefined,
                 // Auto-approve delivers submitted → approved in order via awaitPriorSubmitted.
                 flowEmitMode: approvalMode === "auto" ? "queue-only" : "schedule",
                 formContext: formConfigRow
@@ -1915,19 +1964,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // isolate-local analytics key must be dropped after a durable commit.
         invalidateAnalyticsCache(shop);
 
-        {
-            const stored = await persistEncryptedRegistrationPassword({
-                shop,
-                registrationId: registration.id,
-                password,
-                collect: allowRegistrationPassword,
+        if (isLegacyPasswordWorkflowEnabledForShop(shop)) {
+            scheduleBackgroundTask(purgeExpiredRegistrationPasswords(shop), () => {
+                console.warn("[api.register] expired credential cleanup skipped");
             });
-            if (!stored.ok) {
-                return new Response(JSON.stringify({ error: stored.error }), {
-                    status: 400,
-                    headers: { "Content-Type": "application/json" },
-                });
-            }
         }
 
         // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows
@@ -2292,7 +2332,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 })());
             }
             successMessage = classicCustomerAccounts
-                ? allowRegistrationPassword
+                ? storeRegistrationPassword
                     ? "Thank you for registering! Your account is approved. You can log in with the email and password you registered with."
                     : "Thank you for registering! Your account is approved. Check your email, select Activate Account & Set Password, then log in with the password you create."
                 : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
@@ -2304,7 +2344,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 /under review/i.test(pendingCopy) ||
                 /you will receive an email/i.test(pendingCopy);
             if (stockPending) {
-                successMessage = allowRegistrationPassword
+                successMessage = storeRegistrationPassword
                     ? "Thank you for registering. Your application is under review. You cannot log in until the store approves your account."
                     : "Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.";
             }

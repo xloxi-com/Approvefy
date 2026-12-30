@@ -774,8 +774,7 @@ export function isFieldApplicable(
   values: ValueMap,
   visibility?: Map<string, boolean>,
 ): boolean {
-  const type = normalizeFieldTypeKey(field.type);
-  if (type !== "password" && field.enabled === false) return false;
+  if (field.enabled === false) return false;
   const key = resolveFieldKey(field);
   const vis = visibility ?? evaluateAllVisibility(fields, values);
   return vis.get(key) !== false;

@@ -25,7 +25,11 @@ import {
   inviteClassicCustomerIfNotEnabled,
   resolveClassicCustomerActivation,
 } from "./classic-account-activation.server";
-import { activateNewClassicCustomerWithStoredPassword } from "./legacy-password-approval.server";
+import {
+  activateNewClassicCustomerWithStoredPassword,
+  assertStoredRegistrationPasswordUsable,
+} from "./legacy-password-approval.server";
+import { isStoredRegistrationPassword } from "./legacy-password-workflow";
 import {
   advanceFencedApprovalOperation,
   claimApprovalOperationLease,
@@ -1550,6 +1554,22 @@ export async function executeVerifiedCompanyApproval(
     // ─── Step 4: Resolve or safely create Shopify customer ───
     let customerSnapshot: ShopifyCustomerSnapshot | null = null;
     let createdNewCustomer = false;
+    const hasStoredPassword = isStoredRegistrationPassword(reg.passwordHash);
+    const runPasswordStep = async (step: () => Promise<unknown>) => {
+      try {
+        await step();
+      } catch (err) {
+        if (err instanceof Error && err.name === "LegacyPasswordApprovalError") {
+          throw new B2bApprovalEngineError({
+            code: "VERIFICATION_FAILED",
+            targetState: "recoverable_failure",
+            retryable: true,
+            safeMessage: err.message,
+          });
+        }
+        throw err;
+      }
+    };
     if (customerGid) {
       customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       if (!customerSnapshot) {
@@ -1573,6 +1593,9 @@ export async function executeVerifiedCompanyApproval(
       }
     }
     if (!customerSnapshot) {
+      if (hasStoredPassword) {
+        await runPasswordStep(() => assertStoredRegistrationPasswordUsable(admin, shop, reg.id));
+      }
       const pendingBeforeCustomerCreate = readWorkflowMeta(customData).pendingRemoteCreateStep;
       await persistProgressFenced("before_customer_create", {
         workflowPatch:
@@ -1686,6 +1709,10 @@ export async function executeVerifiedCompanyApproval(
         }
         customerGid = createdId;
         createdNewCustomer = true;
+        // Remember ownership before any later step can fail.
+        if (hasStoredPassword) {
+          writeWorkflowMeta(customData, { legacyPasswordCreatedCustomerId: createdId });
+        }
         customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       }
 
@@ -1702,20 +1729,23 @@ export async function executeVerifiedCompanyApproval(
         ...(readWorkflowMeta(customData).pendingRemoteCreateStep === "customer"
           ? { pendingRemoteCreateStep: null }
           : {}),
-        ...(createdNewCustomer && customerGid
+        ...(hasStoredPassword && createdNewCustomer && customerGid
           ? { legacyPasswordCreatedCustomerId: customerGid }
           : {}),
       },
     });
 
-    if (customerGid) {
-      await activateNewClassicCustomerWithStoredPassword({
-        admin,
-        shop,
-        registrationId: reg.id,
-        customerGid,
-        createdNewCustomer: createdNewCustomer || resumeCreatedCustomer,
-      });
+    if (customerGid && hasStoredPassword) {
+      const passwordCustomerGid = customerGid;
+      await runPasswordStep(() =>
+        activateNewClassicCustomerWithStoredPassword({
+          admin,
+          shop,
+          registrationId: reg.id,
+          customerGid: passwordCustomerGid,
+          createdNewCustomer: createdNewCustomer || resumeCreatedCustomer,
+        }),
+      );
     }
 
     // ─── Step 5: Safe Existing Company Matching or Creation ───
@@ -3354,6 +3384,7 @@ export async function executeRejectionOrRevocation(
       shopifyCompanyContactId: true,
       registrationType: true,
       approvalState: true,
+      passwordHash: true,
     },
   });
 
@@ -3627,7 +3658,8 @@ export async function executeRejectionOrRevocation(
         approvalState: "revocation_completed",
         approvalError: diagnosticNotice,
         reviewedAt: completedAt,
-        passwordHash: null,
+        // Historical credential values predate this workflow and stay untouched.
+        ...(isStoredRegistrationPassword(reg.passwordHash) ? { passwordHash: null } : {}),
         customData,
         releaseLease: true,
         now: completedAt,

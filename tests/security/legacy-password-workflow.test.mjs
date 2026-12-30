@@ -55,7 +55,7 @@ test("collection enables only for Classic when flag and dedicated key are presen
     assert.equal(workflow.shouldCollectLegacyRegistrationPassword("classic"), false);
     assert.equal(
       workflow.shouldCollectLegacyRegistrationPassword("classic", process.env, "other-merchant.myshopify.com"),
-      false,
+      true,
     );
     assert.equal(
       workflow.shouldCollectLegacyRegistrationPassword("new", process.env, "shopravi-nl.myshopify.com"),
@@ -216,7 +216,7 @@ test("collection stays off for Classic shops that have not granted activation pe
     );
     assert.equal(
       await permission.resolveCollectRegistrationPassword(grantedAdmin, "test-kqnmlfaz.myshopify.com", "classic"),
-      false,
+      true,
     );
     assert.equal(
       await permission.resolveCollectRegistrationPassword(grantedAdmin, "shopravi-nl.myshopify.com", "new"),
@@ -263,30 +263,41 @@ test("runtime collection call sites require the shop permission gate", () => {
     "app/lib/storefront-form-snapshot.server.ts",
     "app/lib/settings-section-diagnostics.server.ts",
   ]) {
-    assert.match(read(file), /resolveCollectRegistrationPassword/);
+    assert.match(read(file), /resolveCollectRegistrationPassword|resolveRegistrationPasswordEligibility/);
   }
 });
 
-test("password allowlist defaults to Shopravi and excludes preview and ABM shops", async () => {
-  const prev = process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
-  delete process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
-  try {
-    const workflow = await loadTsModule("app/lib/legacy-password-workflow.ts");
-    assert.deepEqual(workflow.resolveLegacyPasswordShopAllowlist(), ["shopravi-nl.myshopify.com"]);
-    assert.equal(workflow.isLegacyPasswordShopAllowed("shopravi-nl.myshopify.com"), true);
-    assert.equal(workflow.isLegacyPasswordShopAllowed("SHOPRAVI-NL.MYSHOPIFY.COM"), true);
-    assert.equal(workflow.isLegacyPasswordShopAllowed("test-kqnmlfaz.myshopify.com"), false);
-    assert.equal(workflow.isLegacyPasswordShopAllowed("other-merchant.myshopify.com"), false);
-    assert.equal(workflow.isLegacyPasswordShopAllowed(""), false);
-  } finally {
-    if (prev == null) delete process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
-    else process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS = prev;
+test("no shop allowlist remains and an empty shop fails closed", async () => {
+  const workflow = await loadTsModule("app/lib/legacy-password-workflow.ts");
+  const env = {
+    APPROVEFY_LEGACY_PASSWORD_WORKFLOW: "1",
+    APPROVEFY_REGISTRATION_PASSWORD_KEY: TEST_KEY,
+    // A leftover value from the earlier rollout must not restrict other shops.
+    APPROVEFY_LEGACY_PASSWORD_SHOPS: "shopravi-nl.myshopify.com",
+  };
+  assert.equal(workflow.resolveLegacyPasswordShopAllowlist, undefined);
+  assert.equal(workflow.isLegacyPasswordShopAllowed, undefined);
+  for (const shop of ["shopravi-nl.myshopify.com", "abm-grossiste.myshopify.com", "future-merchant.myshopify.com"]) {
+    assert.equal(workflow.isLegacyPasswordWorkflowEnabledForShop(shop, env), true);
+  }
+  assert.equal(workflow.isLegacyPasswordWorkflowEnabledForShop("", env), false);
+  assert.equal(workflow.isLegacyPasswordWorkflowEnabledForShop("   ", env), false);
+  for (const file of [
+    "app/lib/legacy-password-workflow.ts",
+    "app/lib/legacy-password-permission.server.ts",
+    "app/lib/app-scopes.server.ts",
+    "wrangler.jsonc",
+    ".env.example",
+    ".dev.vars.example",
+  ]) {
+    assert.doesNotMatch(read(file), /shopravi|APPROVEFY_LEGACY_PASSWORD_SHOPS/i, file);
   }
 });
 
 test("activation failure restores the original encrypted password and keeps retries safe", () => {
   const helper = read("app/lib/legacy-password-approval.server.ts");
-  assert.match(helper, /claim:regpwd:v3:/);
+  assert.match(read("app/lib/legacy-password-workflow.ts"), /claim:regpwd:v3:/);
+  assert.match(helper, /REGISTRATION_PASSWORD_CLAIM_PREFIX/);
   assert.match(helper, /passwordHash: originalHash/);
   assert.match(helper, /Classic password activation is already in progress/);
   assert.match(helper, /if \(state === "ENABLED"\)/);
@@ -299,6 +310,6 @@ test("New Customer Accounts remain passwordless in Form Builder, register, and s
   const register = read("app/routes/api.register.tsx");
   const snapshot = read("app/lib/storefront-form-snapshot.ts");
   assert.match(formBuilder, /New Customer Accounts stay passwordless/);
-  assert.match(register, /resolveCollectRegistrationPassword/);
+  assert.match(register, /resolveRegistrationPasswordEligibility/);
   assert.match(snapshot, /accountVersion === "classic"/);
 });

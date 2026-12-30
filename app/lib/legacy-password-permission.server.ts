@@ -7,8 +7,11 @@
 import {
   OPTIONAL_CLASSIC_PASSWORD_ACTIVATION_SCOPES,
 } from "./app-scopes.server";
-import { shouldCollectRegistrationPassword } from "./storefront-auth";
-import { isLegacyPasswordShopAllowed } from "./legacy-password-workflow";
+import { isClassicCustomerAccounts } from "./storefront-auth";
+import {
+  isLegacyPasswordWorkflowEnabledForShop,
+  type RegistrationPasswordEligibility,
+} from "./legacy-password-workflow";
 import type { ExtendedCustomerAccountsVersion } from "./storefront-auth";
 
 export const CLASSIC_PASSWORD_ACTIVATION_SCOPE =
@@ -28,6 +31,11 @@ const CURRENT_APP_SCOPES_QUERY = `#graphql
         handle
       }
     }
+    shop {
+      customerAccountsV2 {
+        customerAccountsVersion
+      }
+    }
   }
 `;
 
@@ -40,10 +48,16 @@ export function grantedScopesIncludeClassicPasswordActivation(
   );
 }
 
-export async function shopHasClassicPasswordActivationPermission(
+type InstallationCheck = {
+  granted: boolean;
+  liveAccountVersion: string;
+};
+
+/** Returns null when Shopify could not confirm the installation's scopes. */
+async function readInstallationCheck(
   admin: ScopeAdmin | null | undefined,
-): Promise<boolean> {
-  if (!admin) return false;
+): Promise<InstallationCheck | null> {
+  if (!admin) return null;
   try {
     const res = await admin.graphql(CURRENT_APP_SCOPES_QUERY);
     const json = (await res.json()) as {
@@ -51,17 +65,48 @@ export async function shopHasClassicPasswordActivationPermission(
         currentAppInstallation?: {
           accessScopes?: Array<{ handle?: string | null } | null> | null;
         } | null;
+        shop?: {
+          customerAccountsV2?: { customerAccountsVersion?: string | null } | null;
+        } | null;
       };
       errors?: Array<{ message?: string }>;
     };
-    if ((json.errors ?? []).some((error) => error?.message)) return false;
-    const handles = (json.data?.currentAppInstallation?.accessScopes ?? []).map(
-      (scope) => scope?.handle,
-    );
-    return grantedScopesIncludeClassicPasswordActivation(handles);
+    if (Array.isArray(json.errors) ? json.errors.length > 0 : Boolean(json.errors)) return null;
+    const scopes = json.data?.currentAppInstallation?.accessScopes;
+    if (!Array.isArray(scopes)) return null;
+    return {
+      granted: grantedScopesIncludeClassicPasswordActivation(scopes.map((scope) => scope?.handle)),
+      liveAccountVersion: String(
+        json.data?.shop?.customerAccountsV2?.customerAccountsVersion || "",
+      )
+        .trim()
+        .toUpperCase(),
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function shopHasClassicPasswordActivationPermission(
+  admin: ScopeAdmin | null | undefined,
+): Promise<boolean> {
+  return (await readInstallationCheck(admin))?.granted === true;
+}
+
+export async function resolveRegistrationPasswordEligibility(
+  admin: ScopeAdmin | null | undefined,
+  shop: string | null | undefined,
+  accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
+): Promise<RegistrationPasswordEligibility> {
+  if (!isLegacyPasswordWorkflowEnabledForShop(shop)) return "workflow_disabled";
+  if (!isClassicCustomerAccounts(accountVersion)) {
+    return !accountVersion || accountVersion === "unknown" ? "unavailable" : "not_classic";
+  }
+  const check = await readInstallationCheck(admin);
+  if (!check) return "unavailable";
+  // The stored version can lag behind a migration to New Customer Accounts.
+  if (check.liveAccountVersion && check.liveAccountVersion !== "CLASSIC") return "not_classic";
+  return check.granted ? "eligible" : "permission_missing";
 }
 
 export async function resolveCollectRegistrationPassword(
@@ -69,7 +114,5 @@ export async function resolveCollectRegistrationPassword(
   shop: string | null | undefined,
   accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
 ): Promise<boolean> {
-  if (!isLegacyPasswordShopAllowed(shop)) return false;
-  if (!shouldCollectRegistrationPassword(accountVersion)) return false;
-  return shopHasClassicPasswordActivationPermission(admin);
+  return (await resolveRegistrationPasswordEligibility(admin, shop, accountVersion)) === "eligible";
 }

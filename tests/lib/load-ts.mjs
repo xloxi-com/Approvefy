@@ -20,10 +20,17 @@ const ALWAYS_KEEP_SERVER_MODULES = [
 
 /** Default idle stub: password workflow stays off unless a test keeps the real module. */
 const DEFAULT_SERVER_STUBS = {
+  "classic-account-activation.server": `
+    export async function resolveClassicCustomerActivation() {
+      return { activationUrl: null, state: null, inviteSent: false };
+    }
+    export async function inviteClassicCustomerIfNotEnabled() { return false; }
+  `,
   "legacy-password-approval.server": `
     export async function activateNewClassicCustomerWithStoredPassword() {
       return { activated: false, usedPasswordWorkflow: false, activationUrl: null };
     }
+    export async function assertStoredRegistrationPasswordUsable() {}
     export async function deleteStoredRegistrationPassword() {}
     export async function markCreatedCustomerForPasswordActivation() {}
     export async function registrationCreatedCustomerForPasswordActivation() {

@@ -23,8 +23,7 @@
  *   plus Storefront access-token create/list. Requested in production Shopify/Worker
  *   scopes after owner-authorized expansion. Collection stays off for any shop that has
  *   not granted this permission, even if the workflow flag and dedicated key are present.
- *   Initial enablement is also restricted to the shop allowlist, defaulting to
- *   shopravi-nl.myshopify.com only.
+ *   Every Classic shop that granted it is eligible.
  */
 export const APP_OAUTH_SCOPES = [
   "read_customers",

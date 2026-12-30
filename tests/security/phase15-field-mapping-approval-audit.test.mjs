@@ -80,10 +80,13 @@ test("snapshot omits password when collectRegistrationPassword is false (NCA)", 
   assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, false);
 });
 
-test("snapshot keeps Classic password when collectRegistrationPassword is true", () => {
-  const built = buildPublicStorefrontFormSnapshot(
-    baseSnapshotInput({ collectRegistrationPassword: true, accountVersion: "classic" }),
-  );
+test("snapshot keeps a visible Classic password when collectRegistrationPassword is true", () => {
+  const input = baseSnapshotInput({ collectRegistrationPassword: true, accountVersion: "classic" });
+  const hidden = buildPublicStorefrontFormSnapshot(input);
+  assert.ok(!("error" in hidden), hidden.error);
+  assert.equal(hidden.snapshot.fields.some((f) => f.type === "password"), false);
+  input.fields = input.fields.map((f) => (f.type === "password" ? { ...f, enabled: true } : f));
+  const built = buildPublicStorefrontFormSnapshot(input);
   assert.ok(!("error" in built), built.error);
   const pw = built.snapshot.fields.find((f) => f.type === "password");
   assert.ok(pw);
@@ -94,7 +97,7 @@ test("snapshot keeps Classic password when collectRegistrationPassword is true",
 test("snapshot publisher wires account-version password policy", () => {
   const src = read("app/lib/storefront-form-snapshot.server.ts");
   assert.match(src, /resolveStorefrontCustomerAccountsVersion/);
-  assert.match(src, /resolveCollectRegistrationPassword/);
+  assert.match(src, /resolveRegistrationPasswordEligibility/);
   assert.match(src, /collectRegistrationPassword/);
 });
 

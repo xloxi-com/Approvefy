@@ -154,7 +154,9 @@ export async function activateClassicCustomerByUrl(opts: {
   activationUrl: string;
   password: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ ok: true; customerId: string | null } | { ok: false; error: string }> {
+}): Promise<
+  { ok: true; customerId: string | null } | { ok: false; error: string; rejected?: boolean }
+> {
   const shopDomain = normalizeShop(opts.shop);
   const token = String(opts.storefrontAccessToken || "").trim();
   const activationUrl = String(opts.activationUrl || "").trim();
@@ -182,11 +184,17 @@ export async function activateClassicCustomerByUrl(opts: {
     const json = await readJson(res);
     const payload = asRecord(asRecord(json?.data)?.customerActivateByUrl);
     const errors = Array.isArray(payload?.customerUserErrors) ? payload.customerUserErrors : [];
-    if (!res.ok || errors.length > 0) {
+    if (res.status === 401 || res.status === 403) tokenCache.delete(shopDomain);
+    if (errors.length > 0) {
+      return { ok: false, error: "Classic password activation failed.", rejected: true };
+    }
+    const topLevelErrors = Array.isArray(json?.errors) ? json.errors : json?.errors ? [json.errors] : [];
+    const customer = asRecord(payload?.customer);
+    const customerId = typeof customer?.id === "string" && customer.id ? customer.id : null;
+    // GraphQL reports failures with HTTP 200, so only a returned customer proves activation.
+    if (!res.ok || topLevelErrors.length > 0 || !customerId) {
       return { ok: false, error: "Classic password activation failed." };
     }
-    const customer = asRecord(payload?.customer);
-    const customerId = typeof customer?.id === "string" ? customer.id : null;
     return { ok: true, customerId };
   } catch {
     return { ok: false, error: "Classic password activation failed." };

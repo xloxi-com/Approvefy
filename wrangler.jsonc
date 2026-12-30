@@ -29,7 +29,9 @@
     "APPROVEFY_WORKER_NAME": "approvefy-preview",
     "APPROVEFY_PREVIEW_BUILD": "1",
     "APPROVEFY_PREVIEW_BUILD_TARGET": "preview",
-    "APPROVEFY_PREVIEW_TEST_BILLING": "1"
+    "APPROVEFY_PREVIEW_TEST_BILLING": "1",
+    // Opt in for Hosted Preview with a preview-only APPROVEFY_REGISTRATION_PASSWORD_KEY.
+    "APPROVEFY_LEGACY_PASSWORD_WORKFLOW": "0"
   },
   // Required Worker secrets are listed in docs/cloudflare-isolated-preview-plan.md
   // and `.dev.vars.example`. Do not commit secret values.
@@ -70,7 +72,10 @@
         "APPROVEFY_DURABLE_RATE_LIMIT": "1",
         "APPROVEFY_WORKER_NAME": "approvefy-production",
         "APPROVEFY_PREVIEW_BUILD": "0",
-        "APPROVEFY_PREVIEW_BUILD_TARGET": "production"
+        "APPROVEFY_PREVIEW_BUILD_TARGET": "production",
+        // Classic password collection for every eligible store. Stays off unless the
+        // APPROVEFY_REGISTRATION_PASSWORD_KEY Worker secret is also set.
+        "APPROVEFY_LEGACY_PASSWORD_WORKFLOW": "1"
       },
       "hyperdrive": [
         {
