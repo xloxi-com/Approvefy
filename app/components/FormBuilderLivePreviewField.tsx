@@ -286,7 +286,7 @@ export const PREVIEW_PHONE_CSS = `
 .approvefy-preview-phone .custom-phone-country-list { display: none; position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12); }
 .approvefy-preview-phone.is-open .custom-phone-country-list { display: block; }
 .approvefy-preview-phone .custom-dropdown-list-inner { max-height: 240px; overflow-y: auto; padding: 8px; }
-.approvefy-preview-phone .custom-country-select-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.4; color: #0f172a; cursor: pointer; }
+.approvefy-preview-phone .custom-country-select-item { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13.5px; line-height: 1.4; color: #0f172a; text-align: left; cursor: pointer; box-sizing: border-box; }
 .approvefy-preview-phone .custom-country-select-item:hover, .approvefy-preview-phone .custom-country-select-item.active { background: #f1f5f9; }
 .approvefy-preview-phone .custom-country-select-flag { width: 20px; height: 15px; object-fit: cover; border-radius: 2px; display: block; }
 .approvefy-preview-phone .custom-country-select-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -375,7 +375,6 @@ function PreviewPhone({
           <select
             className="custom-phone-country-select"
             aria-label={countrySelectAriaLabel}
-            aria-haspopup="listbox"
             aria-expanded={open}
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
@@ -411,8 +410,9 @@ function PreviewPhone({
         <div className="custom-phone-country-list" role="listbox">
           <div className="custom-dropdown-list-inner">
             {phoneCountries.map((c) => (
-              <div
+              <button
                 key={c.value}
+                type="button"
                 className={`custom-country-select-item${c.value === code ? " active" : ""}`}
                 role="option"
                 aria-selected={c.value === code}
@@ -428,7 +428,7 @@ function PreviewPhone({
                   alt=""
                 />
                 <span className="custom-country-select-item-name">{c.label}</span>
-              </div>
+              </button>
             ))}
           </div>
         </div>
