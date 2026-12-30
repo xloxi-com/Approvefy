@@ -74,6 +74,6 @@ describe("password field follows the live customer account version", () => {
     assert.match(config, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
     assert.match(register, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
     assert.match(snapshot, /resolveStorefrontCustomerAccountsVersion\(admin, shopNorm\)/);
-    assert.match(config, /Never collect a registration password/);
+    assert.match(config, /Collect a Classic registration password only when the gated Legacy/);
   });
 });

@@ -1,6 +1,7 @@
 /**
- * Classic registration password is never stored. After approval the Shopify
- * customer stays DISABLED until the supported activation URL is used.
+ * Classic approval uses GraphQL customerCreate. When the Legacy password
+ * workflow is enabled, the original registration password activates the
+ * account through customerGenerateAccountActivationUrl + customerActivateByUrl.
  * Never logs passwords or activation tokens.
  */
 import assert from "node:assert/strict";
@@ -12,27 +13,35 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
-test("register API still never persists Classic passwords", () => {
+test("register API never writes plaintext passwords", () => {
   const src = read("app/routes/api.register.tsx");
-  assert.match(src, /void password/);
+  assert.match(src, /persistEncryptedRegistrationPassword/);
   assert.doesNotMatch(src, /passwordHash:\s*password/);
   assert.doesNotMatch(src, /console\.(log|info|debug|warn|error)\([^)]*password/i);
 });
 
-test("Classic approval generates a Shopify activation URL instead of writing a password", () => {
+test("Classic approval uses GraphQL activation and never writes REST passwords", () => {
   const approval = read("app/models/approval.server.ts");
   const helper = read("app/lib/classic-account-activation.server.ts");
   const engine = read("app/lib/b2b-approval-engine.server.ts");
+  const passwordApproval = read("app/lib/legacy-password-approval.server.ts");
+  const storefront = read("app/lib/storefront-customer-activation.server.ts");
   assert.match(helper, /customerGenerateAccountActivationUrl/);
   assert.match(helper, /customerSendAccountInviteEmail/);
   assert.match(helper, /state === "ENABLED"/);
   assert.match(helper, /isClassicCustomerAccounts/);
   assert.doesNotMatch(helper, /shouldCollectRegistrationPassword/);
   assert.match(approval, /resolveClassicCustomerActivation/);
+  assert.match(approval, /activateNewClassicCustomerWithStoredPassword/);
+  assert.match(engine, /activateNewClassicCustomerWithStoredPassword/);
   assert.match(engine, /resolveClassicCustomerActivation/);
   assert.match(engine, /inviteClassicCustomerIfNotEnabled/);
+  assert.match(passwordApproval, /customerGenerateAccountActivationUrl|generateClassicAccountActivationUrl/);
+  assert.match(storefront, /customerActivateByUrl/);
   assert.doesNotMatch(approval, /password_confirmation/);
+  assert.doesNotMatch(passwordApproval, /password_confirmation/);
   assert.doesNotMatch(helper, /console\.(log|info|debug|warn|error)/);
+  assert.doesNotMatch(storefront, /console\.(log|info|debug|warn|error)/);
 });
 
 test("approval emails prefer the Shopify activation URL over the login page", () => {
@@ -41,12 +50,13 @@ test("approval emails prefer the Shopify activation URL over the login page", ()
   assert.match(render, /model = \{ \.\.\.model, buttonUrl: activationUrl \}/);
 });
 
-test("Classic auto-approval tells the customer to activate before native login", () => {
+test("Classic pending copy still blocks login until approval", () => {
   const register = read("app/routes/api.register.tsx");
   const js = read("extensions-src/registration-form/registration-form.js");
-  assert.match(register, /Activate Account & Set Password/);
-  assert.match(js, /Activate Account & Set Password/);
+  assert.match(register, /You cannot log in until the store approves your account/);
   assert.match(js, /You cannot log in until the store approves your account/);
+  assert.match(js, /Activate Account & Set Password/);
+  assert.match(js, /CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG/);
 });
 
 test("Classic activation links are issued only after approval", async () => {

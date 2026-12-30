@@ -19,6 +19,10 @@
  * - Native customer-account menu Register link (menuUpdate): read_online_store_navigation,
  *   write_online_store_navigation. Never auto-added; Admin shows manual menu setup + required
  *   permissions until an owner-authorized scope expansion.
+ * - Classic password activation (customerActivateByUrl): unauthenticated_write_customers
+ *   plus Storefront access-token create/list. Never auto-added until an owner-authorized
+ *   scope expansion and runtime verification. The Legacy password workflow stays disabled
+ *   until APPROVEFY_LEGACY_PASSWORD_WORKFLOW=1, a dedicated password key, and these scopes exist.
  */
 export const APP_OAUTH_SCOPES = [
   "read_customers",

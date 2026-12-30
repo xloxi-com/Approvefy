@@ -966,6 +966,10 @@
     'Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.';
   var CLASSIC_APPROVED_DEFAULT_MSG =
     'Your registration has been approved. Check your email, select Activate Account & Set Password, then log in with the password you create.';
+  var CLASSIC_PASSWORD_PENDING_DEFAULT_MSG =
+    'Thank you for registering. Your application is under review. You cannot log in until the store approves your account.';
+  var CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG =
+    'Your registration has been approved. You can log in with the email and password you registered with.';
   var APP_UNDER_REVIEW_HEADING = 'Application under review';
   var PLAN_LIMIT_DEFAULT_MSG = 'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
   var TRANSLATIONS = {
@@ -3065,11 +3069,10 @@
   }
 
   function shouldCollectPasswordFromConfig(cfgObj) {
-    void cfgObj;
-    void collectRegistrationPasswordFlag;
-    // Registration never collects a password. Classic customers set one later
-    // through Shopify account activation; New Customer Accounts stay passwordless.
-    return false;
+    var auth = (cfgObj && cfgObj.customerAuth) || null;
+    if (!auth) return false;
+    if (String(auth.accountVersion || '').toLowerCase() !== 'classic') return false;
+    return auth.collectRegistrationPassword === true;
   }
 
   function isClassicCustomerAccountsConfig(cfgObj) {
@@ -3081,6 +3084,7 @@
   }
 
   function stripRegistrationPasswordFields(rootEl) {
+    if (collectRegistrationPasswordFlag) return;
     var root = rootEl;
     if (!root || !root.querySelectorAll) return;
     var nodes = root.querySelectorAll(
@@ -3106,8 +3110,9 @@
     if (!fields || !Array.isArray(fields)) return [];
     var collectPassword = shouldCollectPasswordFromConfig(cfgObj);
     return fields.filter(function(f) {
-      if (f && String(f.type || '').toLowerCase() === 'password') {
-        return collectPassword;
+      if (!f) return false;
+      if (String(f.type || '').toLowerCase() === 'password' && !collectPassword) {
+        return false;
       }
       return f.enabled !== false;
     });
@@ -5102,7 +5107,9 @@
           resolveStatusLine(
             'approvedAccountMessage',
             classicActivation
-              ? CLASSIC_APPROVED_DEFAULT_MSG
+              ? collectRegistrationPasswordFlag
+                ? CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG
+                : CLASSIC_APPROVED_DEFAULT_MSG
               : 'Your registration has been approved. You can now access your customer account.',
             [],
           ),
@@ -5149,7 +5156,11 @@
         resolveStatusLine('registrationPendingHeading', APP_UNDER_REVIEW_HEADING, [pendingTitle]),
         resolveStatusLine(
           'registrationPendingMessage',
-          classicPending ? CLASSIC_PENDING_DEFAULT_MSG : UNDER_REVIEW_DEFAULT_MSG,
+          classicPending
+            ? collectRegistrationPasswordFlag
+              ? CLASSIC_PASSWORD_PENDING_DEFAULT_MSG
+              : CLASSIC_PENDING_DEFAULT_MSG
+            : UNDER_REVIEW_DEFAULT_MSG,
           [
             successOverride,
             pendingMsg,

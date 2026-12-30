@@ -1,6 +1,5 @@
 /**
- * Registration never collects a password. Classic accounts still expose
- * accountVersion so Shopify activation copy remains accurate.
+ * Classic password collection is gated. New Customer Accounts stay passwordless.
  * Never logs or persists password values.
  */
 import assert from "node:assert/strict";
@@ -42,7 +41,7 @@ function snapshotInput(overrides = {}) {
   };
 }
 
-test("Classic snapshot omits discarded registration password and keeps accountVersion", async () => {
+test("Classic snapshot keeps a configured password field only when collection is enabled", async () => {
   const { buildPublicStorefrontFormSnapshot, assertSnapshotHasNoSecrets } = await loadTsModule(
     "app/lib/storefront-form-snapshot.ts",
   );
@@ -51,11 +50,28 @@ test("Classic snapshot omits discarded registration password and keeps accountVe
   );
   assert.ok(!("error" in built), built.error);
   const types = built.snapshot.fields.map((f) => f.type);
-  assert.deepEqual(types, ["email"]);
+  assert.deepEqual(types, ["email", "password"]);
+  assert.equal(built.snapshot.fields[1].label, "Wachtwoord");
+  assert.equal(built.snapshot.fields[1].required, true);
   assert.equal(built.snapshot.customerAuth.accountVersion, "classic");
-  assert.equal(built.snapshot.customerAuth.collectRegistrationPassword, false);
+  assert.equal(built.snapshot.customerAuth.collectRegistrationPassword, true);
   assert.deepEqual(assertSnapshotHasNoSecrets(built.snapshot), []);
   assert.equal(JSON.stringify(built.snapshot).includes("hunter2"), false);
+});
+
+test("Classic snapshot omits password when collection is disabled", async () => {
+  const { buildPublicStorefrontFormSnapshot } = await loadTsModule(
+    "app/lib/storefront-form-snapshot.ts",
+  );
+  const built = buildPublicStorefrontFormSnapshot(
+    snapshotInput({ collectRegistrationPassword: false, accountVersion: "classic" }),
+  );
+  assert.ok(!("error" in built), built.error);
+  assert.deepEqual(
+    built.snapshot.fields.map((f) => f.type),
+    ["email"],
+  );
+  assert.equal(built.snapshot.customerAuth.collectRegistrationPassword, false);
 });
 
 test("New Customer Accounts snapshot stays passwordless", async () => {
@@ -63,7 +79,7 @@ test("New Customer Accounts snapshot stays passwordless", async () => {
     "app/lib/storefront-form-snapshot.ts",
   );
   const built = buildPublicStorefrontFormSnapshot(
-    snapshotInput({ collectRegistrationPassword: false, accountVersion: "new" }),
+    snapshotInput({ collectRegistrationPassword: true, accountVersion: "new" }),
   );
   assert.ok(!("error" in built), built.error);
   assert.equal(
@@ -105,7 +121,7 @@ test("Liquid snapshot config copies customerAuth for JS rebuild", () => {
   assert.equal(legacy.customerAuth, undefined);
 });
 
-test("JS password filter strips registration passwords for Classic and New Customer Accounts", () => {
+test("JS password filter collects Classic passwords only when enabled", () => {
   const src = extractFunctions("extensions-src/registration-form/registration-form.js", [
     "shouldCollectPasswordFromConfig",
     "getEnabledFormFields",
@@ -120,11 +136,18 @@ test("JS password filter strips registration passwords for Classic and New Custo
     { type: "password", label: "Wachtwoord", required: true, enabled: true },
     { type: "phone", enabled: true },
   ];
-  const classic = run(false).getEnabledFormFields(fields, {
+  const classic = run(true).getEnabledFormFields(fields, {
     customerAuth: { accountVersion: "classic", collectRegistrationPassword: true },
   });
   assert.deepEqual(
     classic.map((f) => f.type),
+    ["email", "password", "phone"],
+  );
+  const classicOff = run(false).getEnabledFormFields(fields, {
+    customerAuth: { accountVersion: "classic", collectRegistrationPassword: false },
+  });
+  assert.deepEqual(
+    classicOff.map((f) => f.type),
     ["email", "phone"],
   );
   assert.equal(
@@ -135,17 +158,11 @@ test("JS password filter strips registration passwords for Classic and New Custo
   );
 
   const nca = run(false).getEnabledFormFields(fields, {
-    customerAuth: { accountVersion: "new", collectRegistrationPassword: false },
+    customerAuth: { accountVersion: "new", collectRegistrationPassword: true },
   });
   assert.deepEqual(
     nca.map((f) => f.type),
     ["email", "phone"],
-  );
-
-  const legacyClassicSnapshot = run(false).getEnabledFormFields(fields, { fields });
-  assert.equal(
-    legacyClassicSnapshot.some((f) => f.type === "password"),
-    false,
   );
 });
 
@@ -158,41 +175,41 @@ test("guest Liquid-first init waits for live customerAuth when snapshot omitted 
   assert.match(src, /stripRegistrationPasswordFields/);
 });
 
-test("Liquid first paint skips registration password fields", () => {
+test("Liquid first paint renders Classic password only when collection is enabled", () => {
   const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
   assert.match(liquid, /if ftype == 'password'/);
-  assert.match(liquid, /continue/);
+  assert.match(liquid, /snap.customerAuth.collectRegistrationPassword == true/);
+  assert.match(liquid, /when 'password'/);
 });
 
-test("Admin Preview never shows a registration password field", () => {
+test("Admin Preview shows a registration password field only when collection is enabled", () => {
   const src = read("app/routes/app.form-builder.tsx");
   assert.match(src, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
   assert.match(
     src,
     /if \(normalizeFieldType\(f\.type\) === "password"\) return collectRegistrationPassword;/,
   );
-  assert.doesNotMatch(src, /Password always shows in preview when present/);
 });
 
-test("Form Builder explains Classic password activation and keeps saved password fields", () => {
+test("Form Builder restores Password for Classic collection and keeps saved password fields", () => {
   const src = read("app/routes/app.form-builder.tsx");
   assert.match(src, /Customers will set their password after approval\./);
+  assert.match(src, /Classic customers can register with a password/);
   assert.match(src, /New Customer Accounts stay passwordless\./);
   assert.match(src, /if \(normalizeFieldType\(opt\.value\) === "password"\)/);
-  assert.match(src, /if \(requestedType === "password"\)/);
-  assert.match(src, /const isInactivePasswordField = normalizedFieldType === "password"/);
+  assert.match(src, /if \(requestedType === "password" && !collectRegistrationPassword\)/);
+  assert.match(src, /const isInactivePasswordField =/);
+  assert.match(src, /collectRegistrationPassword !== true/);
   assert.match(src, /<s-badge tone="neutral">Inactive<\/s-badge>/);
-  assert.match(src, /fields\.filter\(\s*\(f\) => normalizeFieldType\(f\.type\) !== "password",\s*\)\.length/);
-  assert.match(src, /f\.required && normalizeFieldType\(f\.type\) !== "password"/);
-  assert.match(src, /currentType === "password" && \(key === "enabled" \|\| key === "required"\)/);
   assert.match(src, /fields\.map\(\(field: FormField, index: number\)/);
-  assert.doesNotMatch(src, /This password field stays in the saved form/);
 });
 
-test("register API does not require a discarded Classic password", () => {
+test("register API encrypts Classic passwords only when collection is enabled", () => {
   const src = read("app/routes/api.register.tsx");
   assert.match(src, /coreReq\.password && allowRegistrationPassword && !password/);
+  assert.match(src, /persistEncryptedRegistrationPassword/);
+  assert.match(src, /delete mergedCustomData\.password/);
   assert.match(src, /classicCustomerAccounts/);
-  assert.match(src, /passwordHash:\s*undefined|void password/);
+  assert.doesNotMatch(src, /passwordHash:\s*password/);
   assert.doesNotMatch(src, /console\.(log|info|debug|warn|error)\([^)]*password/i);
 });

@@ -903,9 +903,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         const rawFields = Array.isArray(config.fields) ? config.fields : [];
         /**
          * Password Collection Policy:
-         * Never collect a registration password. Classic customers set a password
-         * through Shopify account activation after approval. New Customer Accounts
-         * stay passwordless.
+         * Collect a Classic registration password only when the gated Legacy
+         * password workflow is enabled. New Customer Accounts stay passwordless.
          */
         const fieldsForStorefront = rawFields
             .filter((f) => {
@@ -925,7 +924,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     .trim()
                     .toLowerCase();
                 if (t === "password" && collectRegistrationPassword) {
-                    return { ...o, enabled: true };
+                    return { ...o, enabled: o.enabled !== false };
                 }
                 return f;
             });

@@ -821,6 +821,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     taxCountryOptions,
     formType = "wholesale",
     customerAccountsVersion = "unknown",
+    collectRegistrationPassword = false,
     b2bCompaniesAccessible = false,
 }: {
     field: FormField;
@@ -842,6 +843,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     taxCountryOptions?: { label: string; value: string }[];
     formType?: string;
     customerAccountsVersion?: string;
+    collectRegistrationPassword?: boolean;
     b2bCompaniesAccessible?: boolean;
 }) {
     const adminUiLanguage = useAdminUiLanguage();
@@ -876,7 +878,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
         !SINGLE_INSTANCE_FIELD_TYPES.has(normalizedFieldType) &&
         normalizedFieldType !== "heading" &&
         !isCompanyTaxInformationType(normalizedFieldType);
-    const isInactivePasswordField = normalizedFieldType === "password";
+    const isInactivePasswordField =
+        normalizedFieldType === "password" && collectRegistrationPassword !== true;
     const canToggleStorefrontVisibility = !isInactivePasswordField;
     const actionsMenuId = `field-actions-${fieldId}`;
     const supportsPlaceholder =
@@ -2928,7 +2931,6 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                // Storefront registration never collects a password.
                 if (normalizeFieldType(f.type) === "password") return collectRegistrationPassword;
                 return f.enabled !== false;
             }),
@@ -3143,7 +3145,7 @@ export default function FormBuilder() {
     const addFieldWithType = (type: string) => {
         const normalizedType = normalizeFieldType(type);
         const requestedType = ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedType) ? "address" : normalizedType;
-        if (requestedType === "password") {
+        if (requestedType === "password" && !collectRegistrationPassword) {
             addFieldPopoverRef.current?.hideOverlay?.();
             return;
         }
@@ -3187,7 +3189,7 @@ export default function FormBuilder() {
         return getSelectableCustomTypeOptions(customFieldTypeOptionsBase)
             .filter((opt) => {
                 if (normalizeFieldType(opt.value) === "password") {
-                    return false;
+                    return collectRegistrationPassword;
                 }
                 if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
                 if (formType === "company" && isCompanyFormExcludedFieldType(opt.value)) return false;
@@ -3206,6 +3208,7 @@ export default function FormBuilder() {
         merchantPlan,
         builtinFieldLabels,
         customFieldTypeOptionsBase,
+        collectRegistrationPassword,
     ]);
     const filteredAddFieldOptions = useMemo(() => {
         const q = addFieldQuery.trim().toLowerCase();
@@ -3226,16 +3229,18 @@ export default function FormBuilder() {
     );
     const fieldCountSummary = useMemo(() => {
         const total = fields.filter(
-            (f) => normalizeFieldType(f.type) !== "password",
+            (f) => collectRegistrationPassword || normalizeFieldType(f.type) !== "password",
         ).length;
         const required = fields.filter(
-            (f) => f.required && normalizeFieldType(f.type) !== "password",
+            (f) =>
+                f.required &&
+                (collectRegistrationPassword || normalizeFieldType(f.type) !== "password"),
         ).length;
         return {
             totalLabel: formatFormBuilderCount(fbUi.fieldsCount, total),
             requiredLabel: formatFormBuilderCount(fbUi.requiredCount, required),
         };
-    }, [fields, fbUi.fieldsCount, fbUi.requiredCount]);
+    }, [fields, fbUi.fieldsCount, fbUi.requiredCount, collectRegistrationPassword]);
     const categoryHeading = (id: FormFieldCategoryId): string => {
         switch (id) {
             case "customer":
@@ -3302,10 +3307,18 @@ export default function FormBuilder() {
         }
         const currentType = normalizeFieldType(newFields[index]?.type);
 
-        if (currentType === "password" && (key === "enabled" || key === "required")) {
+        if (
+            !collectRegistrationPassword &&
+            currentType === "password" &&
+            (key === "enabled" || key === "required")
+        ) {
             return;
         }
-        if (key === "type" && normalizeFieldType(value) === "password") {
+        if (
+            !collectRegistrationPassword &&
+            key === "type" &&
+            normalizeFieldType(value) === "password"
+        ) {
             return;
         }
         if (key === "required" && currentType === "email") {
@@ -3639,7 +3652,9 @@ export default function FormBuilder() {
                         <s-banner tone="info">
                             <s-paragraph>
                                 {customerAccountsVersion === "classic"
-                                    ? "Customers will set their password after approval."
+                                    ? collectRegistrationPassword
+                                        ? "Classic customers can register with a password. Pending applicants cannot log in until approval."
+                                        : "Customers will set their password after approval."
                                     : "New Customer Accounts stay passwordless."}
                             </s-paragraph>
                         </s-banner>
@@ -3860,6 +3875,9 @@ export default function FormBuilder() {
                                                                     formType={formType}
                                                                     customerAccountsVersion={
                                                                         customerAccountsVersion
+                                                                    }
+                                                                    collectRegistrationPassword={
+                                                                        collectRegistrationPassword
                                                                     }
                                                                     b2bCompaniesAccessible={
                                                                         b2bCompaniesAccessible

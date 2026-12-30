@@ -5,7 +5,9 @@ endif
 %}<div class="form-fields-grid">{%- for field in snap_fields -%} {%- liquid
 assign ftype = field.type | default: 'text' | downcase
 if ftype == 'password'
+unless snap.customerAuth.collectRegistrationPassword == true
 continue
+endunless
 endif
 if field.enabled == false
 continue

@@ -200,7 +200,7 @@ export type BuildSnapshotInput = {
   /**
    * When false (New Customer Accounts / disabled / unknown), omit password fields from the
    * Liquid-first snapshot so the storefront never collects passwords under OTP auth.
-   * Defaults to true only when omitted (Classic / legacy callers).
+   * Defaults to false unless Classic collection is explicitly enabled.
    */
   collectRegistrationPassword?: boolean;
   /** Confirmed Shopify customer account version for the public snapshot. */
@@ -392,16 +392,17 @@ function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
 export function buildPublicStorefrontFormSnapshot(
   input: BuildSnapshotInput,
 ): { snapshot: PublicStorefrontFormSnapshot; bytes: number } | { error: string } {
-  const collectPassword = false;
+  const collectPassword =
+    input.collectRegistrationPassword === true &&
+    (input.accountVersion === "classic" || input.accountVersion == null);
   const rawFields = Array.isArray(input.fields) ? input.fields : [];
   const fields: PublicStorefrontField[] = [];
   for (const raw of rawFields) {
     const f = sanitizePublicField(raw);
     if (!f) continue;
     if (f.type === "password") {
-      /* Never publish registration password markup. Classic activation is handled by Shopify. */
       if (!collectPassword) continue;
-      fields.push({ ...f, enabled: true });
+      fields.push(f);
       continue;
     }
     if (f.enabled === false) continue;

@@ -484,6 +484,8 @@ export interface ApprovefyV2WorkflowMeta {
   locationCreatedByApprovefy?: boolean;
   contactCreatedByApprovefy?: boolean;
   pendingRemoteCreateStep?: "customer" | "company" | "location" | "contact" | "role" | null;
+  /** Shopify customer created during this registration approval; used to resume password activation. */
+  legacyPasswordCreatedCustomerId?: string | null;
   pendingRemoteCompanyName?: string | null;
   pendingRemoteExternalId?: string | null;
   selectedCompanyId?: string | null;

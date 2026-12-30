@@ -22,6 +22,8 @@ import {
 } from "../lib/rate-limit-durable.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import { isClassicCustomerAccounts, shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { persistEncryptedRegistrationPassword } from "../lib/registration-password-persist.server";
+import { isRegistrationPasswordShapeValid } from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
@@ -467,9 +469,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
         const classicCustomerAccounts = isClassicCustomerAccounts(customerAccountsVersion);
         const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
-        // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
-        void password;
-        void allowRegistrationPassword;
+        if (!allowRegistrationPassword) {
+            void password;
+        } else if (password && !isRegistrationPasswordShapeValid(password)) {
+            return new Response(
+                JSON.stringify({
+                    error: "Enter a password between 5 and 40 characters.",
+                }),
+                {
+                    status: 400,
+                    headers: { "Content-Type": "application/json" },
+                },
+            );
+        }
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
@@ -1389,6 +1401,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
 
         const mergedCustomData: Record<string, string> = { ...customFields };
+        delete mergedCustomData.password;
         if (address) mergedCustomData.address = address;
         if (address2) mergedCustomData.address2 = address2;
         if (city) mergedCustomData.city = city;
@@ -1789,7 +1802,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     phone: phone || undefined,
                     note: customFieldsNote,
                     company: companyTrimmed || undefined,
-                    // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
                     passwordHash: undefined,
                     customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
                     customerId: ownerForWrite || undefined,
@@ -1897,6 +1909,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // Counts and the Customers list always read the database, but any leftover
         // isolate-local analytics key must be dropped after a durable commit.
         invalidateAnalyticsCache(shop);
+
+        {
+            const stored = await persistEncryptedRegistrationPassword({
+                shop,
+                registrationId: registration.id,
+                password,
+                collect: allowRegistrationPassword,
+            });
+            if (!stored.ok) {
+                return new Response(JSON.stringify({ error: stored.error }), {
+                    status: 400,
+                    headers: { "Content-Type": "application/json" },
+                });
+            }
+        }
 
         // Phase 13H.2 — atomic claim of verified direct-upload intents + RegistrationFile rows
         // for ownerForWrite in-place re-application updates (new rows already claimed atomically above).
@@ -2260,7 +2287,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 })());
             }
             successMessage = classicCustomerAccounts
-                ? "Thank you for registering! Your account is approved. Check your email, select Activate Account & Set Password, then log in with the password you create."
+                ? allowRegistrationPassword
+                    ? "Thank you for registering! Your account is approved. You can log in with the email and password you registered with."
+                    : "Thank you for registering! Your account is approved. Check your email, select Activate Account & Set Password, then log in with the password you create."
                 : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
         } else if (classicCustomerAccounts) {
             const pendingCopy = successMessage.trim();
@@ -2270,8 +2299,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 /under review/i.test(pendingCopy) ||
                 /you will receive an email/i.test(pendingCopy);
             if (stockPending) {
-                successMessage =
-                    "Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.";
+                successMessage = allowRegistrationPassword
+                    ? "Thank you for registering. Your application is under review. You cannot log in until the store approves your account."
+                    : "Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.";
             }
         }
 

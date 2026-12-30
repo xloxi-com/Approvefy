@@ -25,6 +25,7 @@ import {
   inviteClassicCustomerIfNotEnabled,
   resolveClassicCustomerActivation,
 } from "./classic-account-activation.server";
+import { activateNewClassicCustomerWithStoredPassword } from "./legacy-password-approval.server";
 import {
   advanceFencedApprovalOperation,
   claimApprovalOperationLease,
@@ -1330,6 +1331,7 @@ export async function executeVerifiedCompanyApproval(
       approvalOperationId: true,
       approvalVersion: true,
       approvalLeaseExpiresAt: true,
+      passwordHash: true,
     },
   });
 
@@ -1547,6 +1549,7 @@ export async function executeVerifiedCompanyApproval(
 
     // ─── Step 4: Resolve or safely create Shopify customer ───
     let customerSnapshot: ShopifyCustomerSnapshot | null = null;
+    let createdNewCustomer = false;
     if (customerGid) {
       customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       if (!customerSnapshot) {
@@ -1682,6 +1685,7 @@ export async function executeVerifiedCompanyApproval(
           throw new Error("Shopify customerCreate did not return a customer ID.");
         }
         customerGid = createdId;
+        createdNewCustomer = true;
         customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       }
 
@@ -1690,12 +1694,29 @@ export async function executeVerifiedCompanyApproval(
       }
     }
 
+    const resumeCreatedCustomer =
+      Boolean(customerGid) &&
+      String(readWorkflowMeta(customData).legacyPasswordCreatedCustomerId || "") === String(customerGid);
     await persistProgressFenced("customer_resolved", {
-      workflowPatch:
-        readWorkflowMeta(customData).pendingRemoteCreateStep === "customer"
+      workflowPatch: {
+        ...(readWorkflowMeta(customData).pendingRemoteCreateStep === "customer"
           ? { pendingRemoteCreateStep: null }
-          : undefined,
+          : {}),
+        ...(createdNewCustomer && customerGid
+          ? { legacyPasswordCreatedCustomerId: customerGid }
+          : {}),
+      },
     });
+
+    if (customerGid) {
+      await activateNewClassicCustomerWithStoredPassword({
+        admin,
+        shop,
+        registrationId: reg.id,
+        customerGid,
+        createdNewCustomer: createdNewCustomer || resumeCreatedCustomer,
+      });
+    }
 
     // ─── Step 5: Safe Existing Company Matching or Creation ───
     let companySnapshot: ShopifyCompanyFullSnapshot | null = null;
@@ -3606,6 +3627,7 @@ export async function executeRejectionOrRevocation(
         approvalState: "revocation_completed",
         approvalError: diagnosticNotice,
         reviewedAt: completedAt,
+        passwordHash: null,
         customData,
         releaseLease: true,
         now: completedAt,
