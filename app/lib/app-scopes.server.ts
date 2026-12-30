@@ -20,8 +20,8 @@
  *   write_online_store_navigation. Never auto-added; Admin shows manual menu setup + required
  *   permissions until an owner-authorized scope expansion.
  * - Classic password activation (customerActivateByUrl): unauthenticated_write_customers
- *   plus Storefront access-token create/list. Never auto-added until an owner-authorized
- *   scope expansion and runtime verification. Collection stays off for any shop that has
+ *   plus Storefront access-token create/list. Requested in production Shopify/Worker
+ *   scopes after owner-authorized expansion. Collection stays off for any shop that has
  *   not granted this permission, even if the workflow flag and dedicated key are present.
  *   Initial enablement is also restricted to the shop allowlist, defaulting to
  *   shopravi-nl.myshopify.com only.
@@ -58,8 +58,8 @@ export const OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES = [
 
 /**
  * Optional Storefront scope for Classic password activation.
- * Keep out of APP_OAUTH_SCOPES and production toml until owner-authorized
- * scope expansion + merchant reauthorization.
+ * Requested through production Shopify toml and Worker SCOPES after owner-authorized
+ * expansion. Keep out of APP_OAUTH_SCOPES so merchants without the grant stay functional.
  */
 export const OPTIONAL_CLASSIC_PASSWORD_ACTIVATION_SCOPES = [
   "unauthenticated_write_customers",

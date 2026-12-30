@@ -234,17 +234,17 @@ test("collection stays off for Classic shops that have not granted activation pe
   }
 });
 
-test("production scopes omit Classic password activation until owner-authorized expansion", () => {
+test("production scopes request Classic password activation after owner-authorized expansion", () => {
   const prod = read("shopify.app.toml");
   const staging = read("shopify.app.staging-dev.toml");
   const hosted = read("tests/fixtures/shopify-preview/shopify.app.toml");
   const wrangler = read("wrangler.jsonc");
   const scopes = read("app/lib/app-scopes.server.ts");
-  assert.doesNotMatch(prod, /scopes = "[^"]*unauthenticated_write_customers/);
+  assert.match(prod, /scopes = "[^"]*unauthenticated_write_customers/);
   assert.match(hosted, /scopes = "[^"]*unauthenticated_write_customers/);
   assert.match(staging, /scopes = "[^"]*unauthenticated_write_customers/);
   assert.match(wrangler, /"SCOPES": "[^"]*unauthenticated_write_customers/);
-  assert.doesNotMatch(
+  assert.match(
     wrangler,
     /approvefy-production[\s\S]*"SCOPES": "[^"]*unauthenticated_write_customers/,
   );
