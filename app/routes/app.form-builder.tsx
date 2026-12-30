@@ -36,7 +36,7 @@ import { isProtectedCustomerDataFieldType } from "../lib/protected-customer-data
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
-import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { inspectShopB2bCapabilities } from "../lib/shopify-b2b-capabilities.server";
 import {
     duplicateCustomFormField,
@@ -1652,7 +1652,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             b2bCompaniesAccessible: false,
         })),
     ]);
-    const collectRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
+    const collectRegistrationPassword = await resolveCollectRegistrationPassword(
+        admin,
+        shop,
+        customerAccountsVersion,
+    );
     const b2bCompaniesAccessible = b2bCaps.b2bCompaniesAccessible === true;
     const shopDefaultLanguage =
         normalizeLangCode((settingsRow as { defaultLanguage?: string } | null)?.defaultLanguage) ||

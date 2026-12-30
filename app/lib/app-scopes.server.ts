@@ -21,8 +21,10 @@
  *   permissions until an owner-authorized scope expansion.
  * - Classic password activation (customerActivateByUrl): unauthenticated_write_customers
  *   plus Storefront access-token create/list. Never auto-added until an owner-authorized
- *   scope expansion and runtime verification. The Legacy password workflow stays disabled
- *   until APPROVEFY_LEGACY_PASSWORD_WORKFLOW=1, a dedicated password key, and these scopes exist.
+ *   scope expansion and runtime verification. Collection stays off for any shop that has
+ *   not granted this permission, even if the workflow flag and dedicated key are present.
+ *   Initial enablement is also restricted to the shop allowlist, defaulting to
+ *   shopravi-nl.myshopify.com only.
  */
 export const APP_OAUTH_SCOPES = [
   "read_customers",
@@ -52,6 +54,15 @@ export const OPTIONAL_CHECKOUT_VALIDATION_SCOPES = [
 export const OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES = [
   "read_online_store_navigation",
   "write_online_store_navigation",
+] as const;
+
+/**
+ * Optional Storefront scope for Classic password activation.
+ * Keep out of APP_OAUTH_SCOPES and production toml until owner-authorized
+ * scope expansion + merchant reauthorization.
+ */
+export const OPTIONAL_CLASSIC_PASSWORD_ACTIVATION_SCOPES = [
+  "unauthenticated_write_customers",
 ] as const;
 
 export const WRITE_THEMES_SCOPE = "write_themes";

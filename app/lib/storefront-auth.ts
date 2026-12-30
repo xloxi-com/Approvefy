@@ -228,7 +228,9 @@ export function isClassicCustomerAccounts(
 
 /**
  * Collect a registration password only for Classic stores when the gated
- * Legacy password workflow is enabled. New Customer Accounts stay passwordless.
+ * Legacy password workflow is enabled. Server collection also requires the
+ * shop to have granted unauthenticated_write_customers. New Customer Accounts
+ * stay passwordless.
  */
 export function shouldCollectRegistrationPassword(
   accountVersion: ExtendedCustomerAccountsVersion | null | undefined,

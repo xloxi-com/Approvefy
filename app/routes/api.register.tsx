@@ -21,7 +21,8 @@ import {
     checkRegisterShopRateLimit,
 } from "../lib/rate-limit-durable.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
-import { isClassicCustomerAccounts, shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { isClassicCustomerAccounts } from "../lib/storefront-auth";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { persistEncryptedRegistrationPassword } from "../lib/registration-password-persist.server";
 import { isRegistrationPasswordShapeValid } from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
@@ -468,7 +469,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // or Unknown account versions — discard unexpected password inputs silently without logging.
         const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
         const classicCustomerAccounts = isClassicCustomerAccounts(customerAccountsVersion);
-        const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
+        const allowRegistrationPassword = await resolveCollectRegistrationPassword(
+            admin,
+            shop,
+            customerAccountsVersion,
+        );
         if (!allowRegistrationPassword) {
             void password;
         } else if (password && !isRegistrationPasswordShapeValid(password)) {

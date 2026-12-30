@@ -211,6 +211,11 @@ describe("Isolated V2 Shopify preview env bridge", () => {
     assert.match(runner, /writeIsolatedWebEnvBridge/);
     assert.match(runner, /clearIsolatedWebEnvBridge/);
     assert.match(runner, /isolated-preview-env\.cjs/);
+    assert.match(runner, /dev-registration-password\.key/);
+    assert.match(runner, /APPROVEFY_REGISTRATION_PASSWORD_KEY/);
+    assert.match(runner, /APPROVEFY_LEGACY_PASSWORD_WORKFLOW: "0"/);
+    assert.ok(preview.BRIDGE_ENV_KEYS.includes("APPROVEFY_REGISTRATION_PASSWORD_KEY"));
+    assert.ok(preview.BRIDGE_ENV_KEYS.includes("APPROVEFY_LEGACY_PASSWORD_WORKFLOW"));
 
     const webDev = fs.readFileSync(path.join(repoRoot, "scripts/staging/web-dev.cjs"), "utf8");
     assert.match(webDev, /loadIsolatedWebEnvBridge/);

@@ -75,6 +75,7 @@ const REQUIRED_V2_SCOPES = [
   "write_products",
   "write_themes",
   "write_validations",
+  "unauthenticated_write_customers",
 ];
 
 function ensureDevSecretFile(filename) {
@@ -492,7 +493,12 @@ async function main() {
 
   fs.mkdirSync(LOCAL_STORAGE_DIR, { recursive: true });
   const devEncryptionKey = ensureDevSecretFile("dev-encryption.key");
+  const devRegistrationPasswordKey = ensureDevSecretFile("dev-registration-password.key");
   const devRecoveryToken = ensureDevSecretFile("dev-recovery.token");
+  if (devRegistrationPasswordKey === devEncryptionKey) {
+    console.error("[APPROVEFY V2 DEV] BLOCKED: Local Preview password key must differ from APPROVEFY_ENCRYPTION_KEY.");
+    process.exit(1);
+  }
 
   // Scrub ALL production env vars first, then inject ONLY isolated local dev values.
   const isolatedBase = buildIsolatedEnv(process.env);
@@ -533,6 +539,9 @@ async function main() {
     DIRECT_URL: LOCAL_STAGING_DB,
     APPROVEFY_LOCAL_STORAGE_DIR: LOCAL_STORAGE_DIR,
     APPROVEFY_ENCRYPTION_KEY: devEncryptionKey,
+    APPROVEFY_REGISTRATION_PASSWORD_KEY: devRegistrationPasswordKey,
+    // Stay off until Classic account support and unauthenticated_write_customers are verified.
+    APPROVEFY_LEGACY_PASSWORD_WORKFLOW: "0",
     // Phase 13B: durable RL on isolated staging only (never production secrets).
     APPROVEFY_DURABLE_RATE_LIMIT: "1",
     APPROVEFY_RATE_LIMIT_PEPPER:

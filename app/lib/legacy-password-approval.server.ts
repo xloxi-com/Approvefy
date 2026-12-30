@@ -12,7 +12,7 @@ import {
   readShopifyCustomerAccountState,
   type ClassicActivationAdmin,
 } from "./classic-account-activation.server";
-import { isLegacyPasswordWorkflowEnabled } from "./legacy-password-workflow";
+import { isLegacyPasswordWorkflowEnabledForShop } from "./legacy-password-workflow";
 import { decryptRegistrationPassword } from "./registration-password-crypto.server";
 import {
   activateClassicCustomerByUrl,
@@ -109,7 +109,7 @@ export async function activateNewClassicCustomerWithStoredPassword(opts: {
     activationUrl: null,
   };
   if (!shop || !registrationId || !customerGid) return idle;
-  if (!isLegacyPasswordWorkflowEnabled()) return idle;
+  if (!isLegacyPasswordWorkflowEnabledForShop(shop)) return idle;
 
   await purgeExpiredRegistrationPasswords(shop);
 

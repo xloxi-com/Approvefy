@@ -18,6 +18,20 @@ const ALWAYS_KEEP_SERVER_MODULES = [
   "unknown-thrown.server",
 ];
 
+/** Default idle stub: password workflow stays off unless a test keeps the real module. */
+const DEFAULT_SERVER_STUBS = {
+  "legacy-password-approval.server": `
+    export async function activateNewClassicCustomerWithStoredPassword() {
+      return { activated: false, usedPasswordWorkflow: false, activationUrl: null };
+    }
+    export async function deleteStoredRegistrationPassword() {}
+    export async function markCreatedCustomerForPasswordActivation() {}
+    export async function registrationCreatedCustomerForPasswordActivation() {
+      return false;
+    }
+  `,
+};
+
 /** `stubs` maps a `*.server` module basename to ESM source used instead of the empty stub. */
 export async function loadTsModule(relativeEntry, { keepServerModules = [], stubs = {} } = {}) {
   const entry = path.join(repoRoot, relativeEntry);
@@ -26,6 +40,7 @@ export async function loadTsModule(relativeEntry, { keepServerModules = [], stub
     ...ALWAYS_KEEP_SERVER_MODULES,
     ...keepServerModules,
   ]);
+  const mergedStubs = { ...DEFAULT_SERVER_STUBS, ...stubs };
   const result = await esbuild.build({
     entryPoints: [entry],
     bundle: true,
@@ -43,7 +58,7 @@ export async function loadTsModule(relativeEntry, { keepServerModules = [], stub
             return { path: args.path, namespace: "server-stub" };
           });
           build.onLoad({ filter: /.*/, namespace: "server-stub" }, (args) => {
-            const custom = stubs[path.basename(args.path)];
+            const custom = mergedStubs[path.basename(args.path)];
             return custom ? { contents: custom, loader: "js" } : { contents: "module.exports = {};", loader: "js" };
           });
         },

@@ -45,6 +45,7 @@ After the Worker exists, set preview-only secrets with `npx wrangler secret put 
 - `SHOPIFY_API_KEY` and `SHOPIFY_API_SECRET` from the dedicated development Shopify app
 - `SCOPES`
 - `APPROVEFY_ENCRYPTION_KEY` generated for preview only
+- `APPROVEFY_REGISTRATION_PASSWORD_KEY` generated for Hosted Preview only; never reuse Local Preview or production values. Keep `APPROVEFY_LEGACY_PASSWORD_WORKFLOW` unset until Classic accounts and `unauthenticated_write_customers` are verified.
 - `SUPABASE_URL` and `SUPABASE_SECRET_KEY` for isolated preview Storage
 - Optional: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `DEEPL_AUTH_KEY`, `CRON_SECRET`
 - First preview should also set `APPROVEFY_DISABLE_OUTBOUND_EMAIL=1` until SMTP is live-verified on Workers

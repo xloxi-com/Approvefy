@@ -77,8 +77,9 @@ import {
 } from "../lib/translation-resolver";
 import {
     sanitizeSafeReturnToPath,
-    shouldCollectRegistrationPassword,
+    type ExtendedCustomerAccountsVersion,
 } from "../lib/storefront-auth";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { LanguageTranslationsPanel } from "../components/LanguageTranslationsPanel";
 import {
     SettingsMobileNavSelect,
@@ -1648,14 +1649,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             // Prefer client-provided capability from Settings loader — avoid a second Shopify readiness call.
             const accountsVersion = String(
                 formData.get("customerAccountsVersion") || "unknown",
-            ) as Parameters<typeof shouldCollectRegistrationPassword>[0];
+            ) as ExtendedCustomerAccountsVersion;
             const formId = String(formData.get("translationFormId") || "").trim() || null;
+            const passwordCollectionAllowed = await resolveCollectRegistrationPassword(
+                admin,
+                shop,
+                accountsVersion,
+            );
             const discovered = await discoverShopTranslationContent(shop, {
                 formId,
                 features: {
                     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
                     showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
-                    passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
+                    passwordCollectionAllowed,
                     showPriceVisibility: cas.priceRestrictionEnabled === true,
                 },
                 formTranslations,
@@ -1844,14 +1850,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
             const accountsVersion = String(
                 formData.get("customerAccountsVersion") || "unknown",
-            ) as Parameters<typeof shouldCollectRegistrationPassword>[0];
+            ) as ExtendedCustomerAccountsVersion;
             const formId = String(formData.get("translationFormId") || "").trim() || null;
+            const passwordCollectionAllowed = await resolveCollectRegistrationPassword(
+                admin,
+                shop,
+                accountsVersion,
+            );
             const discovered = await discoverShopTranslationContent(shop, {
                 formId,
                 features: {
                     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
                     showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
-                    passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
+                    passwordCollectionAllowed,
                     showPriceVisibility: cas.priceRestrictionEnabled === true,
                 },
                 formTranslations,

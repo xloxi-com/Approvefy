@@ -68,6 +68,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       showPriceVisibility: cas.priceRestrictionEnabled === true,
       customerAccountsVersion,
       formTranslations,
+      admin,
     });
     return Response.json({ ok: true, part, ...identity, ...language }, { headers });
   }

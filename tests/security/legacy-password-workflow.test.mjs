@@ -48,7 +48,19 @@ test("collection enables only for Classic when flag and dedicated key are presen
     assert.equal(auth.shouldCollectRegistrationPassword("new"), false);
     assert.equal(auth.shouldCollectRegistrationPassword("disabled"), false);
     assert.equal(auth.shouldCollectRegistrationPassword("unknown"), false);
-    assert.equal(workflow.shouldCollectLegacyRegistrationPassword("classic"), true);
+    assert.equal(
+      workflow.shouldCollectLegacyRegistrationPassword("classic", process.env, "shopravi-nl.myshopify.com"),
+      true,
+    );
+    assert.equal(workflow.shouldCollectLegacyRegistrationPassword("classic"), false);
+    assert.equal(
+      workflow.shouldCollectLegacyRegistrationPassword("classic", process.env, "other-merchant.myshopify.com"),
+      false,
+    );
+    assert.equal(
+      workflow.shouldCollectLegacyRegistrationPassword("new", process.env, "shopravi-nl.myshopify.com"),
+      false,
+    );
     assert.equal(workflow.shouldCollectLegacyRegistrationPassword("new"), false);
   } finally {
     if (prevFlag == null) delete process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW;
@@ -161,11 +173,132 @@ test("Storefront activation uses customerActivateByUrl and fails closed without 
   assert.equal(calls[0].body.includes("CorrectHorse"), true);
 });
 
+test("collection stays off for Classic shops that have not granted activation permission", async () => {
+  const prevFlag = process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW;
+  const prevKey = process.env.APPROVEFY_REGISTRATION_PASSWORD_KEY;
+  process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW = "1";
+  process.env.APPROVEFY_REGISTRATION_PASSWORD_KEY = TEST_KEY;
+  try {
+    const permission = await loadTsModule("app/lib/legacy-password-permission.server.ts", {
+      keepServerModules: ["app-scopes.server"],
+    });
+    assert.equal(permission.grantedScopesIncludeClassicPasswordActivation(["write_customers"]), false);
+    assert.equal(
+      permission.grantedScopesIncludeClassicPasswordActivation(["unauthenticated_write_customers"]),
+      true,
+    );
+    const missingAdmin = {
+      graphql: async () => ({
+        json: async () => ({
+          data: { currentAppInstallation: { accessScopes: [{ handle: "write_customers" }] } },
+        }),
+      }),
+    };
+    const grantedAdmin = {
+      graphql: async () => ({
+        json: async () => ({
+          data: {
+            currentAppInstallation: {
+              accessScopes: [{ handle: "unauthenticated_write_customers" }],
+            },
+          },
+        }),
+      }),
+    };
+    assert.equal(
+      await permission.resolveCollectRegistrationPassword(missingAdmin, "shopravi-nl.myshopify.com", "classic"),
+      false,
+    );
+    assert.equal(await permission.resolveCollectRegistrationPassword(null, "shopravi-nl.myshopify.com", "classic"), false);
+    assert.equal(
+      await permission.resolveCollectRegistrationPassword(grantedAdmin, "shopravi-nl.myshopify.com", "classic"),
+      true,
+    );
+    assert.equal(
+      await permission.resolveCollectRegistrationPassword(grantedAdmin, "test-kqnmlfaz.myshopify.com", "classic"),
+      false,
+    );
+    assert.equal(
+      await permission.resolveCollectRegistrationPassword(grantedAdmin, "shopravi-nl.myshopify.com", "new"),
+      false,
+    );
+    assert.equal(
+      await permission.resolveCollectRegistrationPassword(grantedAdmin, "shopravi-nl.myshopify.com", "unknown"),
+      false,
+    );
+  } finally {
+    if (prevFlag == null) delete process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW;
+    else process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW = prevFlag;
+    if (prevKey == null) delete process.env.APPROVEFY_REGISTRATION_PASSWORD_KEY;
+    else process.env.APPROVEFY_REGISTRATION_PASSWORD_KEY = prevKey;
+  }
+});
+
+test("production scopes omit Classic password activation until owner-authorized expansion", () => {
+  const prod = read("shopify.app.toml");
+  const staging = read("shopify.app.staging-dev.toml");
+  const hosted = read("tests/fixtures/shopify-preview/shopify.app.toml");
+  const wrangler = read("wrangler.jsonc");
+  const scopes = read("app/lib/app-scopes.server.ts");
+  assert.doesNotMatch(prod, /scopes = "[^"]*unauthenticated_write_customers/);
+  assert.match(hosted, /scopes = "[^"]*unauthenticated_write_customers/);
+  assert.match(staging, /scopes = "[^"]*unauthenticated_write_customers/);
+  assert.match(wrangler, /"SCOPES": "[^"]*unauthenticated_write_customers/);
+  assert.doesNotMatch(
+    wrangler,
+    /approvefy-production[\s\S]*"SCOPES": "[^"]*unauthenticated_write_customers/,
+  );
+  assert.match(scopes, /OPTIONAL_CLASSIC_PASSWORD_ACTIVATION_SCOPES/);
+  assert.doesNotMatch(
+    scopes,
+    /export const APP_OAUTH_SCOPES = \[[^\]]*unauthenticated_write_customers/,
+  );
+});
+
+test("runtime collection call sites require the shop permission gate", () => {
+  for (const file of [
+    "app/routes/api.config.tsx",
+    "app/routes/api.register.tsx",
+    "app/routes/app.form-builder.tsx",
+    "app/lib/storefront-form-snapshot.server.ts",
+    "app/lib/settings-section-diagnostics.server.ts",
+  ]) {
+    assert.match(read(file), /resolveCollectRegistrationPassword/);
+  }
+});
+
+test("password allowlist defaults to Shopravi and excludes preview and ABM shops", async () => {
+  const prev = process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
+  delete process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
+  try {
+    const workflow = await loadTsModule("app/lib/legacy-password-workflow.ts");
+    assert.deepEqual(workflow.resolveLegacyPasswordShopAllowlist(), ["shopravi-nl.myshopify.com"]);
+    assert.equal(workflow.isLegacyPasswordShopAllowed("shopravi-nl.myshopify.com"), true);
+    assert.equal(workflow.isLegacyPasswordShopAllowed("SHOPRAVI-NL.MYSHOPIFY.COM"), true);
+    assert.equal(workflow.isLegacyPasswordShopAllowed("test-kqnmlfaz.myshopify.com"), false);
+    assert.equal(workflow.isLegacyPasswordShopAllowed("other-merchant.myshopify.com"), false);
+    assert.equal(workflow.isLegacyPasswordShopAllowed(""), false);
+  } finally {
+    if (prev == null) delete process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS;
+    else process.env.APPROVEFY_LEGACY_PASSWORD_SHOPS = prev;
+  }
+});
+
+test("activation failure restores the original encrypted password and keeps retries safe", () => {
+  const helper = read("app/lib/legacy-password-approval.server.ts");
+  assert.match(helper, /claim:regpwd:v3:/);
+  assert.match(helper, /passwordHash: originalHash/);
+  assert.match(helper, /Classic password activation is already in progress/);
+  assert.match(helper, /if \(state === "ENABLED"\)/);
+  assert.match(helper, /createdByThisRegistration/);
+  assert.match(helper, /await clearStoredPassword\(shop, registrationId\)/);
+});
+
 test("New Customer Accounts remain passwordless in Form Builder, register, and snapshot policy", () => {
   const formBuilder = read("app/routes/app.form-builder.tsx");
   const register = read("app/routes/api.register.tsx");
   const snapshot = read("app/lib/storefront-form-snapshot.ts");
   assert.match(formBuilder, /New Customer Accounts stay passwordless/);
-  assert.match(register, /shouldCollectRegistrationPassword/);
+  assert.match(register, /resolveCollectRegistrationPassword/);
   assert.match(snapshot, /accountVersion === "classic"/);
 });

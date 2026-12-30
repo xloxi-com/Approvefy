@@ -5,7 +5,7 @@
 
 import prisma from "../db.server";
 import {
-  isLegacyPasswordWorkflowEnabled,
+  isLegacyPasswordWorkflowEnabledForShop,
   isRegistrationPasswordShapeValid,
   REGISTRATION_PASSWORD_TTL_MS,
 } from "./legacy-password-workflow";
@@ -40,7 +40,7 @@ export async function persistEncryptedRegistrationPassword(opts: {
     return { ok: false, error: "Registration password could not be stored." };
   }
   await purgeExpiredRegistrationPasswords(shop);
-  if (!opts.collect || !isLegacyPasswordWorkflowEnabled()) {
+  if (!opts.collect || !isLegacyPasswordWorkflowEnabledForShop(shop)) {
     await prisma.registration.updateMany({
       where: { id: registrationId, shop },
       data: { passwordHash: null },

@@ -39,7 +39,10 @@ api_version = "2026-10"
   uri = "/webhooks/compliance"
 
 [access_scopes]
-scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
+# unauthenticated_write_customers is prepared for Local Preview Classic password
+# verification. Production shopify.app.toml stays unchanged until owner-authorized
+# expansion. Collection remains fail-closed until a shop actually grants this scope.
+scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
 
 [auth]
 redirect_urls = [

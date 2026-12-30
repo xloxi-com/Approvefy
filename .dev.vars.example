@@ -17,6 +17,10 @@ APPROVEFY_DISABLE_OUTBOUND_EMAIL=1
 APPROVEFY_PREVIEW_ALLOWED_SHOP=test-kqnmlfaz.myshopify.com
 APPROVEFY_DURABLE_RATE_LIMIT=1
 # APPROVEFY_RATE_LIMIT_PEPPER=
-# Legacy Classic password workflow stays off unless both values are set.
+# Legacy Classic password workflow stays off unless flag, dedicated preview-only key,
+# Classic accounts, unauthenticated_write_customers, and the shop allowlist are all present.
+# Default allowlist is shopravi-nl.myshopify.com only. Do not enable globally.
+# Use a Hosted Preview key that is distinct from Local Preview and production.
 # APPROVEFY_LEGACY_PASSWORD_WORKFLOW=1
 # APPROVEFY_REGISTRATION_PASSWORD_KEY=
+# APPROVEFY_LEGACY_PASSWORD_SHOPS=shopravi-nl.myshopify.com

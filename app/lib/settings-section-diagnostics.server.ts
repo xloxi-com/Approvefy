@@ -16,7 +16,8 @@ import { getSmtpSettings } from "./smtp.server";
 import { getThemeSetupStatus } from "./theme-setup-status.server";
 import { discoverShopTranslationContent } from "./translation-content-discovery.server";
 import { migrateLegacyOptionKeysInPacks } from "./translation-option-identity";
-import { shouldCollectRegistrationPassword } from "./storefront-auth";
+import { resolveCollectRegistrationPassword } from "./legacy-password-permission.server";
+import type { ExtendedCustomerAccountsVersion } from "./storefront-auth";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { getCachedAppSettings } from "./cached-settings.server";
 
@@ -260,6 +261,7 @@ export async function loadSettingsLanguageSection(input: {
   showPriceVisibility?: boolean;
   customerAccountsVersion: string;
   formTranslations: Record<string, Record<string, string>>;
+  admin?: AdminGraphql | null;
 }) {
   const discovered = await discoverShopTranslationContent(input.shop, {
     formId: input.formId,
@@ -267,8 +269,10 @@ export async function loadSettingsLanguageSection(input: {
       showAuthTabs: input.showAuthTabs,
       showCheckoutApprovalPopup: input.showCheckoutApprovalPopup,
       showPriceVisibility: input.showPriceVisibility === true,
-      passwordCollectionAllowed: shouldCollectRegistrationPassword(
-        input.customerAccountsVersion as Parameters<typeof shouldCollectRegistrationPassword>[0],
+      passwordCollectionAllowed: await resolveCollectRegistrationPassword(
+        input.admin,
+        input.shop,
+        input.customerAccountsVersion as ExtendedCustomerAccountsVersion,
       ),
     },
     formTranslations: input.formTranslations,

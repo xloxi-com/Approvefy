@@ -65,9 +65,9 @@ import { parseB2bAccessSettings } from "../lib/b2b-persistence.server";
 import {
     deriveCustomerExperienceState,
     sanitizeSafeReturnToPath,
-    shouldCollectRegistrationPassword,
     type ExtendedCustomerAccountsVersion,
 } from "../lib/storefront-auth";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { parsePrivacySettings } from "../lib/privacy-settings";
 import {
     CONFIG_JSON_NO_CACHE,
@@ -837,7 +837,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             persistedAccountsVersion === "unknown"
                 ? await resolveStorefrontCustomerAccountsVersion(admin, shop)
                 : persistedAccountsVersion;
-        const collectRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
+        const collectRegistrationPassword = await resolveCollectRegistrationPassword(
+            admin,
+            shop,
+            customerAccountsVersion,
+        );
         const b2bSettingsParsed = parseB2bAccessSettings(
             (settings as { b2bAccessSettings?: unknown } | null)?.b2bAccessSettings,
         );

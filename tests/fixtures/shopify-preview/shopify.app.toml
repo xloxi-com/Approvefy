@@ -29,7 +29,9 @@ topics = [ "app/uninstalled" ]
 uri = "https://approvefy-preview.nirojannirojan68.workers.dev/webhooks/app/uninstalled"
 
 [access_scopes]
-scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
+# unauthenticated_write_customers is required for Classic password activation.
+# TEST-store reauthorization is required after this Preview app config is released.
+scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
 
 [auth]
 redirect_urls = [
