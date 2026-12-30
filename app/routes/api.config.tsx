@@ -831,8 +831,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             rawAccountVersion === "disabled"
                 ? rawAccountVersion
                 : "unknown";
-        // A missing DB value is unknown, not "new". Classic shops still use passwords,
-        // so confirm the live Shopify account version before stripping that field.
+        // A missing DB value is unknown, not "new". Confirm the live Shopify
+        // account version so Classic activation stays available after approval.
         const customerAccountsVersion =
             persistedAccountsVersion === "unknown"
                 ? await resolveStorefrontCustomerAccountsVersion(admin, shop)
@@ -902,10 +902,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         const rawFields = Array.isArray(config.fields) ? config.fields : [];
         /**
-         * Phase 06 Password Collection Policy:
-         * - Classic Customer Accounts: keep password field enabled when present in builder.
-         * - New Customer Accounts / Disabled / Unknown: strip password fields so Approvefy
-         *   NEVER collects customer passwords when Shopify handles passwordless OTP authentication.
+         * Password Collection Policy:
+         * Never collect a registration password. Classic customers set a password
+         * through Shopify account activation after approval. New Customer Accounts
+         * stay passwordless.
          */
         const fieldsForStorefront = rawFields
             .filter((f) => {

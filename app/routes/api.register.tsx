@@ -21,7 +21,7 @@ import {
     checkRegisterShopRateLimit,
 } from "../lib/rate-limit-durable.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
-import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { isClassicCustomerAccounts, shouldCollectRegistrationPassword } from "../lib/storefront-auth";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
@@ -465,9 +465,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         // Phase 06 Password Policy: NEVER persist passwords for New Customer Accounts, Disabled,
         // or Unknown account versions — discard unexpected password inputs silently without logging.
         const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
+        const classicCustomerAccounts = isClassicCustomerAccounts(customerAccountsVersion);
         const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
         // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
         void password;
+        void allowRegistrationPassword;
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
@@ -920,7 +922,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.company && !company.trim()) missingRequired.push("company");
         if (coreReq.companyId && !companyId) missingRequired.push("companyId");
         if (coreReq.taxId && !taxId) missingRequired.push("taxId");
-        if (allowRegistrationPassword && coreReq.password && !password) missingRequired.push("password");
+        if (coreReq.password && allowRegistrationPassword && !password) missingRequired.push("password");
 
         // Validate required core fields from storefront form config.
         if (missingRequired.length > 0) {
@@ -2235,7 +2237,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             customerFirstName: firstName?.trim() || "Customer",
                             activationUrl: activationUrl ?? undefined,
                         });
-                        if (!emailed.sent && allowRegistrationPassword) {
+                        if (!emailed.sent && classicCustomerAccounts) {
                             const approvedRow = await prisma.registration.findUnique({
                                 where: { id: registration.id },
                                 select: { customerId: true },
@@ -2256,7 +2258,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     }
                 })());
             }
-            successMessage = allowRegistrationPassword
+            successMessage = classicCustomerAccounts
                 ? "Thank you for registering! Your account is approved. Check your email to activate your Shopify account and set a password, then log in."
                 : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
         }

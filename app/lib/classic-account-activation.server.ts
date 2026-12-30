@@ -7,7 +7,7 @@
  */
 
 import { resolveStorefrontCustomerAccountsVersion } from "./shopify-customer-accounts.server";
-import { shouldCollectRegistrationPassword } from "./storefront-auth";
+import { isClassicCustomerAccounts } from "./storefront-auth";
 
 export type ClassicActivationAdmin = {
   graphql: (
@@ -134,7 +134,7 @@ async function shopUsesClassicCustomerAccounts(
   const shopDomain = (shop || "").trim();
   if (!shopDomain) return false;
   const version = await resolveStorefrontCustomerAccountsVersion(admin, shopDomain);
-  return shouldCollectRegistrationPassword(version);
+  return isClassicCustomerAccounts(version);
 }
 
 export async function resolveClassicCustomerActivation(

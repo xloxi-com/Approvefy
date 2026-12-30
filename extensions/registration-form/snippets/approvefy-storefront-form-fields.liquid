@@ -4,7 +4,10 @@ assign field_id_prefix = 'approvefy-field'
 endif
 %}<div class="form-fields-grid">{%- for field in snap_fields -%} {%- liquid
 assign ftype = field.type | default: 'text' | downcase
-if field.enabled == false and ftype != 'password'
+if ftype == 'password'
+continue
+endif
+if field.enabled == false
 continue
 endif
 # Prefer translationKey, then field.type pack key, then stored label.

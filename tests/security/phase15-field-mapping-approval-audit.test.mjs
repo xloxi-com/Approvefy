@@ -80,15 +80,14 @@ test("snapshot omits password when collectRegistrationPassword is false (NCA)", 
   assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, false);
 });
 
-test("snapshot keeps password enabled for Classic when collectRegistrationPassword true", () => {
+test("snapshot omits discarded registration password even when collectRegistrationPassword is true", () => {
   const built = buildPublicStorefrontFormSnapshot(
-    baseSnapshotInput({ collectRegistrationPassword: true }),
+    baseSnapshotInput({ collectRegistrationPassword: true, accountVersion: "classic" }),
   );
   assert.ok(!("error" in built), built.error);
   const pw = built.snapshot.fields.find((f) => f.type === "password");
-  assert.ok(pw);
-  assert.equal(pw.enabled, true);
-  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, true);
+  assert.equal(pw, undefined);
+  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, false);
   assert.equal(built.snapshot.customerAuth?.accountVersion, "classic");
 });
 
@@ -116,10 +115,11 @@ test("api.register never persists passwords and keeps companyId/taxId on all for
   );
 });
 
-test("storefront JS gates password on customerAuth.collectRegistrationPassword", () => {
+test("storefront JS never collects a registration password", () => {
   const src = read("extensions-src/registration-form/registration-form.js");
   assert.match(src, /shouldCollectPasswordFromConfig/);
-  assert.match(src, /collectRegistrationPassword/);
+  assert.match(src, /Registration never collects a password/);
+  assert.match(src, /stripRegistrationPasswordFields/);
 });
 
 test("Form Builder hides Add-field password when NCA and shows native destinations", () => {

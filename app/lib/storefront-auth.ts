@@ -6,7 +6,8 @@
  *
  * Security Invariants:
  * 1. NEVER collects, transmits, stores, or verifies Shopify OTP codes.
- * 2. NEVER requests customer passwords for New Customer Accounts, Disabled, or Unknown configs.
+ * 2. NEVER requests customer passwords on storefront registration. Classic customers
+ *    set a password through Shopify account activation after merchant approval.
  * 3. NEVER trusts arbitrary client-submitted return_to URLs — strictly allows validated relative
  *    storefront paths and blocks external hosts, protocol-relative URLs, encoded bypasses,
  *    executable schemes, and login redirect loops.
@@ -216,14 +217,24 @@ export function buildOfficialShopifyLoginUrl(input: {
 }
 
 /**
- * Policy: NEVER collect customer passwords on storefront registration unless the merchant is
- * explicitly verified to be on Classic Customer Accounts (`"classic"`).
- * When `"new"`, `"disabled"`, or `"unknown"`, password collection is strictly disabled.
+ * Classic accounts stay detectable for Shopify activation, independently of
+ * whether the registration form collects a password.
  */
-export function shouldCollectRegistrationPassword(
+export function isClassicCustomerAccounts(
   accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
 ): boolean {
   return accountVersion === "classic";
+}
+
+/**
+ * Policy: never collect a registration password.
+ * Classic customers set a password later through Shopify account activation.
+ * New Customer Accounts stay passwordless.
+ */
+export function shouldCollectRegistrationPassword(
+  _accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
+): boolean {
+  return false;
 }
 
 /**

@@ -1073,12 +1073,17 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
   });
   assert.equal(built.steps, 2);
   const newsSubmitName = regValMod.resolveSubmitNameForRegistrationField(all26Fields[24], 24);
+  const renderedFields = all26Fields.filter((field) => String(field.type || "") !== "password");
+  const htmlNewsIndex = renderedFields.findIndex((field) => String(field.type || "") === "newsletter");
+  const htmlNewsSubmitName = regValMod.resolveSubmitNameForRegistrationField(
+    renderedFields[htmlNewsIndex],
+    htmlNewsIndex,
+  );
   for (const expectedFrag of [
     "custom-heading-h2",
     'name="firstName"',
     'name="lastName"',
     'name="email"',
-    'name="password"',
     'name="phone"',
     'name="company"',
     'name="companyId"',
@@ -1103,11 +1108,12 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
     'data-min-required="2"',
     'name="custom_field_cycle0000008"',
     'data-field-name="custom_field_cert00000009"',
-    `name="${newsSubmitName}" value="email" data-field-type="newsletter"`,
+    `name="${htmlNewsSubmitName}" value="email" data-field-type="newsletter"`,
     "company-tax-information-block",
   ]) {
     assert.ok(built.html.includes(expectedFrag), `Storefront 26-field HTML missing fragment: ${expectedFrag}`);
   }
+  assert.equal(built.html.includes('name="password"'), false);
 
   // B. Behavioural validation on a complete valid payload across all 26 field types!
   const validValues = {

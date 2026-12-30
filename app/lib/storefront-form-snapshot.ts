@@ -392,14 +392,14 @@ function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
 export function buildPublicStorefrontFormSnapshot(
   input: BuildSnapshotInput,
 ): { snapshot: PublicStorefrontFormSnapshot; bytes: number } | { error: string } {
-  const collectPassword = input.collectRegistrationPassword !== false;
+  const collectPassword = false;
   const rawFields = Array.isArray(input.fields) ? input.fields : [];
   const fields: PublicStorefrontField[] = [];
   for (const raw of rawFields) {
     const f = sanitizePublicField(raw);
     if (!f) continue;
     if (f.type === "password") {
-      /* Classic only — never publish password markup for New Customer Accounts / OTP. */
+      /* Never publish registration password markup. Classic activation is handled by Shopify. */
       if (!collectPassword) continue;
       fields.push({ ...f, enabled: true });
       continue;

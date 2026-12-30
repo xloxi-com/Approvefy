@@ -3061,23 +3061,37 @@
   }
 
   function shouldCollectPasswordFromConfig(cfgObj) {
-    var auth = (cfgObj && cfgObj.customerAuth) || null;
-    if (auth) {
-      if (typeof auth.collectRegistrationPassword === 'boolean') {
-        return auth.collectRegistrationPassword === true;
-      }
-      return String(auth.accountVersion || '').toLowerCase() === 'classic';
-    }
-    if (collectRegistrationPasswordFlag === true) return true;
-    // Classic Liquid snapshots published before customerAuth was included still
-    // carry the merchant password field. New Customer Accounts snapshots omit it.
-    var fields = cfgObj && Array.isArray(cfgObj.fields) ? cfgObj.fields : null;
-    if (fields) {
-      for (var i = 0; i < fields.length; i++) {
-        if (fields[i] && String(fields[i].type || '').toLowerCase() === 'password') return true;
-      }
-    }
+    void cfgObj;
+    void collectRegistrationPasswordFlag;
+    // Registration never collects a password. Classic customers set one later
+    // through Shopify account activation; New Customer Accounts stay passwordless.
     return false;
+  }
+
+  function isClassicCustomerAccountsConfig(cfgObj) {
+    var auth = (cfgObj && cfgObj.customerAuth) || null;
+    if (!auth) return false;
+    if (String(auth.accountVersion || '').toLowerCase() === 'classic') return true;
+    // Older Classic snapshots marked password collection before activation-only policy.
+    return auth.collectRegistrationPassword === true;
+  }
+
+  function stripRegistrationPasswordFields(rootEl) {
+    var root = rootEl;
+    if (!root || !root.querySelectorAll) return;
+    var nodes = root.querySelectorAll(
+      'input[name="password"], input[type="password"], [data-field-type="password"]',
+    );
+    var i;
+    for (i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.closest && (node.closest('.approvefy-login-panel') || node.closest('#approvefy-otp-login-form'))) {
+        continue;
+      }
+      var wrap =
+        (node.closest && (node.closest('.custom-form-field') || node.closest('.custom-field'))) || node;
+      if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
   }
 
   function rememberCollectRegistrationPassword(cfgObj) {
@@ -3810,8 +3824,8 @@
   }
 
   // Build form HTML - ONLY fields with "Show in form" enabled.
-  // Password: Classic Customer Accounts only (customerAuth.collectRegistrationPassword).
-  // New Customer Accounts / OTP — never render password inputs even if legacy config still has the field.
+  // Password: never render registration password inputs. Classic customers set a
+  // password through Shopify account activation after approval.
   function buildFormFieldsHTML(fields, cfgObj) {
     const enabledFields = getEnabledFormFields(fields, cfgObj);
     if (enabledFields.length === 0) return { html: '', steps: 1 };
@@ -4418,7 +4432,7 @@
           }
         } else if (!snapshotHasAuth && configPromise) {
           // Snapshot-first guests rebuild the form (CTI / register page). Wait for
-          // live customerAuth so Classic shops keep the configured password field.
+          // live customerAuth so Classic activation copy stays accurate.
           try {
             networkConfig = await configPromise;
             if (initSeq !== approvefyInitSeq) return;
@@ -5077,8 +5091,7 @@
       if (status === 'approved' || status === 'guest_auto_approved') {
         if (successOverride && isPendingLifecycleMessage(successOverride)) successOverride = '';
         var isGuestAuto = status === 'guest_auto_approved';
-        var classicActivation =
-          !!(config && config.customerAuth && config.customerAuth.collectRegistrationPassword === true);
+        var classicActivation = isClassicCustomerAccountsConfig(config);
         return mkStatusPres(
           status,
           resolveStatusLine('approvedAccountHeading', 'Your account is approved', []),
@@ -5637,6 +5650,7 @@
 
     if (liquidEnhanceOnly && liquidContainer) {
       // Progressive enhancement: never replace Liquid-rendered form HTML on the normal path.
+      stripRegistrationPasswordFields(liquidContainer);
       if (liquidComplexFieldsUpgrade && formFieldsHTML) {
         var liqFormEl = getRegistrationFormElement(liquidContainer);
         var liqGrid = liqFormEl && liqFormEl.querySelector('.form-fields-grid');
@@ -5689,6 +5703,10 @@
       container.outerHTML = formHTML;
     }
     if (instanceRoot) approvefyDedupeInstanceIds(instanceRoot, instanceSuffix);
+    stripRegistrationPasswordFields(
+      (isInline && inlineRoot ? getRegistrationContainerElement(inlineRoot) : null) ||
+        getRegistrationContainerElement(),
+    );
     setApprovefyFormActiveState(true, isInline ? inlineRoot : null);
     var mountedAuthRoot =
       (isInline && inlineRoot ? getRegistrationContainerElement(inlineRoot) : null) ||

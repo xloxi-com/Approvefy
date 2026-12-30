@@ -26,7 +26,8 @@ test("Classic approval generates a Shopify activation URL instead of writing a p
   assert.match(helper, /customerGenerateAccountActivationUrl/);
   assert.match(helper, /customerSendAccountInviteEmail/);
   assert.match(helper, /state === "ENABLED"/);
-  assert.match(helper, /shouldCollectRegistrationPassword/);
+  assert.match(helper, /isClassicCustomerAccounts/);
+  assert.doesNotMatch(helper, /shouldCollectRegistrationPassword/);
   assert.match(approval, /resolveClassicCustomerActivation/);
   assert.match(engine, /resolveClassicCustomerActivation/);
   assert.match(engine, /inviteClassicCustomerIfNotEnabled/);

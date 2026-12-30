@@ -1096,7 +1096,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 <s-paragraph>
                                     {collectRegistrationPassword
                                         ? "Classic Customer Accounts only. Passwords are never stored in Approvefy — Shopify handles account activation."
-                                        : "New Customer Accounts (or unknown/disabled): Password is disabled. Shopify OTP authentication is used. This legacy field is kept in the form config for compatibility but is excluded from storefront rendering and submission."}
+                                        : "Registration does not collect a password. Classic customers set a password through Shopify account activation after approval. New Customer Accounts stay passwordless."}
                                 </s-paragraph>
                             </s-banner>
                         )}
@@ -2921,8 +2921,7 @@ export default function FormBuilder() {
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                // Classic preview matches storefront: keep the configured password field.
-                // New Customer Accounts stay passwordless even if a legacy field remains.
+                // Storefront registration never collects a password.
                 if (normalizeFieldType(f.type) === "password") return collectRegistrationPassword;
                 return f.enabled !== false;
             }),

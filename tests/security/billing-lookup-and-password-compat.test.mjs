@@ -56,11 +56,13 @@ describe("billing lookup failures are not cancelled subscriptions", () => {
 });
 
 describe("password field follows the live customer account version", () => {
-  test("collects a registration password only for classic customer accounts", () => {
-    assert.equal(auth.shouldCollectRegistrationPassword("classic"), true);
+  test("never collects a discarded registration password", () => {
+    assert.equal(auth.shouldCollectRegistrationPassword("classic"), false);
     assert.equal(auth.shouldCollectRegistrationPassword("new"), false);
     assert.equal(auth.shouldCollectRegistrationPassword("disabled"), false);
     assert.equal(auth.shouldCollectRegistrationPassword("unknown"), false);
+    assert.equal(auth.isClassicCustomerAccounts("classic"), true);
+    assert.equal(auth.isClassicCustomerAccounts("new"), false);
   });
 
   test("rechecks Shopify when the stored account version is unknown", () => {
@@ -72,6 +74,6 @@ describe("password field follows the live customer account version", () => {
     assert.match(config, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
     assert.match(register, /resolveStorefrontCustomerAccountsVersion\(admin, shop\)/);
     assert.match(snapshot, /resolveStorefrontCustomerAccountsVersion\(admin, shopNorm\)/);
-    assert.match(config, /Classic Customer Accounts: keep password field enabled/);
+    assert.match(config, /Never collect a registration password/);
   });
 });

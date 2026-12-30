@@ -27,7 +27,7 @@ const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 /** Raised for the storefront registration state controller and identity-safe revalidation. */
 /** Raised for the environment-aware App Proxy base resolver. */
 /** Raised for register-page visibility reconcile so a form stays on screen until a replacement exists. */
-/** Raised so Classic shops keep the configured password field after JS hydration. */
+/** Raised so leftover Classic registration password fields can be stripped after first paint. */
 /** Raised for the padded phone country list that replaces the native select popup. */
 const JS_RAW_CEILING = 195_000;
 const JS_GZIP_CEILING = 56_400;

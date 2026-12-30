@@ -323,11 +323,12 @@ describe("Phase 06 Suite 2 — Safe Return URLs, Official Shopify OTP Handoff & 
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Phase 06 Suite 3 — Password Policy, Guest Enumeration Prevention & 9 Experience States", () => {
-  test("Password collection is disabled for New, Disabled, and Unknown accounts; allowed only for Classic", () => {
+  test("Password collection is disabled for every customer account version", () => {
     assert.equal(authMod.shouldCollectRegistrationPassword("new"), false);
     assert.equal(authMod.shouldCollectRegistrationPassword("disabled"), false);
     assert.equal(authMod.shouldCollectRegistrationPassword("unknown"), false);
-    assert.equal(authMod.shouldCollectRegistrationPassword("classic"), true);
+    assert.equal(authMod.shouldCollectRegistrationPassword("classic"), false);
+    assert.equal(authMod.isClassicCustomerAccounts("classic"), true);
   });
 
   test("Guest receives 'guest' state regardless of registration data (prevents email/account enumeration)", () => {
