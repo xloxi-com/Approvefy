@@ -1,11 +1,11 @@
-# Non-Production Development Preview Config — Approvefy V2 (Isolated Dev Preview)
-# Owner-authorized store-isolated Shopify Next-Gen Dev Platform preview on test-kqnmlfaz.myshopify.com ONLY.
-# Uses the existing production Approvefy client. Shopify CLI rewrites app/webhook/proxy URLs
-# in the chosen-store preview only; production TOML files remain UNCHANGED.
+# Non-Production Development Preview Config — Approvefy Preview (Isolated Dev Preview)
+# Uses the dedicated Approvefy Preview app on test-kqnmlfaz.myshopify.com ONLY.
+# Never uses the production Approvefy client, production credentials, or live URLs.
+# Shopify CLI rewrites app/webhook/proxy URLs in the chosen-store preview only.
 # NEVER run `shopify app deploy` or `shopify app release` with this file.
 
-client_id = "d915bdc3b1b08393f68636970989c5e8"
-name = "Approvefy"
+client_id = "d45d785991a477fcd9ce2bdca1d1d691"
+name = "Approvefy Preview"
 application_url = "https://dev-placeholder.example.invalid/app"
 embedded = true
 
@@ -39,9 +39,7 @@ api_version = "2026-10"
   uri = "/webhooks/compliance"
 
 [access_scopes]
-# Owner-authorized 2026-12-08: read/write_online_store_navigation for native shopify-account
-# Register menu integration on test-kqnmlfaz ONLY. Production TOMLs unchanged.
-scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_navigation,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_navigation,write_online_store_pages,write_products,write_themes,write_validations"
+scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
 
 [auth]
 redirect_urls = [
@@ -51,18 +49,10 @@ redirect_urls = [
 
 [app_proxy]
 url = "https://dev-placeholder.example.invalid/api"
-subpath = "customer-approval"
+subpath = "customer-approval-preview"
 prefix = "apps"
 
 [network_access]
-# Isolated Phase 13H.2 direct upload uses private local Storage via app-proxy PUT
-# (`/apps/customer-approval/upload-put`). App proxy hosts are store-served and must NOT
-# be listed here (Shopify docs). No external Supabase origin is required for this
-# non-production local Storage path.
-# Proposed PRODUCTION addition (NOT applied here — requires owner approval + deploy):
-#   "https://<project-ref>.supabase.co"
-#   and/or "https://<project-ref>.storage.supabase.co"
-# only if browser signed uploads target that exact host (no wildcards).
 allowed_sources = [
   "https://flagcdn.com",
   "https://fonts.googleapis.com",

@@ -19,10 +19,11 @@ const { safeParseDbUrlInfo, isLocalHost } = require("../dev-safety-guard.cjs");
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const STAGING_ROOT = path.resolve(REPO_ROOT, "..", "_approvefy-v2-staging");
 
-// Isolated local preview uses the production Approvefy client on the authorized test store.
+// Isolated local preview uses the dedicated Approvefy Preview client on the authorized test store.
+// Never use the production Approvefy client or production credentials for local preview.
 // Shopify CLI 5.x store-specific Next-Gen preview may rewrite URLs for that store only.
 // Production TOML files, production stores, and hosted Approvefy Preview stay unchanged.
-const AUTHORIZED_PREVIEW_APP_ID = "d915bdc3b1b08393f68636970989c5e8";
+const AUTHORIZED_PREVIEW_APP_ID = "d45d785991a477fcd9ce2bdca1d1d691";
 const AUTHORIZED_PREVIEW_STORE = "test-kqnmlfaz.myshopify.com";
 const LOCAL_STAGING_DB =
   "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging?schema=public";
@@ -44,6 +45,7 @@ const BRIDGE_ENV_KEYS = [
   "APPROVEFY_DEV_RECOVERY_TOKEN",
   "APPROVEFY_DISABLE_OUTBOUND_EMAIL",
   "SHOPIFY_APP_SUBSCRIPTION_TEST",
+  "APPROVEFY_PREVIEW_TEST_BILLING",
   "APPROVEFY_DURABLE_RATE_LIMIT",
   "APPROVEFY_RATE_LIMIT_PEPPER",
   "APPROVEFY_ANALYTICS_COLLECTION",

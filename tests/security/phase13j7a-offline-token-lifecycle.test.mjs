@@ -234,7 +234,8 @@ test("shop isolation: staging helper hard-codes authorized shop gate", () => {
   const src = read("scripts/staging/lib/offline-admin-graphql.cjs");
   assert.match(src, /test-kqnmlfaz\.myshopify.com/);
   assert.match(src, /Refusing shop outside authorization/);
-  assert.match(src, /d915bdc3b1b08393f68636970989c5e8/);
+  assert.match(src, /d45d785991a477fcd9ce2bdca1d1d691/);
+  assert.doesNotMatch(src, /d915bdc3b1b08393f68636970989c5e8/);
 });
 
 test("background Admin API authentication prefers SDK (source contract)", () => {

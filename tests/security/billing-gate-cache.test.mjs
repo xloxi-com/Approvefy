@@ -7,10 +7,21 @@ export let simulatedChecks = 0;
 export async function resolvePreviewSimulatedPlanForShop() { simulatedChecks++; return "standard"; }
 `;
 
+const noSimulatedPlanStub = `
+export async function resolvePreviewSimulatedPlanForShop() { return null; }
+`;
+
 async function loadGate() {
   return loadTsModule("app/lib/app-subscription.server.ts", {
     keepServerModules: ["cache.server", "request-timing.server"],
     stubs: { "preview-test-billing.server": simulatedPlanStub },
+  });
+}
+
+async function loadProductionGate() {
+  return loadTsModule("app/lib/app-subscription.server.ts", {
+    keepServerModules: ["cache.server", "request-timing.server"],
+    stubs: { "preview-test-billing.server": noSimulatedPlanStub },
   });
 }
 
@@ -39,5 +50,23 @@ test("a failed Shopify billing lookup is not cached as 'no subscription'", async
   const shop = "billing-cache-error.myshopify.com";
   await gate.shopHasActiveAppSubscription(admin, shop);
   await gate.shopHasActiveAppSubscription(admin, shop);
+  assert.equal(admin.calls, 2);
+});
+
+test("a frozen-shop 402 lookup is unverified, not an inactive subscription", async () => {
+  const gate = await loadProductionGate();
+  const admin = {
+    calls: 0,
+    async graphql() {
+      admin.calls++;
+      return new Response(JSON.stringify({ errors: "Unavailable Shop" }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+  const shop = "billing-cache-frozen.myshopify.com";
+  assert.equal(await gate.resolveStorefrontBillingAccess(admin, shop), "unverified");
+  assert.equal(await gate.shopHasActiveAppSubscription(admin, shop), false);
   assert.equal(admin.calls, 2);
 });

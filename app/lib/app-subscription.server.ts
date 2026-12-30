@@ -298,8 +298,8 @@ export async function persistVerifiedBillingState(
 ): Promise<void> {
   const key = (shop || "").trim().toLowerCase();
   if (!key) return;
-  // Null writes stay immediate so cancellation, uninstall, and fail-closed lookups
-  // cannot leave a paid 24h fallback in place.
+  // Null writes stay immediate so a verified cancellation or uninstall cannot
+  // leave a paid 24h fallback in place. Failed lookups must not call this.
   const recent = getCache<{ plan: PricingTierId | null; at: number }>(
     billingVerifiedWriteCacheKey(key),
   );
@@ -353,13 +353,15 @@ async function failedActiveLookup(
   shop: string | undefined,
   input: {
     thrown?: unknown;
+    httpStatus?: number | null;
     errors?: Array<{ message?: string }>;
     installationMissing?: boolean;
   },
 ): Promise<ActiveLookup> {
   const shopKeyNorm = shop ? shop.trim().toLowerCase() : "";
+  // A failed lookup is not a cancelled subscription. Keep the last verified
+  // snapshot; only a successful Shopify read may clear it.
   if (isFailClosedBillingLookupFailure(input)) {
-    if (shopKeyNorm) await persistVerifiedBillingState(shopKeyNorm, null, { force: true });
     return { ok: false, snapshot: emptySnapshot(false, "unknown") };
   }
   const fallback = shopKeyNorm ? await readVerifiedFallback(shopKeyNorm) : null;
@@ -390,18 +392,29 @@ async function fetchActiveSubscriptionsOnce(
           }
         }`,
     );
-    const json = (await response.json()) as {
-      errors?: Array<{ message?: string }>;
+    let json: {
+      errors?: Array<{ message?: string }> | string;
       data?: {
         currentAppInstallation?: {
           activeSubscriptions?: ShopifySubscriptionRecord[];
         };
       };
     };
-    if (json.errors?.length || !json.data?.currentAppInstallation) {
+    try {
+      json = (await response.json()) as typeof json;
+    } catch (error) {
+      return failedActiveLookup(shop, { thrown: error, httpStatus: response.status });
+    }
+    const errors = Array.isArray(json.errors)
+      ? json.errors
+      : json.errors
+        ? [{ message: String(json.errors) }]
+        : [];
+    if (!response.ok || errors.length || !json.data?.currentAppInstallation) {
       return failedActiveLookup(shop, {
-        errors: json.errors,
-        installationMissing: !json.errors?.length && !json.data?.currentAppInstallation,
+        httpStatus: response.status,
+        errors,
+        installationMissing: response.ok && !errors.length && !json.data?.currentAppInstallation,
       });
     }
     return {
@@ -485,29 +498,31 @@ export async function queryActiveAppSubscriptionPlan(
   return parseActiveSubscriptionPlan([]);
 }
 
-export async function shopHasActiveAppSubscription(
+export type StorefrontBillingAccess = "active" | "inactive" | "unverified";
+
+export async function resolveStorefrontBillingAccess(
   admin: { graphql: AdminGraphql },
   shop: string,
-): Promise<boolean> {
-  if (isBillingGateSkipped()) return true;
+): Promise<StorefrontBillingAccess> {
+  if (isBillingGateSkipped()) return "active";
 
   const key = (shop || "").trim().toLowerCase();
-  if (!key) return false;
+  if (!key) return "inactive";
 
   const cacheKey = billingCacheKey(key);
   const cached = getCache<boolean>(cacheKey);
-  if (cached === true) return true;
+  if (cached === true) return "active";
   if (cached === false) {
     try {
       const preview = await import("./preview-test-billing.server");
       if (typeof preview.resolvePreviewSimulatedPlanForShop === "function") {
         const simulated = await preview.resolvePreviewSimulatedPlanForShop(key);
-        if (simulated) return true;
+        if (simulated) return "active";
       }
     } catch {
       /* Production builds alias this module to a no-op stub. */
     }
-    return false;
+    return "inactive";
   }
 
   const snapshot = await queryBillingSnapshot(admin, key);
@@ -515,7 +530,7 @@ export async function shopHasActiveAppSubscription(
   if (snapshot.plan) {
     warmBillingCaches(key, snapshot.plan);
     if (snapshot.ok) await persistVerifiedBillingState(key, snapshot.plan);
-    return true;
+    return "active";
   }
   // Cache Shopify's verified "no subscription" before the Preview simulated-plan check so that
   // check (re-read on every cached-false hit) doesn't repeat the Admin API query each request.
@@ -525,18 +540,27 @@ export async function shopHasActiveAppSubscription(
     const preview = await import("./preview-test-billing.server");
     if (typeof preview.resolvePreviewSimulatedPlanForShop === "function") {
       const simulated = await preview.resolvePreviewSimulatedPlanForShop(key);
-      if (simulated) return true;
+      if (simulated) return "active";
     }
   } catch {
     /* Production builds alias this module to a no-op stub. */
   }
 
   if (!snapshot.ok) {
-    return false;
+    // Lookup failed. Do not treat that as a cancelled subscription and do not
+    // overwrite the last verified billing snapshot.
+    return "unverified";
   }
   warmBillingCaches(key, null);
   await persistVerifiedBillingState(key, null);
-  return false;
+  return "inactive";
+}
+
+export async function shopHasActiveAppSubscription(
+  admin: { graphql: AdminGraphql },
+  shop: string,
+): Promise<boolean> {
+  return (await resolveStorefrontBillingAccess(admin, shop)) === "active";
 }
 
 export async function getCachedOrFreshBillingSnapshot(

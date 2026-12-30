@@ -40,7 +40,7 @@ import {
   isTransientSnapshotPublishError,
   sanitizeSnapshotPublishError,
 } from "./storefront-form-snapshot-errors";
-import { readPersistedCustomerAccountsVersion } from "./shopify-customer-accounts.server";
+import { resolveStorefrontCustomerAccountsVersion } from "./shopify-customer-accounts.server";
 import { shouldCollectRegistrationPassword } from "./storefront-auth";
 
 export {
@@ -440,7 +440,7 @@ export async function publishStorefrontFormSnapshot(
     formTranslations,
   );
   const submitBuiltin = isBuiltinStorefrontSubmit(submitButtonText, formTranslations);
-  const accountVersion = await readPersistedCustomerAccountsVersion(shopNorm);
+  const accountVersion = await resolveStorefrontCustomerAccountsVersion(admin, shopNorm);
   const collectRegistrationPassword = shouldCollectRegistrationPassword(accountVersion);
   const built = buildPublicStorefrontFormSnapshot({
     revision,

@@ -2,7 +2,8 @@
  * Local storefront harness for the `registration-form` theme app extension.
  *
  * Renders the extension's real Liquid (app embed + Registration Form block) with liquidjs inside a
- * minimal theme layout, and mocks the App Proxy (`/apps/customer-approval/*`) and `/cart.js`.
+ * minimal theme layout, and mocks the App Proxy (`/apps/customer-approval/*` and
+ * `/apps/customer-approval-preview/*`) and `/cart.js`.
  * No Shopify store, app server, or database is involved.
  *
  * Usage: node tests/storefront/harness/server.mjs --ext <extensionDir> --port <port>
@@ -440,7 +441,7 @@ const server = http.createServer(async (req, res) => {
       const type = file.endsWith(".css") ? "text/css" : "application/javascript";
       return send(req, res, 200, { "Content-Type": type, "Cache-Control": "no-store" }, fs.readFileSync(file));
     }
-    if (p === "/apps/customer-approval/config") {
+    if (p === "/apps/customer-approval/config" || p === "/apps/customer-approval-preview/config") {
       const customerId = url.searchParams.get("customerShopifyId");
       const payload = { ...mockConfig };
       const configScenario = parseScenario(req, url);
@@ -462,14 +463,18 @@ const server = http.createServer(async (req, res) => {
         configLatencyMs,
       );
     }
-    if (req.method === "POST" && p === "/apps/customer-approval/register" && parseScenario(req, url).submitRetry) {
+    if (
+      req.method === "POST" &&
+      (p === "/apps/customer-approval/register" || p === "/apps/customer-approval-preview/register") &&
+      parseScenario(req, url).submitRetry
+    ) {
       const attempt = requestLog.filter((entry) => entry.method === "POST" && entry.path.startsWith(p)).length;
       const payload = attempt === 1
         ? { success: false, error: "phone_already_registered" }
         : { success: true, registrationId: "harness-registration", approved: false, afterSubmit: "message" };
       return send(req, res, attempt === 1 ? 409 : 200, { "Content-Type": "application/json" }, JSON.stringify(payload));
     }
-    if (p === "/apps/customer-approval/check-phone") {
+    if (p === "/apps/customer-approval/check-phone" || p === "/apps/customer-approval-preview/check-phone") {
       return send(req, res, 200, { "Content-Type": "application/json" }, JSON.stringify({ exists: false }));
     }
     if (p === "/cart.js") {

@@ -76,6 +76,15 @@ async function loadCompiledApiConfigRoute() {
             `,
             "app-subscription.server": `
               export async function shopHasActiveAppSubscription() { return true; }
+              export async function resolveStorefrontBillingAccess() { return "active"; }
+            `,
+            "shopify-customer-accounts.server": `
+              export async function detectShopifyCustomerAccountsVersion() {
+                return { version: "unknown" };
+              }
+              export async function resolveStorefrontCustomerAccountsVersion() {
+                return "unknown";
+              }
             `,
             "merchant-plan.server": `
               export async function getMerchantPlanForShop(shop) {

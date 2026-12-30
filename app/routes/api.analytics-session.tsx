@@ -4,7 +4,7 @@
  */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { appProxyRejection } from "../lib/app-proxy-rejection";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
 import { assertContentLengthAllowed } from "../lib/registration-abuse";
 import {
   ANALYTICS_INGEST_MAX_BODY_BYTES,
@@ -38,7 +38,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   try {
     const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
-      const rejected = appProxyRejection(error, { ok: false, error: "unauthorized" }, JSON_HEADERS);
+      const rejected = appProxyAuthFailure(
+        error,
+        {
+          unauthorized: { ok: false, error: "unauthorized" },
+          unavailable: { ok: false, error: "unavailable" },
+        },
+        JSON_HEADERS,
+      );
       if (rejected) return rejected;
       throw error;
     });

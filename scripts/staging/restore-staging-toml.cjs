@@ -5,7 +5,7 @@
  * Restores isolated local-preview settings in `shopify.app.staging-dev.toml`.
  *
  * This file is the owner-authorized store-specific preview config for the
- * existing production Approvefy client on test-kqnmlfaz.myshopify.com ONLY.
+ * dedicated Approvefy Preview client on test-kqnmlfaz.myshopify.com ONLY.
  *
  * Fails closed if:
  * - `client_id` is missing, a placeholder, or not the authorized Approvefy client

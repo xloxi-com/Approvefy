@@ -1,7 +1,8 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { appProxyRejection } from "../lib/app-proxy-rejection";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
+import { formatUnknownThrown } from "../lib/unknown-thrown.server";
 import {
     DEFAULT_TRANSLATIONS_BY_LANG,
     DEFAULT_TRANSLATIONS_EN,
@@ -23,7 +24,8 @@ import {
 } from "../lib/customer-status-presentation";
 import { REGISTRATION_PAGE_PATH } from "../lib/registration-page.constants";
 import { readCheckoutApprovalPopupSettings } from "../lib/checkout-approval-popup";
-import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
+import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import {
     filterStorefrontFieldsForPlan,
     getMerchantPlanForShop,
@@ -200,12 +202,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const configStartedAt = performance.now();
     try {
         const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
-            const rejected = appProxyRejection(
+            const rejected = appProxyAuthFailure(
                 error,
-                { fields: [], error: "Invalid App Proxy signature" },
+                {
+                    unauthorized: { fields: [], error: "Invalid App Proxy signature" },
+                    unavailable: { fields: [], error: "Failed to load config" },
+                },
                 CONFIG_JSON_NO_CACHE,
             );
-            if (rejected) return rejected;
+            if (rejected) {
+                if (error instanceof Response && error.status >= 500) {
+                    console.error(
+                        "Config fetch error: offline session refresh failed:",
+                        formatUnknownThrown(error),
+                    );
+                }
+                return rejected;
+            }
             throw error;
         });
         if (auth instanceof Response) return auth;
@@ -254,19 +267,22 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             scheduleStorefrontFormSnapshotEnsure(admin, verifiedShop);
         }
 
-        if (
-            !themeEditorPreview &&
-            admin &&
-            !(await shopHasActiveAppSubscription(admin, shop))
-        ) {
-            return new Response(
-                JSON.stringify({
-                    fields: [],
-                    subscriptionRequired: true,
-                    error: "Choose a subscription plan in Approvefy admin (Pricing) to activate the registration form.",
-                }),
-                { status: 200, headers: CONFIG_JSON_NO_CACHE },
-            );
+        if (!themeEditorPreview && admin) {
+            const billingAccess = await resolveStorefrontBillingAccess(admin, shop);
+            if (billingAccess !== "active") {
+                const unverified = billingAccess === "unverified";
+                return new Response(
+                    JSON.stringify({
+                        fields: [],
+                        subscriptionRequired: !unverified,
+                        billingLookupFailed: unverified,
+                        error: unverified
+                            ? "Registration is unavailable because the subscription could not be verified."
+                            : "Choose a subscription plan in Approvefy admin (Pricing) to activate the registration form.",
+                    }),
+                    { status: 200, headers: CONFIG_JSON_NO_CACHE },
+                );
+            }
         }
 
         const configGateMs = performance.now() - configStartedAt - configAuthMs;
@@ -808,12 +824,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         )
             .trim()
             .toLowerCase();
-        const customerAccountsVersion: ExtendedCustomerAccountsVersion =
+        const persistedAccountsVersion: ExtendedCustomerAccountsVersion =
             rawAccountVersion === "new" ||
             rawAccountVersion === "classic" ||
             rawAccountVersion === "disabled"
                 ? rawAccountVersion
                 : "unknown";
+        // A missing DB value is unknown, not "new". Classic shops still use passwords,
+        // so confirm the live Shopify account version before stripping that field.
+        const customerAccountsVersion =
+            persistedAccountsVersion === "unknown"
+                ? await resolveStorefrontCustomerAccountsVersion(admin, shop)
+                : persistedAccountsVersion;
         const collectRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
         const b2bSettingsParsed = parseB2bAccessSettings(
             (settings as { b2bAccessSettings?: unknown } | null)?.b2bAccessSettings,
@@ -1094,7 +1116,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             headers: responseHeaders,
         });
     } catch (error) {
-        console.error("Config fetch error:", error instanceof Error ? error.message : "Unknown error");
+        console.error("Config fetch error:", formatUnknownThrown(error));
         return new Response(
             JSON.stringify({
                 fields: [],

@@ -27,6 +27,29 @@ const AUTHORIZED = {
 };
 
 describe("Preview test billing isolation", () => {
+  test("authorizes isolated local preview billing only for the Preview client and staging DB", () => {
+    assert.equal(
+      preview.evaluateIsolatedLocalPreviewBillingEligibility({
+        devEnv: "local",
+        previewTestBillingFlag: "1",
+        shopifyApiKey: "d45d785991a477fcd9ce2bdca1d1d691",
+        shop: "test-kqnmlfaz.myshopify.com",
+        databaseUrl: "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging?schema=public",
+      }).ok,
+      true,
+    );
+    assert.equal(
+      preview.evaluateIsolatedLocalPreviewBillingEligibility({
+        devEnv: "local",
+        previewTestBillingFlag: "1",
+        shopifyApiKey: "d915bdc3b1b08393f68636970989c5e8",
+        shop: "test-kqnmlfaz.myshopify.com",
+        databaseUrl: "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging?schema=public",
+      }).ok,
+      false,
+    );
+  });
+
   test("authorizes only the isolated Preview runtime identity", () => {
     assert.equal(preview.evaluatePreviewRuntimeEligibility(AUTHORIZED).ok, true);
     assert.equal(
@@ -242,6 +265,9 @@ describe("Preview test billing isolation", () => {
     assert.match(vite, /preview-test-billing\.stub\.server/);
     assert.match(vite, /PreviewTestModePanel\.stub/);
     assert.match(vite, /APPROVEFY_PREVIEW_BUILD/);
+    assert.match(vite, /isIsolatedLocalPreviewBilling/);
+    assert.match(vite, /d45d785991a477fcd9ce2bdca1d1d691/);
+    assert.doesNotMatch(vite, /d915bdc3b1b08393f68636970989c5e8/);
     assert.match(stub, /enabled: false/);
     assert.match(stub, /status: 404/);
     assert.match(wrangler, /APPROVEFY_PREVIEW_TEST_BILLING/);

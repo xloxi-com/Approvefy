@@ -171,16 +171,20 @@ describe("Isolated preview runner uses store-specific CLI URL overrides", () => 
     const prod = read("shopify.app.toml");
     const hostedPreview = read("tests/fixtures/shopify-preview/shopify.app.toml");
 
-    assert.match(staging, /client_id = "d915bdc3b1b08393f68636970989c5e8"/);
+    assert.match(staging, /client_id = "d45d785991a477fcd9ce2bdca1d1d691"/);
+    assert.doesNotMatch(staging, /d915bdc3b1b08393f68636970989c5e8/);
     assert.match(staging, /automatically_update_urls_on_dev = true/);
     assert.match(staging, /dev_store_url = "test-kqnmlfaz\.myshopify\.com"/);
     assert.match(staging, /uri = "\/webhooks\/app\/uninstalled"/);
-    assert.match(staging, /subpath = "customer-approval"/);
+    assert.match(staging, /subpath = "customer-approval-preview"/);
     assert.doesNotMatch(staging, /approvefy\.vercel\.app/);
 
     assert.match(runner, /automatically_update_urls_on_dev = true/);
     assert.match(runner, /verifyInstalledShopifyCliStoreIsolation/);
     assert.match(runner, /--no-update/);
+    assert.match(runner, /hashProtectedShopifyConfigs/);
+    assert.match(runner, /assertProtectedConfigsUnchanged/);
+    assert.match(runner, /local preview changed production or hosted Preview Shopify config/);
     assert.match(restore, /automatically_update_urls_on_dev = true/);
 
     assert.match(prod, /application_url = "https:\/\/approvefy\.vercel\.app\/app"/);

@@ -7,7 +7,21 @@ import tsconfigPaths from "vite-tsconfig-paths";
 
 const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 const isCloudflareBuild = process.env.APPROVEFY_RUNTIME === "cloudflare";
-const isPreviewBillingBuild = process.env.APPROVEFY_PREVIEW_BUILD === "1";
+const previewBillingFlag = ["1", "true", "yes"].includes(
+  String(process.env.APPROVEFY_PREVIEW_TEST_BILLING || "")
+    .trim()
+    .toLowerCase(),
+);
+const previewClientId = "d45d785991a477fcd9ce2bdca1d1d691";
+const isIsolatedLocalPreviewBilling =
+  String(process.env.APPROVEFY_DEV_ENV || "")
+    .trim()
+    .toLowerCase() === "local" &&
+  previewBillingFlag &&
+  String(process.env.SHOPIFY_API_KEY || process.env.SHOPIFY_CLIENT_ID || "").trim() ===
+    previewClientId;
+const isPreviewBillingBuild =
+  process.env.APPROVEFY_PREVIEW_BUILD === "1" || isIsolatedLocalPreviewBilling;
 
 function previewTestBillingIsolation(): Plugin {
   const stubServer = path.resolve(repoRoot, "app/lib/preview-test-billing.stub.server.ts");

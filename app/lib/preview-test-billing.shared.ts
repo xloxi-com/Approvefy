@@ -65,6 +65,35 @@ export function isPreviewTestPlan(value: unknown): value is PricingTierId {
   return value === "basic" || value === "standard" || value === "premium";
 }
 
+export type IsolatedLocalPreviewBillingIdentity = {
+  devEnv: string;
+  previewTestBillingFlag: string;
+  shopifyApiKey: string;
+  shop: string;
+  databaseUrl: string;
+};
+
+export function evaluateIsolatedLocalPreviewBillingEligibility(
+  input: IsolatedLocalPreviewBillingIdentity,
+): { ok: true } | { ok: false; reason: string } {
+  if (normalize(input.devEnv) !== "local") return { ok: false, reason: "dev-env" };
+  const flag = normalize(input.previewTestBillingFlag);
+  if (flag !== "1" && flag !== "true" && flag !== "yes") {
+    return { ok: false, reason: "flag" };
+  }
+  if (normalize(input.shopifyApiKey) !== PREVIEW_TEST_BILLING_CLIENT_ID) {
+    return { ok: false, reason: "client" };
+  }
+  if (normalize(input.shop) !== PREVIEW_TEST_BILLING_SHOP) {
+    return { ok: false, reason: "shop" };
+  }
+  const db = String(input.databaseUrl || "").trim().toLowerCase();
+  if (!db.includes("127.0.0.1:55433/approvefy_v2_staging") && !db.includes("localhost:55433/approvefy_v2_staging")) {
+    return { ok: false, reason: "database" };
+  }
+  return { ok: true };
+}
+
 export function evaluatePreviewRuntimeEligibility(
   input: PreviewRuntimeIdentity,
 ): { ok: true } | { ok: false; reason: string } {

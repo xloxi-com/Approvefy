@@ -12,12 +12,12 @@
  *   - Isolated local private Storage directory (`_approvefy-v2-staging/storage`)
  *   - Dedicated dev-only encryption key + dev-only grant recovery token
  *   - Outbound email suppression (`APPROVEFY_DISABLE_OUTBOUND_EMAIL=1`)
- *   - Test billing mode (`SHOPIFY_APP_SUBSCRIPTION_TEST=true`)
- *   - Development config `shopify.app.staging-dev.toml`
+ *   - Isolated preview billing (`SHOPIFY_APP_SUBSCRIPTION_TEST=true`, `APPROVEFY_PREVIEW_TEST_BILLING=1`)
+ *   - Development config `shopify.app.staging-dev.toml` with the dedicated Preview client
  *   - Cargo/Rust toolchain PATH (`~/.cargo/bin`) so the Checkout Validation WASM function builds cleanly
  * - Fails closed if `shopify.app.staging-dev.toml` references any production host (`approvefy.vercel.app`),
- *   or if an existing published client_id is used for ANY store other than the exact authorized dev store
- *   (`test-kqnmlfaz.myshopify.com`).
+ *   uses the production Approvefy client, or is started for any store other than
+ *   `test-kqnmlfaz.myshopify.com`.
  *
  * Usage:
  *   node scripts/staging/run-shopify-dev-isolated.cjs --store=test-kqnmlfaz.myshopify.com
@@ -45,6 +45,11 @@ const {
   clearIsolatedWebEnvBridge,
 } = require("./isolated-preview-env.cjs");
 const { verifyInstalledShopifyCliStoreIsolation } = require("./verify-cli-store-isolation.cjs");
+const {
+  readDevPreviewTunnelHost,
+  lookupHostname,
+  waitForTunnelDns,
+} = require("./lib/preview-tunnel-health.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CONFIG_FILE = path.join(REPO_ROOT, "shopify.app.staging-dev.toml");
@@ -139,8 +144,8 @@ function validateStagingTomlSettings(configPath) {
       issues.push(`Webhook uri is not safe for isolated local preview: ${uri}`);
     }
   }
-  if (!/^\s*subpath\s*=\s*"customer-approval"/m.test(raw) || !/^\s*prefix\s*=\s*"apps"/m.test(raw)) {
-    issues.push('Missing [app_proxy] prefix = "apps" / subpath = "customer-approval"');
+  if (!/^\s*subpath\s*=\s*"customer-approval-preview"/m.test(raw) || !/^\s*prefix\s*=\s*"apps"/m.test(raw)) {
+    issues.push('Missing [app_proxy] prefix = "apps" / subpath = "customer-approval-preview"');
   }
   const scopesMatch = raw.match(/^\s*scopes\s*=\s*"([^"]+)"/m);
   const declaredScopes = new Set(
@@ -228,6 +233,85 @@ async function ensureLocalStagingPostgres() {
   process.exit(1);
 }
 
+async function seedIsolatedPreviewSimulatedSubscription() {
+  const { Client } = require("pg");
+  const db = new Client({
+    connectionString: LOCAL_STAGING_DB,
+    application_name: "approvefy-local-preview-billing-seed",
+  });
+  await db.connect();
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS "PreviewTestBillingState" (
+        "shop" TEXT PRIMARY KEY,
+        "plan" TEXT,
+        "status" TEXT NOT NULL,
+        "trialEndsAt" TIMESTAMPTZ,
+        "activatedBy" TEXT NOT NULL,
+        "version" INTEGER NOT NULL DEFAULT 1,
+        "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.query(
+      `INSERT INTO "PreviewTestBillingState"
+         ("shop", "plan", "status", "trialEndsAt", "activatedBy", "version", "updatedAt")
+       VALUES ($1, 'premium', 'active', NULL, 'isolated-local-preview', 1, NOW())
+       ON CONFLICT ("shop") DO UPDATE SET
+         "plan" = EXCLUDED."plan",
+         "status" = EXCLUDED."status",
+         "trialEndsAt" = NULL,
+         "activatedBy" = EXCLUDED."activatedBy",
+         "version" = "PreviewTestBillingState"."version" + 1,
+         "updatedAt" = NOW()`,
+      [AUTHORIZED_PREVIEW_STORE],
+    );
+    console.log("[APPROVEFY V2 DEV] Isolated simulated premium subscription is active for the preview test store.");
+  } finally {
+    await db.end();
+  }
+}
+
+async function warnIfLocalOfflineSessionNeedsReauth() {
+  const { Client } = require("pg");
+  const db = new Client({
+    connectionString: LOCAL_STAGING_DB,
+    application_name: "approvefy-local-preview-session-check",
+    options: "-c default_transaction_read_only=on -c statement_timeout=15000",
+  });
+  await db.connect();
+  try {
+    const result = await db.query(
+      `SELECT (expires IS NOT NULL AND expires <= now()) AS access_expired,
+              ("refreshToken" IS NOT NULL AND length("refreshToken") > 0) AS has_refresh,
+              ("refreshTokenExpires" IS NOT NULL AND "refreshTokenExpires" <= now()) AS refresh_expired
+         FROM "Session"
+        WHERE shop = $1 AND "isOnline" = false
+        LIMIT 1`,
+      [AUTHORIZED_PREVIEW_STORE],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      console.error(
+        "[APPROVEFY V2 DEV] No offline Session exists for the preview test store. Open the local embedded admin once to complete OAuth.",
+      );
+      return;
+    }
+    if (row.refresh_expired || !row.has_refresh) {
+      console.error(
+        "[APPROVEFY V2 DEV] The local offline refresh token is missing or expired. Open the local embedded admin once to reauthorize.",
+      );
+      return;
+    }
+    if (row.access_expired) {
+      console.log(
+        "[APPROVEFY V2 DEV] Local offline access token is expired. App Proxy will refresh it with the Preview client. If Shopify returns invalid_grant, reauthorize in the local embedded admin because another Preview environment rotated the shop token.",
+      );
+    }
+  } finally {
+    await db.end();
+  }
+}
+
 function resolveGlobalShopifyBin() {
   if (process.platform === "win32") {
     const appData = process.env.APPDATA?.trim();
@@ -247,14 +331,40 @@ function extractStoreArg(userArgs) {
   return "";
 }
 
+const PRODUCTION_SHOPIFY_CONFIGS = [
+  "shopify.app.toml",
+  "shopify.app.approvefy.toml",
+  "shopify.app.customer-b2b.toml",
+];
+
+function hashProtectedShopifyConfigs() {
+  const hashes = {};
+  for (const rel of PRODUCTION_SHOPIFY_CONFIGS) {
+    const fullPath = path.join(REPO_ROOT, rel);
+    hashes[rel] = fs.existsSync(fullPath)
+      ? crypto.createHash("sha256").update(fs.readFileSync(fullPath)).digest("hex")
+      : null;
+  }
+  const previewToml = path.join(REPO_ROOT, "tests", "fixtures", "shopify-preview", "shopify.app.toml");
+  hashes["tests/fixtures/shopify-preview/shopify.app.toml"] = fs.existsSync(previewToml)
+    ? crypto.createHash("sha256").update(fs.readFileSync(previewToml)).digest("hex")
+    : null;
+  return hashes;
+}
+
+function diffProtectedShopifyConfigHashes(before, after) {
+  const issues = [];
+  for (const rel of Object.keys(before)) {
+    if (before[rel] !== after[rel]) {
+      issues.push(`${rel} changed during local preview`);
+    }
+  }
+  return issues;
+}
+
 function validateProtectedShopifyConfigs() {
   const issues = [];
-  const productionFiles = [
-    "shopify.app.toml",
-    "shopify.app.approvefy.toml",
-    "shopify.app.customer-b2b.toml",
-  ];
-  for (const rel of productionFiles) {
+  for (const rel of PRODUCTION_SHOPIFY_CONFIGS) {
     const fullPath = path.join(REPO_ROOT, rel);
     if (!fs.existsSync(fullPath)) {
       issues.push(`Missing production config ${rel}`);
@@ -266,6 +376,9 @@ function validateProtectedShopifyConfigs() {
     }
     if (/dev-placeholder\.example\.invalid|trycloudflare\.com/.test(raw)) {
       issues.push(`${rel} contains a local/preview host and must remain production-only`);
+    }
+    if (/approvefy-production\.nirojannirojan68\.workers\.dev/.test(raw)) {
+      issues.push(`${rel} already points at the production Worker; local preview must not run against cutover URLs`);
     }
   }
 
@@ -321,20 +434,17 @@ async function main() {
     process.exit(1);
   }
 
-  let useAuthorizedPreviewException = false;
   if (KNOWN_PROD_SHOPIFY_CLIENT_IDS.has(tomlInfo.clientId)) {
-    if (
-      tomlInfo.clientId === AUTHORIZED_PREVIEW_APP_ID &&
-      storeArg === AUTHORIZED_PREVIEW_STORE
-    ) {
-      useAuthorizedPreviewException = true;
-    } else {
-      console.error(
-        `[APPROVEFY V2 DEV] BLOCKED: client_id "${tomlInfo.clientId}" is restricted strictly to ` +
-          `--store=${AUTHORIZED_PREVIEW_STORE}. Refusing store "${storeArg || "<unset>"}".`
-      );
-      process.exit(1);
-    }
+    console.error(
+      "[APPROVEFY V2 DEV] BLOCKED: local preview must not use the production Approvefy client or production credentials.",
+    );
+    process.exit(1);
+  }
+  if (tomlInfo.clientId !== AUTHORIZED_PREVIEW_APP_ID) {
+    console.error(
+      `[APPROVEFY V2 DEV] BLOCKED: shopify.app.staging-dev.toml must use the dedicated Preview client.`,
+    );
+    process.exit(1);
   }
 
   for (const h of tomlInfo.referencedHosts) {
@@ -357,6 +467,21 @@ async function main() {
     for (const issue of protectedConfigIssues) console.error(`  - ${issue}`);
     process.exit(1);
   }
+  const protectedConfigHashes = hashProtectedShopifyConfigs();
+  const assertProtectedConfigsUnchanged = () => {
+    const changed = diffProtectedShopifyConfigHashes(
+      protectedConfigHashes,
+      hashProtectedShopifyConfigs(),
+    );
+    const intact = validateProtectedShopifyConfigs();
+    if (changed.length || intact.length) {
+      console.error("[APPROVEFY V2 DEV] BLOCKED: local preview changed production or hosted Preview Shopify config:");
+      for (const issue of [...changed, ...intact]) console.error(`  - ${issue}`);
+      process.exitCode = 1;
+      return false;
+    }
+    return true;
+  };
 
   const cliIsolation = verifyInstalledShopifyCliStoreIsolation();
   if (!cliIsolation.ok) {
@@ -402,12 +527,8 @@ async function main() {
     APPROVEFY_DEV_ENV: "local",
     APPROVEFY_EXPECTED_DEV_CLIENT_ID: tomlInfo.clientId,
     APPROVEFY_DEV_ALLOWED_SHOP: storeArg || AUTHORIZED_PREVIEW_STORE,
-    ...(useAuthorizedPreviewException
-      ? {
-          APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: AUTHORIZED_PREVIEW_APP_ID,
-          APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE: AUTHORIZED_PREVIEW_STORE,
-        }
-      : {}),
+    APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: AUTHORIZED_PREVIEW_APP_ID,
+    APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE: AUTHORIZED_PREVIEW_STORE,
     DATABASE_URL: LOCAL_STAGING_DB,
     DIRECT_URL: LOCAL_STAGING_DB,
     APPROVEFY_LOCAL_STORAGE_DIR: LOCAL_STORAGE_DIR,
@@ -422,6 +543,7 @@ async function main() {
     APPROVEFY_DEV_RECOVERY_TOKEN: devRecoveryToken,
     APPROVEFY_DISABLE_OUTBOUND_EMAIL: "1",
     SHOPIFY_APP_SUBSCRIPTION_TEST: "true",
+    APPROVEFY_PREVIEW_TEST_BILLING: "1",
     SHOPIFY_CLI_NO_UPDATE_CHECK: "1",
     SHOPIFY_API_KEY: tomlInfo.clientId,
     SHOPIFY_CLIENT_ID: tomlInfo.clientId,
@@ -440,6 +562,8 @@ async function main() {
   assertSafeDevEnvironment({ mode: "shopify-dev", argv: devArgs, env: devEnv });
 
   const pgStatus = await ensureLocalStagingPostgres();
+  await seedIsolatedPreviewSimulatedSubscription();
+  await warnIfLocalOfflineSessionNeedsReauth();
 
   // Shopify CLI does not forward APPROVEFY_*/DATABASE_URL into shopify.web.toml's
   // React Router process. Persist a validated bridge for scripts/staging/web-dev.cjs.
@@ -451,13 +575,18 @@ async function main() {
       // ignore
     }
   };
-  process.on("exit", clearBridge);
+  process.on("exit", () => {
+    clearBridge();
+    assertProtectedConfigsUnchanged();
+  });
   process.on("SIGINT", () => {
     clearBridge();
+    assertProtectedConfigsUnchanged();
     process.exit(130);
   });
   process.on("SIGTERM", () => {
     clearBridge();
+    assertProtectedConfigsUnchanged();
     process.exit(143);
   });
 
@@ -466,7 +595,8 @@ async function main() {
   console.log(`  Client ID:       ${tomlInfo.clientId} (store-isolated dev preview ONLY)`);
   console.log(`  Allowed Store:   ${devEnv.APPROVEFY_DEV_ALLOWED_SHOP} (all other stores rejected with 403)`);
   console.log(`  Shopify CLI:     ${cliIsolation.version} (store-specific URL overrides verified)`);
-  console.log("  URL Overrides:   chosen store preview only (production stores / hosted Preview unchanged)");
+  console.log("  URL Overrides:   chosen store preview only (production stores unchanged)");
+  console.log("  Hosted Preview:  blocked on this store until `shopify app dev clean --config=staging-dev`");
   console.log(`  Rust/WASM:       ${cargoVersion} (wasm32-unknown-unknown ready)`);
   console.log(`  Database:        127.0.0.1:55433/approvefy_v2_staging (local PG 17.9, ${pgStatus})`);
   console.log(`  Storage:         ${LOCAL_STORAGE_DIR} (isolated local private adapter)`);
@@ -482,9 +612,64 @@ async function main() {
     env: devEnv,
   });
 
+  let lastTunnelWarnAt = 0;
+  const watchTunnel = async () => {
+    const host = readDevPreviewTunnelHost(REPO_ROOT, {
+      requireLivePid: true,
+      clientId: tomlInfo.clientId,
+    });
+    if (!host || !host.endsWith(".trycloudflare.com")) return;
+    const lookup = await lookupHostname(host);
+    if (lookup.ok) return;
+    const now = Date.now();
+    if (now - lastTunnelWarnAt < 30000) return;
+    lastTunnelWarnAt = now;
+    console.error(
+      `[APPROVEFY V2 DEV] Local Preview tunnel hostname does not resolve: ${host} (${lookup.reason}).`,
+    );
+    console.error(
+      "  Restart isolated preview. Embedded admin and App Proxy stay down while this hostname is unpublished.",
+    );
+  };
+
+  const tunnelReady = (async () => {
+    const started = Date.now();
+    let host = "";
+    while (!host && Date.now() - started < 120000) {
+      host = readDevPreviewTunnelHost(REPO_ROOT, {
+        requireLivePid: true,
+        clientId: tomlInfo.clientId,
+      });
+      if (!host) await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (!host) {
+      console.error("[APPROVEFY V2 DEV] Shopify CLI did not publish a preview tunnel URL.");
+      return;
+    }
+    console.log(`[APPROVEFY V2 DEV] Waiting for tunnel DNS: ${host}`);
+    const ready = await waitForTunnelDns(host, { timeoutMs: 12 * 60 * 1000, intervalMs: 3000 });
+    if (ready.ok) {
+      console.log(`[APPROVEFY V2 DEV] Tunnel DNS published for ${host}`);
+    } else {
+      console.error(
+        `[APPROVEFY V2 DEV] Tunnel DNS did not publish for ${host} (${ready.reason}). Restart isolated preview.`,
+      );
+    }
+  })();
+  tunnelReady.catch((error) => {
+    console.error("[APPROVEFY V2 DEV] Tunnel DNS wait failed:", error?.message || error);
+  });
+
+  const tunnelWatch = setInterval(() => {
+    watchTunnel().catch(() => {});
+  }, 30000);
+  if (typeof tunnelWatch.unref === "function") tunnelWatch.unref();
+
   proc.on("exit", (code) => {
+    clearInterval(tunnelWatch);
     clearBridge();
-    process.exit(code ?? 0);
+    const unchanged = assertProtectedConfigsUnchanged();
+    process.exit(unchanged ? (code ?? 0) : 1);
   });
 }
 

@@ -51,8 +51,8 @@ describe("phase 5 approval and storefront performance", () => {
   test("guardOnly config skips form payload work and keeps checkout fields", () => {
     const config = read("app/routes/api.config.tsx");
     assert.match(config, /shop && !guardOnly/);
-    assert.match(config, /shopHasActiveAppSubscription\(admin, shop\)/);
-    assert.doesNotMatch(config, /!guardOnly &&\s*admin &&\s*!\(await shopHasActiveAppSubscription/);
+    assert.match(config, /resolveStorefrontBillingAccess\(admin, shop\)/);
+    assert.doesNotMatch(config, /!guardOnly &&\s*admin &&[\s\S]{0,80}resolveStorefrontBillingAccess/);
     // Markets now starts as soon as the signed registration read resolves.
     assert.match(config, /pendingRegistrationPromise\.then\(\(registration\) =>\s*!guardOnly && admin && shop && !\(doPendingRegistrationLookup && registration\)\s*\? fetchActiveMarketCountryCodes/);
     assert.match(config, /guardOnly\s*\?\s*\{/);

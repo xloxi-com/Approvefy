@@ -33,14 +33,14 @@ describe("Shopify CLI store-specific URL isolation", () => {
     }
   });
 
-  test("production Shopify client remains blocked outside the authorized store preview", () => {
+  test("production Shopify client remains blocked for local preview", () => {
     const env = {
       APPROVEFY_DEV_ENV: "local",
       DATABASE_URL: preview.LOCAL_STAGING_DB,
       DIRECT_URL: preview.LOCAL_STAGING_DB,
-      SHOPIFY_API_KEY: preview.AUTHORIZED_PREVIEW_APP_ID,
-      SHOPIFY_CLIENT_ID: preview.AUTHORIZED_PREVIEW_APP_ID,
-      APPROVEFY_EXPECTED_DEV_CLIENT_ID: preview.AUTHORIZED_PREVIEW_APP_ID,
+      SHOPIFY_API_KEY: "d915bdc3b1b08393f68636970989c5e8",
+      SHOPIFY_CLIENT_ID: "d915bdc3b1b08393f68636970989c5e8",
+      APPROVEFY_EXPECTED_DEV_CLIENT_ID: "d915bdc3b1b08393f68636970989c5e8",
     };
     const blocked = guard.evaluateDevSafety({
       mode: "shopify-dev",
@@ -54,7 +54,7 @@ describe("Shopify CLI store-specific URL isolation", () => {
       mode: "shopify-dev",
       env: {
         ...env,
-        APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: preview.AUTHORIZED_PREVIEW_APP_ID,
+        APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: "d915bdc3b1b08393f68636970989c5e8",
         APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE: preview.AUTHORIZED_PREVIEW_STORE,
         APPROVEFY_DEV_ALLOWED_SHOP: preview.AUTHORIZED_PREVIEW_STORE,
       },
@@ -67,7 +67,7 @@ describe("Shopify CLI store-specific URL isolation", () => {
       mode: "shopify-dev",
       env: {
         ...env,
-        APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: preview.AUTHORIZED_PREVIEW_APP_ID,
+        APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: "d915bdc3b1b08393f68636970989c5e8",
         APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE: preview.AUTHORIZED_PREVIEW_STORE,
         APPROVEFY_DEV_ALLOWED_SHOP: preview.AUTHORIZED_PREVIEW_STORE,
       },

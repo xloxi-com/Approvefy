@@ -262,7 +262,7 @@ describe("billing source contracts", () => {
         continue;
       }
       const source = read(rel);
-      assert.match(source, /shopHasActiveAppSubscription|resolveHasActiveAppSubscription|enforceAppBillingGate/);
+      assert.match(source, /shopHasActiveAppSubscription|resolveStorefrontBillingAccess|resolveHasActiveAppSubscription|enforceAppBillingGate/);
     }
   });
 

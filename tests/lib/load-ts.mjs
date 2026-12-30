@@ -14,6 +14,8 @@ const ALWAYS_KEEP_SERVER_MODULES = [
   "background-task.server",
   // Pure path helper with no I/O. Stubbing it makes normalizeAppProxyBase undefined.
   "app-proxy-path.server",
+  // Pure thrown-value formatter with no I/O.
+  "unknown-thrown.server",
 ];
 
 /** `stubs` maps a `*.server` module basename to ESM source used instead of the empty stub. */

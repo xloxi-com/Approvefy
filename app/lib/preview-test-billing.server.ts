@@ -18,6 +18,7 @@ import {
 } from "./shopify-embed-navigation";
 import type { PricingTierId } from "./pricing-tiers";
 import {
+  evaluateIsolatedLocalPreviewBillingEligibility,
   evaluatePreviewMutationEligibility,
   evaluatePreviewRuntimeEligibility,
   isPreviewTestPlan,
@@ -43,6 +44,39 @@ function previewBuildEnabled(): boolean {
 
 function runtimeIdentity(shop: string) {
   return readPreviewRuntimeFromEnv(shop, process.env, previewBuildEnabled());
+}
+
+function isolatedLocalPreviewIdentity(shop: string) {
+  return {
+    devEnv: process.env.APPROVEFY_DEV_ENV || "",
+    previewTestBillingFlag: process.env.APPROVEFY_PREVIEW_TEST_BILLING || "",
+    shopifyApiKey: process.env.SHOPIFY_API_KEY || "",
+    shop,
+    databaseUrl: process.env.DATABASE_URL || process.env.DIRECT_URL || "",
+  };
+}
+
+function previewBillingRuntimeOk(shop: string): boolean {
+  if (evaluatePreviewRuntimeEligibility(runtimeIdentity(shop)).ok) return true;
+  return evaluateIsolatedLocalPreviewBillingEligibility(isolatedLocalPreviewIdentity(shop)).ok;
+}
+
+async function previewMutationAllowed(shop: string, developerUserId: string | null): Promise<boolean> {
+  const allowedDeveloperIds = await resolveAllowedDeveloperIds(shop, developerUserId);
+  if (
+    evaluatePreviewMutationEligibility({
+      ...runtimeIdentity(shop),
+      developerUserId,
+      allowedDeveloperIds,
+    }).ok
+  ) {
+    return true;
+  }
+  if (!evaluateIsolatedLocalPreviewBillingEligibility(isolatedLocalPreviewIdentity(shop)).ok) {
+    return false;
+  }
+  const id = String(developerUserId || "").trim();
+  return Boolean(id) && allowedDeveloperIds.includes(id);
 }
 
 export function isPreviewTestBillingIntent(intent: unknown): boolean {
@@ -248,14 +282,14 @@ async function clearSimulatedEntitlement(shop: string): Promise<void> {
 }
 
 export function isPreviewTestBillingRuntimeForShop(shop: string): boolean {
-  return evaluatePreviewRuntimeEligibility(runtimeIdentity(shop.trim().toLowerCase())).ok;
+  return previewBillingRuntimeOk(shop.trim().toLowerCase());
 }
 
 export async function resolvePreviewSimulatedPlanForShop(
   shop: string,
 ): Promise<PricingTierId | null> {
   const shopKey = shop.trim().toLowerCase();
-  if (!evaluatePreviewRuntimeEligibility(runtimeIdentity(shopKey)).ok) return null;
+  if (!previewBillingRuntimeOk(shopKey)) return null;
   try {
     const state = await readState(shopKey);
     const plan = simulatedPlanFromState(state);
@@ -285,12 +319,7 @@ export async function readPreviewTestModeForAdmin(input: {
   const shop = input.shop.trim().toLowerCase();
   const developerUserId =
     String(input.developerUserId || "").trim() || readVerifiedShopifyUserId(input.request, shop);
-  const mutation = evaluatePreviewMutationEligibility({
-    ...runtimeIdentity(shop),
-    developerUserId,
-    allowedDeveloperIds: await resolveAllowedDeveloperIds(shop, developerUserId),
-  });
-  if (!mutation.ok) {
+  if (!(await previewMutationAllowed(shop, developerUserId))) {
     return { enabled: false, activePlan: null, status: null };
   }
   const state = await readState(shop).catch(() => null);
@@ -322,12 +351,7 @@ export async function previewTestBillingAction({
 
   const developerUserId =
     developerIdFromAuthenticatedAdmin(auth) || readVerifiedShopifyUserId(request, shop);
-  const eligibility = evaluatePreviewMutationEligibility({
-    ...runtimeIdentity(shop),
-    developerUserId,
-    allowedDeveloperIds: await resolveAllowedDeveloperIds(shop, developerUserId),
-  });
-  if (!eligibility.ok) {
+  if (!(await previewMutationAllowed(shop, developerUserId))) {
     return jsonError("Preview test billing is not available.", 403);
   }
 

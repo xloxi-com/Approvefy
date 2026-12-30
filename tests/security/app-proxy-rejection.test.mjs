@@ -10,6 +10,9 @@ export const authenticate = { public: { appProxy: async () => { throw new Respon
 const crashingShopify = `
 export const authenticate = { public: { appProxy: async () => { throw new Error("database unavailable"); } } };
 `;
+const refreshFailedShopify = `
+export const authenticate = { public: { appProxy: async () => { throw new Response(undefined, { status: 500, statusText: "Internal Server Error" }); } } };
+`;
 const analyticsEnabled = `
 export const ANALYTICS_INGEST_MAX_BODY_BYTES = 2048;
 export const isAnalyticsCollectionEnabled = () => true;
@@ -44,5 +47,14 @@ for (const route of routes) {
     const res = await call(route, crashingShopify);
     assert.equal(res.status, 200);
     assert.equal(route.softFail(await res.json()), true);
+  });
+
+  test(`${route.file} returns JSON 503 when offline token refresh throws Response 500`, async () => {
+    const res = await call(route, refreshFailedShopify);
+    assert.equal(res.status, 503);
+    assert.match(res.headers.get("content-type") || "", /application\/json/);
+    const body = await res.json();
+    assert.equal(typeof body, "object");
+    assert.notEqual(res.status, 200);
   });
 }

@@ -16,7 +16,7 @@ const { PrismaClient } = require("@prisma/client");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const ALLOWED_SHOP = "test-kqnmlfaz.myshopify.com";
-const EXPECTED_CLIENT = "d915bdc3b1b08393f68636970989c5e8";
+const EXPECTED_CLIENT = "d45d785991a477fcd9ce2bdca1d1d691";
 const API_VERSION = "2026-10";
 const WITHIN_MS_OF_EXPIRY = 5 * 60 * 1000;
 const STAGING_URL =

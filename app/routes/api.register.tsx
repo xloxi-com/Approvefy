@@ -3,10 +3,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
+import { formatUnknownThrown } from "../lib/unknown-thrown.server";
 import {
     REGISTRATION_ABUSE_GENERIC_ERROR,
     REGISTRATION_HONEYPOT_FIELD,
     REGISTRATION_RENDERED_AT_FIELD,
+    RegistrationContentTypeError,
     RequestBodyTooLargeError,
     assertContentLengthAllowed,
     evaluateRegistrationHoneypot,
@@ -17,7 +20,7 @@ import {
     checkRegisterEmailRateLimit,
     checkRegisterShopRateLimit,
 } from "../lib/rate-limit-durable.server";
-import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
@@ -65,7 +68,7 @@ import {
   normalizeRegistrationPhone,
   validateStoredRegistrationPhone,
 } from "../lib/registration-phone";
-import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
+import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
     basicPlanRegistrationLimitMessage,
@@ -169,7 +172,31 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export const action = async ({ request }: ActionFunctionArgs) => {
     try {
         // Use appProxy auth - validates request came from Shopify proxy
-        const { admin, session } = await authenticate.public.appProxy(request);
+        const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+            const rejected = appProxyAuthFailure(
+                error,
+                {
+                    unauthorized: { error: "Unauthorized" },
+                    unavailable: { error: "error_message" },
+                },
+                {
+                    "Content-Type": "application/json",
+                    "Cache-Control": "private, no-store",
+                },
+            );
+            if (rejected) {
+                if (error instanceof Response && error.status >= 500) {
+                    console.error(
+                        "Customer registration error: offline session refresh failed:",
+                        formatUnknownThrown(error),
+                    );
+                }
+                return rejected;
+            }
+            throw error;
+        });
+        if (auth instanceof Response) return auth;
+        const { admin, session } = auth;
 
         if (!admin) {
             return new Response(
@@ -232,19 +259,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
         }
 
-        if (shop && !(await shopHasActiveAppSubscription(admin, shop))) {
-            return new Response(
-                JSON.stringify({
-                    error: "subscription_required",
-                    message: "Choose a subscription plan in Approvefy admin (Pricing) before accepting registrations.",
-                }),
-                {
-                    status: 403,
-                    headers: {
-                        "Content-Type": "application/json",
+        if (shop) {
+            const billingAccess = await resolveStorefrontBillingAccess(admin, shop);
+            if (billingAccess !== "active") {
+                const unverified = billingAccess === "unverified";
+                return new Response(
+                    JSON.stringify({
+                        error: unverified ? "billing_lookup_failed" : "subscription_required",
+                        message: unverified
+                            ? "Registration is unavailable because the subscription could not be verified."
+                            : "Choose a subscription plan in Approvefy admin (Pricing) before accepting registrations.",
+                    }),
+                    {
+                        status: unverified ? 503 : 403,
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
                     },
-                },
-            );
+                );
+            }
         }
 
         let formData: FormData;
@@ -254,6 +287,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (err instanceof RequestBodyTooLargeError) {
                 return new Response(JSON.stringify({ error: err.message }), {
                     status: 413,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                    },
+                });
+            }
+            if (err instanceof RegistrationContentTypeError) {
+                return new Response(JSON.stringify({ error: err.message }), {
+                    status: 415,
                     headers: {
                         "Content-Type": "application/json",
                         "Cache-Control": "private, no-store",
@@ -421,7 +463,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const isCompanyRegistrationForm = resolvedFormType === "company";
         // Phase 06 Password Policy: NEVER persist passwords for New Customer Accounts, Disabled,
         // or Unknown account versions — discard unexpected password inputs silently without logging.
-        const customerAccountsVersion = await readPersistedCustomerAccountsVersion(shop);
+        const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
         const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
         // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
         void password;
@@ -2228,11 +2270,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
 
     } catch (error) {
-        console.error("Customer registration error:", error instanceof Error ? error.message : "Unknown error");
+        console.error("Customer registration error:", formatUnknownThrown(error));
+        const status = error instanceof Response && error.status >= 500 ? 503 : 400;
         return new Response(JSON.stringify({
             error: "error_message",
         }), {
-            status: 400,
+            status,
             headers: {
                 "Content-Type": "application/json",
                 "Cache-Control": "private, no-store",

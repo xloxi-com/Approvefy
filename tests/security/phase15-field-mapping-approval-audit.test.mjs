@@ -91,7 +91,7 @@ test("snapshot keeps password enabled for Classic when collectRegistrationPasswo
 
 test("snapshot publisher wires account-version password policy", () => {
   const src = read("app/lib/storefront-form-snapshot.server.ts");
-  assert.match(src, /readPersistedCustomerAccountsVersion/);
+  assert.match(src, /resolveStorefrontCustomerAccountsVersion/);
   assert.match(src, /shouldCollectRegistrationPassword/);
   assert.match(src, /collectRegistrationPassword/);
 });

@@ -139,7 +139,7 @@ async function exerciseAccountEntry(cdp, sc) {
     finalPath,
     inHistory,
     backPath,
-    configServed: servedWhileOnEntry.filter((l) => l.path.startsWith("/apps/customer-approval/config")).length,
+    configServed: servedWhileOnEntry.filter((l) => /\/apps\/customer-approval(?:-preview)?\/config/.test(l.path)).length,
     cartServed: servedWhileOnEntry.filter((l) => l.path.startsWith("/cart.js")).length,
   };
 }
@@ -195,7 +195,7 @@ async function exerciseRegistrationRetry(cdp) {
   await evaluate(cdp, "window.dispatchEvent(new Event('focus'))");
   await sleep(1500);
   const successState = await evaluate(cdp, STATE_JS);
-  const requests = (await (await fetch(`${origin}/__log`)).json()).filter((entry) => entry.method === "POST" && entry.path.startsWith("/apps/customer-approval/register")).length;
+  const requests = (await (await fetch(`${origin}/__log`)).json()).filter((entry) => entry.method === "POST" && /\/apps\/customer-approval(?:-preview)?\/register/.test(entry.path)).length;
   return { conflict, conflictState, successful, successState, requests };
 }
 
@@ -448,7 +448,7 @@ function summarizeRequests(perf) {
   const ext = perf.res.filter((r) => r.path.startsWith("/ext-assets/"));
   const js = ext.filter((r) => r.path.endsWith(".js"));
   const css = ext.filter((r) => r.path.endsWith(".css"));
-  const config = perf.serverLog.filter((l) => l.path.startsWith("/apps/customer-approval/config"));
+  const config = perf.serverLog.filter((l) => /\/apps\/customer-approval(?:-preview)?\/config/.test(l.path));
   const cart = perf.serverLog.filter((l) => l.path.startsWith("/cart.js"));
   return {
     requests: perf.res.length,
@@ -580,9 +580,9 @@ async function main() {
       );
     }
   } finally {
-    cdp.close();
-    await browser.close();
-    harness.kill();
+    try { cdp.close(); } catch { /* Windows can keep the temp profile locked during teardown. */ }
+    try { await browser.close(); } catch { /* ignore cleanup races after assertions complete */ }
+    try { harness.kill(); } catch { /* ignore */ }
   }
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ extDir, runs, throttle, results }, null, 2));
   console.log(failures ? `\n${failures} behaviour assertion(s) failed` : "\nAll behaviour assertions passed");

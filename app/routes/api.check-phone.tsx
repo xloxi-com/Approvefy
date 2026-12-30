@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { appProxyRejection } from "../lib/app-proxy-rejection";
-import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
+import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
 import { checkPhoneExists } from "../models/approval.server";
 import { normalizeRegistrationPhone } from "../lib/registration-phone";
 import { checkPhoneRateLimits } from "../lib/rate-limit-durable.server";
@@ -19,7 +19,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
   try {
     const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
-      const rejected = appProxyRejection(error, { taken: false, error: "Unauthorized" }, noCacheHeaders);
+      const rejected = appProxyAuthFailure(
+        error,
+        {
+          unauthorized: { taken: false, error: "Unauthorized" },
+          unavailable: { taken: false, error: "Temporarily unavailable" },
+        },
+        noCacheHeaders,
+      );
       if (rejected) return rejected;
       throw error;
     });
@@ -59,11 +66,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       );
     }
 
-    if (!(await shopHasActiveAppSubscription(admin, session.shop))) {
-      return new Response(JSON.stringify({ taken: false, subscriptionRequired: true }), {
-        status: 403,
-        headers: noCacheHeaders,
-      });
+    const billingAccess = await resolveStorefrontBillingAccess(admin, session.shop);
+    if (billingAccess !== "active") {
+      const unverified = billingAccess === "unverified";
+      return new Response(
+        JSON.stringify({
+          taken: false,
+          subscriptionRequired: !unverified,
+          billingLookupFailed: unverified,
+        }),
+        {
+          status: unverified ? 503 : 403,
+          headers: noCacheHeaders,
+        },
+      );
     }
 
     if (!phone) {

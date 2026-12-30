@@ -11,7 +11,8 @@ const require = createRequire(import.meta.url);
 const guard = require("../../scripts/dev-safety-guard.cjs");
 const preview = require("../../scripts/staging/isolated-preview-env.cjs");
 
-const PROD_CLIENT = preview.AUTHORIZED_PREVIEW_APP_ID;
+const PREVIEW_CLIENT = preview.AUTHORIZED_PREVIEW_APP_ID;
+const PROD_CLIENT = "d915bdc3b1b08393f68636970989c5e8";
 const AUTH_STORE = preview.AUTHORIZED_PREVIEW_STORE;
 const STAGING_DB = preview.LOCAL_STAGING_DB;
 
@@ -20,9 +21,9 @@ function baseIsolatedEnv(overrides = {}) {
     NODE_ENV: "development",
     APPROVEFY_DEV_ENV: "local",
     APPROVEFY_ISOLATED_TEST: "0",
-    APPROVEFY_EXPECTED_DEV_CLIENT_ID: PROD_CLIENT,
+    APPROVEFY_EXPECTED_DEV_CLIENT_ID: PREVIEW_CLIENT,
     APPROVEFY_DEV_ALLOWED_SHOP: AUTH_STORE,
-    APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: PROD_CLIENT,
+    APPROVEFY_AUTHORIZED_DEV_PREVIEW_APP: PREVIEW_CLIENT,
     APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE: AUTH_STORE,
     DATABASE_URL: STAGING_DB,
     DIRECT_URL: STAGING_DB,
@@ -31,8 +32,8 @@ function baseIsolatedEnv(overrides = {}) {
     APPROVEFY_DEV_RECOVERY_TOKEN: "b".repeat(64),
     APPROVEFY_DISABLE_OUTBOUND_EMAIL: "1",
     SHOPIFY_APP_SUBSCRIPTION_TEST: "true",
-    SHOPIFY_API_KEY: PROD_CLIENT,
-    SHOPIFY_CLIENT_ID: PROD_CLIENT,
+    SHOPIFY_API_KEY: PREVIEW_CLIENT,
+    SHOPIFY_CLIENT_ID: PREVIEW_CLIENT,
     ...overrides,
   };
 }
@@ -148,14 +149,14 @@ describe("Isolated V2 Shopify preview env bridge", () => {
       assert.equal(loaded.ok, true, loaded.reason);
       assert.equal(loaded.env.APPROVEFY_DEV_ENV, "local");
       assert.equal(loaded.env.DATABASE_URL, STAGING_DB);
-      assert.equal(loaded.env.SHOPIFY_API_KEY, PROD_CLIENT);
+      assert.equal(loaded.env.SHOPIFY_API_KEY, PREVIEW_CLIENT);
       assert.equal(loaded.env.APPROVEFY_AUTHORIZED_DEV_PREVIEW_STORE, AUTH_STORE);
 
       // Simulate Shopify CLI stripping APPROVEFY_*/DATABASE_URL but injecting API key + secret.
       const cliStripped = {
         NODE_ENV: "development",
         PATH: process.env.PATH,
-        SHOPIFY_API_KEY: PROD_CLIENT,
+        SHOPIFY_API_KEY: PREVIEW_CLIENT,
         SHOPIFY_API_SECRET: "cli-injected-secret-not-a-real-secret",
         SHOPIFY_APP_URL: "https://tunnel.example.invalid",
         PORT: "8099",
@@ -217,13 +218,13 @@ describe("Isolated V2 Shopify preview env bridge", () => {
     assert.match(webDev, /mode:\s*"localhost"/);
     assert.match(webDev, /"@react-router",\s*"dev",\s*"bin\.js"/);
 
-    // Staging and production TOMLs share client_id — never invent a fake staging key.
     const stagingToml = fs.readFileSync(path.join(repoRoot, "shopify.app.staging-dev.toml"), "utf8");
     const prodToml = fs.readFileSync(path.join(repoRoot, "shopify.app.toml"), "utf8");
     const stagingId = stagingToml.match(/^\s*client_id\s*=\s*"([^"]+)"/m)?.[1];
     const prodId = prodToml.match(/^\s*client_id\s*=\s*"([^"]+)"/m)?.[1];
-    assert.equal(stagingId, PROD_CLIENT);
+    assert.equal(stagingId, PREVIEW_CLIENT);
     assert.equal(prodId, PROD_CLIENT);
+    assert.notEqual(stagingId, prodId);
   });
 
   test("9. Bridge whose writer runner is gone → rejected as stale", () => {
