@@ -174,6 +174,19 @@ test("Admin Preview never shows a registration password field", () => {
   assert.doesNotMatch(src, /Password always shows in preview when present/);
 });
 
+test("Form Builder explains Classic password activation and keeps saved password fields", () => {
+  const src = read("app/routes/app.form-builder.tsx");
+  assert.match(src, /Customers will set their password after approval\./);
+  assert.match(src, /New Customer Accounts stay passwordless\./);
+  assert.match(src, /if \(normalizeFieldType\(opt\.value\) === "password"\)/);
+  assert.match(src, /if \(requestedType === "password"\)/);
+  assert.match(src, /const isInactivePasswordField = normalizedFieldType === "password"/);
+  assert.match(src, /f\.required && normalizeFieldType\(f\.type\) !== "password"/);
+  assert.match(src, /currentType === "password" && \(key === "enabled" \|\| key === "required"\)/);
+  assert.match(src, /fields\.map\(\(field: FormField, index: number\)/);
+  assert.doesNotMatch(src, /This password field stays in the saved form/);
+});
+
 test("register API does not require a discarded Classic password", () => {
   const src = read("app/routes/api.register.tsx");
   assert.match(src, /coreReq\.password && allowRegistrationPassword && !password/);

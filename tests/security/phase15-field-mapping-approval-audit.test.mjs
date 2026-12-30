@@ -126,8 +126,8 @@ test("Form Builder hides Add-field password when NCA and shows native destinatio
   const src = read("app/routes/app.form-builder.tsx");
   assert.match(src, /getNativeShopifyDestinationDescription/);
   assert.match(src, /collectRegistrationPassword/);
-  assert.match(src, /requestedType === "password" && !collectRegistrationPassword/);
-  assert.match(src, /New Customer Accounts/);
+  assert.match(src, /requestedType === "password"/);
+  assert.match(src, /New Customer Accounts stay passwordless/);
 });
 
 test("customer metafield mapping excludes password and file_upload", async () => {

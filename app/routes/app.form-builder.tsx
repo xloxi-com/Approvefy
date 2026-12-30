@@ -284,7 +284,7 @@ function getNativeShopifyDestinationDescription(
         case "phone":
             return "Shopify Customer → phone when valid (invalid values retained securely; not force-written).";
         case "password":
-            return "Classic Customer Accounts only. Never stored in Approvefy. New Customer Accounts use Shopify OTP.";
+            return "Customers will set their password after approval.";
         case "company":
             return formType === "company"
                 ? "Shopify Company → name (B2B) and customer address company."
@@ -820,7 +820,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     hasExistingAddressOnForm,
     taxCountryOptions,
     formType = "wholesale",
-    collectRegistrationPassword = true,
+    customerAccountsVersion = "unknown",
     b2bCompaniesAccessible = false,
 }: {
     field: FormField;
@@ -841,7 +841,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     hasExistingAddressOnForm?: boolean;
     taxCountryOptions?: { label: string; value: string }[];
     formType?: string;
-    collectRegistrationPassword?: boolean;
+    customerAccountsVersion?: string;
     b2bCompaniesAccessible?: boolean;
 }) {
     const adminUiLanguage = useAdminUiLanguage();
@@ -876,7 +876,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
         !SINGLE_INSTANCE_FIELD_TYPES.has(normalizedFieldType) &&
         normalizedFieldType !== "heading" &&
         !isCompanyTaxInformationType(normalizedFieldType);
-    const canToggleStorefrontVisibility = true;
+    const isInactivePasswordField = normalizedFieldType === "password";
+    const canToggleStorefrontVisibility = !isInactivePasswordField;
     const actionsMenuId = `field-actions-${fieldId}`;
     const supportsPlaceholder =
         !isCompanyTaxInformationType(normalizedFieldType) &&
@@ -904,7 +905,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     };
     const iconType: FieldIconType =
         (FIELD_ICON_TYPES as Record<string, FieldIconType>)[field.type] ?? "text";
-    const isShownOnStorefront = field.enabled !== false;
+    const isShownOnStorefront = !isInactivePasswordField && field.enabled !== false;
     const fullLabel = String(field.label || fbUi.newField);
 
     return (
@@ -933,12 +934,12 @@ const SortableFieldRow = memo(function SortableFieldRow({
                         onClick={() => onToggleExpand(fieldId)}
                         padding="small-200"
                         borderRadius="small"
-                        accessibilityLabel={`${fullLabel}${field.required ? `, ${fbUi.required}` : ""}`}
+                        accessibilityLabel={`${fullLabel}${field.required && !isInactivePasswordField ? `, ${fbUi.required}` : ""}`}
                     >
                         <s-stack direction="inline" gap="small-200" alignItems="center">
                             <s-icon type={iconType} color="subdued" />
                             <s-text type="strong">{fullLabel}</s-text>
-                            {field.required && (
+                            {field.required && !isInactivePasswordField && (
                                 <s-text tone="critical" type="strong">
                                     *
                                 </s-text>
@@ -1067,13 +1068,14 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             {!isCompanyTaxInformationType(normalizedFieldType) && (
                                 <s-checkbox
                                     label={fbUi.required}
-                                    checked={field.required}
+                                    checked={isInactivePasswordField ? false : field.required}
                                     onChange={(e) =>
                                         onUpdate(index, "required", readCheckboxChecked(e))
                                     }
                                     disabled={
                                         (field.type || "").toLowerCase() === "heading" ||
-                                        isRequiredLocked
+                                        isRequiredLocked ||
+                                        isInactivePasswordField
                                     }
                                     details={
                                         isRequiredLocked
@@ -1085,18 +1087,19 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             <s-checkbox
                                 label={fbUi.showField}
                                 checked={isShownOnStorefront}
+                                disabled={isInactivePasswordField}
                                 onChange={(e) =>
                                     onUpdate(index, "enabled", readCheckboxChecked(e))
                                 }
                             />
                         </s-stack>
 
-                        {normalizedFieldType === "password" && (
-                            <s-banner tone={collectRegistrationPassword ? "warning" : "critical"}>
+                        {isInactivePasswordField && (
+                            <s-banner tone="info">
                                 <s-paragraph>
-                                    {collectRegistrationPassword
-                                        ? "Classic Customer Accounts only. Passwords are never stored in Approvefy — Shopify handles account activation."
-                                        : "Registration does not collect a password. Classic customers set a password through Shopify account activation after approval. New Customer Accounts stay passwordless."}
+                                    {customerAccountsVersion === "classic"
+                                        ? "Customers will set their password after approval."
+                                        : "New Customer Accounts stay passwordless."}
                                 </s-paragraph>
                             </s-banner>
                         )}
@@ -2712,10 +2715,12 @@ export default function FormBuilder() {
         merchantPlan: loaderMerchantPlan,
         builtinFieldLabels: loaderBuiltinFieldLabels = {},
         storefrontRegistrationBaseCss = "",
-        collectRegistrationPassword: loaderCollectRegistrationPassword = true,
+        collectRegistrationPassword: loaderCollectRegistrationPassword = false,
+        customerAccountsVersion: loaderCustomerAccountsVersion = "unknown",
         b2bCompaniesAccessible: loaderB2bCompaniesAccessible = false,
     } = useLoaderData<typeof loader>();
-    const collectRegistrationPassword = loaderCollectRegistrationPassword !== false;
+    const collectRegistrationPassword = loaderCollectRegistrationPassword === true;
+    const customerAccountsVersion = String(loaderCustomerAccountsVersion || "unknown");
     const b2bCompaniesAccessible = loaderB2bCompaniesAccessible === true;
     const adminUi = useAdminUiStrings();
     const adminUiLanguage = useAdminUiLanguage();
@@ -3136,7 +3141,7 @@ export default function FormBuilder() {
     const addFieldWithType = (type: string) => {
         const normalizedType = normalizeFieldType(type);
         const requestedType = ADDRESS_BUNDLE_CHILD_TYPES.has(normalizedType) ? "address" : normalizedType;
-        if (requestedType === "password" && !collectRegistrationPassword) {
+        if (requestedType === "password") {
             addFieldPopoverRef.current?.hideOverlay?.();
             return;
         }
@@ -3179,11 +3184,7 @@ export default function FormBuilder() {
     const addableCustomFieldTypeOptions = useMemo((): FieldTypeSelectOption[] => {
         return getSelectableCustomTypeOptions(customFieldTypeOptionsBase)
             .filter((opt) => {
-                /* New Customer Accounts: hide Password from Add field (legacy fields remain in config). */
-                if (
-                    normalizeFieldType(opt.value) === "password" &&
-                    !collectRegistrationPassword
-                ) {
+                if (normalizeFieldType(opt.value) === "password") {
                     return false;
                 }
                 if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
@@ -3203,7 +3204,6 @@ export default function FormBuilder() {
         merchantPlan,
         builtinFieldLabels,
         customFieldTypeOptionsBase,
-        collectRegistrationPassword,
     ]);
     const filteredAddFieldOptions = useMemo(() => {
         const q = addFieldQuery.trim().toLowerCase();
@@ -3224,7 +3224,9 @@ export default function FormBuilder() {
     );
     const fieldCountSummary = useMemo(() => {
         const total = fields.length;
-        const required = fields.filter((f) => f.required).length;
+        const required = fields.filter(
+            (f) => f.required && normalizeFieldType(f.type) !== "password",
+        ).length;
         return {
             totalLabel: formatFormBuilderCount(fbUi.fieldsCount, total),
             requiredLabel: formatFormBuilderCount(fbUi.requiredCount, required),
@@ -3296,6 +3298,12 @@ export default function FormBuilder() {
         }
         const currentType = normalizeFieldType(newFields[index]?.type);
 
+        if (currentType === "password" && (key === "enabled" || key === "required")) {
+            return;
+        }
+        if (key === "type" && normalizeFieldType(value) === "password") {
+            return;
+        }
         if (key === "required" && currentType === "email") {
             next.required = true;
         }
@@ -3624,6 +3632,13 @@ export default function FormBuilder() {
                 <form ref={formRef} onSubmit={handleSaveBarSubmit} onReset={handleSaveBarReset}>
                     <s-stack gap="base">
                         {errorBannerMarkup}
+                        <s-banner tone="info">
+                            <s-paragraph>
+                                {customerAccountsVersion === "classic"
+                                    ? "Customers will set their password after approval."
+                                    : "New Customer Accounts stay passwordless."}
+                            </s-paragraph>
+                        </s-banner>
                         {/*
                           Native Polaris page (inlineSize=base, not full-width) + equal
                           ~40%/40% columns inside the centered content width.
@@ -3839,8 +3854,8 @@ export default function FormBuilder() {
                                                                     }
                                                                     taxCountryOptions={TAX_COUNTRY_NAME_OPTIONS}
                                                                     formType={formType}
-                                                                    collectRegistrationPassword={
-                                                                        collectRegistrationPassword
+                                                                    customerAccountsVersion={
+                                                                        customerAccountsVersion
                                                                     }
                                                                     b2bCompaniesAccessible={
                                                                         b2bCompaniesAccessible
