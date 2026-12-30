@@ -2961,12 +2961,10 @@
   }
 
   function buildCompanyTaxInformationHTML(field, index) {
-    var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label || 'Company Tax Information';
     var cfg = sanitizeCompanyTaxConfig(field.companyTaxInformation || field);
     var ctiKey = getConditionalFieldKey(field);
     var ctiCondAttr = ' data-field-key="' + escapeHtml(ctiKey) + '"' + (field.conditionalLogic && field.conditionalLogic.enabled === true && Array.isArray(field.conditionalLogic.rules) && field.conditionalLogic.rules.length > 0 ? ' data-approvefy-conditional="1"' : '');
     var html = '<div class="custom-form-field field-w-100 company-tax-information-block"' + ctiCondAttr + ' data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
-    html += '<div class="custom-heading-h3">' + escapeHtml(displayLabel) + '</div>';
     if (field.helpText) {
       html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field) || field.helpText) + '</p>';
     }
@@ -7168,14 +7166,16 @@
           break;
         }
       }
+      var syncedCountry = String(mount.getAttribute('data-cti-synced-country') || '').toUpperCase();
+      if (syncedCountry && syncedCountry === selected && mount.querySelector('[data-cti-dynamic-input="true"]')) {
+        return;
+      }
       // Clear previous dynamic fields so they are never submitted.
       mount.innerHTML = '';
+      mount.removeAttribute('data-cti-synced-country');
       if (!match || !Array.isArray(match.fields) || match.fields.length === 0) return;
 
-      var sectionHeading =
-        translateLabel('Company Tax Information', null, 'company_tax_information') ||
-        'Company Tax Information';
-      var html = '<div class="custom-heading-h4">' + escapeHtml(sectionHeading) + '</div>';
+      var html = '';
       match.fields.forEach(function(f) {
         if (!f || typeof f !== 'object') return;
         var rawLabel = String(f.label || 'Field');
@@ -7213,6 +7213,7 @@
         html += '<div class="custom-field-error" style="display:none;"></div></div>';
       });
       mount.innerHTML = html;
+      if (selected) mount.setAttribute('data-cti-synced-country', selected);
       linkFieldLabels(mount);
     }
 

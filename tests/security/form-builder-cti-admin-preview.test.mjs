@@ -91,7 +91,7 @@ function renderCti(overrides = {}) {
   );
 }
 
-test("admin CTI preview uses storefront block classes and a single heading", () => {
+test("admin CTI preview uses storefront block classes and no section heading", () => {
   const src = read("app/components/FormBuilderLivePreviewField.tsx");
   assert.match(src, /company-tax-information-block/);
   assert.match(src, /company-tax-company-field/);
@@ -103,12 +103,18 @@ test("admin CTI preview uses storefront block classes and a single heading", () 
     0,
     "CTI preview must not use duplicate Polaris section headings",
   );
+  assert.doesNotMatch(
+    src.slice(src.indexOf("function PreviewCompanyTaxInformation"), src.indexOf("function getInputType")),
+    /custom-heading-h3/,
+  );
 });
 
 test("admin CTI preview markup spans the form grid and styles Company/Country/BTW/KVK", () => {
   const html = renderCti();
   assert.match(html, /class="custom-form-field field-w-100 company-tax-information-block"/);
-  assert.equal([...html.matchAll(/Bedrijfsbelastinggegevens/g)].length, 1);
+  assert.equal([...html.matchAll(/Bedrijfsbelastinggegevens/g)].length, 0);
+  assert.doesNotMatch(html, /custom-heading-h3/);
+  assert.doesNotMatch(html, /custom-heading-h4/);
   assert.match(html, /company-tax-company-field/);
   assert.match(html, />Company</);
   assert.match(html, /company-tax-country-field/);
@@ -122,7 +128,7 @@ test("admin CTI preview markup spans the form grid and styles Company/Country/BT
   assert.doesNotMatch(html, /<s-grid/);
 });
 
-test("Cloudflare and local preview CSS both include CTI block and field input rules", () => {
+test("Cloudflare and local preview CSS both include flattened CTI field rules", () => {
   const bundled = read("app/lib/workers-bundled-assets.generated.ts");
   const localCss = read("extensions/registration-form/assets/registration-form.css");
   for (const css of [bundled, localCss]) {
@@ -132,8 +138,26 @@ test("Cloudflare and local preview CSS both include CTI block and field input ru
     assert.match(css, /company-tax-dynamic-fields/);
     assert.match(css, /\.custom-form-field :is\(input/);
     assert.match(css, /\.form-fields-grid > \.custom-form-field/);
+    assert.match(css, /company-tax-information-block[\s\S]{0,220}background:\s*transparent/);
+    assert.match(css, /company-tax-information-block[\s\S]{0,180}padding:\s*0/);
+    assert.doesNotMatch(css, /company-tax-information-block[\s\S]{0,240}background:\s*#f8fafc/);
   }
   const loader = read("app/lib/storefront-registration-base-css.server.ts");
   assert.match(loader, /WORKERS_STOREFRONT_REGISTRATION_CSS/);
   assert.match(loader, /isCloudflareWorkersRuntime/);
+});
+
+test("storefront JS and Liquid render CTI fields without duplicate headings", () => {
+  const js = read("extensions-src/registration-form/registration-form.js");
+  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const ctiFn = js.slice(js.indexOf("function buildCompanyTaxInformationHTML"), js.indexOf("var MONTH_NAMES_FULL"));
+  assert.doesNotMatch(ctiFn, /custom-heading-h3/);
+  const syncFn = js.slice(js.indexOf("function syncCompanyTaxBlock"), js.indexOf("function syncAllCompanyTaxBlocks"));
+  assert.doesNotMatch(syncFn, /custom-heading-h4/);
+  assert.match(syncFn, /data-cti-synced-country/);
+  assert.match(liquid, /ftype == 'company_tax_information'/);
+  assert.match(liquid, /company-tax-information-block/);
+  assert.match(liquid, /company-tax-config-json/);
+  assert.match(liquid, /data-cti-dynamic="true"/);
+  assert.doesNotMatch(liquid, /name="companyTaxInformation"/);
 });

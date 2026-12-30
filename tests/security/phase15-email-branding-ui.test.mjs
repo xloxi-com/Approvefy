@@ -240,11 +240,13 @@ test("storefront assets unchanged by branding UI work", () => {
   // +428 B: field labels linked to their controls (label for / input id) for screen readers.
   // Register-page visibility reconcile keeps a form visible until a replacement is on screen.
   // Classic password hydration waits for customerAuth and keeps the configured field.
-  assert.equal(js.length, 183325);
+  // CTI field group no longer injects duplicate section headings.
+  assert.equal(js.length, 183295);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
-  assert.equal(css.length, 49284);
-  assert.equal(zlib.gzipSync(js).length, 55645);
+  // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
+  assert.equal(css.length, 49979);
+  assert.equal(zlib.gzipSync(js).length, 55601);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

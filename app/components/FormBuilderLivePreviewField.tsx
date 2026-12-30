@@ -480,8 +480,6 @@ function PreviewCompanyTaxInformation({
     return match?.fields ?? [];
   }, [cfg.countries, country]);
 
-  const heading = field.label || "Company Tax Information";
-
   return (
     <div
       className="custom-form-field field-w-100 company-tax-information-block"
@@ -490,9 +488,6 @@ function PreviewCompanyTaxInformation({
       data-cti-country-source={cfg.address.countrySource}
       data-cti-show-company={cfg.showCompany ? "true" : "false"}
     >
-      <div className="custom-heading-h3" style={{ color: theme.headingColor }}>
-        {heading}
-      </div>
       <HelpText text={field.helpText} theme={theme} />
 
       {cfg.showCompany ? (

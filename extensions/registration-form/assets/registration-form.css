@@ -497,32 +497,51 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 
 .custom-form-heading .custom-heading-h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; margin: 4px 0; }
 .custom-form-heading .custom-heading-h2 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; margin: 4px 0; }
-:is(.custom-form-heading, .company-tax-information-block) .custom-heading-h3 { font-size: 1rem; font-weight: 600; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); margin: 0 0 2px; }
-:is(.custom-form-heading, .company-tax-information-block) .custom-heading-h4 { font-size: 0.9rem; font-weight: 600; color: #334155; margin: 4px 0 2px; }
+.custom-form-heading .custom-heading-h3 { font-size: 1rem; font-weight: 600; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); margin: 0 0 2px; }
+.custom-form-heading .custom-heading-h4 { font-size: 0.9rem; font-weight: 600; color: #334155; margin: 4px 0 2px; }
 .custom-form-heading .custom-help-text { margin: 0 0 8px; }
 
+/* CTI is a transparent field group: Company/Country/BTW/KVK use the same stack as other inputs. */
 .custom-registration-form-el .company-tax-information-block {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid var(--approvefy-input-border, #e2e8f0);
-  border-radius: 10px;
-  background: #f8fafc;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.custom-registration-form-el .company-tax-information-block > .custom-help-text {
+  margin: 0 0 var(--approvefy-field-stack-gap, 16px);
 }
 
 .custom-registration-form-el .company-tax-address-fields {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--approvefy-field-stack-gap, 16px);
+  gap: 0;
+  -moz-column-gap: var(--approvefy-field-stack-gap, 16px);
+       column-gap: var(--approvefy-field-stack-gap, 16px);
 }
 
 .custom-registration-form-el :is(.company-tax-dynamic-fields, .company-tax-country-field, .company-tax-company-field) {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   min-width: 0;
+  width: 100%;
+}
+
+.custom-registration-form-el .company-tax-information-block .custom-form-field {
+  width: 100%;
+  max-width: 100%;
+}
+
+.custom-registration-form-el .company-tax-dynamic-fields > .custom-form-field:last-child,
+.custom-registration-form-el .company-tax-information-block:not(:has([data-cti-dynamic="true"] .custom-form-field)) .company-tax-country-field > .custom-form-field {
+  margin-bottom: 0 !important;
 }
 
 /* 6. Inputs, Textarea, Select & Validation Errors */
@@ -1227,9 +1246,9 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
     font-size: 13px;
   }
 
-  .custom-registration-form-el .company-tax-address-fields { gap: var(--approvefy-field-stack-gap, 16px); }
+  .custom-registration-form-el .company-tax-address-fields { -moz-column-gap: var(--approvefy-field-stack-gap, 16px); column-gap: var(--approvefy-field-stack-gap, 16px); }
   .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }
-  .custom-registration-form-el .company-tax-information-block { padding: 14px; }
+  .custom-registration-form-el .company-tax-information-block { padding: 0; }
 
   /* iOS zooms on focus below 16px; selectors must match the base input rule's specificity to win. */
   .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select, textarea),

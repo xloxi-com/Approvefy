@@ -140,7 +140,7 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   grid-column: span 12;
 }
 [data-fb-preview-mode="mobile"] #custom-registration-form .company-tax-information-block {
-  padding: 14px;
+  padding: 0;
 }
 [data-fb-preview-mode="mobile"] #custom-registration-form .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea),
 [data-fb-preview-mode="mobile"] #custom-registration-form .custom-select-trigger,
