@@ -271,7 +271,9 @@ function PreviewFileUpload({
  */
 export const PREVIEW_PHONE_CSS = `
 .approvefy-preview-phone { display: block; width: 100%; min-width: 0; }
+.approvefy-preview-phone { position: relative; }
 .approvefy-preview-phone .custom-phone-wrapper { display: flex; flex-wrap: nowrap; align-items: stretch; width: 100%; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff; overflow: hidden; box-sizing: border-box; }
+.approvefy-preview-phone.is-open .custom-phone-wrapper { overflow: visible; }
 .approvefy-preview-phone .custom-phone-wrapper:focus-within { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08); }
 .approvefy-preview-phone .custom-phone-country { position: relative; flex: 0 0 auto; flex-shrink: 0; display: flex; align-items: stretch; min-width: fit-content; }
 .approvefy-preview-phone .custom-phone-country-face { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); padding: 0 10px 0 12px; border-right: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a; pointer-events: none; box-sizing: border-box; min-width: fit-content; max-width: none; }
@@ -281,6 +283,13 @@ export const PREVIEW_PHONE_CSS = `
 .approvefy-preview-phone .custom-phone-country-chevron { width: 14px; height: 14px; flex-shrink: 0; color: #64748b; opacity: 0.7; }
 .approvefy-preview-phone .custom-phone-country-select { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; padding: 0; min-width: 0; min-height: 0; max-width: none; border: none; background: transparent; color: transparent; opacity: 0; cursor: pointer; appearance: none; -webkit-appearance: none; font: inherit; box-sizing: border-box; box-shadow: none; outline: none; }
 .approvefy-preview-phone .custom-phone-wrapper input[type="tel"] { flex: 1 1 auto; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); margin: 0; padding: 0 12px; border: none; outline: none; box-shadow: none; background: transparent; font: inherit; box-sizing: border-box; }
+.approvefy-preview-phone .custom-phone-country-list { display: none; position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12); }
+.approvefy-preview-phone.is-open .custom-phone-country-list { display: block; }
+.approvefy-preview-phone .custom-dropdown-list-inner { max-height: 240px; overflow-y: auto; padding: 8px; }
+.approvefy-preview-phone .custom-country-select-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.4; color: #0f172a; cursor: pointer; }
+.approvefy-preview-phone .custom-country-select-item:hover, .approvefy-preview-phone .custom-country-select-item.active { background: #f1f5f9; }
+.approvefy-preview-phone .custom-country-select-flag { width: 20px; height: 15px; object-fit: cover; border-radius: 2px; display: block; }
+.approvefy-preview-phone .custom-country-select-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 function PreviewPhone({
@@ -308,11 +317,22 @@ function PreviewPhone({
 }) {
   const initial = (phoneCountryCode || shopCountryCode || "US").toUpperCase();
   const [code, setCode] = useState(initial);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const dial = phoneDialByCode[code] ?? "+1";
 
   useEffect(() => {
     setCode((phoneCountryCode || shopCountryCode || "US").toUpperCase());
   }, [phoneCountryCode, shopCountryCode]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
 
   const phoneCountries = useMemo(() => {
     const byLabel = (a: { label: string }, b: { label: string }) =>
@@ -333,7 +353,10 @@ function PreviewPhone({
   }, [phoneDialByCode, countryOptions]);
 
   return (
-    <div className="custom-phone-field approvefy-preview-phone">
+    <div
+      ref={rootRef}
+      className={`custom-phone-field approvefy-preview-phone${open ? " is-open" : ""}`}
+    >
       <style dangerouslySetInnerHTML={{ __html: PREVIEW_PHONE_CSS }} />
       <div className="custom-phone-wrapper" style={phoneWrapperStyle}>
         <div className="custom-phone-country">
@@ -352,8 +375,21 @@ function PreviewPhone({
           <select
             className="custom-phone-country-select"
             aria-label={countrySelectAriaLabel}
+            aria-haspopup="listbox"
+            aria-expanded={open}
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setOpen((v) => !v);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setOpen(false);
+              if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                e.preventDefault();
+                setOpen(true);
+              }
+            }}
           >
             {phoneCountries.map((c) => (
               <option key={c.value} value={c.value}>
@@ -371,6 +407,32 @@ function PreviewPhone({
           style={phoneInputStyle}
         />
       </div>
+      {open ? (
+        <div className="custom-phone-country-list" role="listbox">
+          <div className="custom-dropdown-list-inner">
+            {phoneCountries.map((c) => (
+              <div
+                key={c.value}
+                className={`custom-country-select-item${c.value === code ? " active" : ""}`}
+                role="option"
+                aria-selected={c.value === code}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setCode(c.value);
+                  setOpen(false);
+                }}
+              >
+                <img
+                  className="custom-country-select-flag"
+                  src={`${phoneFlagCdn}${c.value.toLowerCase()}.png`}
+                  alt=""
+                />
+                <span className="custom-country-select-item-name">{c.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

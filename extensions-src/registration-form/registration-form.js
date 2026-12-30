@@ -6489,10 +6489,13 @@
     }
     function approvefyOpenAnchoredPanel(list, trigger, opts) {
       if (!list || !trigger) return;
-      // Phone uses native <select> — never portal/position phone controls.
+      // Native phone <select> stays in place; only the padded country list is portaled.
       if (
-        (trigger && trigger.closest && trigger.closest('[data-approvefy-phone-field], .custom-phone-field')) ||
-        (list && list.closest && list.closest('[data-approvefy-phone-field], .custom-phone-field'))
+        !(list && list.classList && list.classList.contains('custom-phone-country-list')) &&
+        (
+          (trigger && trigger.closest && trigger.closest('[data-approvefy-phone-field], .custom-phone-field')) ||
+          (list && list.closest && list.closest('[data-approvefy-phone-field], .custom-phone-field'))
+        )
       ) {
         return;
       }
@@ -6504,7 +6507,7 @@
       list._approvefyOpts = opts || {};
       list.hidden = false;
       list.removeAttribute('hidden');
-      // Shared select/country panels only — phone country uses in-flow expand (never here).
+      // Shared select/country/phone lists portal to the visual viewport while open.
       list.classList.add('open', 'approvefy-anchored-open', 'approvefy-dropdown-ported');
       list._approvefyUsesPopover = false;
       if (list.parentNode !== document.body) {
@@ -6630,13 +6633,118 @@
       selectEl.setAttribute('data-approvefy-phone-localized', '1');
     }
 
+    function bindPhoneCountryList(phoneField, selectEl) {
+      if (!phoneField || !selectEl || selectEl.getAttribute('data-approvefy-phone-list') === '1') return;
+      var wrap = phoneField.querySelector('.custom-phone-wrapper') || selectEl.parentNode;
+      if (!wrap) return;
+      var list = document.createElement('div');
+      list.className = 'custom-phone-country-list custom-dropdown-panel';
+      list.setAttribute('role', 'listbox');
+      var inner = document.createElement('div');
+      inner.className = 'custom-dropdown-list-inner';
+      list.appendChild(inner);
+      (selectEl.parentNode || wrap).appendChild(list);
+      phoneField._approvefyPhoneList = list;
+      selectEl.setAttribute('data-approvefy-phone-list', '1');
+      selectEl.setAttribute('aria-haspopup', 'listbox');
+      selectEl.setAttribute('aria-expanded', 'false');
+
+      function fillList() {
+        var html = '';
+        var selected = String(selectEl.value || '').toUpperCase();
+        var i;
+        for (i = 0; i < selectEl.options.length; i++) {
+          var iso = String(selectEl.options[i].value || '').toUpperCase();
+          var on = iso === selected;
+          html += '<div class="custom-country-select-item' + (on ? ' active' : '') + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '" data-value="' + iso + '"><span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + iso.toLowerCase() + '.png" alt="" class="custom-country-select-flag" width="20" height="15" loading="lazy"></span><span class="custom-country-select-item-name"></span></div>';
+        }
+        inner.innerHTML = html;
+        var names = inner.querySelectorAll('.custom-country-select-item-name');
+        for (i = 0; i < names.length; i++) names[i].textContent = selectEl.options[i].textContent || '';
+      }
+      function closeList(focusSelect) {
+        if (!list.classList.contains('open')) return;
+        approvefyUnportDropdown(list);
+        selectEl.setAttribute('aria-expanded', 'false');
+        if (focusSelect) { try { selectEl.focus(); } catch (eFocus) { void eFocus; } }
+      }
+      function revealActivePhoneCountry() {
+        var active = inner.querySelector('.custom-country-select-item.active');
+        if (!active) return;
+        list.style.overflow = 'hidden';
+        list.style.overflowY = 'hidden';
+        var top = active.offsetTop - 8;
+        var bottom = active.offsetTop + active.offsetHeight + 8;
+        if (top < inner.scrollTop) inner.scrollTop = Math.max(0, top);
+        else if (bottom > inner.scrollTop + inner.clientHeight) inner.scrollTop = bottom - inner.clientHeight;
+      }
+      function openList() {
+        fillList();
+        closeOpenDdByKind('phone-country', form);
+        approvefyArmDropdownCloseGuard(500);
+        selectEl.setAttribute('aria-expanded', 'true');
+        approvefyPortDropdown(list, wrap, { matchTrigger: true, minWidth: 280, maxHeight: 288 });
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(function() { requestAnimationFrame(revealActivePhoneCountry); });
+        } else {
+          revealActivePhoneCountry();
+        }
+      }
+      function pickItem(item) {
+        if (!item) return;
+        selectEl.value = item.getAttribute('data-value') || selectEl.value;
+        try { selectEl.dispatchEvent(new Event('change', { bubbles: true })); } catch (eChange) { void eChange; }
+        closeList(true);
+      }
+      function toggleFromPointer(e) {
+        if (e.pointerType === 'mouse' && e.button) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { selectEl.focus(); } catch (eFocus2) { void eFocus2; }
+        if (list.classList.contains('open')) closeList(false); else openList();
+      }
+      if (window.PointerEvent) selectEl.addEventListener('pointerdown', toggleFromPointer);
+      else selectEl.addEventListener('mousedown', toggleFromPointer);
+      selectEl.addEventListener('click', function(e) { e.preventDefault(); e.stopPropagation(); });
+      selectEl.addEventListener('keydown', function(e) {
+        var open = list.classList.contains('open');
+        if (e.key === 'Escape' && open) { e.preventDefault(); closeList(true); return; }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          if (!open) openList();
+          else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') pickItem(inner.querySelector('.custom-country-select-item.kb-focus') || inner.querySelector('.custom-country-select-item.active'));
+          else moveKbListFocus(list, inner.querySelectorAll('.custom-country-select-item'), e.key === 'ArrowDown' ? 1 : -1, selectEl);
+        } else if (e.key === 'Tab' && open) closeList(false);
+      });
+      inner.addEventListener('click', function(e) {
+        var item = e.target && e.target.closest && e.target.closest('.custom-country-select-item');
+        if (!item) return;
+        e.preventDefault();
+        pickItem(item);
+      });
+      bindStopPropEvents(list, function(e) { if (e) e.stopPropagation(); });
+    }
+
     function initPhoneCountrySelects() {
       var fields = form.querySelectorAll('[data-approvefy-phone-field], .custom-phone-field');
+      if (!approvefyInstanceGlobals.__approvefyPhoneCountryListGlobalsBound) {
+        approvefyInstanceGlobals.__approvefyPhoneCountryListGlobalsBound = true;
+        bindOutsideDdClick('phone-country');
+      }
       form._approvefyPhoneCleanup = function() {
         form.querySelectorAll('[data-approvefy-phone-field], .custom-phone-field').forEach(function(pf) {
           pf.removeAttribute('data-approvefy-phone-ready');
           var sel = pf.querySelector('select[data-approvefy-phone-country], select.custom-phone-country-select');
-          if (sel) sel.removeAttribute('data-approvefy-phone-localized');
+          if (sel) {
+            sel.removeAttribute('data-approvefy-phone-localized');
+            sel.removeAttribute('data-approvefy-phone-list');
+          }
+          var openList = pf._approvefyPhoneList;
+          if (openList) {
+            approvefyUnportDropdown(openList);
+            if (openList.parentNode) openList.parentNode.removeChild(openList);
+            pf._approvefyPhoneList = null;
+          }
         });
       };
       fields.forEach(function(phoneField) {
@@ -6696,6 +6804,7 @@
           }
         });
         // First-letter cycle when keydown reaches the select; Enter must not submit.
+        bindPhoneCountryList(phoneField, selectEl);
         selectEl.addEventListener('keydown', function(e) {
           handlePhoneCountryTypeaheadKeydown(selectEl, e);
         });

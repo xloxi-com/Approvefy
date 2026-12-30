@@ -241,12 +241,14 @@ test("storefront assets unchanged by branding UI work", () => {
   // Register-page visibility reconcile keeps a form visible until a replacement is on screen.
   // Classic password hydration waits for customerAuth and keeps the configured field.
   // CTI field group no longer injects duplicate section headings.
-  assert.equal(js.length, 183295);
+  // Phone country list uses padded items instead of the native select popup.
+  assert.equal(js.length, 186692);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
-  assert.equal(css.length, 49979);
-  assert.equal(zlib.gzipSync(js).length, 55601);
+  // Phone country list padding.
+  assert.equal(css.length, 50266);
+  assert.equal(zlib.gzipSync(js).length, 56413);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

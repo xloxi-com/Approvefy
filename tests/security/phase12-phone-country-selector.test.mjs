@@ -24,6 +24,8 @@ test("unified phone CSS: one outer border, compact face, overlay select, no wrap
   assert.match(css, /\.custom-phone-country-select\s*\{[^}]*opacity:\s*0/s);
   assert.doesNotMatch(css, /\.custom-phone-country-select\s*\{[^}]*min-width:\s*11\.5rem/s);
   assert.doesNotMatch(css, /\.custom-phone-country-panel/);
+  assert.match(css, /\.custom-phone-country-list \.custom-dropdown-list-inner\s*\{[^}]*padding:\s*8px/s);
+  assert.match(css, /\.custom-phone-country-list \.custom-country-select-item\s*\{[^}]*padding:\s*10px\s+12px/s);
   // Extreme fallback only — not normal mobile widths.
   assert.match(css, /@media\s*\(max-width:\s*280px\)/);
   assert.doesNotMatch(
@@ -46,24 +48,28 @@ test("COUNTRY_PHONES includes long dials and shared +1 codes", () => {
   assert.match(js, /c:'CA',d:'\+1'/);
 });
 
-test("native select architecture preserved with compact face chrome", () => {
+test("native select remains the value source under compact face chrome", () => {
   const js = read("extensions-src/registration-form/registration-form.js");
   assert.match(js, /function buildPhoneNativeSelectHTML\s*\(/);
   assert.match(js, /function buildPhoneCountryFaceHTML\s*\(/);
   assert.match(js, /function initPhoneCountrySelects\s*\(/);
+  assert.match(js, /function bindPhoneCountryList\s*\(/);
   assert.match(js, /function syncPhoneCountryFace\s*\(/);
   assert.match(js, /custom-phone-country-face/);
+  assert.match(js, /custom-phone-country-list/);
   assert.match(js, /data-approvefy-phone-dial-display/);
   assert.match(js, /data-approvefy-phone-flag/);
   assert.match(js, /name="phoneCountryIso"/);
   assert.doesNotMatch(js, /function buildPhoneCountryPanelHTML\s*\(/);
   assert.doesNotMatch(js, /custom-phone-country-search/);
   assert.doesNotMatch(js, /showPopover/);
-  const initBlock = js.slice(
+  const bindBlock = js.slice(
+    js.indexOf("function bindPhoneCountryList"),
     js.indexOf("function initPhoneCountrySelects"),
-    js.indexOf("function getSelectedPhoneCountry"),
   );
-  assert.doesNotMatch(initBlock, /approvefyOpenAnchoredPanel|approvefyPortDropdown/);
+  assert.match(bindBlock, /approvefyPortDropdown/);
+  assert.match(bindBlock, /custom-dropdown-list-inner/);
+  assert.match(bindBlock, /custom-country-select-item/);
 });
 
 test("Liquid-first unified phone shell includes face + native select", () => {
@@ -231,7 +237,7 @@ test("localizePhoneCountrySelectOptions re-labels and alphabetically reorders op
   assert.match(block, /comparePhoneCountryLabels|localeCompare/);
   assert.match(block, /selectEl\.appendChild/);
   assert.match(block, /selectEl\.value = selectedIso/);
-  // No custom keyboard interception / search buffer on the phone country select.
+  // No multi-character search buffer on the phone country select.
   const initBlock = js.slice(
     js.indexOf("function initPhoneCountrySelects"),
     js.indexOf("function getSelectedPhoneCountry"),
@@ -243,6 +249,7 @@ test("localizePhoneCountrySelectOptions re-labels and alphabetically reorders op
   );
   assert.doesNotMatch(block, /custom-phone-country-search|custom-phone-country-panel/);
   assert.doesNotMatch(initBlock, /custom-phone-country-search|custom-phone-country-panel/);
+  assert.match(js, /bindPhoneCountryList\(phoneField, selectEl\)/);
 });
 
 test("appearance tokens drive unified phone chrome", () => {
@@ -275,6 +282,7 @@ test("keyboard/focus: select remains interactive; Enter does not submit", () => 
   assert.match(handlerBlock, /Tab/);
   assert.match(handlerBlock, /dispatchEvent/);
   assert.doesNotMatch(initBlock, /custom-phone-country-panel|showPopover/);
+  assert.match(js, /function bindPhoneCountryList/);
 });
 
 /**
@@ -355,7 +363,9 @@ test("built assets keep unified native phone contract", () => {
   assert.match(builtCss, /flex-wrap:\s*nowrap/);
   assert.match(builtCss, /\.custom-phone-country-select\s*\{[^}]*position:\s*absolute/s);
   assert.doesNotMatch(builtCss, /custom-phone-country-panel/);
+  assert.match(builtCss, /custom-phone-country-list/);
   assert.match(builtJs, /custom-phone-country-face/);
+  assert.match(builtJs, /custom-phone-country-list/);
   assert.match(builtJs, /phoneCountryIso/);
   assert.doesNotMatch(builtJs, /showPopover/);
 });

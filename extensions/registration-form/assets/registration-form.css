@@ -700,7 +700,7 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 .custom-select-list.open { display: block; }
 .custom-country-select-list { max-height: 300px; }
 
-/* Shared select/country panels only (not phone) — fixed portal while open */
+/* Shared select/country/phone panels — fixed portal while open */
 :is(.custom-dropdown-panel, .custom-select-list).approvefy-anchored-open,
 :is(.custom-dropdown-panel, .custom-select-list).approvefy-dropdown-ported {
   position: fixed !important;
@@ -757,7 +757,7 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 
 .custom-country-select-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 8. Phone Input — unified native country select + tel */
+/* 8. Phone Input — compact face + padded country list + tel */
 .ap-sr-only {
   position: absolute;
   width: 1px;
@@ -922,6 +922,19 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 .custom-phone-country-select:focus {
   outline: none;
   box-shadow: none !important;
+}
+
+.custom-phone-country-list.custom-dropdown-panel {
+  min-width: 260px;
+  overflow: hidden;
+}
+.custom-phone-country-list .custom-dropdown-list-inner {
+  padding: 8px;
+  max-height: 288px;
+}
+.custom-phone-country-list .custom-country-select-item {
+  padding: 10px 12px;
+  border-radius: 8px;
 }
 
 :is(.custom-phone-wrapper, .custom-phone-input-wrap) input[type="tel"] {
