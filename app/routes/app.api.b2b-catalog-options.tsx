@@ -19,13 +19,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ? listCompanyLocationCatalogs(admin)
       : Promise.resolve({ catalogs: [], supported: false }),
   ]);
+  const marketsError = "error" in markets ? markets.error : undefined;
+  const catalogsError = "error" in catalogs ? catalogs.error : undefined;
   return Response.json(
     {
-      ok: !markets.error && !("error" in catalogs && catalogs.error),
+      ok: !marketsError && !catalogsError,
       capabilities,
       markets: markets.markets,
       catalogs: catalogs.catalogs,
-      error: markets.error || ("error" in catalogs ? catalogs.error : undefined) || null,
+      error: marketsError || catalogsError || null,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );

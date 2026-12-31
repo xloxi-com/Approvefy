@@ -29,11 +29,25 @@ test("approval no longer creates company locations without a later catalog step"
   assert.doesNotMatch(createBlock, /catalog/i);
 });
 
+test("direct catalog eligibility uses plan feature and write_products, not catalog list success", () => {
+  const server = read("app/lib/b2b-catalog-assignment.server.ts");
+  const inspect = server.slice(
+    server.indexOf("async function readDirectCatalogFeatureEnabled"),
+    server.indexOf("type LocationContext"),
+  );
+  assert.match(inspect, /directConnectionCatalogAssignmentEnabled/);
+  assert.match(inspect, /write_products/);
+  assert.doesNotMatch(inspect, /listCompanyLocationCatalogs/);
+  assert.doesNotMatch(inspect, /catalogs\.supported/);
+});
+
 test("direct catalog assignment uses catalogContextUpdate and preserves other contexts", () => {
   const server = read("app/lib/b2b-catalog-assignment.server.ts");
   assert.match(server, /catalogContextUpdate/);
   assert.match(server, /contextsToAdd: \{ companyLocationIds: \$companyLocationIds \}/);
-  assert.doesNotMatch(server, /contextsToRemove/);
+  assert.match(server, /contextsToRemove: \{ companyLocationIds: \$companyLocationIds \}/);
+  assert.match(server, /previousApprovefyDirectCatalogId/);
+  assert.match(server, /companyLocationIds: \[locationId\]/);
   assert.doesNotMatch(server, /mutation[^{]*marketUpdate/);
   assert.doesNotMatch(server, /marketUpdate\s*\(/);
   assert.doesNotMatch(server, /ECO-OI/);
@@ -89,6 +103,51 @@ test("market membership requires country and never invents specified-location me
     shippingCountryCode: "DE",
   });
   assert.equal(inherited.member, true);
+});
+
+test("legacy direct records keep the assigned catalog ID for later removal", () => {
+  const record = catalog.readCatalogAssignmentRecord({
+    _approvefyCatalogAssignment: {
+      method: "direct",
+      catalogId: "gid://shopify/CompanyLocationCatalog/44",
+      override: true,
+      syncStatus: "synchronized",
+    },
+  });
+  assert.equal(catalog.previousApprovefyDirectCatalogId(record), "gid://shopify/CompanyLocationCatalog/44");
+});
+
+test("market membership uses Shopify location country and warns when it is missing", () => {
+  const server = read("app/lib/b2b-catalog-assignment.server.ts");
+  assert.match(server, /shippingCountryCode: location.shippingCountryCode/);
+  assert.doesNotMatch(server, /readRegistrationCountryCode/);
+  const page = read("app/routes/app.customers.$id.tsx");
+  assert.match(page, /readRegistrationCountryCode\(details.customData\)/);
+  assert.match(page, /addressWarning/);
+});
+
+test("approval retries reuse an existing company location instead of creating another", () => {
+  const engine = read("app/lib/b2b-approval-engine.server.ts");
+  assert.match(engine, /pendingRemoteCreateStep === "location"/);
+  assert.match(engine, /recoveredCompany\?\.locations\.length === 1/);
+  assert.match(engine, /activateNewClassicCustomerWithStoredPassword/);
+  const retry = read("app/routes/app.customers.$id.tsx");
+  const retryBlock = retry.slice(retry.indexOf('intent === "retryCatalogSync"'), retry.indexOf('intent === "retryApproval"'));
+  assert.doesNotMatch(retryBlock, /activateNewClassicCustomerWithStoredPassword/);
+  assert.match(retryBlock, /status !== "approved"/);
+});
+
+test("shop catalog defaults stay isolated to the normalized tenant shop", () => {
+  const persistence = read("app/lib/b2b-persistence.server.ts");
+  assert.match(persistence, /export function normalizeTenantShop/);
+  assert.match(persistence, /where: \{ shop: normalizedShop \}/);
+  const assignment = read("app/lib/b2b-catalog-assignment.server.ts");
+  assert.match(assignment, /getB2bAccessSettingsForShop\(input\.shop\)/);
+  assert.match(assignment, /saveB2bAccessSettingsForShop\(shop/);
+  const page = read("app/routes/app.customers.$id.tsx");
+  assert.match(page, /getB2bAccessSettingsForShop\(shop\)/);
+  assert.match(page, /saveShopCatalogAssignmentDefault\(shop/);
+  assert.match(persistence, /trim\(\)\.toLowerCase\(\)/);
 });
 
 test("shop defaults and per-customer overrides resolve without hardcoded IDs", () => {

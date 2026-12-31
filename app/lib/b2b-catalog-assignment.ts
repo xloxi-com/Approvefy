@@ -29,6 +29,7 @@ export type CatalogAssignmentRecord = CatalogAssignmentSelection & {
   inheritedCatalogTitles: string[];
   addressWarning: string | null;
   volumePricingNote: string | null;
+  assignedDirectCatalogId: string;
 };
 
 export type ShopCatalogAssignmentDefault = {
@@ -98,6 +99,7 @@ export function emptyCatalogAssignmentRecord(): CatalogAssignmentRecord {
     inheritedCatalogTitles: [],
     addressWarning: null,
     volumePricingNote: null,
+    assignedDirectCatalogId: "",
   };
 }
 
@@ -133,6 +135,7 @@ export function readCatalogAssignmentRecord(customData: unknown): CatalogAssignm
   const method = normalizeCatalogAssignmentMethod(obj.method);
   const marketId = readString(obj.marketId);
   const catalogId = readString(obj.catalogId);
+  const assignedDirectCatalogId = readString(obj.assignedDirectCatalogId);
   const titles = Array.isArray(obj.inheritedCatalogTitles)
     ? obj.inheritedCatalogTitles.map((item) => String(item ?? "").trim()).filter(Boolean)
     : [];
@@ -150,6 +153,11 @@ export function readCatalogAssignmentRecord(customData: unknown): CatalogAssignm
     method,
     marketId: isShopifyMarketGid(marketId) ? marketId : "",
     catalogId: isShopifyCatalogGid(catalogId) ? catalogId : "",
+    assignedDirectCatalogId: isShopifyCatalogGid(assignedDirectCatalogId)
+      ? assignedDirectCatalogId
+      : method === "direct" && isShopifyCatalogGid(catalogId)
+        ? catalogId
+        : "",
     override: obj.override === true,
     syncStatus,
     lastError: readString(obj.lastError) || null,
@@ -171,10 +179,17 @@ export function writeCatalogAssignmentRecord(
     method: normalizeCatalogAssignmentMethod(record.method ?? current.method),
     marketId: record.marketId !== undefined ? record.marketId.trim() : current.marketId,
     catalogId: record.catalogId !== undefined ? record.catalogId.trim() : current.catalogId,
+    assignedDirectCatalogId:
+      record.assignedDirectCatalogId !== undefined
+        ? record.assignedDirectCatalogId.trim()
+        : current.assignedDirectCatalogId,
     inheritedCatalogTitles: record.inheritedCatalogTitles ?? current.inheritedCatalogTitles,
   };
   if (next.marketId && !isShopifyMarketGid(next.marketId)) next.marketId = "";
   if (next.catalogId && !isShopifyCatalogGid(next.catalogId)) next.catalogId = "";
+  if (next.assignedDirectCatalogId && !isShopifyCatalogGid(next.assignedDirectCatalogId)) {
+    next.assignedDirectCatalogId = "";
+  }
   customData[CATALOG_ASSIGNMENT_CUSTOM_DATA_KEY] = next;
 }
 
@@ -278,4 +293,14 @@ export function evaluateMarketMembership(input: MarketMembershipInput): MarketMe
 
 export function catalogSyncIsVerified(status: CatalogSyncStatus): boolean {
   return status === "synchronized" || status === "skipped";
+}
+
+export function previousApprovefyDirectCatalogId(record: CatalogAssignmentRecord): string {
+  if (isShopifyCatalogGid(record.assignedDirectCatalogId)) return record.assignedDirectCatalogId;
+  if (record.method === "direct" && isShopifyCatalogGid(record.catalogId)) return record.catalogId;
+  return "";
+}
+
+export function missingShopifyLocationCountryWarning(): string {
+  return "This B2B market matches company locations by country. Add a shipping or billing country on the company location, then retry synchronization. Approvefy will not invent shipping or billing addresses.";
 }

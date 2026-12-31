@@ -74,6 +74,7 @@ import {
 import {
   parseShopCatalogAssignmentDefault,
   readCatalogAssignmentRecord,
+  readRegistrationCountryCode,
   resolveCatalogAssignmentSelection,
   type CatalogAssignmentMethod,
   type CatalogAssignmentRecord,
@@ -600,6 +601,15 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         ...stored,
         ...selection,
       };
+      if (
+        details.status !== "approved" &&
+        selection.method === "market" &&
+        !readRegistrationCountryCode(details.customData)
+      ) {
+        b2bCatalogAssignment.addressWarning =
+          b2bCatalogAssignment.addressWarning ||
+          "This B2B market matches company locations by country. Add a shipping or billing country before approval.";
+      }
       try {
         b2bCatalogCapabilities = await inspectB2bCatalogCapabilities(admin, shop);
       } catch {
@@ -3001,6 +3011,7 @@ export default function CustomerDetailPage() {
                           inheritedCatalogTitles: [],
                           addressWarning: null,
                           volumePricingNote: null,
+                          assignedDirectCatalogId: "",
                         }
                       }
                       markets={catalogOptionsFetcher.data?.markets ?? []}

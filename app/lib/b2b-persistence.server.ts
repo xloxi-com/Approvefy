@@ -77,7 +77,7 @@ export const DEFAULT_B2B_ACCESS_SETTINGS: Readonly<B2bAccessSettings> = Object.f
   checkoutBlockedStrictB2bMessage: DEFAULT_CHECKOUT_MESSAGES.blockedStrictB2bMessage,
   checkoutConfigRevision: 0,
   checkoutValidationRemote: null,
-  catalogAssignmentDefault: { method: "none", marketId: "", catalogId: "" },
+  catalogAssignmentDefault: { method: "none" as const, marketId: "", catalogId: "" },
 });
 
 export interface StructuredCompanyIds {

@@ -3,8 +3,11 @@
  *
  * Safety:
  * - Uses only documented 2026-10 operations.
- * - Direct catalogs: catalogContextUpdate adds the target company location and
- *   does not remove other catalog contexts.
+ * - Direct catalog eligibility uses ShopFeatures.directConnectionCatalogAssignmentEnabled
+ *   plus write_products. A successful catalog list is not treated as plan support.
+ * - Direct catalogs: catalogContextUpdate adds the target company location.
+ *   A previous Approvefy-assigned catalog is removed from this location only.
+ *   Unrelated and manually assigned catalogs stay in place.
  * - Market catalogs: verify membership only. Never calls marketUpdate.
  * - Never fabricates addresses or hardcoded market/catalog/country IDs.
  */
@@ -15,9 +18,10 @@ import {
   isShopifyCompanyLocationGid,
   toShopifyCompanyLocationGid,
   isShopifyMarketGid,
+  missingShopifyLocationCountryWarning,
   parseShopCatalogAssignmentDefault,
+  previousApprovefyDirectCatalogId,
   readCatalogAssignmentRecord,
-  readRegistrationCountryCode,
   resolveCatalogAssignmentSelection,
   selectionIsComplete,
   writeCatalogAssignmentRecord,
@@ -52,6 +56,20 @@ export type B2bCatalogCapabilitiesView = {
 };
 
 const PAGE_LIMIT = 8;
+
+const QUERY_DIRECT_CATALOG_FEATURE = `#graphql
+query ApprovefyDirectCatalogFeature {
+  shop {
+    features { directConnectionCatalogAssignmentEnabled }
+  }
+}`;
+
+const QUERY_APP_SCOPES = `#graphql
+query ApprovefyCatalogAppScopes {
+  currentAppInstallation {
+    accessScopes { handle }
+  }
+}`;
 
 const QUERY_COMPANY_LOCATION_CATALOGS = `#graphql
 query ApprovefyCompanyLocationCatalogs($after: String) {
@@ -127,6 +145,17 @@ mutation ApprovefyCatalogContextAdd($catalogId: ID!, $companyLocationIds: [ID!]!
   catalogContextUpdate(
     catalogId: $catalogId
     contextsToAdd: { companyLocationIds: $companyLocationIds }
+  ) {
+    catalog { id title status }
+    userErrors { field message code }
+  }
+}`;
+
+const MUTATION_CATALOG_CONTEXT_REMOVE = `#graphql
+mutation ApprovefyCatalogContextRemove($catalogId: ID!, $companyLocationIds: [ID!]!) {
+  catalogContextUpdate(
+    catalogId: $catalogId
+    contextsToRemove: { companyLocationIds: $companyLocationIds }
   ) {
     catalog { id title status }
     userErrors { field message code }
@@ -242,6 +271,26 @@ export async function listB2bMarkets(
   return { markets: result.nodes };
 }
 
+async function readDirectCatalogFeatureEnabled(
+  admin: CatalogAdminGraphQL,
+): Promise<boolean> {
+  const json = await runGraphql<{
+    shop?: { features?: { directConnectionCatalogAssignmentEnabled?: boolean } };
+  }>(admin, QUERY_DIRECT_CATALOG_FEATURE);
+  if (json.errors?.length) return false;
+  return json.data?.shop?.features?.directConnectionCatalogAssignmentEnabled === true;
+}
+
+async function hasWriteProductsScope(admin: CatalogAdminGraphQL): Promise<boolean> {
+  const json = await runGraphql<{
+    currentAppInstallation?: { accessScopes?: Array<{ handle?: string }> };
+  }>(admin, QUERY_APP_SCOPES);
+  if (json.errors?.length) return false;
+  return (json.data?.currentAppInstallation?.accessScopes ?? []).some(
+    (scope) => String(scope.handle || "").trim() === "write_products",
+  );
+}
+
 export async function inspectB2bCatalogCapabilities(
   admin: CatalogAdminGraphQL,
   shop: string,
@@ -249,8 +298,11 @@ export async function inspectB2bCatalogCapabilities(
   const capabilities = await inspectShopB2bCapabilities(admin, shop);
   let directCatalogsSupported = false;
   if (capabilities.b2bCompaniesAccessible) {
-    const catalogs = await listCompanyLocationCatalogs(admin);
-    directCatalogsSupported = catalogs.supported;
+    const [featureEnabled, writeProductsGranted] = await Promise.all([
+      readDirectCatalogFeatureEnabled(admin),
+      hasWriteProductsScope(admin),
+    ]);
+    directCatalogsSupported = featureEnabled && writeProductsGranted;
   }
   return {
     planDisplayName: capabilities.planDisplayName,
@@ -335,46 +387,50 @@ async function loadOwnedMarket(
   if (!isShopifyMarketGid(marketId)) return { error: "The selected market ID is not valid." };
   const specified: string[] = [];
   let after: string | null = null;
-  let market:
-    | {
-        id?: string;
-        name?: string;
-        status?: string;
-        type?: string;
-        catalogs?: { nodes?: Array<{ id?: string; title?: string; status?: string }> };
-        conditions?: {
-          conditionTypes?: string[];
-          companyLocationsCondition?: {
-            applicationLevel?: string | null;
-            companyLocations?: {
-              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
-              nodes?: Array<{ id?: string }>;
-            } | null;
-          } | null;
-          regionsCondition?: {
-            applicationLevel?: string | null;
-            regions?: { nodes?: Array<{ code?: string | null } | null> } | null;
-          } | null;
+  type MarketQueryNode = {
+    id?: string;
+    name?: string;
+    status?: string;
+    type?: string;
+    catalogs?: { nodes?: Array<{ id?: string; title?: string; status?: string }> };
+    conditions?: {
+      conditionTypes?: string[];
+      companyLocationsCondition?: {
+        applicationLevel?: string | null;
+        companyLocations?: {
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+          nodes?: Array<{ id?: string }>;
         } | null;
-      }
-    | null
-    | undefined;
+      } | null;
+      regionsCondition?: {
+        applicationLevel?: string | null;
+        regions?: { nodes?: Array<{ code?: string | null } | null> } | null;
+      } | null;
+    } | null;
+  };
+  let market: MarketQueryNode | null | undefined;
 
   for (let i = 0; i < PAGE_LIMIT; i++) {
-    const json = await runGraphql<{ market?: typeof market }>(admin, QUERY_MARKET, {
+    const json: {
+      data?: { market?: MarketQueryNode | null };
+      errors?: Array<{ message?: string }>;
+    } = await runGraphql<{ market?: MarketQueryNode | null }>(admin, QUERY_MARKET, {
       id: marketId,
       after,
     });
     if (json.errors?.length) return { error: errorText(json.errors) };
     market = json.data?.market;
     if (!market?.id) return { error: "The selected market is missing or not available on this store." };
-    const page = market.conditions?.companyLocationsCondition?.companyLocations;
+    const page: {
+      pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+      nodes?: Array<{ id?: string }>;
+    } | null = market.conditions?.companyLocationsCondition?.companyLocations ?? null;
     for (const node of page?.nodes ?? []) {
       if (node?.id) specified.push(node.id);
     }
     if (specified.includes(companyLocationId)) break;
     if (!page?.pageInfo?.hasNextPage) break;
-    const next = page.pageInfo.endCursor ?? null;
+    const next: string | null = page.pageInfo.endCursor ?? null;
     if (!next || next === after) break;
     after = next;
   }
@@ -407,6 +463,51 @@ function volumePricingNote(): string {
   return "Catalog assignment is separate from storefront volume pricing display.";
 }
 
+type CatalogContextMutationResult = { ok: true } | { ok: false; error: string };
+
+async function updateCatalogCompanyLocationContext(
+  admin: CatalogAdminGraphQL,
+  catalogId: string,
+  locationId: string,
+  action: "add" | "remove",
+): Promise<CatalogContextMutationResult> {
+  if (!isShopifyCatalogGid(catalogId) || !isShopifyCompanyLocationGid(locationId)) {
+    return { ok: false, error: "A valid catalog and company location are required." };
+  }
+  const mutation = await runGraphql<{
+    catalogContextUpdate?: {
+      catalog?: { id?: string } | null;
+      userErrors?: Array<{ message?: string }>;
+    };
+  }>(admin, action === "add" ? MUTATION_CATALOG_CONTEXT_ADD : MUTATION_CATALOG_CONTEXT_REMOVE, {
+    catalogId,
+    companyLocationIds: [locationId],
+  });
+  if (mutation.errors?.length) return { ok: false, error: errorText(mutation.errors) };
+  const userErrors = mutation.data?.catalogContextUpdate?.userErrors ?? [];
+  if (userErrors.length > 0) {
+    return {
+      ok: false,
+      error:
+        userErrors.map((item) => item.message).filter(Boolean).join("; ") ||
+        "Shopify rejected the catalog assignment. Confirm the signed-in staff member can create and edit catalogs.",
+    };
+  }
+  return { ok: true };
+}
+
+async function removePreviousApprovefyCatalogFromLocation(
+  admin: CatalogAdminGraphQL,
+  previousCatalogId: string,
+  locationId: string,
+  currentCatalogIds: string[],
+): Promise<CatalogContextMutationResult> {
+  if (!previousCatalogId || !currentCatalogIds.includes(previousCatalogId)) {
+    return { ok: true };
+  }
+  return updateCatalogCompanyLocationContext(admin, previousCatalogId, locationId, "remove");
+}
+
 export async function validateCatalogAssignmentSelection(
   admin: CatalogAdminGraphQL,
   selection: CatalogAssignmentSelection,
@@ -430,7 +531,7 @@ export async function validateCatalogAssignmentSelection(
       return {
         ok: false,
         error:
-          "This Shopify plan does not support assigning catalogs directly to company locations.",
+          "This Shopify store cannot assign catalogs directly to company locations. Confirm the plan supports direct company catalogs and that Approvefy has write_products.",
       };
     }
     const catalog = await loadOwnedCatalog(admin, selection.catalogId);
@@ -468,6 +569,7 @@ export async function applyCatalogAssignment(input: {
   const previous = readCatalogAssignmentRecord(input.customData);
   const capabilities = await inspectB2bCatalogCapabilities(input.admin, input.shop);
 
+  const previousDirectCatalogId = previousApprovefyDirectCatalogId(previous);
   const fail = (
     status: CatalogSyncStatus,
     lastError: string,
@@ -482,31 +584,43 @@ export async function applyCatalogAssignment(input: {
       inheritedCatalogTitles: extra?.inheritedCatalogTitles ?? [],
       addressWarning: extra?.addressWarning ?? null,
       volumePricingNote: volumePricingNote(),
+      assignedDirectCatalogId:
+        extra?.assignedDirectCatalogId ?? previous.assignedDirectCatalogId,
     };
     writeCatalogAssignmentRecord(input.customData, record);
     return record;
   };
 
-  if (selection.method === "none") {
-    const record: CatalogAssignmentRecord = {
-      ...previous,
-      ...selection,
-      syncStatus: "skipped",
-      lastError: null,
-      verifiedAt: new Date().toISOString(),
-      inheritedCatalogTitles: [],
-      addressWarning: null,
-      volumePricingNote: volumePricingNote(),
-    };
-    writeCatalogAssignmentRecord(input.customData, record);
-    return record;
+  const locationId = toShopifyCompanyLocationGid(input.companyLocationId);
+  const needsPreviousCatalogRemoval = Boolean(previousDirectCatalogId) &&
+    (selection.method !== "direct" || previousDirectCatalogId !== selection.catalogId);
+
+  if (selection.method !== "none") {
+    const validation = await validateCatalogAssignmentSelection(input.admin, selection, capabilities);
+    if (!validation.ok) return fail("failed", validation.error);
+  } else if (needsPreviousCatalogRemoval && !(await hasWriteProductsScope(input.admin))) {
+    return fail(
+      "failed",
+      "Approvefy needs write_products to remove the previous catalog from this company location.",
+    );
   }
 
-  const validation = await validateCatalogAssignmentSelection(input.admin, selection, capabilities);
-  if (!validation.ok) return fail("failed", validation.error);
-
-  const locationId = toShopifyCompanyLocationGid(input.companyLocationId);
   if (!isShopifyCompanyLocationGid(locationId)) {
+    if (selection.method === "none" && !needsPreviousCatalogRemoval) {
+      const skipped: CatalogAssignmentRecord = {
+        ...previous,
+        ...selection,
+        syncStatus: "skipped",
+        lastError: null,
+        verifiedAt: new Date().toISOString(),
+        inheritedCatalogTitles: [],
+        addressWarning: null,
+        volumePricingNote: volumePricingNote(),
+        assignedDirectCatalogId: "",
+      };
+      writeCatalogAssignmentRecord(input.customData, skipped);
+      return skipped;
+    }
     return fail("failed", "A Shopify company location is required before catalog assignment.");
   }
 
@@ -525,29 +639,71 @@ export async function applyCatalogAssignment(input: {
   const location = await loadLocationContext(input.admin, locationId);
   if ("error" in location) return fail("failed", location.error);
 
-  if (selection.method === "direct") {
-    const mutation = await runGraphql<{
-      catalogContextUpdate?: {
-        catalog?: { id?: string } | null;
-        userErrors?: Array<{ message?: string }>;
-      };
-    }>(input.admin, MUTATION_CATALOG_CONTEXT_ADD, {
-      catalogId: selection.catalogId,
-      companyLocationIds: [locationId],
-    });
-    if (mutation.errors?.length) return fail("failed", errorText(mutation.errors));
-    const userErrors = mutation.data?.catalogContextUpdate?.userErrors ?? [];
-    if (userErrors.length > 0) {
-      return fail(
-        "failed",
-        userErrors.map((item) => item.message).filter(Boolean).join("; ") ||
-          "Shopify rejected the catalog assignment.",
+  if (selection.method === "none") {
+    if (needsPreviousCatalogRemoval) {
+      const removed = await removePreviousApprovefyCatalogFromLocation(
+        input.admin,
+        previousDirectCatalogId,
+        locationId,
+        location.catalogIds,
       );
+      if (!removed.ok) return fail("failed", removed.error);
+      const verifiedNone = await loadLocationContext(input.admin, locationId);
+      if ("error" in verifiedNone) return fail("failed", verifiedNone.error);
+      if (verifiedNone.catalogIds.includes(previousDirectCatalogId)) {
+        return fail(
+          "failed",
+          "Shopify still lists the previous catalog on this company location.",
+        );
+      }
+    }
+    const skipped: CatalogAssignmentRecord = {
+      ...previous,
+      ...selection,
+      syncStatus: "skipped",
+      lastError: null,
+      verifiedAt: new Date().toISOString(),
+      inheritedCatalogTitles: [],
+      addressWarning: null,
+      volumePricingNote: volumePricingNote(),
+      assignedDirectCatalogId: "",
+    };
+    writeCatalogAssignmentRecord(input.customData, skipped);
+    return skipped;
+  }
+
+  if (selection.method === "direct") {
+    const added = await updateCatalogCompanyLocationContext(
+      input.admin,
+      selection.catalogId,
+      locationId,
+      "add",
+    );
+    if (!added.ok) return fail("failed", added.error);
+    if (needsPreviousCatalogRemoval) {
+      const afterAdd = await loadLocationContext(input.admin, locationId);
+      if ("error" in afterAdd) return fail("failed", afterAdd.error);
+      const removed = await removePreviousApprovefyCatalogFromLocation(
+        input.admin,
+        previousDirectCatalogId,
+        locationId,
+        afterAdd.catalogIds,
+      );
+      if (!removed.ok) return fail("failed", removed.error);
     }
     const verified = await loadLocationContext(input.admin, locationId);
     if ("error" in verified) return fail("failed", verified.error);
     if (!verified.catalogIds.includes(selection.catalogId)) {
       return fail("failed", "Shopify did not confirm the catalog on this company location.");
+    }
+    if (
+      needsPreviousCatalogRemoval &&
+      verified.catalogIds.includes(previousDirectCatalogId)
+    ) {
+      return fail(
+        "failed",
+        "Shopify still lists the previous catalog on this company location.",
+      );
     }
     const record: CatalogAssignmentRecord = {
       ...previous,
@@ -558,6 +714,7 @@ export async function applyCatalogAssignment(input: {
       inheritedCatalogTitles: verified.catalogTitles,
       addressWarning: null,
       volumePricingNote: volumePricingNote(),
+      assignedDirectCatalogId: selection.catalogId,
     };
     writeCatalogAssignmentRecord(input.customData, record);
     return record;
@@ -565,8 +722,6 @@ export async function applyCatalogAssignment(input: {
 
   const market = await loadOwnedMarket(input.admin, selection.marketId, locationId);
   if ("error" in market) return fail("failed", market.error);
-  const shippingCountry =
-    location.shippingCountryCode || readRegistrationCountryCode(input.customData);
   const membership = evaluateMarketMembership({
     marketStatus: market.status,
     marketType: market.type,
@@ -576,16 +731,21 @@ export async function applyCatalogAssignment(input: {
     regionApplicationLevel: market.regionApplicationLevel,
     regionCountryCodes: market.regionCountryCodes,
     companyLocationId: locationId,
-    shippingCountryCode: shippingCountry,
+    shippingCountryCode: location.shippingCountryCode,
   });
   const inherited = market.catalogs
     .filter((catalog) => catalog.status === "ACTIVE")
     .map((catalog) => catalog.title);
+  const shopifyCountryMissing =
+    membership.missingAddress ||
+    (market.conditionTypes.map((item) => item.trim().toUpperCase()).includes("REGION") &&
+      !location.shippingCountryCode);
 
-  if (membership.missingAddress) {
-    return fail("failed", membership.reason, {
+  if (shopifyCountryMissing) {
+    const warning = missingShopifyLocationCountryWarning();
+    return fail("failed", warning, {
       inheritedCatalogTitles: inherited,
-      addressWarning: membership.reason,
+      addressWarning: warning,
     });
   }
   if (membership.requiresManualSetup) {
@@ -597,6 +757,30 @@ export async function applyCatalogAssignment(input: {
     return fail("failed", membership.reason, { inheritedCatalogTitles: inherited });
   }
 
+  if (needsPreviousCatalogRemoval) {
+    if (!(await hasWriteProductsScope(input.admin))) {
+      return fail(
+        "failed",
+        "Approvefy needs write_products to remove the previous catalog so market pricing can apply.",
+      );
+    }
+    const removed = await removePreviousApprovefyCatalogFromLocation(
+      input.admin,
+      previousDirectCatalogId,
+      locationId,
+      location.catalogIds,
+    );
+    if (!removed.ok) return fail("failed", removed.error);
+    const verifiedMarket = await loadLocationContext(input.admin, locationId);
+    if ("error" in verifiedMarket) return fail("failed", verifiedMarket.error);
+    if (verifiedMarket.catalogIds.includes(previousDirectCatalogId)) {
+      return fail(
+        "failed",
+        "Shopify still lists the previous catalog on this company location.",
+      );
+    }
+  }
+
   const record: CatalogAssignmentRecord = {
     ...previous,
     ...selection,
@@ -606,6 +790,7 @@ export async function applyCatalogAssignment(input: {
     inheritedCatalogTitles: inherited,
     addressWarning: null,
     volumePricingNote: volumePricingNote(),
+    assignedDirectCatalogId: "",
   };
   writeCatalogAssignmentRecord(input.customData, record);
   return record;

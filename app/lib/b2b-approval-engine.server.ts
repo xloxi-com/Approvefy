@@ -2071,6 +2071,13 @@ export async function executeVerifiedCompanyApproval(
       }
     }
     if (!locationGid) {
+      if (
+        companySnapshot.locations.length === 0 ||
+        readWorkflowMeta(customData).pendingRemoteCreateStep === "location"
+      ) {
+        const refreshedCompany = await fetchCompanyFullSnapshot(admin, companySnapshot.id);
+        if (refreshedCompany) companySnapshot = refreshedCompany;
+      }
       if (companySnapshot.locations.length === 1) {
         locationGid = companySnapshot.locations[0].id;
       } else if (companySnapshot.locations.length > 1) {
@@ -2116,20 +2123,32 @@ export async function executeVerifiedCompanyApproval(
             },
           },
         );
-        assertNoTopLevelErrors(locCreateRes.errors, "Could not create company location.");
-        assertNoUserErrors(
-          locCreateRes.data?.companyLocationCreate?.userErrors,
-          "Could not create company location.",
-        );
-        const newLocId = locCreateRes.data?.companyLocationCreate?.companyLocation?.id?.trim();
-        if (!newLocId) {
-          throw new Error("Shopify companyLocationCreate did not return a location ID.");
+        const createdLocIdFromMutation =
+          locCreateRes.data?.companyLocationCreate?.companyLocation?.id?.trim() || "";
+        if (
+          locCreateRes.errors?.length ||
+          (locCreateRes.data?.companyLocationCreate?.userErrors ?? []).length > 0 ||
+          !createdLocIdFromMutation
+        ) {
+          const recoveredCompany = await fetchCompanyFullSnapshot(admin, companySnapshot.id);
+          if (recoveredCompany?.locations.length === 1) {
+            companySnapshot = recoveredCompany;
+            locationGid = recoveredCompany.locations[0].id;
+          } else {
+            assertNoTopLevelErrors(locCreateRes.errors, "Could not create company location.");
+            assertNoUserErrors(
+              locCreateRes.data?.companyLocationCreate?.userErrors,
+              "Could not create company location.",
+            );
+            throw new Error("Shopify companyLocationCreate did not return a location ID.");
+          }
+        } else {
+          locationGid = createdLocIdFromMutation;
+          writeWorkflowMeta(customData, {
+            locationCreatedByApprovefy: true,
+            pendingRemoteCreateStep: null,
+          });
         }
-        locationGid = newLocId;
-        writeWorkflowMeta(customData, {
-          locationCreatedByApprovefy: true,
-          pendingRemoteCreateStep: null,
-        });
       }
     }
 
