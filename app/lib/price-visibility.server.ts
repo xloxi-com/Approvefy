@@ -9,6 +9,7 @@
 import prisma from "../db.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { normalizeShopifyCustomerIdentifiers } from "./b2b-persistence.server";
+import { resolveCustomerRegistration } from "./customer-registration-lookup.server";
 import {
   PRICE_ACCESS_KEY,
   PRICE_VISIBILITY_KEY,
@@ -66,10 +67,6 @@ const METAFIELDS_SET_BATCH = 25;
 
 function toCustomerGid(raw: string | null | undefined): string | null {
   return normalizeShopifyCustomerIdentifiers(raw).gid;
-}
-
-function customerIdVariants(raw: string | null | undefined): string[] {
-  return normalizeShopifyCustomerIdentifiers(raw).variants;
 }
 
 async function runGraphql<T>(
@@ -326,18 +323,12 @@ export async function syncCustomerPriceAccessFromRegistration(
     });
     if (!customerGid) customerGid = toCustomerGid(registration?.customerId);
   } else if (customerGid) {
-    const variants = customerIdVariants(customerGid);
-    registration = await prisma.registration.findFirst({
-      where: { shop, customerId: { in: variants.length > 0 ? variants : [customerGid] } },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        customerId: true,
-        status: true,
-        approvalState: true,
-        approvalVersion: true,
-      },
-    });
+    // Same identity/legacy lookup as config. Failure must not publish unregistered.
+    try {
+      registration = await resolveCustomerRegistration(shop, customerGid, admin);
+    } catch {
+      return { ok: false, error: "customer_registration_unverified" };
+    }
   }
 
   if (!customerGid) return { ok: false, error: "customer_missing" };
@@ -445,3 +436,4 @@ export function schedulePriceVisibilityStorefrontSync(
     },
   );
 }
+
