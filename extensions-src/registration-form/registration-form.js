@@ -211,6 +211,22 @@
     return basePath + '?' + params.toString();
   }
 
+  // Guests land on Log in by default. Sign up stays available, including ?tab=register links.
+  function resolveApprovefyInitialAuthTab() {
+    var tab = 'login';
+    try {
+      var tabParam = String(new URLSearchParams(window.location.search || '').get('tab') || '').toLowerCase();
+      if (tabParam === 'register' || tabParam === 'signup' || tabParam === 'sign-up') {
+        tab = 'register';
+      } else if (tabParam === 'login' || tabParam === 'signin' || tabParam === 'sign-in') {
+        tab = 'login';
+      }
+    } catch (eTabParam) {
+      void eTabParam;
+    }
+    return tab;
+  }
+
   // Liquid-first forms keep their server HTML, so the Log in / Sign up tabs must be added around it.
   function mountLiquidAuthTabs(rootEl, tabsHtml, loginPanelHtml, startOnLogin) {
     if (!rootEl || !tabsHtml || rootEl.querySelector('.approvefy-auth-tabs')) return;
@@ -5594,15 +5610,7 @@
       !!(casPendingGate && casPendingGate.showAuthTabsOnRegistration !== false);
     var authTabsHtml = '';
     var loginPanelHtml = '';
-    var initialTab = 'register';
-    try {
-      var tabParam = String(new URLSearchParams(window.location.search || '').get('tab') || '').toLowerCase();
-      if (!cfg.customerLoggedIn && (tabParam === 'login' || tabParam === 'signin')) {
-        initialTab = 'login';
-      }
-    } catch (eTabParam) {
-      void eTabParam;
-    }
+    var initialTab = !cfg.customerLoggedIn ? resolveApprovefyInitialAuthTab() : 'register';
 
     if (showAuthTabs) {
       if (cfg.customerLoggedIn) {

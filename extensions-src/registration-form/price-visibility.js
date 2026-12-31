@@ -145,6 +145,35 @@
     return path.split('#')[0] || '/';
   }
 
+  function withAuthTabQuery(dest, tab) {
+    var d = String(dest || '').trim();
+    var wanted = String(tab || '').trim().toLowerCase();
+    if (!d || !wanted) return d;
+    if (d.charAt(0) !== '/' || d.indexOf('//') === 0 || d.indexOf('\\') !== -1) {
+      d = '/pages/customer-registration';
+    }
+    var hash = '';
+    var hashIdx = d.indexOf('#');
+    if (hashIdx !== -1) {
+      hash = d.slice(hashIdx);
+      d = d.slice(0, hashIdx);
+    }
+    var qIdx = d.indexOf('?');
+    var path = qIdx === -1 ? d : d.slice(0, qIdx);
+    var query = qIdx === -1 ? '' : d.slice(qIdx + 1);
+    var parts = query ? query.split('&') : [];
+    var kept = [];
+    var i;
+    for (i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      if (part === 'tab' || part.indexOf('tab=') === 0) continue;
+      kept.push(part);
+    }
+    kept.push('tab=' + encodeURIComponent(wanted));
+    return path + '?' + kept.join('&') + hash;
+  }
+
   function loginHref() {
     var storefrontLogin = String(cfg.loginUrl || '');
     var accountLogin = String(cfg.accountLoginUrl || '/account/login');
@@ -231,7 +260,7 @@
     var a = document.createElement('a');
     a.className = 'approvefy-price-cta';
     if (kind === 'register') {
-      a.href = cfg.registerUrl || '/pages/customer-registration';
+      a.href = withAuthTabQuery(cfg.registerUrl || '/pages/customer-registration', 'register');
       a.textContent = displayCopy(cfg.registerText, 'Register to see price', 'Apply for wholesale access');
     } else {
       a.href = loginHref();

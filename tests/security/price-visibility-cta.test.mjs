@@ -271,7 +271,7 @@ test("Approvefy unregistered CTA links to the registration page", () => {
   );
   const cta = document.querySelector(".approvefy-price-cta");
   assert.equal(cta.textContent, "Apply for wholesale access");
-  assert.equal(cta.getAttribute("href"), "/pages/customer-registration");
+  assert.equal(cta.getAttribute("href"), "/pages/customer-registration?tab=register");
 });
 
 test("Dawn cards and Horizon cart rows still get exactly one CTA", () => {

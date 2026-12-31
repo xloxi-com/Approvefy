@@ -338,7 +338,7 @@ const SCENARIOS = [
     customer: "guest",
     path: "/pages/customer-registration",
     liquidSnap: true,
-    click: '[data-approvefy-tab="login"]',
+    click: '[data-approvefy-tab="register"]',
   },
   {
     name: "liquid-first registration ?tab=login / guest",
@@ -428,8 +428,8 @@ const EXPECT = {
   "registration page reload / guest": (s, e) => s.state.formRendered && e.configRequests <= 3,
   // Log in / Sign up setting must also apply when the form is painted from the Liquid snapshot.
   "liquid-first registration tabs / guest": (s) =>
-    s.state.liquidRendered && s.state.authTabs === 1 && s.state.registerPanelShown && !s.state.loginPanelShown &&
-    s.after.authTabs === 1 && s.after.loginPanelShown && !s.after.registerPanelShown,
+    s.state.liquidRendered && s.state.authTabs === 1 && s.state.loginPanelShown && !s.state.registerPanelShown &&
+    s.after.authTabs === 1 && s.after.registerPanelShown && !s.after.loginPanelShown,
   "liquid-first registration ?tab=login / guest": (s) =>
     s.state.liquidRendered && s.state.authTabs === 1 && s.state.loginPanelShown && !s.state.registerPanelShown,
   "liquid-first registration tabs off / guest": (s) =>

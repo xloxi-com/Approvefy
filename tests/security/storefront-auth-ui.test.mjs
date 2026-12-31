@@ -191,6 +191,30 @@ describe("Storefront auth panel UI", () => {
     assert.equal(run("de", { email_address: "E-Mail-Adresse" })("emailAddress", "email"), "E-Mail-Adresse");
   });
 
+  test("guest auth tabs default to Log in and honor explicit Sign up links", () => {
+    const src = read(RUNTIME);
+    assert.match(src, /function resolveApprovefyInitialAuthTab\s*\(/);
+    assert.match(src, /var initialTab = !cfg\.customerLoggedIn \? resolveApprovefyInitialAuthTab\(\) : 'register'/);
+    assert.doesNotMatch(src, /var initialTab = 'register'/);
+
+    const code = extractFunctions(RUNTIME, ["resolveApprovefyInitialAuthTab"]);
+    const run = (search) => {
+      const sandbox = { URLSearchParams, window: { location: { search } } };
+      vm.runInNewContext(`${code}\nthis.resolve = resolveApprovefyInitialAuthTab;`, sandbox);
+      return sandbox.resolve();
+    };
+    assert.equal(run(""), "login");
+    assert.equal(run("?tab=login"), "login");
+    assert.equal(run("?tab=signin"), "login");
+    assert.equal(run("?tab=register"), "register");
+    assert.equal(run("?tab=signup"), "register");
+
+    const guardSrc = read("extensions-src/registration-form/guest-checkout-guard.js");
+    const headerLiquid = read("extensions/registration-form/blocks/header-register.liquid");
+    assert.match(guardSrc, /withAuthTabQuery\(localeAwareStorefrontPath\(dest \|\| DEFAULT_REGISTRATION_PAGE_PATH\), 'register'\)/);
+    assert.match(headerLiquid, /tab=register/);
+  });
+
   test("every server language pack ships the new login keys", async () => {
     const src = read("app/lib/translations.server.ts");
     const packs = src.split(/export const DEFAULT_TRANSLATIONS_[A-Z]{2}\b/).slice(1);
