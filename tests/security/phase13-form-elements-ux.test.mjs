@@ -36,7 +36,12 @@ test("field rows expose overflow actions with move up/down", () => {
 
 test("progressive disclosure: common settings then advanced", () => {
   const src = read("app/routes/app.form-builder.tsx");
-  assert.match(src, /advancedOpen/);
+  assert.match(src, /openAdvancedSection/);
+  assert.match(src, /FieldSettingsAccordion/);
+  assert.match(src, /displaySettings/);
+  assert.match(src, /conditionalLogic/);
+  assert.match(src, /validationRules/);
+  assert.match(src, /shopifyMapping/);
   assert.match(src, /advancedSettings/);
   assert.match(src, /showField/);
   assert.match(src, /Common settings first/);

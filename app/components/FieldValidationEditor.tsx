@@ -3,6 +3,7 @@
  * Test input is local-only and must not dirty the form.
  */
 import { useMemo, useState } from "react";
+import { FieldSettingsInfo } from "./FieldSettingsAccordion";
 import {
   canHaveAdvancedValidation,
   evaluateFieldValidation,
@@ -140,38 +141,45 @@ export function FieldValidationEditor({
 
   return (
     <s-stack gap="small-300">
-      {!configured && (
-        <s-paragraph color="subdued">
-          Add length, format, domain, numeric, date, or safe pattern rules. Custom JavaScript regex
-          is not supported (ReDoS protection).
-        </s-paragraph>
-      )}
+      <s-stack direction="inline" gap="small-200" alignItems="center">
+        <s-text color="subdued">{configured ? "Rules configured" : "No extra rules"}</s-text>
+        <FieldSettingsInfo id={`validation-help-${fieldType}`} label="Validation help">
+          <s-paragraph>
+            Add length, format, domain, numeric, date, or safe pattern rules. Custom JavaScript regex
+            is not supported (ReDoS protection).
+          </s-paragraph>
+        </FieldSettingsInfo>
+      </s-stack>
 
-      {allowedRules.has("minLength") && (
-        <s-number-field
-          label="Minimum length"
-          value={getNum(config.rules, "minLength")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "minLength");
-            else upsert({ type: "minLength", value: parseInt(v, 10) || 0 }, "minLength");
-          }}
-          autocomplete="off"
-          min={0}
-        />
-      )}
-      {allowedRules.has("maxLength") && (
-        <s-number-field
-          label="Maximum length"
-          value={getNum(config.rules, "maxLength")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "maxLength");
-            else upsert({ type: "maxLength", value: parseInt(v, 10) || 0 }, "maxLength");
-          }}
-          autocomplete="off"
-          min={0}
-        />
+      {(allowedRules.has("minLength") || allowedRules.has("maxLength")) && (
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
+          {allowedRules.has("minLength") && (
+            <s-number-field
+              label="Minimum length"
+              value={getNum(config.rules, "minLength")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "minLength");
+                else upsert({ type: "minLength", value: parseInt(v, 10) || 0 }, "minLength");
+              }}
+              autocomplete="off"
+              min={0}
+            />
+          )}
+          {allowedRules.has("maxLength") && (
+            <s-number-field
+              label="Maximum length"
+              value={getNum(config.rules, "maxLength")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "maxLength");
+                else upsert({ type: "maxLength", value: parseInt(v, 10) || 0 }, "maxLength");
+              }}
+              autocomplete="off"
+              min={0}
+            />
+          )}
+        </s-grid>
       )}
 
       {allowedRules.has("format") && (
@@ -231,45 +239,59 @@ export function FieldValidationEditor({
       )}
 
       {allowedRules.has("safePattern") && (
-        <s-text-field
-          label="Safe pattern"
-          value={
-            (config.rules.find((r) => r.type === "safePattern") as { pattern?: string } | undefined)
-              ?.pattern || ""
-          }
-          details="Tokens: # digit, @ letter, * alnum, . any, ? optional. Example: ##-####. Not JavaScript regex."
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (!v.trim()) upsert(null, "safePattern");
-            else upsert({ type: "safePattern", pattern: v }, "safePattern");
-          }}
-          autocomplete="off"
-        />
+        <s-stack gap="small-100">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text>Safe pattern</s-text>
+            <FieldSettingsInfo id={`safe-pattern-help-${fieldType}`} label="Safe pattern help">
+              <s-paragraph>
+                Tokens: # digit, @ letter, * alnum, . any, ? optional. Example: ##-####. Not JavaScript regex.
+              </s-paragraph>
+            </FieldSettingsInfo>
+          </s-stack>
+          <s-text-field
+            label="Safe pattern"
+            labelAccessibilityVisibility="exclusive"
+            value={
+              (config.rules.find((r) => r.type === "safePattern") as { pattern?: string } | undefined)
+                ?.pattern || ""
+            }
+            onInput={(e: Event) => {
+              const v = readInputValue(e);
+              if (!v.trim()) upsert(null, "safePattern");
+              else upsert({ type: "safePattern", pattern: v }, "safePattern");
+            }}
+            autocomplete="off"
+          />
+        </s-stack>
       )}
 
-      {allowedRules.has("minValue") && (
-        <s-number-field
-          label="Minimum value"
-          value={getNum(config.rules, "minValue")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "minValue");
-            else upsert({ type: "minValue", value: Number(v) }, "minValue");
-          }}
-          autocomplete="off"
-        />
-      )}
-      {allowedRules.has("maxValue") && (
-        <s-number-field
-          label="Maximum value"
-          value={getNum(config.rules, "maxValue")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "maxValue");
-            else upsert({ type: "maxValue", value: Number(v) }, "maxValue");
-          }}
-          autocomplete="off"
-        />
+      {(allowedRules.has("minValue") || allowedRules.has("maxValue")) && (
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
+          {allowedRules.has("minValue") && (
+            <s-number-field
+              label="Minimum value"
+              value={getNum(config.rules, "minValue")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "minValue");
+                else upsert({ type: "minValue", value: Number(v) }, "minValue");
+              }}
+              autocomplete="off"
+            />
+          )}
+          {allowedRules.has("maxValue") && (
+            <s-number-field
+              label="Maximum value"
+              value={getNum(config.rules, "maxValue")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "maxValue");
+                else upsert({ type: "maxValue", value: Number(v) }, "maxValue");
+              }}
+              autocomplete="off"
+            />
+          )}
+        </s-grid>
       )}
       {allowedRules.has("integerOnly") && (
         <s-checkbox
@@ -302,29 +324,33 @@ export function FieldValidationEditor({
         />
       )}
 
-      {allowedRules.has("minDate") && (
-        <s-text-field
-          label="Earliest date (YYYY-MM-DD)"
-          value={getStr(config.rules, "minDate")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (!v.trim()) upsert(null, "minDate");
-            else upsert({ type: "minDate", value: v }, "minDate");
-          }}
-          autocomplete="off"
-        />
-      )}
-      {allowedRules.has("maxDate") && (
-        <s-text-field
-          label="Latest date (YYYY-MM-DD)"
-          value={getStr(config.rules, "maxDate")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (!v.trim()) upsert(null, "maxDate");
-            else upsert({ type: "maxDate", value: v }, "maxDate");
-          }}
-          autocomplete="off"
-        />
+      {(allowedRules.has("minDate") || allowedRules.has("maxDate")) && (
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
+          {allowedRules.has("minDate") && (
+            <s-text-field
+              label="Earliest date (YYYY-MM-DD)"
+              value={getStr(config.rules, "minDate")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (!v.trim()) upsert(null, "minDate");
+                else upsert({ type: "minDate", value: v }, "minDate");
+              }}
+              autocomplete="off"
+            />
+          )}
+          {allowedRules.has("maxDate") && (
+            <s-text-field
+              label="Latest date (YYYY-MM-DD)"
+              value={getStr(config.rules, "maxDate")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (!v.trim()) upsert(null, "maxDate");
+                else upsert({ type: "maxDate", value: v }, "maxDate");
+              }}
+              autocomplete="off"
+            />
+          )}
+        </s-grid>
       )}
       {allowedRules.has("pastOnly") && (
         <s-checkbox
@@ -359,10 +385,19 @@ export function FieldValidationEditor({
       )}
 
       {allowedRules.has("emailAllowDomains") && (
+        <s-stack gap="small-100">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text>Allowed email domains</s-text>
+            <FieldSettingsInfo id={`email-domain-help-${fieldType}`} label="Email domain help">
+              <s-paragraph>
+                Exact domains. Enable subdomain matching separately. Format check only — not mailbox
+                ownership.
+              </s-paragraph>
+            </FieldSettingsInfo>
+          </s-stack>
         <s-text-area
           label="Allowed email domains (one per line)"
           value={getDomains(config.rules, "emailAllowDomains")}
-          details="Exact domains. Enable subdomain matching separately. Format check only — not mailbox ownership."
           onInput={(e: Event) => {
             const lines = readInputValue(e)
               .split(/\r?\n/)
@@ -373,6 +408,7 @@ export function FieldValidationEditor({
           }}
           rows={3}
         />
+        </s-stack>
       )}
       {allowedRules.has("emailBlockDomains") && (
         <s-text-area
@@ -406,31 +442,35 @@ export function FieldValidationEditor({
         />
       )}
 
-      {allowedRules.has("minSelections") && (
-        <s-number-field
-          label="Minimum selections"
-          value={getNum(config.rules, "minSelections")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "minSelections");
-            else upsert({ type: "minSelections", value: parseInt(v, 10) || 0 }, "minSelections");
-          }}
-          autocomplete="off"
-          min={0}
-        />
-      )}
-      {allowedRules.has("maxSelections") && (
-        <s-number-field
-          label="Maximum selections"
-          value={getNum(config.rules, "maxSelections")}
-          onInput={(e: Event) => {
-            const v = readInputValue(e);
-            if (v === "") upsert(null, "maxSelections");
-            else upsert({ type: "maxSelections", value: parseInt(v, 10) || 0 }, "maxSelections");
-          }}
-          autocomplete="off"
-          min={0}
-        />
+      {(allowedRules.has("minSelections") || allowedRules.has("maxSelections")) && (
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
+          {allowedRules.has("minSelections") && (
+            <s-number-field
+              label="Minimum selections"
+              value={getNum(config.rules, "minSelections")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "minSelections");
+                else upsert({ type: "minSelections", value: parseInt(v, 10) || 0 }, "minSelections");
+              }}
+              autocomplete="off"
+              min={0}
+            />
+          )}
+          {allowedRules.has("maxSelections") && (
+            <s-number-field
+              label="Maximum selections"
+              value={getNum(config.rules, "maxSelections")}
+              onInput={(e: Event) => {
+                const v = readInputValue(e);
+                if (v === "") upsert(null, "maxSelections");
+                else upsert({ type: "maxSelections", value: parseInt(v, 10) || 0 }, "maxSelections");
+              }}
+              autocomplete="off"
+              min={0}
+            />
+          )}
+        </s-grid>
       )}
       {allowedRules.has("allowedOptions") && (
         <s-checkbox
@@ -453,12 +493,15 @@ export function FieldValidationEditor({
         autocomplete="off"
       />
 
-      <s-divider />
-      <s-text type="strong">Test validation</s-text>
-      <s-paragraph color="subdued">
-        Uses the same rules as storefront and server. Does not save or create registrations. Avoid
-        real customer data.
-      </s-paragraph>
+      <s-stack direction="inline" gap="small-200" alignItems="center">
+        <s-text type="strong">Test validation</s-text>
+        <FieldSettingsInfo id={`validation-test-help-${fieldType}`} label="Test validation help">
+          <s-paragraph>
+            Uses the same rules as storefront and server. Does not save or create registrations. Avoid
+            real customer data.
+          </s-paragraph>
+        </FieldSettingsInfo>
+      </s-stack>
       <s-stack direction="inline" gap="small-200" alignItems="end">
         <s-text-field
           label="Sample value"
