@@ -20,6 +20,8 @@ import {
   readPolarisFieldValue as readSelectValue,
   readPolarisCheckboxChecked as readChecked,
 } from "../lib/polaris-field-events";
+import { useAdminUiLanguage } from "../lib/use-admin-ui";
+import { getFormBuilderAdminUiStrings } from "../lib/form-builder-admin-ui-i18n";
 
 type Props = {
   fieldType: string;
@@ -29,18 +31,6 @@ type Props = {
   options?: Array<string | { id?: string; label?: string; value?: string; text?: string }>;
   onChange: (next: FieldValidationConfig | undefined) => void;
 };
-
-const FORMAT_OPTIONS: { label: string; value: FieldValidationFormatPreset }[] = [
-  { label: "Digits only", value: "digits" },
-  { label: "Letters (Unicode)", value: "letters" },
-  { label: "Letters + spaces", value: "letters_spaces" },
-  { label: "Alphanumeric", value: "alphanumeric" },
-  { label: "Alphanumeric + spaces", value: "alphanumeric_spaces" },
-  { label: "Alphanumeric + - _", value: "alphanumeric_hyphen_underscore" },
-  { label: "Postal code (format)", value: "postal_code" },
-  { label: "VAT-like (format only)", value: "vat_like" },
-  { label: "Company ID-like (format only)", value: "company_id_like" },
-];
 
 function hasRule(rules: FieldValidationRule[], type: string): boolean {
   return rules.some((r) => r.type === type);
@@ -69,6 +59,22 @@ export function FieldValidationEditor({
   options,
   onChange,
 }: Props) {
+  const adminUiLanguage = useAdminUiLanguage();
+  const ui = useMemo(
+    () => getFormBuilderAdminUiStrings(adminUiLanguage),
+    [adminUiLanguage],
+  );
+  const formatOptions: { label: string; value: FieldValidationFormatPreset }[] = [
+    { label: ui.validationFormatDigits, value: "digits" },
+    { label: ui.validationFormatLetters, value: "letters" },
+    { label: ui.validationFormatLettersSpaces, value: "letters_spaces" },
+    { label: ui.validationFormatAlphanumeric, value: "alphanumeric" },
+    { label: ui.validationFormatAlphanumericSpaces, value: "alphanumeric_spaces" },
+    { label: ui.validationFormatAlphanumericHyphen, value: "alphanumeric_hyphen_underscore" },
+    { label: ui.validationFormatPostal, value: "postal_code" },
+    { label: ui.validationFormatVat, value: "vat_like" },
+    { label: ui.validationFormatCompanyId, value: "company_id_like" },
+  ];
   const allowed = canHaveAdvancedValidation(fieldType);
   const allowedRules = useMemo(() => new Set(ruleTypesForFieldType(fieldType)), [fieldType]);
 
@@ -83,10 +89,7 @@ export function FieldValidationEditor({
   if (!allowed) {
     return (
       <s-banner tone="info">
-        <s-paragraph>
-          Advanced validation is not available for this field type. Built-in security limits still
-          apply.
-        </s-paragraph>
+        <s-paragraph>{ui.validationUnavailable}</s-paragraph>
       </s-banner>
     );
   }
@@ -128,7 +131,7 @@ export function FieldValidationEditor({
       required: false,
     });
     if (result.ok) {
-      setTestResult({ ok: true, message: "Valid input" });
+      setTestResult({ ok: true, message: ui.validationValidInput });
     } else {
       setTestResult({
         ok: false,
@@ -142,12 +145,11 @@ export function FieldValidationEditor({
   return (
     <s-stack gap="small-300">
       <s-stack direction="inline" gap="small-200" alignItems="center">
-        <s-text color="subdued">{configured ? "Rules configured" : "No extra rules"}</s-text>
-        <FieldSettingsInfo id={`validation-help-${fieldType}`} label="Validation help">
-          <s-paragraph>
-            Add length, format, domain, numeric, date, or safe pattern rules. Custom JavaScript regex
-            is not supported (ReDoS protection).
-          </s-paragraph>
+        <s-text color="subdued">
+          {configured ? ui.validationRulesConfigured : ui.validationNoExtraRules}
+        </s-text>
+        <FieldSettingsInfo id={`validation-help-${fieldType}`} label={ui.moreInformation}>
+          <s-paragraph>{ui.validationHelp}</s-paragraph>
         </FieldSettingsInfo>
       </s-stack>
 
@@ -155,7 +157,7 @@ export function FieldValidationEditor({
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
           {allowedRules.has("minLength") && (
             <s-number-field
-              label="Minimum length"
+              label={ui.validationMinLength}
               value={getNum(config.rules, "minLength")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -168,7 +170,7 @@ export function FieldValidationEditor({
           )}
           {allowedRules.has("maxLength") && (
             <s-number-field
-              label="Maximum length"
+              label={ui.validationMaxLength}
               value={getNum(config.rules, "maxLength")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -184,7 +186,7 @@ export function FieldValidationEditor({
 
       {allowedRules.has("format") && (
         <s-select
-          label="Format preset"
+          label={ui.validationFormatPreset}
           value={getStr(config.rules, "format")}
           onChange={(e: Event) => {
             const v = readSelectValue(e) as FieldValidationFormatPreset;
@@ -192,8 +194,8 @@ export function FieldValidationEditor({
             else upsert({ type: "format", value: v }, "format");
           }}
         >
-          <s-option value="">None (use field Format above if set)</s-option>
-          {FORMAT_OPTIONS.map((o) => (
+          <s-option value="">{ui.validationFormatNone}</s-option>
+          {formatOptions.map((o) => (
             <s-option key={o.value} value={o.value}>
               {o.label}
             </s-option>
@@ -203,7 +205,7 @@ export function FieldValidationEditor({
 
       {allowedRules.has("startsWith") && (
         <s-text-field
-          label="Must start with"
+          label={ui.validationStartsWith}
           value={getStr(config.rules, "startsWith")}
           onInput={(e: Event) => {
             const v = readInputValue(e);
@@ -215,7 +217,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("endsWith") && (
         <s-text-field
-          label="Must end with"
+          label={ui.validationEndsWith}
           value={getStr(config.rules, "endsWith")}
           onInput={(e: Event) => {
             const v = readInputValue(e);
@@ -227,7 +229,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("contains") && (
         <s-text-field
-          label="Must contain"
+          label={ui.validationContains}
           value={getStr(config.rules, "contains")}
           onInput={(e: Event) => {
             const v = readInputValue(e);
@@ -241,15 +243,13 @@ export function FieldValidationEditor({
       {allowedRules.has("safePattern") && (
         <s-stack gap="small-100">
           <s-stack direction="inline" gap="small-200" alignItems="center">
-            <s-text>Safe pattern</s-text>
-            <FieldSettingsInfo id={`safe-pattern-help-${fieldType}`} label="Safe pattern help">
-              <s-paragraph>
-                Tokens: # digit, @ letter, * alnum, . any, ? optional. Example: ##-####. Not JavaScript regex.
-              </s-paragraph>
+            <s-text>{ui.validationSafePattern}</s-text>
+            <FieldSettingsInfo id={`safe-pattern-help-${fieldType}`} label={ui.moreInformation}>
+              <s-paragraph>{ui.validationSafePatternHelp}</s-paragraph>
             </FieldSettingsInfo>
           </s-stack>
           <s-text-field
-            label="Safe pattern"
+            label={ui.validationSafePattern}
             labelAccessibilityVisibility="exclusive"
             value={
               (config.rules.find((r) => r.type === "safePattern") as { pattern?: string } | undefined)
@@ -269,7 +269,7 @@ export function FieldValidationEditor({
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
           {allowedRules.has("minValue") && (
             <s-number-field
-              label="Minimum value"
+              label={ui.validationMinValue}
               value={getNum(config.rules, "minValue")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -281,7 +281,7 @@ export function FieldValidationEditor({
           )}
           {allowedRules.has("maxValue") && (
             <s-number-field
-              label="Maximum value"
+              label={ui.validationMaxValue}
               value={getNum(config.rules, "maxValue")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -295,7 +295,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("integerOnly") && (
         <s-checkbox
-          label="Integer only"
+          label={ui.validationIntegerOnly}
           checked={hasRule(config.rules, "integerOnly")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "integerOnly" }, "integerOnly");
@@ -305,7 +305,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("nonNegative") && (
         <s-checkbox
-          label="Non-negative"
+          label={ui.validationNonNegative}
           checked={hasRule(config.rules, "nonNegative")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "nonNegative" }, "nonNegative");
@@ -315,7 +315,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("positive") && (
         <s-checkbox
-          label="Positive only"
+          label={ui.validationPositiveOnly}
           checked={hasRule(config.rules, "positive")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "positive" }, "positive");
@@ -328,7 +328,7 @@ export function FieldValidationEditor({
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
           {allowedRules.has("minDate") && (
             <s-text-field
-              label="Earliest date (YYYY-MM-DD)"
+              label={ui.validationEarliestDate}
               value={getStr(config.rules, "minDate")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -340,7 +340,7 @@ export function FieldValidationEditor({
           )}
           {allowedRules.has("maxDate") && (
             <s-text-field
-              label="Latest date (YYYY-MM-DD)"
+              label={ui.validationLatestDate}
               value={getStr(config.rules, "maxDate")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -354,7 +354,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("pastOnly") && (
         <s-checkbox
-          label="Past dates only (UTC date)"
+          label={ui.validationPastOnly}
           checked={hasRule(config.rules, "pastOnly")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "pastOnly" }, "pastOnly");
@@ -364,7 +364,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("futureOnly") && (
         <s-checkbox
-          label="Future dates only (UTC date)"
+          label={ui.validationFutureOnly}
           checked={hasRule(config.rules, "futureOnly")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "futureOnly" }, "futureOnly");
@@ -375,7 +375,7 @@ export function FieldValidationEditor({
 
       {allowedRules.has("urlHttpsOnly") && (
         <s-checkbox
-          label="HTTPS only"
+          label={ui.validationHttpsOnly}
           checked={hasRule(config.rules, "urlHttpsOnly")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "urlHttpsOnly" }, "urlHttpsOnly");
@@ -387,16 +387,13 @@ export function FieldValidationEditor({
       {allowedRules.has("emailAllowDomains") && (
         <s-stack gap="small-100">
           <s-stack direction="inline" gap="small-200" alignItems="center">
-            <s-text>Allowed email domains</s-text>
-            <FieldSettingsInfo id={`email-domain-help-${fieldType}`} label="Email domain help">
-              <s-paragraph>
-                Exact domains. Enable subdomain matching separately. Format check only — not mailbox
-                ownership.
-              </s-paragraph>
+            <s-text>{ui.validationEmailAllowDomains}</s-text>
+            <FieldSettingsInfo id={`email-domain-help-${fieldType}`} label={ui.moreInformation}>
+              <s-paragraph>{ui.validationEmailDomainHelp}</s-paragraph>
             </FieldSettingsInfo>
           </s-stack>
         <s-text-area
-          label="Allowed email domains (one per line)"
+          label={ui.validationEmailAllowDomainsLine}
           value={getDomains(config.rules, "emailAllowDomains")}
           onInput={(e: Event) => {
             const lines = readInputValue(e)
@@ -412,7 +409,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("emailBlockDomains") && (
         <s-text-area
-          label="Blocked email domains (one per line)"
+          label={ui.validationEmailBlockDomains}
           value={getDomains(config.rules, "emailBlockDomains")}
           onInput={(e: Event) => {
             const lines = readInputValue(e)
@@ -427,7 +424,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("emailAllowSubdomains") && (
         <s-checkbox
-          label="Match subdomains of listed domains"
+          label={ui.validationEmailSubdomains}
           checked={
             (
               config.rules.find((r) => r.type === "emailAllowSubdomains") as
@@ -446,7 +443,7 @@ export function FieldValidationEditor({
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small-200">
           {allowedRules.has("minSelections") && (
             <s-number-field
-              label="Minimum selections"
+              label={ui.validationMinSelections}
               value={getNum(config.rules, "minSelections")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -459,7 +456,7 @@ export function FieldValidationEditor({
           )}
           {allowedRules.has("maxSelections") && (
             <s-number-field
-              label="Maximum selections"
+              label={ui.validationMaxSelections}
               value={getNum(config.rules, "maxSelections")}
               onInput={(e: Event) => {
                 const v = readInputValue(e);
@@ -474,7 +471,7 @@ export function FieldValidationEditor({
       )}
       {allowedRules.has("allowedOptions") && (
         <s-checkbox
-          label="Reject values not in configured options"
+          label={ui.validationAllowedOptions}
           checked={hasRule(config.rules, "allowedOptions")}
           onChange={(e: Event) => {
             if (readChecked(e)) upsert({ type: "allowedOptions" }, "allowedOptions");
@@ -484,7 +481,7 @@ export function FieldValidationEditor({
       )}
 
       <s-text-field
-        label="Custom error message"
+        label={ui.validationCustomError}
         value={config.errorMessage || ""}
         onInput={(e: Event) => {
           const msg = escapeValidationMessage(readInputValue(e));
@@ -494,17 +491,14 @@ export function FieldValidationEditor({
       />
 
       <s-stack direction="inline" gap="small-200" alignItems="center">
-        <s-text type="strong">Test validation</s-text>
-        <FieldSettingsInfo id={`validation-test-help-${fieldType}`} label="Test validation help">
-          <s-paragraph>
-            Uses the same rules as storefront and server. Does not save or create registrations. Avoid
-            real customer data.
-          </s-paragraph>
+        <s-text type="strong">{ui.validationTest}</s-text>
+        <FieldSettingsInfo id={`validation-test-help-${fieldType}`} label={ui.moreInformation}>
+          <s-paragraph>{ui.validationTestHelp}</s-paragraph>
         </FieldSettingsInfo>
       </s-stack>
       <s-stack direction="inline" gap="small-200" alignItems="end">
         <s-text-field
-          label="Sample value"
+          label={ui.validationSampleValue}
           value={testValue}
           onInput={(e: Event) => {
             setTestValue(readInputValue(e));
@@ -513,7 +507,7 @@ export function FieldValidationEditor({
           autocomplete="off"
         />
         <s-button type="button" variant="secondary" onClick={runTest}>
-          Test
+          {ui.validationTestButton}
         </s-button>
         <s-button
           type="button"
@@ -523,7 +517,7 @@ export function FieldValidationEditor({
             setTestResult(null);
           }}
         >
-          Clear
+          {ui.validationClear}
         </s-button>
       </s-stack>
       {testResult && (
@@ -533,7 +527,7 @@ export function FieldValidationEditor({
       )}
 
       <s-button type="button" variant="tertiary" onClick={resetAll}>
-        Reset validation rules
+        {ui.validationReset}
       </s-button>
     </s-stack>
   );

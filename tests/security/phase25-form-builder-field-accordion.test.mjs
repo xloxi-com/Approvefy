@@ -31,18 +31,19 @@ test("field editor uses four collapsed accordion sections and keeps children mou
 
 test("validation editor keeps min/max length side by side and existing controls", () => {
   const src = read("app/components/FieldValidationEditor.tsx");
-  assert.match(src, /Minimum length/);
-  assert.match(src, /Maximum length/);
+  assert.match(src, /validationMinLength/);
+  assert.match(src, /validationMaxLength/);
   assert.match(src, /gridTemplateColumns="repeat\(auto-fit, minmax\(140px, 1fr\)\)"/);
-  assert.match(src, /Format preset/);
-  assert.match(src, /Must start with/);
-  assert.match(src, /Must end with/);
-  assert.match(src, /Must contain/);
-  assert.match(src, /Safe pattern/);
-  assert.match(src, /Custom error message/);
-  assert.match(src, /Test validation/);
-  assert.match(src, /Reset validation rules/);
+  assert.match(src, /validationFormatPreset/);
+  assert.match(src, /validationStartsWith/);
+  assert.match(src, /validationEndsWith/);
+  assert.match(src, /validationContains/);
+  assert.match(src, /validationSafePattern/);
+  assert.match(src, /validationCustomError/);
+  assert.match(src, /validationTest/);
+  assert.match(src, /validationReset/);
   assert.match(src, /FieldSettingsInfo/);
+  assert.match(src, /getFormBuilderAdminUiStrings/);
 });
 
 test("mapping editor distinguishes optional metafield sync from native mapping", () => {
@@ -93,6 +94,16 @@ test("accordion chrome is translated in all eight admin languages", async () => 
     "moreInformation",
     "expandSection",
     "collapseSection",
+    "validationMinLength",
+    "validationMaxLength",
+    "validationFormatPreset",
+    "validationStartsWith",
+    "validationEndsWith",
+    "validationContains",
+    "validationSafePattern",
+    "validationCustomError",
+    "validationTest",
+    "validationReset",
   ];
   for (const lang of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
     const pack = ui.getFormBuilderAdminUiStrings(lang);
@@ -106,6 +117,15 @@ test("accordion chrome is translated in all eight admin languages", async () => 
   assert.notEqual(
     ui.getFormBuilderAdminUiStrings("fr").displaySettings,
     ui.getFormBuilderAdminUiStrings("en").displaySettings,
+  );
+  assert.equal(ui.getFormBuilderAdminUiStrings("en").validationMinLength, "Minimum length");
+  assert.notEqual(
+    ui.getFormBuilderAdminUiStrings("fr").validationMinLength,
+    ui.getFormBuilderAdminUiStrings("en").validationMinLength,
+  );
+  assert.notEqual(
+    ui.getFormBuilderAdminUiStrings("de").validationReset,
+    ui.getFormBuilderAdminUiStrings("en").validationReset,
   );
 });
 
