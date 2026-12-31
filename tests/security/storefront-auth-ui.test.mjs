@@ -57,7 +57,8 @@ function mountLoginFixture() {
   const sandbox = {
     URL,
     URLSearchParams,
-    window: { location: { pathname: "/", origin: "https://example.myshopify.com", assign() {} } },
+    window: { location: { pathname: "/", origin: "https://example.myshopify.com", assign() {}, search: "" } },
+    history: { replaceState() {}, state: null },
   };
   vm.runInNewContext(`${code}\nthis.bind = bindApprovefyAuthTabsAndLogin;`, sandbox);
 
@@ -199,7 +200,7 @@ describe("Storefront auth panel UI", () => {
 
     const code = extractFunctions(RUNTIME, ["resolveApprovefyInitialAuthTab"]);
     const run = (search) => {
-      const sandbox = { URLSearchParams, window: { location: { search } } };
+      const sandbox = { URLSearchParams, location: { search }, window: { location: { search } } };
       vm.runInNewContext(`${code}\nthis.resolve = resolveApprovefyInitialAuthTab;`, sandbox);
       return sandbox.resolve();
     };

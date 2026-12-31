@@ -21,14 +21,7 @@
   text-align: center;
 }
 
-/* ==========================================================================
-   Approvefy Registration Form — storefront base styles
-   Card chrome is scoped to [data-approvefy-registration-root] (Liquid + JS).
-   [data-approvefy-registration-block] is a transparent positioning shell.
-   Theme overrides inject --approvefy-* via buildThemeCss / api.config.
-   ========================================================================== */
-
-/* Lightweight honeypot — off-screen, not focusable; server-enforced when filled */
+/* Lightweight honeypot */
 .approvefy-registration .afy-hp,
 .custom-registration-form-el .afy-hp {
   position: absolute !important;
@@ -41,7 +34,6 @@
   pointer-events: none !important;
 }
 
-/* 1. Post-submit section hiding (minimal global selectors) */
 body.template-customers-register #MainContent:has(#custom-registration-container.approvefy-form-active) form[action*="/account"],
 body.template-customers-register #MainContent:has(.shopify-section:not([data-approvefy-hidden-on-register]) [data-approvefy-registration-block] [data-approvefy-registration-root].approvefy-form-active) form[action*="/account"],
 .shopify-section[data-approvefy-hidden-for-success="1"],
@@ -54,7 +46,6 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 html:has([data-approvefy-registration-block]),
 html:has(#custom-registration-container) { scrollbar-gutter: stable; }
 
-/* 2. Outer block shell — positioning only (never a second card) */
 [data-approvefy-registration-block] {
   width: 100%;
   max-width: 100%;
@@ -77,7 +68,6 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   box-sizing: border-box;
 }
 
-/* Single visible form card — canonical id + Liquid/JS root marker (not duplicated on every rule). */
 #custom-registration-container,
 [data-approvefy-registration-root],
 #custom-registration-container.approvefy-registration,
@@ -100,7 +90,6 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   text-align: var(--approvefy-form-align-text, inherit);
 }
 
-/* Borderless layout: strip outer card chrome; keep padding / width / field spacing. */
 [data-approvefy-registration-root].approvefy-card-layout--borderless,
 [data-approvefy-registration-root][data-approvefy-card-layout="borderless"],
 #custom-registration-container.approvefy-card-layout--borderless,
@@ -231,6 +220,8 @@ html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-logi
 html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"] {
   display: block !important;
 }
+html[data-afy-reg] [data-approvefy-tab="login"]{background:0 0;color:var(--approvefy-secondary-text,#64748b);font-weight:500;box-shadow:none}
+html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-input-bg,#fff);color:var(--approvefy-input-text,#0f172a);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08)}
 [data-approvefy-registration-root] .approvefy-login-panel__title {
   margin: 0;
   font-size: 22px;

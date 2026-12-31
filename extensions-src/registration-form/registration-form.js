@@ -211,20 +211,12 @@
     return basePath + '?' + params.toString();
   }
 
-  // Guests land on Log in by default. Sign up stays available, including ?tab=register links.
   function resolveApprovefyInitialAuthTab() {
-    var tab = 'login';
     try {
-      var tabParam = String(new URLSearchParams(window.location.search || '').get('tab') || '').toLowerCase();
-      if (tabParam === 'register' || tabParam === 'signup' || tabParam === 'sign-up') {
-        tab = 'register';
-      } else if (tabParam === 'login' || tabParam === 'signin' || tabParam === 'sign-in') {
-        tab = 'login';
-      }
-    } catch (eTabParam) {
-      void eTabParam;
-    }
-    return tab;
+      var t = String(new URLSearchParams(window.location.search || '').get('tab') || '').toLowerCase();
+      if (t === 'register' || t === 'signup' || t === 'sign-up') return 'register';
+    } catch (eTab) {}
+    return 'login';
   }
 
   // Liquid-first forms keep their server HTML, so the Log in / Sign up tabs must be added around it.
@@ -281,22 +273,31 @@
       if (loginPanel) loginPanel.hidden = tabName !== 'login';
       if (registerPanel) registerPanel.hidden = tabName !== 'register';
     }
+    function writeAuthTabQuery(tabName) {
+      try {
+        var n = tabName === 'register' ? 'register' : 'login';
+        var p = new URLSearchParams(window.location.search);
+        if (p.get('tab') === n) return;
+        p.set('tab', n);
+        history.replaceState(0, '', window.location.pathname + '?' + p + window.location.hash);
+      } catch (eTabWrite) {}
+    }
 
     tabButtons.forEach(function (btn, idx) {
       btn.addEventListener('click', function () {
-        activateTab(btn.getAttribute('data-approvefy-tab'), false);
+        var nextTab = btn.getAttribute('data-approvefy-tab');
+        activateTab(nextTab, false);
+        writeAuthTabQuery(nextTab);
       });
       btn.addEventListener('keydown', function (e) {
-        if (!tabButtons.length) return;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
-          e.preventDefault();
-          var nextIdx = idx;
-          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabButtons.length;
-          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
-          else if (e.key === 'Home') nextIdx = 0;
-          else if (e.key === 'End') nextIdx = tabButtons.length - 1;
-          activateTab(tabButtons[nextIdx].getAttribute('data-approvefy-tab'), true);
-        }
+        var k = e.key;
+        if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'Home' && k !== 'End') return;
+        e.preventDefault();
+        var n = tabButtons.length;
+        var nextIdx = k === 'Home' ? 0 : k === 'End' ? n - 1 : (idx + (k === 'ArrowRight' ? 1 : n - 1)) % n;
+        var keyTab = tabButtons[nextIdx].getAttribute('data-approvefy-tab');
+        activateTab(keyTab, true);
+        writeAuthTabQuery(keyTab);
       });
     });
 
@@ -954,7 +955,7 @@
   function fetchConfigNetworkWithTimeout(url, fetchOpts, timeoutMs) {
     return withConfigTimeout(
       fetch(url, fetchOpts || { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
-        if (!r.ok) throw new Error('Approvefy config failed (HTTP ' + r.status + '). Check App proxy URL / deploy.');
+        if (!r.ok) throw new Error('Approvefy config failed');
         return r.json();
       }),
       timeoutMs,
@@ -968,7 +969,7 @@
       promise,
       new Promise(function (_resolve, reject) {
         timer = setTimeout(function () {
-          reject(new Error('Approvefy config timed out after ' + ms + 'ms'));
+          reject(new Error('Approvefy timeout'));
         }, ms);
       }),
     ]).finally(function () {
@@ -1017,7 +1018,7 @@
   var CLASSIC_PASSWORD_PENDING_DEFAULT_MSG =
     'Thank you for registering. Your application is under review. You cannot log in until the store approves your account.';
   var CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG =
-    'Your registration has been approved. You can log in with the email and password you registered with.';
+    'Your registration has been approved. You can log in with your email and password.';
   var APP_UNDER_REVIEW_HEADING = 'Application under review';
   var PLAN_LIMIT_DEFAULT_MSG = 'Registration is temporarily unavailable. The store has reached its monthly limit on the Basic plan.';
   var TRANSLATIONS = {
@@ -1034,7 +1035,7 @@
       b2bCompanyDescription:
         'Please fill out the information below to register your company. Your application will be reviewed by our team.',
       formNotConfigured: 'Registration form is not configured yet. Please contact the store owner.',
-      formUnavailable: 'This registration form is no longer available. Please refresh the page or contact the store.',
+      formUnavailable: 'This registration form is no longer available.',
       selectPlaceholder: 'Select...',
       selectCountry: 'Select country',
       searchCountry: 'Search country...',
@@ -8319,7 +8320,7 @@
       window.__approvefyRegistrationScriptLoaded = true;
       var result = mountApprovefyRegistrationInstances();
       bindApprovefyInstanceLifecycle();
-      if (result.failed && !result.booted) throw new Error('Approvefy registration runtime failed to boot');
+      if (result.failed && !result.booted) throw new Error('Approvefy boot failed');
       window.__approvefyRegistrationRuntimeReady = true;
     } catch (eBoot) {
       window.__approvefyRegistrationScriptLoaded = window.__approvefyRegistrationRuntimeReady = false;

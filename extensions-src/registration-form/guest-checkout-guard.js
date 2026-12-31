@@ -656,11 +656,11 @@
   }
 
   function signInRedirectDestination() {
-    return localeAwareStorefrontPath(signInRedirectDestinationRaw());
+    return withAuthTabQuery(localeAwareStorefrontPath(signInRedirectDestinationRaw()), 'login');
   }
 
   function signInRedirectDestinationForNavigation() {
-    return signInRedirectDestinationRaw();
+    return withAuthTabQuery(signInRedirectDestinationRaw(), 'login');
   }
 
   function signInRedirectEnabledInSettings() {
@@ -1088,7 +1088,7 @@
   function withAuthTabQuery(dest, tab) {
     var d = String(dest || '').trim();
     var wanted = String(tab || '').trim().toLowerCase();
-    if (!d || !wanted) return d;
+    if (!d || (wanted !== 'login' && wanted !== 'register')) return d;
     var hash = '';
     var hashIdx = d.indexOf('#');
     if (hashIdx !== -1) {
@@ -2073,8 +2073,8 @@
     }
     e.stopPropagation();
     var destNav = signInRedirectDestinationForNavigation();
-    var destHref = localeAwareStorefrontPath(destNav);
-    if (!destNav || isAlreadyOnRedirectDestination(destHref) || isAlreadyOnRedirectDestination(destNav)) {
+    var destHref = localeAwareStorefrontPath(signInRedirectDestinationRaw());
+    if (!destNav || isAlreadyOnRedirectDestination(destHref) || isAlreadyOnRedirectDestination(destNav) || isAlreadyOnRedirectDestination(signInRedirectDestinationRaw())) {
       return;
     }
     // go() applies Shopify.routes.root — pass raw path to avoid /en/en/... double prefix.
@@ -2585,7 +2585,7 @@
         return;
       }
       window.__approvefyCheckoutInterceptInProgress = false;
-      go(dest);
+      go(resolveCustomerLoggedIn() ? dest : withAuthTabQuery(dest, 'register'));
     }
 
     showModalOrRedirect();
@@ -3015,7 +3015,7 @@
     window.__approvefyCheckoutInterceptInProgress = true;
     if (!document.body) {
       window.__approvefyCheckoutInterceptInProgress = false;
-      go(dest);
+      go(resolveCustomerLoggedIn() ? dest : withAuthTabQuery(dest, 'register'));
       return;
     }
 
@@ -3077,18 +3077,12 @@
 
     function handleRegister() {
       removeCheckoutBlockedModal();
-      go(dest);
+      go(withAuthTabQuery(dest, 'register'));
     }
 
     function handleSignIn() {
       removeCheckoutBlockedModal();
-      var returnTo = stripStorefrontLocalePrefix(
-        sanitizeGuardReturnTo(dest || DEFAULT_REGISTRATION_PAGE_PATH, DEFAULT_REGISTRATION_PAGE_PATH),
-      );
-      var signInUrl = buildOfficialShopifySignInUrl(returnTo);
-      markPendingPostLogin(returnTo);
-      window.__approvefyBypassGuestCheckoutGuard = true;
-      window.location.assign(signInUrl);
+      go(withAuthTabQuery(dest || signInRedirectDestinationRaw(), 'login'));
     }
 
     closeBtn.addEventListener('click', handleDismiss);
@@ -3431,6 +3425,11 @@
     });
   }
 
+  function guestAccountEntryTab() {
+    var p = pathWithoutLocaleSegment(window.location.pathname || '/');
+    return /\/(?:account|customer_authentication)\/register(?:\/|$)/.test(p) ? 'register' : 'login';
+  }
+
   function maybeRedirectGuestFromAccountEntry() {
     if (!cfg || resolveCustomerLoggedIn()) {
       return;
@@ -3442,9 +3441,9 @@
       if (!shouldRedirectSignInLinks()) {
         return;
       }
-      var destNav = signInRedirectDestinationForNavigation();
-      var destHref = localeAwareStorefrontPath(destNav);
-      if (destNav && !isAlreadyOnRedirectDestination(destHref) && !isAlreadyOnRedirectDestination(destNav)) {
+      var destNav = withAuthTabQuery(signInRedirectDestinationRaw(), guestAccountEntryTab());
+      var destHref = localeAwareStorefrontPath(signInRedirectDestinationRaw());
+      if (destNav && !isAlreadyOnRedirectDestination(destHref) && !isAlreadyOnRedirectDestination(destNav) && !isAlreadyOnRedirectDestination(signInRedirectDestinationRaw())) {
         // Replace: a history entry for the account page would make Back re-enter this redirect.
         go(destNav, true);
       }
