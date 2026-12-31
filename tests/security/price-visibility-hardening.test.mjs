@@ -245,7 +245,7 @@ const guestCfg = {
   returnPath: "/cart",
 };
 
-test("Liquid first paint hides restricted prices before the deferred helper", () => {
+test("Liquid first paint hides restricted prices before the parser-time helper", () => {
   const css = read("extensions/registration-form/assets/price-visibility.css");
   assert.match(liquid, /approvefy-pv-restrict/);
   assert.ok(liquid.indexOf("approvefy-pv-restrict") < liquid.indexOf("price-visibility.css"));
@@ -253,7 +253,7 @@ test("Liquid first paint hides restricted prices before the deferred helper", ()
   assert.match(css, /::after/);
   assert.doesNotMatch(liquid, /visibility:hidden/);
   assert.match(liquid, /price-visibility\.js/);
-  assert.match(liquid, /defer/);
+  assert.doesNotMatch(liquid, /price-visibility\.js' \| asset_url \}\} defer/);
   assert.match(liquid, /assign pv_show = false/);
   assert.doesNotMatch(liquid, /localStorage|sessionStorage|URLSearchParams/);
   assert.doesNotMatch(source, /DOMContentLoaded/);

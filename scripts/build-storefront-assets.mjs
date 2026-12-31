@@ -48,6 +48,11 @@ export const JS_ASSETS = [
     target: "es5",
   },
   {
+    src: "extensions-src/registration-form/storefront-boot.js",
+    out: "extensions/registration-form/assets/storefront-boot.js",
+    target: "es5",
+  },
+  {
     src: "extensions-src/registration-form/registration-form-upload.js",
     out: "extensions/registration-form/assets/registration-form-upload.js",
     target: "es2020",

@@ -12,7 +12,9 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
 const jsSrc = read("extensions-src/registration-form/registration-form.js");
 const liquidSrc = read("extensions/registration-form/snippets/approvefy-storefront-form.liquid");
-const embedSrc = read("extensions/registration-form/snippets/registration-form-embed.liquid");
+const embedSrc =
+  read("extensions/registration-form/snippets/registration-form-embed.liquid") +
+  read("extensions-src/registration-form/storefront-boot.js");
 const blockSrc = read("extensions/registration-form/blocks/registration-form.liquid");
 
 function extractFunction(src, name) {

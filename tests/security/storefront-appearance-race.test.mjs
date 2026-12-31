@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
-const embed = read("extensions/registration-form/snippets/registration-form-embed.liquid");
+const embed =
+  read("extensions/registration-form/snippets/registration-form-embed.liquid") +
+  read("extensions-src/registration-form/storefront-boot.js");
 const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form.liquid");
 const api = read("app/routes/api.config.tsx");
 const start = embed.indexOf("function applyThemeCss(");

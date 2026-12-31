@@ -33,7 +33,9 @@ test("1. Storefront listens for localization form + html[lang] + history locale 
 });
 
 test("2. Embed liquid uses the same locale detection order", () => {
-  const liq = read("extensions/registration-form/snippets/registration-form-embed.liquid");
+  const liq =
+    read("extensions/registration-form/snippets/registration-form-embed.liquid") +
+    read("extensions-src/registration-form/storefront-boot.js");
   assert.match(liq, /approvefyDetectStorefrontLocale/);
   assert.match(liq, /Shopify\.locale/);
   assert.match(liq, /document\.documentElement\.lang/);

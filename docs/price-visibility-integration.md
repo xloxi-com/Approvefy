@@ -8,16 +8,11 @@ Price visibility never grants checkout authorization. Existing Checkout Protecti
 
 ## Supported themes
 
-Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
+Liquid-first hiding uses one shared host contract when the **Approvefy** app embed is enabled. Built-in hosts cover representative Dawn-family, Horizon, Trade, Prestige, Impulse, Warehouse, and Xloxi section markup. Merchant custom price, card, and purchase selectors remain supported.
 
-- Dawn
-- Horizon
-- Trade
-- Xloxi price hosts such as `.xfc-price` when those selectors are present in the built-in list or saved as merchant custom price selectors
+Settings still marks Dawn, Horizon, and Trade as verified from the published theme name. Other themes stay Partial unless coverage is confirmed. Fixture tests are not live-theme verification. Liquid `theme.name` can be a merchant label, so adapter labels are advisory; the shared host list plus custom selectors do the work. Approvefy does not edit merchant theme files.
 
-Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Liquid `theme.name` can be a merchant label such as `ECO-OI/main`, so a Horizon schema theme may still start as a generic adapter. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Those custom price hosts stay visible and receive the first-paint replacement; Approvefy does not `display:none` them. Approvefy does not edit merchant theme files.
-
-App embed JavaScript cannot rewrite arbitrary theme markup. Liquid evaluates trusted customer eligibility and emits critical CSS in the app embed before first paint. Built-in hosts and merchant custom price selectors stay visible as replacement slots: original amounts are hidden, and the status message is painted on that visible host. JavaScript then hydrates the same host with one semantic status link or message, using the same typography and box metrics as the first-paint copy, and removes the first-paint copy only after that CTA exists. Custom selectors must not `display:none` the replacement host. Client-side hiding is storefront UX, not confidential pricing.
+App embed JavaScript cannot rewrite arbitrary theme markup. Liquid evaluates trusted customer eligibility and emits critical CSS before first paint. Recognized hosts stay visible as replacement slots: original amounts are hidden, and the status message uses the shared slot metrics. The helper script loads without `defer` so it can insert the semantic CTA into that same host while the document is parsed. CSS `::after` remains the no-JavaScript fallback. Generated `::after` text is not a keyboard-accessible link; hydrated login and registration CTAs are real links. Custom selectors must not `display:none` the replacement host. Client-side hiding is storefront UX, not confidential pricing.
 
 ## Merchant setup
 

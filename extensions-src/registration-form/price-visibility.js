@@ -141,117 +141,54 @@
     unavailable: ['Price unavailable', 'Access restricted']
   };
 
-  var ADAPTERS = {
-    dawn: {
-      price: [
-        '.price',
-        '.price-item',
-        '.price-list',
-        '[data-product-price]',
-        '[data-price]',
-        '.cart-item__price-wrapper',
-        '.cart-item__price',
-        '.cart-item__totals',
-        '.cart-item__details > .product-option',
-        '.cart-item__discounted-prices',
-        '.predictive-search__item-price',
-        '.totals__total-value',
-        '.totals__subtotal-value',
-        '.cart-discounts__value',
-        '.unit-price',
-        '.compare-at-price'
-      ],
-      card: [
-        '.card-wrapper',
-        '.product-card-wrapper',
-        '.cart-item',
-        '.predictive-search__item',
-        '.predictive-search__list-item'
-      ]
-    },
-    horizon: {
-      price: [
-        'product-price',
-        '.price',
-        '.price-item__group',
-        '.cart-items__price',
-        '.cart-items__unit-price-wrapper',
-        '.cart__total-value',
-        '.cart-totals__total-value',
-        '.cart-totals__original-value',
-        '.cart-discounts__value',
-        '.compare-at-price',
-        '.xfc-price',
-        '.xcg-price'
-      ],
-      card: [
-        'product-card',
-        '.product-card',
-        '.resource-card',
-        'product-component',
-        'product-card-link',
-        '.cart-items__table-row',
-        '.xfc-card'
-      ]
-    },
-    trade: {
-      price: [
-        '.price',
-        '.price-item',
-        '.product-price',
-        '[data-product-price]',
-        '.cart-item__price-wrapper',
-        '.cart-item__price',
-        '.cart-item__totals',
-        '.cart-item__details > .product-option',
-        '.predictive-search__item-price',
-        '.totals__total-value',
-        '.totals__subtotal-value',
-        '.cart-discounts__value',
-        '.unit-price',
-        '.compare-at-price'
-      ],
-      card: ['.product-card', '.card-wrapper', '.cart-item', '.product-item', '.predictive-search__item']
-    },
-    generic: {
-      price: [
-        '.price',
-        '[data-product-price]',
-        '[data-price]',
-        'product-price',
-        '.product-price',
-        '.cart-item__price-wrapper',
-        '.cart-item__price',
-        '.cart-items__price',
-        '.cart-totals__total-value',
-        '.totals__total-value',
-        '.totals__subtotal-value',
-        '.cart__total-value',
-        '.cart-discounts__value',
-        '.unit-price',
-        '.compare-at-price',
-        '.xfc-price',
-        '.xcg-price'
-      ],
-      card: [
-        'product-card',
-        '.product-card',
-        '.resource-card',
-        '.card-wrapper',
-        '.cart-item',
-        '.cart-items__table-row',
-        '.xfc-card'
-      ]
-    }
-  };
+  var HOST_SELS = [
+    '.price',
+    'product-price',
+    '.product-price',
+    '.price-list',
+    '[data-product-price]',
+    '[data-price]',
+    '.cart-item__price-wrapper',
+    '.cart-item__price',
+    '.cart-items__price',
+    '.predictive-search__item-price',
+    '.totals__total-value',
+    '.totals__subtotal-value',
+    '.cart__total-value',
+    '.cart-totals__total-value',
+    '.ProductItem__Price',
+    '.ProductMeta__Price',
+    '.grid-product__price',
+    '.product__price',
+    '.product-item__price',
+    '.xfc-price',
+    '.xcg-price',
+    '.xfc-unit-price',
+    '.xcp-unit-price'
+  ];
+  var CARD_SELS_BUILTIN = [
+    'product-card',
+    '.product-card',
+    '.resource-card',
+    'product-component',
+    'product-card-link',
+    '.card-wrapper',
+    '.product-card-wrapper',
+    '.cart-item',
+    '.cart-items__table-row',
+    '.predictive-search__item',
+    '.predictive-search__list-item',
+    '.product-item',
+    '.grid-product',
+    '.ProductItem',
+    '.xfc-card'
+  ];
 
   var SUMMARY_SEL = [
     '.totals__total-value',
     '.totals__subtotal-value',
     '.cart__total-value',
-    '.cart-totals__total-value',
-    '.cart-totals__original-value',
-    '.cart-discounts__value'
+    '.cart-totals__total-value'
   ];
 
   function splitSelectors(raw) {
@@ -272,38 +209,8 @@
     return out;
   }
 
-  function detectAdapter() {
-    var named = String(cfg.adapter || '').toLowerCase();
-    if (ADAPTERS[named] && named !== 'generic') return named;
-    var theme = String(cfg.themeName || '').toLowerCase();
-    try {
-      if (!theme && window.Shopify && window.Shopify.theme) {
-        theme = String(window.Shopify.theme.schema_name || window.Shopify.theme.name || '').toLowerCase();
-      }
-    } catch (eTheme) {
-      theme = theme;
-    }
-    if (theme.indexOf('horizon') !== -1) return 'horizon';
-    if (theme.indexOf('dawn') !== -1) return 'dawn';
-    if (theme.indexOf('trade') !== -1) return 'trade';
-    try {
-      if (
-        document.querySelector(
-          'product-price, product-card, cart-drawer-component, product-component, product-card-link'
-        )
-      ) {
-        return 'horizon';
-      }
-      if (document.querySelector('.price__container, cart-drawer, .card-wrapper')) return 'dawn';
-    } catch (eDet) {
-      /* Adapter detection falls back to generic. */
-    }
-    return 'generic';
-  }
-
-  var adapter = ADAPTERS[detectAdapter()] || ADAPTERS.generic;
-  var PRICE_SELS = adapter.price.concat(splitSelectors(cfg.customPriceSelectors));
-  var CARD_SELS = adapter.card.concat(splitSelectors(cfg.customCardSelectors));
+  var PRICE_SELS = HOST_SELS.concat(splitSelectors(cfg.customPriceSelectors));
+  var CARD_SELS = CARD_SELS_BUILTIN.concat(splitSelectors(cfg.customCardSelectors));
   var PRICE_SEL = PRICE_SELS.join(',');
   var CARD_SEL = CARD_SELS.join(',');
 
@@ -673,7 +580,7 @@
         }
         break;
       }
-      if (!onlyResidue(p) || hostHasCta(p)) break;
+      if (hostHasCta(p) || !onlyResidue(p)) break;
       addClass(p, 'approvefy-pv-off');
       p = p.parentNode;
       hops += 1;
@@ -722,6 +629,7 @@
     var placed = ensureCta(listCtas(card).concat(nearbyCtas(anchor)), anchor, summary);
     for (var i = 0; i < cardHosts.length; i++) {
       if (placed) addClass(cardHosts[i], 'approvefy-pv-replaced');
+      if (cardHosts[i] !== anchor) continue;
       collapseHost(cardHosts[i]);
       collapseEmptyAncestors(cardHosts[i]);
     }
@@ -812,7 +720,6 @@
     return false;
   }
 
-  run();
   if (document.readyState === 'loading') {
     document.addEventListener('readystatechange', function onReady() {
       if (document.readyState === 'loading') return;
@@ -836,7 +743,26 @@
     scheduled = false;
     var records = pendingRecords;
     pendingRecords = [];
-    if (mutationsNeedDecorate(records)) run();
+    if (!mutationsNeedDecorate(records)) return;
+    var scoped = false;
+    for (var i = 0; i < records.length; i++) {
+      var added = (records[i] && records[i].addedNodes) || [];
+      for (var a = 0; a < added.length; a++) {
+        var node = added[a];
+        if (!node || node.nodeType !== 1 || isCta(node)) continue;
+        var scope = node;
+        try {
+          if (!isPriceHost(node) && node.closest) {
+            scope = node.closest(CARD_SEL) || node.closest(PRICE_SEL) || node;
+          }
+        } catch (eScope) {
+          scope = node;
+        }
+        decorate(scope);
+        scoped = true;
+      }
+    }
+    if (!scoped) run();
   }
 
   function startObserver() {
@@ -861,6 +787,7 @@
   }
 
   startObserver();
+  run();
   window.addEventListener('pagehide', teardown);
   window.addEventListener('pageshow', function (event) {
     var restore = !observer || (event && event.persisted);

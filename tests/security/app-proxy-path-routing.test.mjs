@@ -120,7 +120,9 @@ describe("Storefront sources resolve a shared proxy base", () => {
   });
 
   test("block proxy_base does not clobber app-embed custom proxy and superseded head prefetch cannot leak unhandled rejection", () => {
-    const embed = read("extensions/registration-form/snippets/registration-form-embed.liquid");
+    const embed =
+      read("extensions/registration-form/snippets/registration-form-embed.liquid") +
+      read("extensions-src/registration-form/storefront-boot.js");
     const form = read("extensions/registration-form/blocks/registration-form.liquid");
     const guard = read("extensions-src/registration-form/guest-checkout-guard.js");
     assert.match(

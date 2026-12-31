@@ -357,11 +357,18 @@ async function executeRenderedHeadAndBlockScripts({
   sandboxWindow.window = sandboxWindow;
   sandboxWindow.globalThis = sandboxWindow;
 
-  const scripts = [
-    ...renderedHtml.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi),
-  ]
-    .filter((m) => !/type\s*=\s*["']application\/json["']/i.test(m[0]))
-    .map((m) => m[1]);
+  const scripts = [];
+  for (const match of renderedHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const attrs = match[1] || "";
+    if (/type\s*=\s*["']application\/json["']/i.test(attrs)) continue;
+    if (/\bsrc\s*=/.test(attrs)) {
+      if (/storefront-boot\.js/.test(attrs)) {
+        scripts.push(read("extensions-src/registration-form/storefront-boot.js"));
+      }
+      continue;
+    }
+    scripts.push(match[2]);
+  }
 
   const ctx = vm.createContext(sandboxWindow);
   for (const code of scripts) {

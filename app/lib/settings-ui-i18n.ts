@@ -232,7 +232,7 @@ const EN: SettingsStoreUiStrings = {
     priceUnavailableMessageLabel: "Unavailable price message",
     priceResetMessagesLabel: "Reset messages to default",
     priceVisibilityThemeNotice:
-        "Dawn, Horizon, and Trade have built-in adapters. Other themes may need custom selectors.",
+        "Price hiding uses shared theme price hosts plus any custom selectors. Dawn, Horizon, and Trade are verified from the published theme name. Other themes stay Partial until coverage is confirmed.",
     priceVisibilityCheckoutNotice:
         "Keep Checkout Protection on if restricted customers must also be blocked from checkout.",
     priceThemeCompatHeading: "Theme compatibility",
@@ -374,7 +374,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Message de prix indisponible",
         priceResetMessagesLabel: "Rétablir les messages par défaut",
         priceVisibilityThemeNotice:
-            "Thèmes pris en charge : Dawn, Horizon et Trade. Les autres thèmes peuvent nécessiter une revue manuelle. Approvefy ne modifie pas les fichiers de thème du marchand. Activez l’intégration Approvefy pour un masquage Liquid sans flash de prix.",
+            "Le masquage des prix utilise des hôtes de prix de thème partagés et vos sélecteurs personnalisés. Dawn, Horizon et Trade sont vérifiés d’après le nom du thème publié. Les autres thèmes restent Partiel tant que la couverture n’est pas confirmée.",
         priceVisibilityCheckoutNotice:
             "Gardez la Protection du paiement activée si les clients restreints doivent aussi être bloqués au paiement.",
         priceThemeCompatHeading: "Compatibilité du thème",
@@ -515,7 +515,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Nachricht bei nicht verfügbarem Preis",
         priceResetMessagesLabel: "Nachrichten auf Standard zurücksetzen",
         priceVisibilityThemeNotice:
-            "Unterstützte Themes: Dawn, Horizon und Trade. Andere Themes können eine manuelle Prüfung erfordern. Approvefy bearbeitet keine Theme-Dateien des Händlers. Aktivieren Sie die Approvefy-App-Einbettung für Liquid-basiertes Ausblenden ohne Preisflash.",
+            "Das Ausblenden von Preisen nutzt gemeinsame Theme-Preis-Hosts und Ihre eigenen Selektoren. Dawn, Horizon und Trade gelten anhand des veröffentlichten Theme-Namens als verifiziert. Andere Themes bleiben Teilweise, bis die Abdeckung bestätigt ist.",
         priceVisibilityCheckoutNotice:
             "Lassen Sie den Checkout-Schutz aktiv, wenn eingeschränkte Kunden auch an der Kasse blockiert werden sollen.",
         priceThemeCompatHeading: "Theme-Kompatibilität",
@@ -656,7 +656,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Mensaje de precio no disponible",
         priceResetMessagesLabel: "Restablecer mensajes predeterminados",
         priceVisibilityThemeNotice:
-            "Temas compatibles: Dawn, Horizon y Trade. Otros temas pueden requerir revisión manual. Approvefy no edita los archivos del tema del comercio. Active la incrustación de Approvefy para ocultar con Liquid sin destello de precios.",
+            "La ocultación de precios usa hosts de precio compartidos del tema y sus selectores personalizados. Dawn, Horizon y Trade se verifican por el nombre del tema publicado. Otros temas permanecen Parcial hasta confirmar la cobertura.",
         priceVisibilityCheckoutNotice:
             "Mantenga activada la Protección del pago si los clientes restringidos también deben quedar bloqueados en el pago.",
         priceThemeCompatHeading: "Compatibilidad del tema",
@@ -797,7 +797,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Messaggio di prezzo non disponibile",
         priceResetMessagesLabel: "Ripristina i messaggi predefiniti",
         priceVisibilityThemeNotice:
-            "Temi supportati: Dawn, Horizon e Trade. Altri temi possono richiedere una revisione manuale. Approvefy non modifica i file tema del merchant. Abilita l’incorporamento app Approvefy per nascondere i prezzi con Liquid senza flash.",
+            "Il nascondimento dei prezzi usa host prezzo condivisi del tema e i selettori personalizzati. Dawn, Horizon e Trade sono verificati dal nome del tema pubblicato. Gli altri temi restano Parziale finché la copertura non è confermata.",
         priceVisibilityCheckoutNotice:
             "Mantieni attiva Protezione checkout se i clienti con restrizioni devono anche essere bloccati al pagamento.",
         priceThemeCompatHeading: "Compatibilità del tema",
@@ -938,7 +938,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Bericht bij niet-beschikbare prijs",
         priceResetMessagesLabel: "Berichten terugzetten naar standaard",
         priceVisibilityThemeNotice:
-            "Ondersteunde thema’s: Dawn, Horizon en Trade. Andere thema’s kunnen handmatige controle vereisen. Approvefy bewerkt geen themabestanden van de merchant. Schakel de Approvefy-app-embed in voor Liquid-verbergen zonder prijsflash.",
+            "Het verbergen van prijzen gebruikt gedeelde themaprijs-hosts en uw eigen selectors. Dawn, Horizon en Trade zijn geverifieerd op basis van de gepubliceerde themanaam. Andere thema’s blijven Gedeeltelijk tot de dekking is bevestigd.",
         priceVisibilityCheckoutNotice:
             "Houd Checkout Protection ingeschakeld als beperkte klanten ook bij de checkout moeten worden geblokkeerd.",
         priceThemeCompatHeading: "Themacompatibiliteit",
@@ -1079,7 +1079,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Komunikat o niedostępnej cenie",
         priceResetMessagesLabel: "Przywróć domyślne komunikaty",
         priceVisibilityThemeNotice:
-            "Obsługiwane motywy: Dawn, Horizon i Trade. Inne motywy mogą wymagać ręcznej weryfikacji. Approvefy nie edytuje plików motywu sprzedawcy. Włącz osadzenie aplikacji Approvefy, aby ukrywać ceny przez Liquid bez mignięcia ceny.",
+            "Ukrywanie cen korzysta ze wspólnych hostów cen motywu oraz własnych selektorów. Dawn, Horizon i Trade są weryfikowane na podstawie nazwy opublikowanego motywu. Inne motywy pozostają Częściowe, dopóki pokrycie nie zostanie potwierdzone.",
         priceVisibilityCheckoutNotice:
             "Pozostaw włączoną Ochronę kasy, jeśli klienci z ograniczeniami mają być też blokowani przy kasie.",
         priceThemeCompatHeading: "Zgodność motywu",
@@ -1220,7 +1220,7 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceUnavailableMessageLabel: "Mensagem de preço indisponível",
         priceResetMessagesLabel: "Repor mensagens predefinidas",
         priceVisibilityThemeNotice:
-            "Temas suportados: Dawn, Horizon e Trade. Outros temas podem exigir revisão manual. A Approvefy não edita ficheiros de tema do comerciante. Ative a incorporação da aplicação Approvefy para ocultação Liquid sem flash de preços.",
+            "A ocultação de preços usa anfitriões de preço partilhados do tema e os seus seletores personalizados. Dawn, Horizon e Trade são verificados pelo nome do tema publicado. Os outros temas permanecem Parcial até a cobertura ser confirmada.",
         priceVisibilityCheckoutNotice:
             "Mantenha a Proteção de checkout ativa se os clientes restritos também deverem ser bloqueados no checkout.",
         priceThemeCompatHeading: "Compatibilidade do tema",

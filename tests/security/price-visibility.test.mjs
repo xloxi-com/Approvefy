@@ -241,7 +241,8 @@ test("Liquid snippet is Liquid-first, fail-closed, and does not grant checkout",
   assert.doesNotMatch(liquid, /status:approved/);
   assert.doesNotMatch(liquid, /localStorage|sessionStorage/);
   assert.doesNotMatch(liquid, /checkoutProtection|grantCheckout/);
-  assert.match(liquid, /Dawn|horizon|trade/i);
+  assert.match(liquid, /product-price/);
+  assert.match(liquid, /customPriceSelectors/);
 });
 
 test("storefront helper never fetches product prices or polls", () => {
@@ -255,7 +256,7 @@ test("storefront helper never fetches product prices or polls", () => {
   assert.match(src, /appendChild/);
   assert.match(src, /hasPriceAncestor/);
   assert.match(src, /product-card/);
-  assert.match(src, /ADAPTERS/);
+  assert.match(src, /HOST_SELS/);
   assert.match(src, /cart-items__price/);
   assert.match(src, /cart-totals__total-value/);
   assert.match(src, /cart:update/);
@@ -369,7 +370,7 @@ test("Liquid uses locale packs, fails closed, and skips hiding in the theme edit
   assert.match(css, /cart-items__unit-price-wrapper/);
   assert.match(liquid, /customPriceSelectors/);
   assert.match(liquid, /pv_custom_price_parts/);
-  assert.match(liquid, /pv_adapter/);
+  assert.match(liquid, /customPriceSelectors/);
   assert.match(liquid, /price-visibility-css-selector/);
   assert.match(liquid, /price-visibility\.css/);
   assert.match(css, /display: none !important/);

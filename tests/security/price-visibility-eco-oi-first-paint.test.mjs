@@ -347,8 +347,7 @@ test("live ECO-OI markup uses Xloxi price hosts and approvefy-174 hid those host
     assert.match(liveHtml, /<div class="xm-price-row"/);
     assert.match(liveHtml, /approvefy-pv-cta-login/);
     assert.match(liveHtml, /--approvefy-pv-copy:"Log in to see price"/);
-    assert.match(liveHtml, /themeName:""/);
-    assert.match(liveHtml, /adapter:"generic"/);
+    assert.match(liveHtml, /Shopify\.theme/);
     assert.match(liveHtml, /#Xmp-template--32216939364616__main_product_xloxi_LEDffG a\{color:inherit;text-decoration:none\}/);
     assert.match(liveHtml, /\.xm-price-row\{padding:14px 0;border-block:1px solid #edf0f4/);
     assert.match(liveHtml, /\.xfc-price\{display:flex;align-items:baseline;gap:10px;font-size:32px;font-weight:700/);
@@ -356,7 +355,7 @@ test("live ECO-OI markup uses Xloxi price hosts and approvefy-174 hid those host
   }
 });
 
-test("guest first paint emits login replacement on visible custom hosts before deferred JS", async () => {
+test("guest first paint emits login replacement on visible custom hosts before hydration JS", async () => {
   const html = await renderPrice(null, { mode: "approvefy_approved" });
   const style = inlineCss(html);
   assert.match(html, /approvefy-pv-restrict/);
@@ -369,7 +368,7 @@ test("guest first paint emits login replacement on visible custom hosts before d
   assert.doesNotMatch(style, /\.xm-price-row/);
   assert.ok(html.indexOf("approvefy-price-visibility-css") < html.indexOf("price-visibility.css"));
   assert.match(html, /price-visibility\.js/);
-  assert.match(html, /defer/);
+  assert.doesNotMatch(html, /price-visibility\.js" defer/);
   assert.doesNotMatch(html, /€1,00/);
 });
 
@@ -429,7 +428,7 @@ test("hidden ancestor would conceal a pseudo-element, so price-row wrappers stay
 
 test("CTA colour, weight, and underline beat theme anchor resets", () => {
   assert.match(css, /a\.approvefy-price-cta--login/);
-  assert.match(css, /font-weight: 600/);
+  assert.match(css, /--approvefy-pv-weight: 600/);
   assert.match(css, /#2b3791/);
   assert.match(css, /text-decoration: underline !important/);
   assert.match(css, /focus-visible/);
@@ -443,10 +442,15 @@ test("first-paint and hydrated CTA layout contracts use identical metrics", asyn
   for (const token of [
     "display:inline-flex",
     "margin:0",
-    "font-size:.875rem",
-    "font-weight:600",
+    "padding:0",
+    "border:0",
+    "font:inherit",
+    "--approvefy-pv-size:.875rem",
+    "--approvefy-pv-weight:600",
+    "--approvefy-pv-lh:1.4",
     "min-height:1.225rem",
     ">:not(.approvefy-price-cta)",
+    ".approvefy-price-cta",
   ]) {
     assert.match(style, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -456,8 +460,9 @@ test("first-paint and hydrated CTA layout contracts use identical metrics", asyn
   assert.match(css, /padding: 0;/);
   assert.match(css, /border: 0;/);
   assert.match(css, /font-family: inherit/);
-  assert.match(css, /font-size: 0.875rem/);
-  assert.match(css, /line-height: 1.4/);
+  assert.match(css, /--approvefy-pv-size: 0.875rem/);
+  assert.match(css, /--approvefy-pv-weight: 600/);
+  assert.match(css, /--approvefy-pv-lh: 1.4/);
   assert.match(css, /min-height: 1.225rem/);
   assert.match(css, /> \*:not\(\.approvefy-price-cta\)/);
   assert.doesNotMatch(css, /margin: 0\.15em 0/);
@@ -508,7 +513,8 @@ test("delayed or failed JavaScript still leaves Liquid first-paint CSS in place"
     { metafields: { "$app:approvefy": { price_access: { value: { src: "approvefy", st: "unregistered", ok: false, v: 1, rev: 1 } } } } },
   );
   assert.match(inlineCss(html), /Apply for wholesale access/);
-  assert.match(html, /<script src="[^"]*price-visibility\.js" defer><\/script>/);
+  assert.match(html, /<script src="[^"]*price-visibility\.js"><\/script>/);
+  assert.doesNotMatch(html, /price-visibility\.js" defer/);
   assert.doesNotMatch(js, /DOMContentLoaded|setTimeout|setInterval/);
 });
 
@@ -586,4 +592,12 @@ test("Liquid registration URLs reject protocol-relative paths", () => {
 test("preview packaging stays isolated from production proxy paths", () => {
   assert.match(read("tests/fixtures/shopify-preview/approvefy-proxy-base.liquid"), /customer-approval-preview/);
   assert.doesNotMatch(read("extensions/registration-form/snippets/approvefy-proxy-base.liquid"), /customer-approval-preview/);
+});
+
+test("builtin Liquid hosts hide Xloxi prices even without merchant custom selectors", async () => {
+  const html = await renderPrice(null, { customPriceSelectors: "" });
+  const style = inlineCss(html);
+  assert.match(style, /\.xfc-price/);
+  assert.match(style, /var\(--approvefy-pv-login\)/);
+  assert.doesNotMatch(style, /--approvefy-pv-copy:"Log in to see price" !important/);
 });

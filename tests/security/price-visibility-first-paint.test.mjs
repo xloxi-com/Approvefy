@@ -64,7 +64,7 @@ test("Liquid first paint emits restrict CSS and a login replacement without Java
   assert.ok(html.indexOf("approvefy-pv-restrict") < html.indexOf("price-visibility.css"));
   assert.match(css, /::after/);
   assert.match(css, /--approvefy-pv-login: "Log in to see price"/);
-  assert.match(css, /font-weight: 600/);
+  assert.match(css, /--approvefy-pv-weight: 600/);
   assert.match(css, /#2b3791/);
   assert.match(css, /text-decoration: underline/);
   assert.match(css, /:not\(\.approvefy-price-cta\)/);

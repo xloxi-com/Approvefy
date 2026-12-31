@@ -50,6 +50,11 @@ const JS_ASSETS = [
     target: "es5",
   },
   {
+    src: "extensions-src/registration-form/storefront-boot.js",
+    out: "assets/storefront-boot.js",
+    target: "es5",
+  },
+  {
     src: "extensions-src/registration-form/address-autocomplete.js",
     out: "assets/address-autocomplete.js",
     target: "es2020",
@@ -114,6 +119,12 @@ async function minifyPreviewAsset({ src, target }) {
     );
     if (source.includes("var fallback = '/apps/customer-approval';")) {
       throw new Error("Preview autocomplete still falls back to the production proxy path");
+    }
+  }
+  if (src.endsWith("storefront-boot.js")) {
+    source = source.replaceAll("/apps/customer-approval", "/apps/customer-approval-preview");
+    if (source.includes("/apps/customer-approval'") || source.includes('/apps/customer-approval"')) {
+      throw new Error("Preview storefront boot still falls back to the production proxy path");
     }
   }
   const result = await transform(source, {

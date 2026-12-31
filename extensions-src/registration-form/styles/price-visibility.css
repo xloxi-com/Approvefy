@@ -1,4 +1,4 @@
-/* Price Visibility first-paint, status typography, and cart summary layout. */
+/* Shared Price Visibility slot: first-paint ::after and hydrated CTA use one contract. */
 html.approvefy-pv-restrict {
   --approvefy-pv-login: "Log in to see price";
   --approvefy-pv-register: "Register to see price";
@@ -18,6 +18,9 @@ html.approvefy-pv-restrict {
   --approvefy-pv-pending-color: #a66b08;
   --approvefy-pv-rejected-color: #b42318;
   --approvefy-pv-neutral: var(--color-foreground, #4b5563);
+  --approvefy-pv-size: 0.875rem;
+  --approvefy-pv-weight: 600;
+  --approvefy-pv-lh: 1.4;
 }
 html.approvefy-pv-restrict:lang(fr) {
   --approvefy-pv-login: "Connectez-vous pour voir le prix";
@@ -123,40 +126,43 @@ html.approvefy-pv-cta-rejected { --approvefy-pv-copy: var(--approvefy-pv-rejecte
 html.approvefy-pv-cta-b2b { --approvefy-pv-copy: var(--approvefy-pv-b2b); --approvefy-pv-summary: var(--approvefy-pv-summary-b2b); }
 html.approvefy-pv-cta-unavailable { --approvefy-pv-copy: var(--approvefy-pv-unavailable); --approvefy-pv-summary: var(--approvefy-pv-summary-unavailable); }
 
-html.approvefy-pv-restrict :is(.price-item,.price__container,.price__regular,.price__sale,.price-list,.price--on-sale,.card__information .price .price-item,.cart-item__price,.cart-item__totals,.cart-item__discounted-prices,.cart-item__old-price,.cart-item__final-price,.cart-item__details > .product-option,.unit-price,.volume-pricing,.quantity-breaks,.compare-at-price,s.price-item--regular,.price-item--sale,.price-item--regular,.price-item__group,.cart-items__price-unit,.cart-items__unit-price-wrapper,.cart-totals__original-value,.cart-discounts__value,#CartDrawer .price,.cart-drawer .price,.quick-add-modal .price .price-item,.product-recommendations .price .price-item,product-recommendations .price .price-item,.resource-card .price .price-item,.approvefy-pv-off) {
+html.approvefy-pv-restrict :is(.price-item,.price__container,.price__regular,.price__sale,.price--on-sale,.card__information .price .price-item,.cart-item__totals,.cart-item__discounted-prices,.cart-item__old-price,.cart-item__final-price,.cart-item__details > .product-option,.unit-price,.volume-pricing,.quantity-breaks,.compare-at-price,s.price-item--regular,.price-item--sale,.price-item--regular,.price-item__group,.cart-items__price-unit,.cart-items__unit-price-wrapper,.cart-totals__original-value,.cart-discounts__value,.quick-add-modal .price .price-item,.product-recommendations .price .price-item,product-recommendations .price .price-item,.resource-card .price .price-item,.ProductItem__PriceList .Price--compareAt,.approvefy-pv-off) {
   display: none !important;
 }
 
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal) {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.price-list,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price) {
   font-size: 0 !important;
-  line-height: 1.4 !important;
+  line-height: var(--approvefy-pv-lh) !important;
   color: transparent !important;
   min-height: 1.225rem;
+  align-items: center !important;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal) > *:not(.approvefy-price-cta) {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.price-list,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price) > *:not(.approvefy-price-cta) {
   display: none !important;
 }
-html.approvefy-pv-restrict :is(product-price,.cart-item__price-wrapper,.cart-items__price) :is(.price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
+html.approvefy-pv-restrict :is(product-price,.cart-item__price-wrapper,.cart-items__price,.price-list) :is(.price,.cart-item__price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
   display: none !important;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.price-list,.cart-item__price-wrapper,.cart-item__price,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after,
 html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after,
 html.approvefy-pv-restrict .approvefy-price-cta {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  align-self: center;
   margin: 0;
   padding: 0;
   border: 0;
   font-family: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--approvefy-pv-size);
+  font-weight: var(--approvefy-pv-weight);
+  line-height: var(--approvefy-pv-lh);
   letter-spacing: inherit;
   vertical-align: baseline;
   text-underline-offset: 0.15em;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.price-list,.cart-item__price-wrapper,.cart-item__price,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after {
   content: var(--approvefy-pv-copy);
   visibility: visible !important;
   color: var(--approvefy-pv-link);
@@ -166,26 +172,31 @@ html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.car
   content: var(--approvefy-pv-summary);
   color: var(--approvefy-pv-link);
   text-decoration: underline;
+  white-space: nowrap;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper) :is(.price,product-price)::after,
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.price-list) :is(.price,product-price)::after,
 html.approvefy-pv-restrict .approvefy-pv-replaced::after {
   content: none !important;
   display: none !important;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+html.approvefy-pv-restrict :is(product-card,.product-card,.card-wrapper,.product-card-wrapper,.resource-card,.cart-item,.cart-items__table-row,.xfc-card,.grid-product,.product-item,.ProductItem) :is(.price,product-price,.product-price,.price-list,[data-price],[data-product-price],.ProductItem__Price,.grid-product__price,.product-item__price,.xfc-price,.xcg-price) ~ :is(.price,product-price,.product-price,.price-list,[data-price],[data-product-price],.ProductItem__Price,.grid-product__price,.product-item__price,.xfc-price,.xcg-price)::after {
+  content: none !important;
+  display: none !important;
+}
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after,
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after,
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after {
   text-decoration: none;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after {
   color: var(--approvefy-pv-pending-color);
 }
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after {
   color: var(--approvefy-pv-rejected-color);
 }
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.cart-item__price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.price-list,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price)::after {
   color: var(--approvefy-pv-neutral);
 }
 
@@ -235,7 +246,8 @@ html.approvefy-pv-restrict .approvefy-price-cta--summary {
   white-space: nowrap;
 }
 @media (max-width: 440px) {
-  html.approvefy-pv-restrict .approvefy-price-cta--summary {
+  html.approvefy-pv-restrict .approvefy-price-cta--summary,
+  html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after {
     white-space: normal;
   }
 }
