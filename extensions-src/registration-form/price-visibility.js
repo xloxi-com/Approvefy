@@ -273,7 +273,6 @@
       kept.push(part);
     }
     if (extras && extras.tab) kept.push('tab=' + encodeURIComponent(extras.tab));
-    var joined = kept.join('&');
     if (extras && extras.returnTo && kept.join('&').indexOf('return_to=') === -1 && kept.join('&').indexOf('return_url=') === -1) {
       kept.push('return_to=' + encodeURIComponent(safePath(extras.returnTo)));
     }

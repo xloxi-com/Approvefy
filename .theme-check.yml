@@ -5,5 +5,3 @@ root: extensions/registration-form
 OrphanedSnippet:
   ignore:
     - snippets/registration-form-embed.liquid
-    - snippets/approvefy-ltp-critical.liquid
-    - snippets/approvefy-product-price.liquid
