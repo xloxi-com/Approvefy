@@ -246,17 +246,17 @@ const guestCfg = {
 };
 
 test("Liquid first paint hides restricted prices before the deferred helper", () => {
-  assert.match(liquid, /classList.add\('approvefy-pv-restrict'\)/);
-  assert.ok(
-    liquid.indexOf("classList.add('approvefy-pv-restrict')") <
-      liquid.indexOf('approvefy-price-visibility-css'),
-  );
-  assert.match(liquid, /display:none !important/);
+  const css = read("extensions/registration-form/assets/price-visibility.css");
+  assert.match(liquid, /approvefy-pv-restrict/);
+  assert.ok(liquid.indexOf("approvefy-pv-restrict") < liquid.indexOf("price-visibility.css"));
+  assert.match(css, /display: none !important/);
+  assert.match(css, /::after/);
   assert.doesNotMatch(liquid, /visibility:hidden/);
   assert.match(liquid, /price-visibility\.js/);
   assert.match(liquid, /defer/);
   assert.match(liquid, /assign pv_show = false/);
   assert.doesNotMatch(liquid, /localStorage|sessionStorage|URLSearchParams/);
+  assert.doesNotMatch(source, /DOMContentLoaded/);
 });
 
 test("custom selector sanitizer keeps valid selectors and drops injection", () => {

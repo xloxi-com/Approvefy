@@ -751,6 +751,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.match(guardSrc, /checkoutApprovalPopupRegisterLabel|Register now/);
     assert.match(guardSrc, /buildOfficialShopifySignInUrl/);
     assert.match(guardSrc, /customerIsPendingApproval/);
+    assert.match(guardSrc, /resolveCheckoutModalKind/);
+    assert.match(guardSrc, /kind === 'guest'/);
     assert.match(guardSrc, /isShopifyDesignMode/);
     assert.match(guardSrc, /customerHasApprovedTag/);
     assert.doesNotMatch(guardSrc, /shadowRoot|attachShadow/i);

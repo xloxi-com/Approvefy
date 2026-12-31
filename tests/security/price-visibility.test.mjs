@@ -222,8 +222,10 @@ test("Preview packaging includes Price Visibility without the production proxy p
   assert.match(previewEmbed, /\/apps\/customer-approval-preview/);
   assert.doesNotMatch(previewEmbed, /placeholder": "\/apps\/customer-approval"/);
   assert.match(packager, /price-visibility\.js/);
+  assert.match(packager, /price-visibility\.css/);
   assert.match(packager, /price-visibility-early\.liquid/);
   assert.match(packager, /price-visibility-css-selector\.liquid/);
+  assert.match(packager, /approvefy-customer-status\.liquid/);
 });
 
 test("Liquid snippet is Liquid-first, fail-closed, and does not grant checkout", () => {
@@ -349,9 +351,10 @@ test("payload includes locale copy only for builtin merchant defaults", () => {
 
 test("Liquid uses locale packs, fails closed, and skips hiding in the theme editor", () => {
   const liquid = read("extensions/registration-form/snippets/price-visibility-early.liquid");
+  const css = read("extensions/registration-form/assets/price-visibility.css");
   assert.match(liquid, /request\.design_mode/);
   assert.match(liquid, /price_access/);
-  assert.match(liquid, /shopify-buy-it-now-button/);
+  assert.match(css, /shopify-buy-it-now-button/);
   assert.match(liquid, /pv_access_st == 'processing'/);
   assert.match(liquid, /pv_cta = 'unavailable'/);
   assert.match(liquid, /rejectedMessage/);
@@ -359,32 +362,34 @@ test("Liquid uses locale packs, fails closed, and skips hiding in the theme edit
   assert.match(liquid, /Pending account approval/);
   assert.match(liquid, /Account not approved/);
   assert.match(liquid, /Price unavailable/);
-  assert.match(liquid, /cart-items__price/);
-  assert.match(liquid, /cart-totals__total-value/);
-  assert.match(liquid, /cart-item__details > \.product-option/);
-  assert.match(liquid, /cart-items__unit-price-wrapper/);
+  assert.match(css, /cart-items__price/);
+  assert.match(css, /cart-totals__total-value/);
+  assert.match(css, /cart-item__details > \.product-option/);
+  assert.match(css, /cart-items__unit-price-wrapper/);
   assert.match(liquid, /customPriceSelectors/);
   assert.match(liquid, /pv_custom_price_parts/);
   assert.match(liquid, /pv_adapter/);
   assert.match(liquid, /price-visibility-css-selector/);
-  assert.match(liquid, /display:none !important/);
-  assert.match(liquid, /classList.add\('approvefy-pv-restrict'\)/);
+  assert.match(liquid, /price-visibility\.css/);
+  assert.match(css, /display: none !important/);
+  assert.match(css, /::after/);
+  assert.match(liquid, /approvefy-pv-restrict/);
   assert.ok(
-    liquid.indexOf("classList.add('approvefy-pv-restrict')") <
-      liquid.indexOf('id="approvefy-price-visibility-css"'),
+    liquid.indexOf("approvefy-pv-restrict") < liquid.indexOf("price-visibility.css"),
   );
-  assert.match(liquid, /#checkout/);
-  assert.match(liquid, /cart__checkout-button/);
-  assert.match(liquid, /button\[name="checkout"\]/);
+  assert.match(css, /#checkout/);
+  assert.match(css, /cart__checkout-button/);
+  assert.match(css, /button\[name="checkout"\]/);
 });
 
 test("Horizon cart hide rules cover the live 4.5.1 unit price and estimated total markup", () => {
   const liquid = read("extensions/registration-form/snippets/price-visibility-early.liquid");
+  const css = read("extensions/registration-form/assets/price-visibility.css");
   const embed = read("extensions/registration-form/blocks/app-embed.liquid");
-  assert.match(liquid, /cart-items__unit-price-wrapper/);
-  assert.match(liquid, /cart-totals__total-value/);
-  assert.match(liquid, /cart-items__price/);
-  assert.match(liquid, /\{% if pv_hide_buy %\}/);
+  assert.match(css, /cart-items__unit-price-wrapper/);
+  assert.match(css, /cart-totals__total-value/);
+  assert.match(css, /cart-items__price/);
+  assert.match(liquid, /pv_hide_buy/);
   assert.match(embed, /render ['"]registration-form-embed['"]/);
   assert.equal(
     fs.existsSync(path.join(root, "extensions/registration-form/snippets/registration-form-embed.liquid")),

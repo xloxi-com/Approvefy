@@ -16,7 +16,7 @@ Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
 
 Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Approvefy does not edit merchant theme files.
 
-App embed JavaScript cannot provide universal flash-free restriction. The app embed injects hide CSS during Liquid render, before first paint. Restricted prices are collapsed with `display:none` so hidden price boxes do not keep layout space. Client-side hiding is storefront UX, not confidential pricing.
+App embed JavaScript cannot rewrite arbitrary theme markup. For Dawn, Horizon, Trade, and other built-in price hosts, Liquid evaluates trusted customer eligibility and `price-visibility.css` hides the original amount while painting the replacement message on the first supported paint. JavaScript then hydrates that slot into one semantic status link or message. Generic themes and merchant custom selectors stay hidden until the helper discovers the price host. Client-side hiding is storefront UX, not confidential pricing.
 
 ## Merchant setup
 
@@ -40,7 +40,7 @@ Approved access requires both Approvefy registration provenance and the verified
 
 If approval or revocation synchronization fails, storefront access fails closed for missing or unverified state. Missing `$app:approvefy.price_access` is treated as unresolved, not as an unregistered customer. Logged-in unregistered customers receive the registration CTA only after Approvefy writes `st=unregistered`. Revocation is not instant when Shopify metafield sync fails. A previously approved customer metafield can remain visible until the revoked state is written successfully.
 
-Replacement messages are inserted outside collapsed price wrappers so empty-wrapper cleanup cannot hide the CTA.
+Replacement messages are inserted outside collapsed price wrappers so empty-wrapper cleanup cannot hide the CTA. First-paint CSS replacements are hydrated in place rather than waiting for the registration bundle or `/config`.
 
 ## Remaining limitations
 

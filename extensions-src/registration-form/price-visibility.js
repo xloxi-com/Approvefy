@@ -561,19 +561,32 @@
     var text = messageFor(kind, summary);
     var statusOnly = kind === 'b2b' || kind === 'unavailable';
     var statusLink = kind === 'pending' || kind === 'rejected' || kind === 'restricted';
+    var kindClass =
+      kind === 'register'
+        ? 'register'
+        : kind === 'pending'
+          ? 'pending'
+          : kind === 'rejected' || kind === 'restricted'
+            ? 'rejected'
+            : kind === 'b2b'
+              ? 'b2b'
+              : kind === 'unavailable'
+                ? 'unavailable'
+                : 'login';
     if (statusOnly) {
       var span = document.createElement('span');
-      span.className =
-        'approvefy-price-cta approvefy-price-cta--' + (kind === 'b2b' ? 'b2b' : 'unavailable');
+      span.className = 'approvefy-price-cta approvefy-price-cta--' + kindClass;
       if (summary) span.className += ' approvefy-price-cta--summary';
       span.setAttribute('role', 'status');
       span.textContent = text;
       return span;
     }
     var a = document.createElement('a');
-    a.className = summary ? 'approvefy-price-cta approvefy-price-cta--summary' : 'approvefy-price-cta';
+    a.className =
+      (summary ? 'approvefy-price-cta approvefy-price-cta--summary' : 'approvefy-price-cta') +
+      ' approvefy-price-cta--' +
+      kindClass;
     if (statusLink) {
-      a.className += ' approvefy-price-cta--' + (kind === 'pending' ? 'pending' : 'rejected');
       a.href = withQuery(cfg.registerUrl || '/pages/customer-registration', {
         returnTo: cfg.returnPath || ''
       });
@@ -691,11 +704,15 @@
   function ensureSummaryLayout() {
     if (!document.getElementById) return;
     if (document.getElementById('approvefy-pv-summary-css')) return;
+    if (document.querySelector && document.querySelector('link[href*="price-visibility.css"]')) return;
     var style = document.createElement('style');
     style.setAttribute('id', 'approvefy-pv-summary-css');
     style.textContent =
-      'html.approvefy-pv-restrict .approvefy-price-cta{display:inline-flex!important;align-items:center;gap:.35em;margin:.15em 0;font:inherit;line-height:inherit;letter-spacing:inherit;text-decoration:underline;color:inherit}' +
-      'html.approvefy-pv-restrict span.approvefy-price-cta{text-decoration:none}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta{display:inline-flex!important;align-items:center;margin:.15em 0;font:inherit;font-weight:600;line-height:inherit}' +
+      'html.approvefy-pv-restrict a.approvefy-price-cta--login,html.approvefy-pv-restrict a.approvefy-price-cta--register{color:var(--color-link,#2B3791);text-decoration:underline}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--pending{color:#A66B08;text-decoration:none}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--rejected{color:#B42318;text-decoration:none}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--b2b,html.approvefy-pv-restrict .approvefy-price-cta--unavailable{text-decoration:none}' +
       'html.approvefy-pv-restrict a.approvefy-price-cta:focus-visible{outline:2px solid currentColor;outline-offset:2px}' +
       'html.approvefy-pv-restrict .approvefy-pv-summary-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}' +
       'html.approvefy-pv-restrict .approvefy-price-cta--summary{margin:0 0 0 auto;flex:0 1 auto;white-space:nowrap}';
@@ -769,6 +786,11 @@
 
   function run() {
     decorate(document);
+    try {
+      document.documentElement.classList.add('approvefy-pv-hydrated');
+    } catch (eHydrated) {
+      /* Hydration class is progressive enhancement after CTA insertion. */
+    }
   }
 
   function nodeTouchesPrices(node) {
@@ -810,10 +832,13 @@
     return false;
   }
 
+  run();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', run);
-  } else {
-    run();
+    document.addEventListener('readystatechange', function onReady() {
+      if (document.readyState === 'loading') return;
+      document.removeEventListener('readystatechange', onReady);
+      run();
+    });
   }
 
   document.addEventListener('shopify:section:load', function (event) {

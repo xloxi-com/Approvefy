@@ -170,6 +170,20 @@ async function main() {
     console.log(`${asset.out}: ${srcBytes} -> ${Buffer.byteLength(output)} bytes`);
   }
 
+  const pvCssSrc = path.join(root, "extensions-src/registration-form/styles/price-visibility.css");
+  const pvCssOut = path.join(root, "extensions/registration-form/assets/price-visibility.css");
+  const pvCss = await readFile(pvCssSrc, "utf8");
+  if (check) {
+    const currentPvCss = await readFile(pvCssOut, "utf8").catch(() => "");
+    if (currentPvCss !== pvCss) {
+      stale++;
+      console.error(`out of date: extensions/registration-form/assets/price-visibility.css (run npm run build:storefront)`);
+    }
+  } else {
+    await writeFile(pvCssOut, pvCss);
+    console.log(`extensions/registration-form/assets/price-visibility.css: ${Buffer.byteLength(pvCss)} bytes`);
+  }
+
   const cssOutput = await buildStorefrontCss();
   const cssOutPath = path.join(root, CSS_ASSET.out);
   if (check) {

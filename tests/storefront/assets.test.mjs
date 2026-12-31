@@ -9,6 +9,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import vm from "node:vm";
@@ -118,9 +119,13 @@ test("price visibility stays off by default and does not inject hide CSS", async
 test("price visibility hides guest prices in Liquid without waiting for JavaScript", async () => {
   const html = await renderedHtml("/products/widget", "priceVis=1&priceMode=logged_in&hideBuy=1");
   assert.match(html, /approvefy-price-visibility-css/);
+  assert.match(html, /price-visibility\.css/);
   assert.match(html, /approvefy-pv-restrict/);
+  assert.match(html, /approvefy-pv-cta-login/);
   assert.equal(priceVisScripts(html), 1);
   assert.match(html, /cta:\s*"login"/);
+  assert.match(priceVisCss(html), /::after/);
+  assert.match(priceVisCss(html), /Log in to see price/);
 });
 
 test("logged-in customers see prices in logged-in mode", async () => {
@@ -192,7 +197,14 @@ test("theme editor does not hide prices so merchants can still edit the theme", 
 
 function priceVisCss(html) {
   const match = html.match(/<style id="approvefy-price-visibility-css">([\s\S]*?)<\/style>/);
-  return match ? match[1] : "";
+  const inline = match ? match[1] : "";
+  const linked = html.includes("price-visibility.css")
+    ? fs.readFileSync(
+        path.join(root, "extensions/registration-form/assets/price-visibility.css"),
+        "utf8",
+      )
+    : "";
+  return `${linked}\n${inline}`;
 }
 
 test("Horizon cart unit prices and estimated totals hide without waiting for checkout settings", async () => {
@@ -202,8 +214,8 @@ test("Horizon cart unit prices and estimated totals hide without waiting for che
   assert.match(css, /cart-items__price/);
   assert.match(css, /cart-totals__total-value/);
   assert.match(html, /hidePurchaseButtons:\s*false/);
-  assert.doesNotMatch(css, /#checkout/);
-  assert.doesNotMatch(css, /cart__checkout-button/);
+  assert.doesNotMatch(html, /approvefy-pv-hide-buy/);
+  assert.match(css, /cart-items__price/);
   assert.doesNotMatch(html, /Liquid error/);
   assert.match(html, /__APPROVEFY_APP_EMBED_ENABLED/);
   const body = html.slice(html.search(/<body[^>]*>/i));
@@ -212,13 +224,13 @@ test("Horizon cart unit prices and estimated totals hide without waiting for che
 
 test("cart checkout stays visible unless Hide purchase buttons is on", async () => {
   const shown = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in");
-  assert.doesNotMatch(priceVisCss(shown), /#checkout/);
-  assert.doesNotMatch(priceVisCss(shown), /cart__checkout-button/);
-  assert.doesNotMatch(priceVisCss(shown), /button\[name="checkout"\]/);
+  assert.doesNotMatch(shown, /approvefy-pv-hide-buy/);
+  assert.match(shown, /hidePurchaseButtons:\s*false/);
 
   const hidden = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in&hideBuy=1");
   const css = priceVisCss(hidden);
   assert.match(hidden, /hidePurchaseButtons:\s*true/);
+  assert.match(hidden, /approvefy-pv-hide-buy/);
   assert.match(css, /#checkout/);
   assert.match(css, /cart__checkout-button/);
   assert.match(css, /button\[name="checkout"\]/);

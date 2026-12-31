@@ -63,6 +63,7 @@ const SHARED_LIQUID_FILES = [
   "snippets/approvefy-phone-dial.liquid",
   "snippets/approvefy-storefront-form-fields.liquid",
   "snippets/approvefy-storefront-form.liquid",
+  "snippets/approvefy-customer-status.liquid",
   "snippets/checkout-guard-early.liquid",
   "snippets/price-visibility-css-selector.liquid",
   "snippets/price-visibility-early.liquid",
@@ -79,6 +80,7 @@ const SHARED_ASSETS = [
   "assets/registration-form.css",
   "assets/guest-checkout-guard.css",
   "assets/header-register.css",
+  "assets/price-visibility.css",
 ];
 
 function applyPreviewResolver(source) {

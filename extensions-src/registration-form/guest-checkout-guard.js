@@ -198,7 +198,24 @@
       });
   }
 
+  function trustedLiquidCustomerLoggedIn() {
+    try {
+      var snap = window.__APPROVEFY_CUSTOMER_STATUS__;
+      if (snap && snap.loggedIn === true) return true;
+    } catch (eSnap) {
+      void eSnap;
+    }
+    return cfg.customerLoggedIn === true;
+  }
+
   function resolveCustomerLoggedIn() {
+    if (trustedLiquidCustomerLoggedIn()) {
+      var liquidId = resolveLoggedInShopifyCustomerId();
+      if (liquidId) syncLoggedInCustomerConfig(liquidId);
+      cfg.customerLoggedIn = true;
+      window.__REGISTRATION_FORM_CONFIG__ = cfg;
+      return true;
+    }
     var id = resolveLoggedInShopifyCustomerId();
     if (id) {
       syncLoggedInCustomerConfig(id);
@@ -2349,6 +2366,11 @@
   function customerIsPendingApproval() {
     if (!resolveCustomerLoggedIn()) return false;
     if (customerHasApprovedTag()) return false;
+    var registration = resolveTrustedRegistrationState();
+    if (registration === 'pending' || registration === 'processing') return true;
+    if (registration === 'unregistered' || registration === 'rejected' || registration === 'revoked') {
+      return false;
+    }
     if (cfg && cfg.loggedInCustomerHasPendingRegistration === true) return true;
     var tags = effectiveCustomerTags();
     if (!Array.isArray(tags)) return false;
@@ -2359,6 +2381,109 @@
       }
     }
     return false;
+  }
+
+  function resolveTrustedRegistrationState() {
+    if (!resolveCustomerLoggedIn()) return 'unknown';
+    var snap = null;
+    try {
+      snap = window.__APPROVEFY_CUSTOMER_STATUS__;
+    } catch (eSnap) {
+      snap = null;
+    }
+    var src = snap && snap.src != null ? String(snap.src).trim() : '';
+    var st = snap && snap.st != null ? String(snap.st).trim() : '';
+    if (src === 'approvefy' && st) {
+      if (st === 'approved' && snap.ok === true) return 'approved';
+      if (
+        st === 'unregistered' ||
+        st === 'pending' ||
+        st === 'processing' ||
+        st === 'rejected' ||
+        st === 'revoked'
+      ) {
+        return st;
+      }
+      return 'unknown';
+    }
+    return 'unknown';
+  }
+
+  function resolveCheckoutModalKind() {
+    if (!resolveCustomerLoggedIn()) return 'guest';
+    if (customerHasApprovedTag()) return 'none';
+    var registration = resolveTrustedRegistrationState();
+    if (registration === 'approved') return 'unknown';
+    if (registration === 'unregistered') return 'unregistered';
+    if (registration === 'pending' || registration === 'processing') return 'pending';
+    if (registration === 'rejected' || registration === 'revoked') return 'rejected';
+    if (customerIsPendingApproval()) return 'pending';
+    return 'unknown';
+  }
+
+  function checkoutModalCopy(kind) {
+    if (kind === 'unregistered') {
+      return {
+        title: translateGuard('checkout_modal_registration_title', 'Registration required'),
+        message: translateGuard(
+          'checkout_modal_registration_message',
+          'Complete your registration to request account approval.',
+        ),
+        primary: checkoutApprovalPopupRegisterLabelText(),
+        secondary: '',
+        action: 'register',
+      };
+    }
+    if (kind === 'pending') {
+      var pendingCustom = guardConfig && guardConfig.checkoutApprovalPopupPendingMessage;
+      var pendingBuiltin =
+        !pendingCustom ||
+        String(pendingCustom).trim() ===
+          'Your account is pending approval. You can check out once a merchant approves your registration.';
+      return {
+        title: translateGuard('checkout_modal_pending_title', 'Account approval pending'),
+        message: pendingBuiltin
+          ? translateGuard(
+              'checkout_modal_pending_message',
+              'Your application is being reviewed. You can place orders once your account is approved.',
+            )
+          : String(pendingCustom).trim(),
+        primary: translateGuard('checkout_modal_view_application', 'View application'),
+        secondary: '',
+        action: 'status',
+      };
+    }
+    if (kind === 'rejected') {
+      return {
+        title: translateGuard('checkout_modal_rejected_title', 'Account not approved'),
+        message: translateGuard(
+          'checkout_modal_rejected_message',
+          'Your account is not approved for purchasing.',
+        ),
+        primary: translateGuard('checkout_modal_view_status', 'View account status'),
+        secondary: '',
+        action: 'status',
+      };
+    }
+    if (kind === 'unknown') {
+      return {
+        title: translateGuard('checkout_modal_unknown_title', 'Account verification required'),
+        message: translateGuard(
+          'checkout_modal_unknown_message',
+          'Check your account status to continue.',
+        ),
+        primary: translateGuard('checkout_modal_check_status', 'Check account status'),
+        secondary: '',
+        action: 'status',
+      };
+    }
+    return {
+      title: checkoutApprovalPopupTitleText(),
+      message: loggedInBlockedAlertMessage(),
+      primary: checkoutApprovalPopupRegisterLabelText(),
+      secondary: checkoutApprovalPopupSignInLabelText(),
+      action: 'guest',
+    };
   }
 
   function checkoutGuardSettingOff() {
@@ -3019,8 +3144,13 @@
       return;
     }
 
-    var pending = customerIsPendingApproval();
-    var message = pending ? checkoutApprovalPopupPendingMessageText() : loggedInBlockedAlertMessage();
+    var kind = resolveCheckoutModalKind();
+    if (kind === 'none') {
+      window.__approvefyCheckoutInterceptInProgress = false;
+      return;
+    }
+    var copy = checkoutModalCopy(kind);
+    var message = copy.message;
 
     var overlay = document.createElement('div');
     overlay.id = CHECKOUT_BLOCK_MODAL_ID;
@@ -3029,6 +3159,7 @@
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-labelledby', 'approvefy-checkout-block-title');
     overlay.setAttribute('aria-describedby', 'approvefy-checkout-block-message');
+    overlay.setAttribute('data-approvefy-checkout-kind', kind);
 
     var panel = document.createElement('div');
     panel.className = 'approvefy-checkout-block-panel';
@@ -3045,7 +3176,7 @@
     var title = document.createElement('h2');
     title.id = 'approvefy-checkout-block-title';
     title.className = 'approvefy-checkout-block-title';
-    title.textContent = checkoutApprovalPopupTitleText();
+    title.textContent = copy.title;
 
     var msg = document.createElement('p');
     msg.id = 'approvefy-checkout-block-message';
@@ -3053,20 +3184,22 @@
     msg.textContent = message || '';
 
     var actions = document.createElement('div');
-    actions.className = 'approvefy-checkout-block-actions';
+    actions.className =
+      'approvefy-checkout-block-actions' +
+      (copy.secondary ? '' : ' approvefy-checkout-block-actions--single');
 
     var registerBtn = document.createElement('button');
     registerBtn.type = 'button';
     registerBtn.className = 'approvefy-checkout-block-btn approvefy-checkout-block-btn-primary';
-    registerBtn.textContent = checkoutApprovalPopupRegisterLabelText();
+    registerBtn.textContent = copy.primary;
     registerBtn.setAttribute('data-approvefy-checkout-register', '1');
 
     var signInBtn = null;
-    if (!pending) {
+    if (kind === 'guest' && copy.secondary) {
       signInBtn = document.createElement('button');
       signInBtn.type = 'button';
       signInBtn.className = 'approvefy-checkout-block-btn approvefy-checkout-block-btn-secondary';
-      signInBtn.textContent = checkoutApprovalPopupSignInLabelText();
+      signInBtn.textContent = copy.secondary;
       signInBtn.setAttribute('data-approvefy-checkout-signin', '1');
       signInBtn.setAttribute('data-approvefy-intentional-login', '1');
     }
@@ -3077,6 +3210,10 @@
 
     function handleRegister() {
       removeCheckoutBlockedModal();
+      if (copy.action === 'status') {
+        go(dest);
+        return;
+      }
       go(withAuthTabQuery(dest, 'register'));
     }
 

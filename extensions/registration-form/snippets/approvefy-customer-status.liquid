@@ -1,0 +1,23 @@
+{% doc %}Trusted customer-status snapshot.{% enddoc %}{% liquid
+assign l = false
+if customer
+assign l = true
+endif
+assign b = false
+if customer and customer.b2b?
+assign b = true
+endif
+assign src = ''
+assign st = ''
+assign ok = false
+if customer and customer.metafields['$app:approvefy'] != blank and customer.metafields['$app:approvefy'].price_access != blank
+assign a = customer.metafields['$app:approvefy'].price_access.value | default: customer.metafields['$app:approvefy'].price_access
+if a != blank
+assign src = a.src | default: '' | strip
+assign st = a.st | default: '' | strip
+if a.ok == true or a.ok == 'true'
+assign ok = true
+endif
+endif
+endif
+%}<script>window.__APPROVEFY_CUSTOMER_STATUS__={loggedIn:{% if l %}true{% else %}false{% endif %},b2b:{% if b %}true{% else %}false{% endif %},src:{{ src | json }},st:{{ st | json }},ok:{% if ok %}true{% else %}false{% endif %}};</script>

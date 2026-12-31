@@ -14,4 +14,4 @@ endif
 assign approvefy_redirect_url = block.settings.guest_checkout_redirect_url | default: '' | strip
 assign approvefy_popup_message = block.settings.checkout_blocked_message | default: ''
 assign approvefy_approved_tag = block.settings.approved_tag | default: '' | strip
-%} {% render 'checkout-guard-early', guest_flag: approvefy_guest_flag, logged_in_flag: approvefy_logged_in_flag, redirect_url: approvefy_redirect_url, popup_message: approvefy_popup_message, approved_tag: approvefy_approved_tag %} {% render 'price-visibility-early' %} {% render 'registration-form-embed', block: block, load_registration_form: approvefy_load_form, from_app_embed: true, entry_redirect: approvefy_entry_redirect %}
+%} {% render 'approvefy-customer-status' %} {% render 'checkout-guard-early', guest_flag: approvefy_guest_flag, logged_in_flag: approvefy_logged_in_flag, redirect_url: approvefy_redirect_url, popup_message: approvefy_popup_message, approved_tag: approvefy_approved_tag %} {% render 'price-visibility-early' %} {% render 'registration-form-embed', block: block, load_registration_form: approvefy_load_form, from_app_embed: true, entry_redirect: approvefy_entry_redirect %}
