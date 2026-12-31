@@ -340,3 +340,111 @@ test("deleting and replacing an option mints a new identity", () => {
   assert.equal(textSync[0].id, "keepid0001");
   assert.notEqual(textSync[1].id, "oldid00002");
 });
+
+test("intentional empty English translations survive load, save, reset, and storefront render", () => {
+  const scoped = "f_emptyen_submit";
+  const stored = {
+    en: {
+      submit: "",
+      first_name: "Given name",
+      [scoped]: "",
+    },
+    fr: { submit: "" },
+  };
+
+  const loaded = resolver.repairEnglishPackInMemory(stored, {
+    defaultLanguage: "en",
+    catalogEn,
+  });
+  assert.equal(loaded.changed, false);
+  assert.equal(loaded.formTranslations.en.submit, "");
+  assert.equal(loaded.formTranslations.en[scoped], "");
+  assert.equal(loaded.formTranslations.en.first_name, "Given name");
+
+  const hydrated = admin.hydrateMerchantTranslationState(loaded.formTranslations, ["en", "fr"]);
+  assert.equal(hydrated.en.submit, "");
+  assert.equal(hydrated.en[scoped], "");
+  assert.equal(
+    admin.classifyTranslationKey({
+      key: "submit",
+      lang: "en",
+      sourceLang: "en",
+      merchantPack: hydrated.en,
+      inheritedValue: catalogEn.submit,
+      sourceText: catalogEn.submit,
+    }),
+    "intentionally_empty",
+  );
+
+  const saved = admin.sanitizeMerchantTranslationPacks(
+    admin.mergeTranslationDocuments(stored, hydrated),
+  );
+  assert.equal(saved.en.submit, "");
+  assert.equal(saved.en[scoped], "");
+  assert.equal(saved.en.first_name, "Given name");
+
+  const afterSaveLoad = resolver.repairEnglishPackInMemory(saved, {
+    defaultLanguage: "en",
+    catalogEn,
+  });
+  const resolvedEn = resolver.resolveLanguagePack({
+    formTranslations: afterSaveLoad.formTranslations,
+    lang: "en",
+    sourceLang: "en",
+    catalogEn,
+    catalogByLang,
+    formId: "emptyen",
+  });
+  assert.equal(resolvedEn.submit, "");
+  assert.notEqual(resolvedEn.first_name, catalogEn.first_name);
+  assert.equal(resolvedEn.first_name, "Given name");
+
+  const built = snapshot.buildPublicStorefrontFormSnapshot({
+    revision: "r-empty-en",
+    formId: "emptyen",
+    formType: "wholesale",
+    heading: "Join",
+    description: "Desc",
+    submitButtonText: "Submit",
+    headingKey: "create_your_account",
+    descriptionKey: "form_description",
+    submitBuiltin: true,
+    fields: [{ type: "email", label: "Email", required: true, enabled: true, translationKey: "email" }],
+    appearanceMode: "custom",
+    appearanceCss: "",
+    defaultLanguage: "en",
+    languages: ["en"],
+    formTranslations: afterSaveLoad.formTranslations,
+    catalogByLang,
+    catalogEn,
+    messages: { pendingTitle: "", pendingMessage: "", successMessage: "" },
+    showAuthTabs: true,
+  });
+  assert.equal("error" in built, false);
+  assert.equal(built.snapshot.translations.en.submit, "");
+  assert.equal(built.snapshot.translations.en.storefront_submit, "");
+
+  const resetPack = admin.mergeResetDraftIntoPack(hydrated.en, { submit: "" });
+  assert.equal(Object.prototype.hasOwnProperty.call(resetPack, "submit"), false);
+  assert.equal(resetPack[scoped], "");
+  const afterReset = resolver.resolveLanguagePack({
+    formTranslations: { en: resetPack },
+    lang: "en",
+    sourceLang: "en",
+    catalogEn,
+    catalogByLang,
+    formId: "emptyen",
+  });
+  assert.equal(afterReset.submit, "");
+  const afterFormReset = resolver.resolveLanguagePack({
+    formTranslations: {
+      en: admin.mergeResetDraftIntoPack(resetPack, { [scoped]: "" }),
+    },
+    lang: "en",
+    sourceLang: "en",
+    catalogEn,
+    catalogByLang,
+    formId: "emptyen",
+  });
+  assert.equal(afterFormReset.submit, catalogEn.submit);
+});

@@ -52,18 +52,16 @@ test("manual translations identical to English or source are respected", () => {
   assert.match(resolver, /Explicit merchant values always win/);
 });
 
-test("repairEnglishPackInMemory does not replace legitimate English overrides", () => {
-  function repair(enBlock) {
-    const next = { ...enBlock };
-    for (const [k, v] of Object.entries(next)) {
-      if (!String(v || "").trim()) delete next[k];
-    }
-    return next;
-  }
-  assert.equal(repair({ first_name: "Given name" }).first_name, "Given name");
-  const src = read("app/lib/translation-resolver.ts");
-  assert.match(src, /Legitimate merchant overrides are never replaced/);
-  assert.doesNotMatch(src, /enBlock\[k\] = builtinEn/);
+test("repairEnglishPackInMemory does not replace legitimate English overrides", async () => {
+  const { loadTsModule } = await import("../lib/load-ts.mjs");
+  const { repairEnglishPackInMemory } = await loadTsModule("app/lib/translation-resolver.ts");
+  const repaired = repairEnglishPackInMemory(
+    { en: { first_name: "Given name", submit: "" } },
+    { defaultLanguage: "en", catalogEn: { first_name: "First Name", submit: "Submit" } },
+  );
+  assert.equal(repaired.changed, false);
+  assert.equal(repaired.formTranslations.en.first_name, "Given name");
+  assert.equal(repaired.formTranslations.en.submit, "");
 });
 
 test("two forms keep independent built-in field translations", () => {

@@ -118,7 +118,8 @@ function applyFormScopedMerchantOverlay(
 }
 
 /**
- * In-memory cleanup of empty English values only.
+ * Settings-load English pack repair.
+ * Explicit empty English overrides are intentional and must survive load.
  * Legitimate merchant overrides are never replaced by catalog copy.
  */
 export function repairEnglishPackInMemory(
@@ -129,22 +130,7 @@ export function repairEnglishPackInMemory(
   },
 ): { formTranslations: TranslationPacks; changed: boolean } {
   void opts;
-  const enBlock = { ...(formTranslations.en || {}) };
-
-  let changed = false;
-  for (const [k, v] of Object.entries(enBlock)) {
-    const val = trimStr(v);
-    if (!val) {
-      delete enBlock[k];
-      changed = true;
-    }
-  }
-
-  if (!changed) return { formTranslations, changed: false };
-  return {
-    formTranslations: { ...formTranslations, en: enBlock },
-    changed: true,
-  };
+  return { formTranslations, changed: false };
 }
 
 /** Built-in defaults for reset of a language tab (catalog only). */
