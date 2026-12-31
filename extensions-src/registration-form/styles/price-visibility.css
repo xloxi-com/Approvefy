@@ -127,38 +127,43 @@ html.approvefy-pv-restrict :is(.price-item,.price__container,.price__regular,.pr
   display: none !important;
 }
 
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal) {
   font-size: 0 !important;
   line-height: 1.4 !important;
   color: transparent !important;
-  min-height: 1.25em;
+  min-height: 1.225rem;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price) > * {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal) > *:not(.approvefy-price-cta) {
   display: none !important;
 }
 html.approvefy-pv-restrict :is(product-price,.cart-item__price-wrapper,.cart-items__price) :is(.price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
   display: none !important;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
-  content: var(--approvefy-pv-copy);
-  display: inline-block;
-  visibility: visible !important;
-  font: inherit;
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after,
+html.approvefy-pv-restrict .approvefy-price-cta {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: inherit;
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: inherit;
+  vertical-align: baseline;
+  text-underline-offset: 0.15em;
+}
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
+  content: var(--approvefy-pv-copy);
+  visibility: visible !important;
   color: var(--approvefy-pv-link);
   text-decoration: underline;
-  text-underline-offset: 0.15em;
 }
 html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after {
   content: var(--approvefy-pv-summary);
-  display: inline-block;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.4;
   color: var(--approvefy-pv-link);
   text-decoration: underline;
 }
@@ -167,33 +172,26 @@ html.approvefy-pv-restrict .approvefy-pv-replaced::after {
   content: none !important;
   display: none !important;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
   text-decoration: none;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
   color: var(--approvefy-pv-pending-color);
 }
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
   color: var(--approvefy-pv-rejected-color);
 }
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price,.xfc-unit-price,.xloxi-pricing-table,.xc-goal)::after {
   color: var(--approvefy-pv-neutral);
 }
 
 html.approvefy-pv-restrict .approvefy-price-cta {
   display: inline-flex !important;
-  align-items: center;
-  margin: 0.15em 0;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: inherit;
-  letter-spacing: inherit;
-  text-underline-offset: 0.15em;
+  color: var(--approvefy-pv-link) !important;
 }
 html.approvefy-pv-restrict a.approvefy-price-cta--login,
 html.approvefy-pv-restrict a.approvefy-price-cta--register {
@@ -220,8 +218,8 @@ html.approvefy-pv-restrict .approvefy-price-cta--rejected {
 }
 html.approvefy-pv-restrict .approvefy-price-cta--b2b,
 html.approvefy-pv-restrict .approvefy-price-cta--unavailable {
-  color: var(--approvefy-pv-neutral);
-  text-decoration: none;
+  color: var(--approvefy-pv-neutral) !important;
+  text-decoration: none !important;
 }
 html.approvefy-pv-restrict .approvefy-pv-summary-row {
   display: flex;

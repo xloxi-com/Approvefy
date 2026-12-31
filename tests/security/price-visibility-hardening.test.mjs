@@ -415,7 +415,9 @@ test("product cards collapse hidden prices and keep one full login CTA", () => {
     "/pages/customer-registration?tab=login&return_to=%2Fcart",
   );
   assert.equal(ctaAncestorHidden(cta), false);
-  assert.match(host.className, /approvefy-pv-off/);
+  assert.equal(cta.parentNode, host);
+  assert.doesNotMatch(host.className, /approvefy-pv-off/);
+  assert.match(host.className, /approvefy-pv-replaced/);
 });
 
 test("overlapping custom selectors do not create duplicate CTAs", () => {
@@ -443,7 +445,8 @@ test("invalid custom selectors do not disable built-in protection", () => {
     ],
   );
   assert.equal(document.querySelectorAll(".approvefy-price-cta").length, 1);
-  assert.match(document.querySelector(".price").className, /approvefy-pv-off/);
+  assert.equal(document.querySelector(".price").querySelector(".approvefy-price-cta").textContent, "Log in to see price");
+  assert.doesNotMatch(document.querySelector(".price").className, /approvefy-pv-off/);
 });
 
 test("broad wrappers with quantity controls are not treated as price hosts", () => {
@@ -483,7 +486,7 @@ test("cart drawer unit prices and summary totals get compact replacements", () =
   );
   const row = document.querySelector(".cart-items__table-row");
   const summary = document.querySelector(".cart-totals__total-value");
-  const summaryCta = summary.previousElementSibling;
+  const summaryCta = summary.querySelector(".approvefy-price-cta");
   assert.equal(row.querySelectorAll(".approvefy-price-cta").length, 1);
   assert.equal(row.querySelector(".approvefy-price-cta").textContent, "Log in to see price");
   assert.equal(summaryCta.textContent, "View price");
@@ -491,7 +494,8 @@ test("cart drawer unit prices and summary totals get compact replacements", () =
     summaryCta.getAttribute("href"),
     "/pages/customer-registration?tab=login&return_to=%2Fcart",
   );
-  assert.match(summary.className, /approvefy-pv-off/);
+  assert.doesNotMatch(summary.className, /approvefy-pv-off/);
+  assert.match(summary.className, /approvefy-pv-replaced/);
   assert.match(document.querySelector(".cart-totals").className, /approvefy-pv-summary-row/);
   document.dispatchEvent({ type: "cart:update" });
   document.dispatchEvent({ type: "cart:update" });
@@ -510,7 +514,7 @@ test("French cart summary uses the short localized CTA", () => {
     "fr",
   );
   const value = document.querySelector(".totals__total-value");
-  assert.equal(value.previousElementSibling.textContent, "Voir le prix");
+  assert.equal(value.querySelector(".approvefy-price-cta").textContent, "Voir le prix");
   assert.equal(document.querySelector(".totals__total").textContent, "Total estimé");
 });
 
@@ -591,7 +595,7 @@ function ctaAncestorHidden(cta) {
   return false;
 }
 
-test("product page CTA stays visible outside collapsed price wrappers", () => {
+test("product page CTA stays visible inside the original price host", () => {
   const { document } = boot(guestCfg, (doc) => [
     h(doc, "div", { class: "product__info-container" }, [
       h(doc, "div", { class: "price-block" }, [
@@ -603,11 +607,13 @@ test("product page CTA stays visible outside collapsed price wrappers", () => {
     ]),
   ]);
   const cta = document.querySelector(".approvefy-price-cta");
+  const host = document.querySelector(".price");
   assert.ok(cta);
   assert.equal(cta.textContent, "Log in to see price");
+  assert.equal(cta.parentNode, host);
   assert.equal(ctaAncestorHidden(cta), false);
-  assert.match(document.querySelector(".price").className, /approvefy-pv-off/);
-  assert.match(document.querySelector(".price-block").className, /approvefy-pv-off/);
+  assert.doesNotMatch(host.className, /approvefy-pv-off/);
+  assert.doesNotMatch(document.querySelector(".price-block").className, /approvefy-pv-off/);
   assert.equal(document.querySelector(".product__info-container").querySelector("input").getAttribute("name"), "quantity");
 });
 

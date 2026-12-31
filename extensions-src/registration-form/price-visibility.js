@@ -409,7 +409,6 @@
               : kind === 'unavailable'
                 ? cfg.unavailableMessage
                 : cfg.loginText;
-    if (!builtinCopy(kind === 'restricted' ? 'rejected' : kind, cfgKey)) return String(cfgKey).trim();
     if (summary) {
       if (kind === 'register') return loc.viewRegister;
       if (kind === 'pending') return loc.viewPending;
@@ -418,6 +417,7 @@
       if (kind === 'unavailable') return loc.viewUnavailable;
       return loc.view;
     }
+    if (!builtinCopy(kind === 'restricted' ? 'rejected' : kind, cfgKey)) return String(cfgKey).trim();
     if (kind === 'register') return loc.register;
     if (kind === 'pending') return loc.pending;
     if (kind === 'rejected' || kind === 'restricted') return loc.rejected;
@@ -529,43 +529,13 @@
     return matchesAny(el, SUMMARY_SEL);
   }
 
-  function onlyPriceContent(el) {
-    if (!el || !el.childNodes) return false;
-    if (matchesAny(el, CARD_SELS)) return false;
-    var kids = el.childNodes;
-    var saw = false;
-    for (var i = 0; i < kids.length; i++) {
-      var node = kids[i];
-      if (!node) continue;
-      if (node.nodeType === 3) {
-        if (String(node.textContent || '').replace(/^\s+|\s+$/g, '')) return false;
-        continue;
-      }
-      if (node.nodeType !== 1) continue;
-      if (matchesAny(node, CARD_SELS)) return false;
-      if (isCta(node) || classHas(node, 'approvefy-pv-off') || isPriceHost(node) || onlyPriceContent(node)) {
-        saw = true;
-        continue;
-      }
+  function hostHasCta(el) {
+    if (!el || !el.querySelector) return false;
+    try {
+      return !!el.querySelector('.approvefy-price-cta');
+    } catch (eCta) {
       return false;
     }
-    return saw;
-  }
-
-  function visibleInsertPoint(anchor) {
-    var point = anchor;
-    var parent = anchor && anchor.parentNode;
-    var hops = 0;
-    while (parent && parent.nodeType === 1 && hops < 4) {
-      if (parent === document.body || parent === document.documentElement) break;
-      if (matchesAny(parent, CARD_SELS) || hostHasControls(parent)) break;
-      if (classHas(parent, 'xm-price-row') || classHas(parent, 'price-row')) break;
-      if (!onlyPriceContent(parent)) break;
-      point = parent;
-      parent = parent.parentNode;
-      hops += 1;
-    }
-    return point;
   }
 
   function ctaNode(summary) {
@@ -644,31 +614,27 @@
       removeNode(keep);
       return null;
     }
-    var point = visibleInsertPoint(anchor);
+    if (!anchor || !anchor.appendChild) {
+      removeNode(keep);
+      return null;
+    }
     if (keep) {
       keep = syncCta(keep, desired) || keep;
-      if (point && point.parentNode) {
-        var alreadyPlaced = keep.parentNode === point.parentNode;
-        if (alreadyPlaced) {
-          var sib = keep.nextSibling;
-          while (sib && sib.nodeType === 3) sib = sib.nextSibling;
-          alreadyPlaced = sib === point;
-        }
-        if (!alreadyPlaced) point.parentNode.insertBefore(keep, point);
-      }
+      if (keep.parentNode !== anchor) anchor.appendChild(keep);
       return keep;
     }
-    if (point && point.parentNode) point.parentNode.insertBefore(desired, point);
+    anchor.appendChild(desired);
     return desired;
   }
 
   function collapseHost(host) {
-    if (!host || hostHasControls(host) || isCta(host)) return;
+    if (!host || hostHasControls(host) || isCta(host) || hostHasCta(host)) return;
     addClass(host, 'approvefy-pv-off');
   }
 
   function onlyResidue(el) {
     if (!el || !el.childNodes) return false;
+    if (hostHasCta(el)) return false;
     var kids = el.childNodes;
     var saw = false;
     for (var i = 0; i < kids.length; i++) {
@@ -707,7 +673,7 @@
         }
         break;
       }
-      if (!onlyResidue(p)) break;
+      if (!onlyResidue(p) || hostHasCta(p)) break;
       addClass(p, 'approvefy-pv-off');
       p = p.parentNode;
       hops += 1;
@@ -721,7 +687,7 @@
     var style = document.createElement('style');
     style.setAttribute('id', 'approvefy-pv-summary-css');
     style.textContent =
-      'html.approvefy-pv-restrict .approvefy-price-cta{display:inline-flex!important;align-items:center;margin:.15em 0;font:inherit;font-weight:600;line-height:inherit}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta{display:inline-flex!important;align-items:center;box-sizing:border-box;margin:0;padding:0;border:0;font-family:inherit;font-size:.875rem;font-weight:600;line-height:1.4}' +
       'html.approvefy-pv-restrict a.approvefy-price-cta--login,html.approvefy-pv-restrict a.approvefy-price-cta--register{color:var(--color-link,#2B3791)!important;text-decoration:underline!important}' +
       'html.approvefy-pv-restrict .approvefy-price-cta--pending{color:#A66B08!important;text-decoration:none!important;font-weight:600}' +
       'html.approvefy-pv-restrict .approvefy-price-cta--rejected{color:#B42318!important;text-decoration:none!important;font-weight:600}' +
@@ -753,7 +719,7 @@
     var cardHosts = collectHosts(card);
     var anchor = cardHosts.length ? cardHosts[0] : fallbackHost;
     var summary = isSummaryHost(anchor);
-    var placed = ensureCta(listCtas(card).concat(nearbyCtas(visibleInsertPoint(anchor))), anchor, summary);
+    var placed = ensureCta(listCtas(card).concat(nearbyCtas(anchor)), anchor, summary);
     for (var i = 0; i < cardHosts.length; i++) {
       if (placed) addClass(cardHosts[i], 'approvefy-pv-replaced');
       collapseHost(cardHosts[i]);
@@ -790,8 +756,7 @@
         decorateCard(card, host);
       } else {
         var summary = isSummaryHost(host);
-        var point = visibleInsertPoint(host);
-        var placed = ensureCta(nearbyCtas(point).concat(nearbyCtas(host)), host, summary);
+        var placed = ensureCta(nearbyCtas(host), host, summary);
         if (placed) addClass(host, 'approvefy-pv-replaced');
         collapseHost(host);
         collapseEmptyAncestors(host);

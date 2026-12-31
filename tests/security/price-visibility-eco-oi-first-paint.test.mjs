@@ -18,9 +18,11 @@ const fixture = read("tests/fixtures/eco-oi-xloxi-product-price.html");
 const liquidSrc = read("extensions/registration-form/snippets/price-visibility-early.liquid");
 const css = read("extensions/registration-form/assets/price-visibility.css");
 const js = read("extensions-src/registration-form/price-visibility.js");
-const liveHtml = fs.existsSync(path.join(root, "tmp/eco-oi-product.html"))
-  ? read("tmp/eco-oi-product.html")
-  : "";
+const liveHtml = fs.existsSync(path.join(root, "tmp/eco-oi-product-citron.html"))
+  ? read("tmp/eco-oi-product-citron.html")
+  : fs.existsSync(path.join(root, "tmp/eco-oi-product.html"))
+    ? read("tmp/eco-oi-product.html")
+    : "";
 const status = await loadTsModule("app/lib/customer-status.ts");
 const policy = await loadTsModule("app/lib/price-visibility.ts");
 
@@ -342,11 +344,15 @@ test("live ECO-OI markup uses Xloxi price hosts and approvefy-174 hid those host
     assert.match(liveHtml, /Shopify\.theme = \{"name":"ECO-OI\\\/main"/);
     assert.match(liveHtml, /"schema_name":"Horizon"/);
     assert.match(liveHtml, /<div class="xfc-price">/);
-    assert.match(liveHtml, /html\.approvefy-pv-restrict \.xfc-price\{display:none !important;\}/);
+    assert.match(liveHtml, /<div class="xm-price-row"/);
+    assert.match(liveHtml, /approvefy-pv-cta-login/);
+    assert.match(liveHtml, /--approvefy-pv-copy:"Log in to see price"/);
     assert.match(liveHtml, /themeName:""/);
     assert.match(liveHtml, /adapter:"generic"/);
     assert.match(liveHtml, /#Xmp-template--32216939364616__main_product_xloxi_LEDffG a\{color:inherit;text-decoration:none\}/);
     assert.match(liveHtml, /\.xm-price-row\{padding:14px 0;border-block:1px solid #edf0f4/);
+    assert.match(liveHtml, /\.xfc-price\{display:flex;align-items:baseline;gap:10px;font-size:32px;font-weight:700/);
+    assert.doesNotMatch(liveHtml, /html\.approvefy-pv-restrict \.xfc-price\{display:none !important;\}/);
   }
 });
 
@@ -431,6 +437,35 @@ test("CTA colour, weight, and underline beat theme anchor resets", () => {
   assert.match(js, /text-decoration:underline!important/);
 });
 
+test("first-paint and hydrated CTA layout contracts use identical metrics", async () => {
+  const html = await renderPrice(null);
+  const style = inlineCss(html);
+  for (const token of [
+    "display:inline-flex",
+    "margin:0",
+    "font-size:.875rem",
+    "font-weight:600",
+    "min-height:1.225rem",
+    ">:not(.approvefy-price-cta)",
+  ]) {
+    assert.match(style, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  assert.match(css, /display: inline-flex/);
+  assert.match(css, /align-items: center/);
+  assert.match(css, /margin: 0;/);
+  assert.match(css, /padding: 0;/);
+  assert.match(css, /border: 0;/);
+  assert.match(css, /font-family: inherit/);
+  assert.match(css, /font-size: 0.875rem/);
+  assert.match(css, /line-height: 1.4/);
+  assert.match(css, /min-height: 1.225rem/);
+  assert.match(css, /> \*:not\(\.approvefy-price-cta\)/);
+  assert.doesNotMatch(css, /margin: 0\.15em 0/);
+  assert.doesNotMatch(js, /visibleInsertPoint/);
+  assert.match(js, /anchor\.appendChild/);
+  assert.match(liquidSrc, /pv_lock_copy/);
+});
+
 test("hydration inserts one register CTA and keeps purchase controls", () => {
   const { document } = boot(registerCfg);
   const row = document.querySelector(".xm-price-row");
@@ -440,11 +475,17 @@ test("hydration inserts one register CTA and keeps purchase controls", () => {
   assert.equal(row.querySelectorAll(".approvefy-price-cta").length, 1);
   assert.equal(ctas[0].textContent, "Apply for wholesale access");
   assert.match(ctas[0].getAttribute("href"), /tab=register/);
+  assert.equal(ctas[0].parentNode, document.querySelector(".xfc-price"));
+  assert.equal(document.querySelector(".xfc-price").className.includes("approvefy-pv-off"), false);
   assert.equal(document.querySelector(".xm-unit-choice").textContent, "Pack");
   assert.equal(document.querySelector("[name='add']").textContent, "Add to cart");
   assert.equal(document.querySelector("[name='quantity']").getAttribute("value"), "1");
   assert.ok(document.querySelector("shopify-accelerated-checkout"));
   assert.equal(document.querySelector(".xfc-card").querySelectorAll(".approvefy-price-cta").length, 1);
+  assert.equal(
+    document.querySelector(".xfc-card").querySelector(".xfc-price").querySelector(".approvefy-price-cta").parentNode.className.includes("xfc-price"),
+    true,
+  );
   assert.equal(document.querySelector(".xfc-price").className.includes("approvefy-pv-replaced"), true);
 });
 

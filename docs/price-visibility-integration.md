@@ -17,7 +17,7 @@ Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
 
 Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Liquid `theme.name` can be a merchant label such as `ECO-OI/main`, so a Horizon schema theme may still start as a generic adapter. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Those custom price hosts stay visible and receive the first-paint replacement; Approvefy does not `display:none` them. Approvefy does not edit merchant theme files.
 
-App embed JavaScript cannot rewrite arbitrary theme markup. Liquid evaluates trusted customer eligibility and emits critical CSS in the app embed before first paint. Built-in hosts and merchant custom price selectors stay visible as replacement slots: original amounts are hidden, and the status message is painted on that visible host. JavaScript then hydrates the slot into one semantic status link or message and removes the first-paint copy only after that CTA exists. Custom selectors must not `display:none` the replacement host. Client-side hiding is storefront UX, not confidential pricing.
+App embed JavaScript cannot rewrite arbitrary theme markup. Liquid evaluates trusted customer eligibility and emits critical CSS in the app embed before first paint. Built-in hosts and merchant custom price selectors stay visible as replacement slots: original amounts are hidden, and the status message is painted on that visible host. JavaScript then hydrates the same host with one semantic status link or message, using the same typography and box metrics as the first-paint copy, and removes the first-paint copy only after that CTA exists. Custom selectors must not `display:none` the replacement host. Client-side hiding is storefront UX, not confidential pricing.
 
 ## Merchant setup
 
@@ -41,7 +41,7 @@ Approved access requires both Approvefy registration provenance and the verified
 
 If approval or revocation synchronization fails, storefront access fails closed for missing or unverified state. Missing `$app:approvefy.price_access` is treated as unresolved, not as an unregistered customer. Logged-in unregistered customers receive the registration CTA only after Approvefy writes `st=unregistered`. Revocation is not instant when Shopify metafield sync fails. A previously approved customer metafield can remain visible until the revoked state is written successfully.
 
-Replacement messages are inserted outside collapsed price wrappers so empty-wrapper cleanup cannot hide the CTA. First-paint CSS replacements are hydrated in place rather than waiting for the registration bundle or `/config`.
+Replacement messages stay inside the existing price host so empty-wrapper cleanup cannot hide the CTA. First-paint CSS replacements are hydrated in place rather than waiting for the registration bundle or `/config`.
 
 ## Remaining limitations
 

@@ -251,7 +251,8 @@ test("storefront helper never fetches product prices or polls", () => {
   assert.match(src, /shopify:section:load/);
   assert.match(src, /return_to/);
   assert.match(src, /tab: 'login'|tab=login|tab:'login'/);
-  assert.match(src, /visibleInsertPoint/);
+  assert.match(src, /hostHasCta/);
+  assert.match(src, /appendChild/);
   assert.match(src, /hasPriceAncestor/);
   assert.match(src, /product-card/);
   assert.match(src, /ADAPTERS/);
