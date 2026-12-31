@@ -333,5 +333,10 @@ export async function loadSettingsLanguageSection(input: {
 }
 
 export async function loadSettingsEmailSection(shop: string) {
-  return { smtpSettings: await getSmtpSettings(shop) };
+  const { getEmailDeliveryPublicStatus } = await import("./email-delivery.server");
+  const [smtpSettings, emailDelivery] = await Promise.all([
+    getSmtpSettings(shop),
+    getEmailDeliveryPublicStatus(shop),
+  ]);
+  return { smtpSettings, emailDelivery };
 }

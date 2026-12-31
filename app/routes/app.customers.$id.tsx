@@ -1085,7 +1085,12 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           (formData.get("firstName") as string)?.trim() || currentRegistration.firstName?.trim() || "Customer";
         getShopNameAndEmail(admin, shop)
           .then(({ shopName, shopEmail }) =>
-            sendRejectionEmail(shop, toEmail, { shopName, shopEmail, customerFirstName })
+            sendRejectionEmail(shop, toEmail, {
+              shopName,
+              shopEmail,
+              customerFirstName,
+              eventKey: `rejection:${currentRegistration.registrationId || id}`,
+            })
           )
           .catch((err) => console.error("[Deny] Email send failed:", err));
       }
@@ -1105,6 +1110,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
               shopEmail,
               customerFirstName,
               activationUrl: approvalActivationUrl ?? undefined,
+              eventKey: `approval:${currentRegistration.registrationId || id}`,
             });
             const customerGid =
               approvedShopifyCustomerId || currentRegistration.customerId || "";

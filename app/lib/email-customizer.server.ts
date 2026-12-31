@@ -12,7 +12,7 @@ import { resolveEmailBodyMode } from "./email-v2/full-html";
 import { isComplexEmailHtml, sanitizeMerchantHtml } from "./email-v2/sanitize";
 import { sanitizeFullEmailHtml } from "./email-v2/sanitize-full-email";
 import { subjectHasHeaderInjection } from "./email-v2/variables";
-import { getSmtpRowForSend, sendMailViaSmtp } from "./smtp.server";
+import { getEmailDeliveryPublicStatus, sendShopTransactionalEmail } from "./email-delivery.server";
 import { checkRateLimit, isOutboundEmailDisabled } from "./security.server";
 import { withEmailSendTimeout } from "./email-timeout.server";
 import { shopKey, invalidateCache } from "./cache.server";
@@ -74,21 +74,21 @@ export async function loadEmailCustomizerContext(
   shop: string,
   kind: EmailKind,
 ) {
-  const [row, template, brand, smtpRow] = await Promise.all([
+  const [row, template, brand, delivery] = await Promise.all([
     prisma.appSettings.findUnique({
       where: { shop },
       select: { customerApprovalSettings: true, updatedAt: true },
     }),
     getEmailTemplateBySlug(shop, kind),
     fetchStoreBrandSnapshot(admin, shop),
-    getSmtpRowForSend(shop),
+    getEmailDeliveryPublicStatus(shop),
   ]);
   const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
   return {
     cas,
     template,
     brand,
-    smtpConfigured: Boolean(smtpRow?.host && smtpRow?.fromEmail),
+    smtpConfigured: delivery.canSendTest,
     updatedAt: row?.updatedAt?.toISOString() ?? null,
     kind,
   };
@@ -312,9 +312,14 @@ export async function sendCustomizerTestEmail(
     };
   }
 
-  const smtpRow = await getSmtpRowForSend(shop);
-  if (!smtpRow) {
-    return { ok: false, error: "Configure SMTP in Settings before sending a test email." };
+  const delivery = await getEmailDeliveryPublicStatus(shop);
+  if (!delivery.canSendTest) {
+    return {
+      ok: false,
+      error: delivery.usageLimited
+        ? "Approvefy Email sending limit reached."
+        : "Configure email delivery in Settings before sending a test email.",
+    };
   }
 
   const template = await getEmailTemplateBySlug(shop, kind);
@@ -331,12 +336,13 @@ export async function sendCustomizerTestEmail(
   );
 
   const result = await withEmailSendTimeout(
-    sendMailViaSmtp(shop, {
+    sendShopTransactionalEmail(shop, {
       to: toEmail,
       subject: `[Test] ${payload.subject}`,
       html: payload.html,
       text: payload.text,
-      smtpRow,
+      replyTo: brand.contactEmail,
+      shopName: brand.shopName,
     }),
   );
 

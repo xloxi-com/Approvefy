@@ -27,6 +27,15 @@ import {
 } from "../lib/plan-limits";
 import { applyPlanLanguageLimitsForShop } from "../lib/plan-language-limits.server";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
+import {
+    parseEmailDeliveryProvider,
+    type EmailDeliveryProvider,
+} from "../lib/email-delivery-routing";
+import {
+    upsertEmailDeliveryProvider,
+    type EmailDeliveryPublicStatus,
+} from "../lib/email-delivery.server";
+import { getEmailDeliveryUiStrings } from "../lib/email-delivery-ui-i18n";
 import { assertSafePublicSmtpHost } from "../lib/security.server";
 import {
     getEmailTemplatesBySlugs,
@@ -2476,6 +2485,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const smtpPassword = (formData.get("smtpPassword") as string) || "";
     const smtpFromEmail = (formData.get("smtpFromEmail") as string)?.trim() ?? "";
     const smtpFromName = (formData.get("smtpFromName") as string)?.trim() ?? "";
+    const emailProvider = parseEmailDeliveryProvider(formData.get("emailProvider"));
 
     // Infer Gmail SMTP when From email is Gmail but host was not filled (so save is not skipped)
     if (smtpFromEmail && /@gmail\.com$/i.test(smtpFromEmail) && !smtpHost) {
@@ -2593,6 +2603,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     fromEmail: smtpFromEmail,
                     fromName: smtpFromName || undefined,
                 });
+            }
+            if (!smtpDeferred && emailProvider) {
+                if (emailProvider === "smtp") {
+                    const smtpReady = Boolean((await getSmtpSettings(shop))?.host && (await getSmtpSettings(shop))?.fromEmail);
+                    if (!smtpReady) {
+                        return { error: "Custom SMTP is selected but the server details are incomplete." };
+                    }
+                }
+                await upsertEmailDeliveryProvider(shop, emailProvider);
             }
             // Store subject + body in email_template so loader can read last-saved template and infer preset if needed
             await upsertRejectionTemplate(shop, {
@@ -2868,6 +2887,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         rid?: string;
         tf?: string;
         smtpSettings?: SettingsPageLoaderData["smtpSettings"];
+        emailDelivery?: EmailDeliveryPublicStatus;
         checkoutProtection?: CheckoutProtectionUiData;
         registrationPageDestination?: RegistrationPageDestinationUi;
         destinationWarning?: string | null;
@@ -2931,6 +2951,13 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [smtpPassword, setSmtpPassword] = useState("");
     const [smtpFromEmail, setSmtpFromEmail] = useState(initialSmtpSettings?.fromEmail ?? "");
     const [smtpFromName, setSmtpFromName] = useState(initialSmtpSettings?.fromName ?? "");
+    const [emailProvider, setEmailProvider] = useState<EmailDeliveryProvider>(
+        initialSmtpSettings?.host && initialSmtpSettings?.fromEmail ? "smtp" : "approvefy",
+    );
+    const [emailDelivery, setEmailDelivery] = useState<EmailDeliveryPublicStatus | null>(null);
+    const [savedEmailProvider, setSavedEmailProvider] = useState<EmailDeliveryProvider>(
+        initialSmtpSettings?.host && initialSmtpSettings?.fromEmail ? "smtp" : "approvefy",
+    );
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
     const hydrated = useHydrated();
@@ -3410,6 +3437,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             // so hasUnsavedChanges does not stay true. (Skip when only translations were saved — user may still be editing SMTP.)
             if (!data.translationsSaved) {
                 setSmtpPassword("");
+                setSavedEmailProvider(emailProvider);
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only on actionData so Reset doesn't overwrite baseline
@@ -3450,6 +3478,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if ((smtpFromEmail || "").trim() !== (initialSmtp.fromEmail || "").trim()) return true;
         if ((smtpFromName || "").trim() !== (initialSmtp.fromName || "").trim()) return true;
         if ((smtpPassword || "").trim() !== "") return true;
+        if (emailProvider !== savedEmailProvider) return true;
         return false;
     // baselineVersion: re-run after save so we read updated lastSavedBaselineRef
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3465,6 +3494,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpFromEmail,
         smtpFromName,
         smtpPassword,
+        emailProvider,
+        savedEmailProvider,
         initialApprovalForCompare,
         defaultLanguage,
         languageOptions,
@@ -3492,6 +3523,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             setSmtpPassword("");
             setSmtpFromEmail(base.smtp.fromEmail);
             setSmtpFromName(base.smtp.fromName);
+            setEmailProvider(savedEmailProvider);
             setLastSavedAtDisplay(base.appSettingsUpdatedAt);
         } else {
             setCustomerApprovalSettings(initialApprovalForCompare);
@@ -3508,6 +3540,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 setSmtpFromEmail(initialSmtpSettings.fromEmail ?? "");
                 setSmtpFromName(initialSmtpSettings.fromName ?? "");
             }
+            setEmailProvider(savedEmailProvider);
             setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
         }
         discardedAutoTranslateRef.current = true;
@@ -3526,6 +3559,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         buildTranslationsFromLoader,
         initialSmtpSettings,
         initialAppSettingsUpdatedAt,
+        savedEmailProvider,
     ]);
 
     const handleSave = useCallback(async () => {
@@ -3548,6 +3582,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             formData.set("smtpPassword", smtpPassword);
             formData.set("smtpFromEmail", smtpFromEmail);
             formData.set("smtpFromName", smtpFromName);
+            formData.set("emailProvider", emailProvider);
         }
         enabledCodes.forEach((code) => formData.append("languageEnabled[]", code));
         customLanguages.filter((l) => enabledCodes.has(l.code)).forEach((l) => {
@@ -3573,6 +3608,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpSecure,
         smtpUser,
         smtpLoaded,
+        emailProvider,
         submit,
         translations,
         lastSavedAtDisplay,
@@ -3670,6 +3706,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             const smtp = payload.smtpSettings ?? null;
             setInitialSmtpSettings(smtp);
             setSmtpLoaded(true);
+            if (payload.emailDelivery) {
+                setEmailDelivery(payload.emailDelivery);
+            }
             if (!hasUnsavedChangesRef.current) {
                 setSmtpHost(smtp?.host ?? "");
                 setSmtpPort(String(smtp?.port ?? 587));
@@ -3677,6 +3716,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 setSmtpUser(smtp?.user ?? "");
                 setSmtpFromEmail(smtp?.fromEmail ?? "");
                 setSmtpFromName(smtp?.fromName ?? "");
+                const nextProvider = payload.emailDelivery?.provider
+                    ?? (smtp?.host && smtp?.fromEmail ? "smtp" : "approvefy");
+                setEmailProvider(nextProvider);
+                setSavedEmailProvider(nextProvider);
             }
         }
         if (payload.part === "checkout" && payload.checkoutProtection) {
@@ -3916,6 +3959,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     );
     const storeUi = useMemo(() => getSettingsStoreUiStrings(adminUiLanguage), [adminUiLanguage]);
     const navUi = useMemo(() => getSettingsNavUiStrings(adminUiLanguage), [adminUiLanguage]);
+    const emailDeliveryUi = useMemo(() => getEmailDeliveryUiStrings(adminUiLanguage), [adminUiLanguage]);
 
     useEffect(() => {
         // Don't clobber "Last saved" from a stale loader revalidation after a successful save.
@@ -4376,9 +4420,55 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 ) : (
                                     <fieldset disabled={planSmtpLocked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
                                         <s-stack gap="base">
-                                            <s-paragraph color="subdued">
-                                                Connect your email server to send approval and rejection emails.
-                                            </s-paragraph>
+                                            <s-choice-list
+                                                label={emailDeliveryUi.deliveryMethodLabel}
+                                                name="emailProvider"
+                                                values={[emailProvider]}
+                                                onChange={(e) => {
+                                                    const selected = Array.from((e.currentTarget.values ?? []) as string[])[0];
+                                                    setEmailProvider(selected === "smtp" ? "smtp" : "approvefy");
+                                                }}
+                                            >
+                                                <s-choice value="approvefy">
+                                                    {emailDeliveryUi.approvefyEmail}
+                                                    <s-text slot="details">
+                                                        {emailDeliveryUi.approvefyEmailDefault}. {emailDeliveryUi.approvefyEmailHelp}
+                                                    </s-text>
+                                                </s-choice>
+                                                <s-choice value="smtp">
+                                                    {emailDeliveryUi.customSmtp}
+                                                    <s-text slot="details">{emailDeliveryUi.customSmtpHelp}</s-text>
+                                                </s-choice>
+                                            </s-choice-list>
+                                            {emailProvider === "approvefy" ? (
+                                                <s-stack gap="small">
+                                                    <s-stack direction="inline" gap="small" alignItems="center">
+                                                        <s-badge tone={emailDelivery?.resendEnabled && emailDelivery?.resendConfigured && !emailDelivery?.usageLimited ? "success" : undefined}>
+                                                            {emailDelivery?.usageLimited
+                                                                ? emailDeliveryUi.statusLimitReached
+                                                                : emailDelivery?.resendEnabled && emailDelivery?.resendConfigured
+                                                                  ? emailDeliveryUi.statusReady
+                                                                  : emailDelivery?.resendEnabled
+                                                                    ? emailDeliveryUi.statusResendUnavailable
+                                                                    : emailDeliveryUi.statusResendDisabled}
+                                                        </s-badge>
+                                                    </s-stack>
+                                                    <s-paragraph color="subdued">
+                                                        {emailDeliveryUi.defaultSenderLabel}: {(initialStoreName || "Store").trim()} &lt;{emailDelivery?.defaultFromEmail || "notifications@approvefy.xloxi.com"}&gt;
+                                                    </s-paragraph>
+                                                    <s-paragraph color="subdued">{emailDeliveryUi.replyToNote}</s-paragraph>
+                                                    {smtpHost && smtpFromEmail ? (
+                                                        <s-paragraph color="subdued">{emailDeliveryUi.savedSmtpPreserved}</s-paragraph>
+                                                    ) : null}
+                                                </s-stack>
+                                            ) : (
+                                                <>
+                                            <s-paragraph color="subdued">{emailDeliveryUi.customSmtpHelp}</s-paragraph>
+                                            {emailDelivery?.smtpConfigured ? (
+                                                <s-badge tone="success">{emailDeliveryUi.statusSmtpActive}</s-badge>
+                                            ) : (
+                                                <s-banner tone="warning">{emailDeliveryUi.statusSmtpIncomplete}</s-banner>
+                                            )}
                                             <SmtpSetupNotice />
                                             <s-stack direction="inline" gap="small" alignItems="center">
                                                 <s-button
@@ -4463,6 +4553,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     onInput={(e) => setSmtpPassword(e.currentTarget.value)}
                                                 />
                                             </s-grid>
+                                                </>
+                                            )}
                                         </s-stack>
                                     </fieldset>
                                 )}

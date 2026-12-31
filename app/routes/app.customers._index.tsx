@@ -635,6 +635,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 shopEmail,
                 customerFirstName: recipient.firstName ?? undefined,
                 activationUrl: activationUrl ?? undefined,
+                eventKey: `approval:${id.startsWith("db-") ? id.slice(3) : id}`,
               });
               if (!emailed.sent && approveRes.shopifyCustomerId) {
                 await inviteClassicCustomerIfNotEnabled(
@@ -686,7 +687,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           getCustomerNotificationRecipient(admin, shopForEmail, id)
             .then((recipient) => {
               if (!recipient.email) return;
-              return sendRejectionEmail(shopForEmail, recipient.email, { shopName, shopEmail });
+              return sendRejectionEmail(shopForEmail, recipient.email, {
+                shopName,
+                shopEmail,
+                eventKey: `rejection:${id.startsWith("db-") ? id.slice(3) : id}`,
+              });
             })
             .catch((err) => console.error("[Deny] Email send failed:", err));
         }

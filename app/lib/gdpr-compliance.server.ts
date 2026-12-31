@@ -473,9 +473,18 @@ export async function processComplianceWebhook(
       const settings = await client.appSettings.deleteMany({ where: { shop } });
       const b2b = await client.b2BSettings.deleteMany({ where: { shop } });
       const smtp = await client.smtpSettings.deleteMany({ where: { shop } });
+      const emailDelivery = client.emailDeliverySettings
+        ? await client.emailDeliverySettings.deleteMany({ where: { shop } })
+        : { count: 0 };
+      const emailEvents = client.emailSendEvent
+        ? await client.emailSendEvent.deleteMany({ where: { shop } })
+        : { count: 0 };
+      const emailUsage = client.emailUsageCounter
+        ? await client.emailUsageCounter.deleteMany({ where: { shop, scope: "shop" } })
+        : { count: 0 };
       const tpl = await client.emailTemplate.deleteMany({ where: { shop } });
       const sess = await client.session.deleteMany({ where: { shop } });
-      return { flowCount, fileMeta, audit, reg, form, settings, b2b, smtp, tpl, sess };
+      return { flowCount, fileMeta, audit, reg, form, settings, b2b, smtp, emailDelivery, emailEvents, emailUsage, tpl, sess };
     });
     delFlowOutbox = shopErase.flowCount;
     const delFileMeta = shopErase.fileMeta;

@@ -293,6 +293,47 @@ model SmtpSettings {
   @@index([shop])
 }
 
+/// Merchant email delivery preference. Missing row keeps legacy SMTP inference.
+model EmailDeliverySettings {
+  shop      String   @id
+  /// approvefy | smtp
+  provider  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Durable per-shop send ledger for idempotency. Stores no message body or secrets.
+model EmailSendEvent {
+  id                String   @id @default(cuid())
+  shop              String
+  eventKey          String
+  provider          String
+  /// in_progress | accepted | failed | suppressed | limited
+  status            String
+  providerMessageId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([shop, eventKey], map: "EmailSendEvent_shop_eventKey_key")
+  @@index([shop, createdAt(sort: Desc)], map: "EmailSendEvent_shop_createdAt_desc_idx")
+}
+
+/// Atomic Resend usage counters. shop is the merchant domain, or __approvefy_resend__ for the shared account.
+model EmailUsageCounter {
+  id        String   @id @default(cuid())
+  /// shop | global
+  scope     String
+  shop      String
+  /// UTC day YYYY-MM-DD or UTC month YYYY-MM
+  period    String
+  count     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([scope, shop, period], map: "EmailUsageCounter_scope_shop_period_key")
+  @@index([shop, period], map: "EmailUsageCounter_shop_period_idx")
+}
+
 model EmailTemplate {
   id        String   @id @default(cuid())
   shop      String

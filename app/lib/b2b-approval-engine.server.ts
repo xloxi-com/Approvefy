@@ -98,6 +98,7 @@ export interface NotificationAdapter {
     shopEmail: string;
     activationUrl?: string | null;
     locale?: string | null;
+    eventKey?: string | null;
   }) => Promise<{ sent: boolean; reason?: string }>;
   sendRejection: (params: {
     shop: string;
@@ -106,25 +107,28 @@ export interface NotificationAdapter {
     shopName: string;
     shopEmail: string;
     locale?: string | null;
+    eventKey?: string | null;
   }) => Promise<{ sent: boolean; reason?: string }>;
 }
 
 const DEFAULT_NOTIFICATION_ADAPTER: NotificationAdapter = {
-  async sendApproval({ shop, email, firstName, shopName, shopEmail, activationUrl, locale }) {
+  async sendApproval({ shop, email, firstName, shopName, shopEmail, activationUrl, locale, eventKey }) {
     return sendApprovalEmail(shop, email, {
       shopName,
       shopEmail,
       customerFirstName: firstName || "Customer",
       activationUrl: activationUrl ?? undefined,
       locale: locale ?? undefined,
+      eventKey: eventKey ?? undefined,
     });
   },
-  async sendRejection({ shop, email, firstName, shopName, shopEmail, locale }) {
+  async sendRejection({ shop, email, firstName, shopName, shopEmail, locale, eventKey }) {
     return sendRejectionEmail(shop, email, {
       shopName,
       shopEmail,
       customerFirstName: firstName || "Customer",
       locale: locale ?? undefined,
+      eventKey: eventKey ?? undefined,
     });
   },
 };
@@ -1162,6 +1166,9 @@ export async function dispatchRegistrationNotification(
             shopEmail,
             activationUrl,
             locale: registrationLanguage || null,
+            eventKey: input.isManualResend
+              ? `approval:${input.registrationId}:manual:${input.operationId}`
+              : `approval:${input.registrationId}`,
           })
         : await adapter.sendRejection({
             shop,
@@ -1170,6 +1177,9 @@ export async function dispatchRegistrationNotification(
             shopName,
             shopEmail,
             locale: registrationLanguage || null,
+            eventKey: input.isManualResend
+              ? `rejection:${input.registrationId}:manual:${input.operationId}`
+              : `rejection:${input.registrationId}`,
           });
   } catch (err) {
     result = {

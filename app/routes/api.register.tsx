@@ -2318,6 +2318,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             shopEmail,
                             customerFirstName: firstName?.trim() || "Customer",
                             activationUrl: activationUrl ?? undefined,
+                            eventKey: `approval:${registration.id}`,
                         });
                         if (!emailed.sent && classicCustomerAccounts) {
                             const approvedRow = await prisma.registration.findUnique({
