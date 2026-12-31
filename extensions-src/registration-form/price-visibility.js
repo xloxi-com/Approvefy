@@ -797,6 +797,28 @@
     pendingRecords = [];
   }
 
+  // The existing signed config/guard request can correct an older Liquid status.
+  // Never reveal a price or alter native checkout eligibility from this event.
+  function reconcileCustomerMessage(event) {
+    var previous = cfg.cta;
+    if (['register', 'pending', 'rejected', 'unavailable'].indexOf(previous) === -1) return;
+    var state = event && event.detail && event.detail.state;
+    var next = 'unavailable';
+    if (state === 'authenticated_unregistered') next = 'register';
+    else if (state === 'registration_pending' || state === 'manual_review_required' || state === 'approval_processing' || state === 'revocation_incomplete') next = 'pending';
+    else if (state === 'rejected') next = 'rejected';
+    else if (state === 'approved_wholesale' || state === 'approved_b2b_verified') return; // Fresh Liquid required to show native prices.
+    if (next === previous) return;
+    cfg.cta = next;
+    var root = document.documentElement;
+    root.classList.remove('approvefy-pv-cta-' + previous);
+    root.classList.add('approvefy-pv-cta-' + next);
+    root.style.setProperty('--approvefy-pv-copy', JSON.stringify(messageFor(next, false)), 'important');
+    root.style.setProperty('--approvefy-pv-summary', JSON.stringify(messageFor(next, true)), 'important');
+    run();
+  }
+  document.addEventListener('approvefy:customer-experience', reconcileCustomerMessage);
+
   startObserver();
   run();
   window.addEventListener('pagehide', teardown);
@@ -806,3 +828,4 @@
     if (restore) run();
   });
 })();
+
