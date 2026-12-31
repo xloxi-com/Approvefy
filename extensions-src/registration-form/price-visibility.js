@@ -131,10 +131,9 @@
 
   var BUILTIN = {
     login: ['Log in to see price', 'Login to see price'],
-    register: ['Register to see price', 'Apply for wholesale access'],
+    register: ['Register to see price'],
     pending: [
       'Pending account approval',
-      'Approval pending',
       'Your registration is pending approval. Prices will appear after your account is approved.'
     ],
     rejected: ['Account not approved', 'Access restricted'],
@@ -181,7 +180,9 @@
         '.cart-totals__total-value',
         '.cart-totals__original-value',
         '.cart-discounts__value',
-        '.compare-at-price'
+        '.compare-at-price',
+        '.xfc-price',
+        '.xcg-price'
       ],
       card: [
         'product-card',
@@ -189,7 +190,8 @@
         '.resource-card',
         'product-component',
         'product-card-link',
-        '.cart-items__table-row'
+        '.cart-items__table-row',
+        '.xfc-card'
       ]
     },
     trade: {
@@ -227,7 +229,9 @@
         '.cart__total-value',
         '.cart-discounts__value',
         '.unit-price',
-        '.compare-at-price'
+        '.compare-at-price',
+        '.xfc-price',
+        '.xcg-price'
       ],
       card: [
         'product-card',
@@ -235,7 +239,8 @@
         '.resource-card',
         '.card-wrapper',
         '.cart-item',
-        '.cart-items__table-row'
+        '.cart-items__table-row',
+        '.xfc-card'
       ]
     }
   };
@@ -271,6 +276,13 @@
     var named = String(cfg.adapter || '').toLowerCase();
     if (ADAPTERS[named] && named !== 'generic') return named;
     var theme = String(cfg.themeName || '').toLowerCase();
+    try {
+      if (!theme && window.Shopify && window.Shopify.theme) {
+        theme = String(window.Shopify.theme.schema_name || window.Shopify.theme.name || '').toLowerCase();
+      }
+    } catch (eTheme) {
+      theme = theme;
+    }
     if (theme.indexOf('horizon') !== -1) return 'horizon';
     if (theme.indexOf('dawn') !== -1) return 'dawn';
     if (theme.indexOf('trade') !== -1) return 'trade';
@@ -547,6 +559,7 @@
     while (parent && parent.nodeType === 1 && hops < 4) {
       if (parent === document.body || parent === document.documentElement) break;
       if (matchesAny(parent, CARD_SELS) || hostHasControls(parent)) break;
+      if (classHas(parent, 'xm-price-row') || classHas(parent, 'price-row')) break;
       if (!onlyPriceContent(parent)) break;
       point = parent;
       parent = parent.parentNode;
@@ -709,9 +722,9 @@
     style.setAttribute('id', 'approvefy-pv-summary-css');
     style.textContent =
       'html.approvefy-pv-restrict .approvefy-price-cta{display:inline-flex!important;align-items:center;margin:.15em 0;font:inherit;font-weight:600;line-height:inherit}' +
-      'html.approvefy-pv-restrict a.approvefy-price-cta--login,html.approvefy-pv-restrict a.approvefy-price-cta--register{color:var(--color-link,#2B3791);text-decoration:underline}' +
-      'html.approvefy-pv-restrict .approvefy-price-cta--pending{color:#A66B08;text-decoration:none}' +
-      'html.approvefy-pv-restrict .approvefy-price-cta--rejected{color:#B42318;text-decoration:none}' +
+      'html.approvefy-pv-restrict a.approvefy-price-cta--login,html.approvefy-pv-restrict a.approvefy-price-cta--register{color:var(--color-link,#2B3791)!important;text-decoration:underline!important}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--pending{color:#A66B08!important;text-decoration:none!important;font-weight:600}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--rejected{color:#B42318!important;text-decoration:none!important;font-weight:600}' +
       'html.approvefy-pv-restrict .approvefy-price-cta--b2b,html.approvefy-pv-restrict .approvefy-price-cta--unavailable{text-decoration:none}' +
       'html.approvefy-pv-restrict a.approvefy-price-cta:focus-visible{outline:2px solid currentColor;outline-offset:2px}' +
       'html.approvefy-pv-restrict .approvefy-pv-summary-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}' +
@@ -740,8 +753,9 @@
     var cardHosts = collectHosts(card);
     var anchor = cardHosts.length ? cardHosts[0] : fallbackHost;
     var summary = isSummaryHost(anchor);
-    ensureCta(listCtas(card).concat(nearbyCtas(visibleInsertPoint(anchor))), anchor, summary);
+    var placed = ensureCta(listCtas(card).concat(nearbyCtas(visibleInsertPoint(anchor))), anchor, summary);
     for (var i = 0; i < cardHosts.length; i++) {
+      if (placed) addClass(cardHosts[i], 'approvefy-pv-replaced');
       collapseHost(cardHosts[i]);
       collapseEmptyAncestors(cardHosts[i]);
     }
@@ -777,7 +791,8 @@
       } else {
         var summary = isSummaryHost(host);
         var point = visibleInsertPoint(host);
-        ensureCta(nearbyCtas(point).concat(nearbyCtas(host)), host, summary);
+        var placed = ensureCta(nearbyCtas(point).concat(nearbyCtas(host)), host, summary);
+        if (placed) addClass(host, 'approvefy-pv-replaced');
         collapseHost(host);
         collapseEmptyAncestors(host);
       }

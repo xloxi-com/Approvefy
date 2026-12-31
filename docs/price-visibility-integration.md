@@ -13,10 +13,11 @@ Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
 - Dawn
 - Horizon
 - Trade
+- Xloxi price hosts such as `.xfc-price` when those selectors are present in the built-in list or saved as merchant custom price selectors
 
-Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Approvefy does not edit merchant theme files.
+Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Liquid `theme.name` can be a merchant label such as `ECO-OI/main`, so a Horizon schema theme may still start as a generic adapter. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Those custom price hosts stay visible and receive the first-paint replacement; Approvefy does not `display:none` them. Approvefy does not edit merchant theme files.
 
-App embed JavaScript cannot rewrite arbitrary theme markup. For Dawn, Horizon, Trade, and other built-in price hosts, Liquid evaluates trusted customer eligibility and `price-visibility.css` hides the original amount while painting the replacement message on the first supported paint. JavaScript then hydrates that slot into one semantic status link or message. Generic themes and merchant custom selectors stay hidden until the helper discovers the price host. Client-side hiding is storefront UX, not confidential pricing.
+App embed JavaScript cannot rewrite arbitrary theme markup. Liquid evaluates trusted customer eligibility and emits critical CSS in the app embed before first paint. Built-in hosts and merchant custom price selectors stay visible as replacement slots: original amounts are hidden, and the status message is painted on that visible host. JavaScript then hydrates the slot into one semantic status link or message and removes the first-paint copy only after that CTA exists. Custom selectors must not `display:none` the replacement host. Client-side hiding is storefront UX, not confidential pricing.
 
 ## Merchant setup
 

@@ -127,19 +127,19 @@ html.approvefy-pv-restrict :is(.price-item,.price__container,.price__regular,.pr
   display: none !important;
 }
 
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price]) {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
   font-size: 0 !important;
   line-height: 1.4 !important;
   color: transparent !important;
   min-height: 1.25em;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price]) > * {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price) > * {
   display: none !important;
 }
-html.approvefy-pv-restrict :is(product-price,.cart-item__price-wrapper,.cart-items__price) :is(.price,[data-product-price],[data-price]) {
+html.approvefy-pv-restrict :is(product-price,.cart-item__price-wrapper,.cart-items__price) :is(.price,[data-product-price],[data-price],.xfc-price,.xcg-price) {
   display: none !important;
 }
-html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
   content: var(--approvefy-pv-copy);
   display: inline-block;
   visibility: visible !important;
@@ -163,24 +163,24 @@ html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.car
   text-decoration: underline;
 }
 html.approvefy-pv-restrict :is(.price,product-price,.product-price,.cart-item__price-wrapper) :is(.price,product-price)::after,
-html.approvefy-pv-hydrated :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-restrict .approvefy-pv-replaced::after {
   content: none !important;
   display: none !important;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after,
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after,
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
   text-decoration: none;
 }
-html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-cta-pending :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
   color: var(--approvefy-pv-pending-color);
 }
-html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-cta-rejected :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
   color: var(--approvefy-pv-rejected-color);
 }
-html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after,
-html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price])::after {
+html.approvefy-pv-cta-b2b :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after,
+html.approvefy-pv-cta-unavailable :is(.price,product-price,.product-price,.cart-item__price-wrapper,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.predictive-search__item-price,.cart-items__price,[data-product-price],[data-price],.xfc-price,.xcg-price)::after {
   color: var(--approvefy-pv-neutral);
 }
 
@@ -197,11 +197,13 @@ html.approvefy-pv-restrict .approvefy-price-cta {
 }
 html.approvefy-pv-restrict a.approvefy-price-cta--login,
 html.approvefy-pv-restrict a.approvefy-price-cta--register {
-  color: var(--approvefy-pv-link);
-  text-decoration: underline;
+  color: var(--approvefy-pv-link) !important;
+  text-decoration: underline !important;
+  text-underline-offset: 0.15em;
 }
 html.approvefy-pv-restrict a.approvefy-price-cta--login:hover,
 html.approvefy-pv-restrict a.approvefy-price-cta--register:hover {
+  text-decoration: underline !important;
   text-decoration-thickness: 2px;
 }
 html.approvefy-pv-restrict a.approvefy-price-cta:focus-visible {
@@ -209,12 +211,12 @@ html.approvefy-pv-restrict a.approvefy-price-cta:focus-visible {
   outline-offset: 2px;
 }
 html.approvefy-pv-restrict .approvefy-price-cta--pending {
-  color: var(--approvefy-pv-pending-color);
-  text-decoration: none;
+  color: var(--approvefy-pv-pending-color) !important;
+  text-decoration: none !important;
 }
 html.approvefy-pv-restrict .approvefy-price-cta--rejected {
-  color: var(--approvefy-pv-rejected-color);
-  text-decoration: none;
+  color: var(--approvefy-pv-rejected-color) !important;
+  text-decoration: none !important;
 }
 html.approvefy-pv-restrict .approvefy-price-cta--b2b,
 html.approvefy-pv-restrict .approvefy-price-cta--unavailable {
