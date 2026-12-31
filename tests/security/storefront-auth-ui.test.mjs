@@ -107,6 +107,8 @@ describe("Storefront auth panel UI", () => {
     const block = src.slice(start, src.indexOf("const formHTML", start));
     assert.match(block, /<div class="custom-form-field">/);
     assert.match(block, /<label for="approvefy-login-email">/);
+    const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form.liquid");
+    assert.match(liquid, /<label for="approvefy-login-email\{\{ id_sfx \}\}">/);
     assert.match(block, /aria-describedby="approvefy-login-error"/);
     assert.match(block, /id="approvefy-login-error" class="custom-field-error" role="alert" hidden/);
     assert.ok(!/form-input|form-label|form-group/.test(block), "theme-styled generic classes must not return");

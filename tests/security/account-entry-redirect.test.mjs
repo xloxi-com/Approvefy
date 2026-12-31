@@ -85,21 +85,21 @@ test("guest on the native register page is sent to the synced destination before
   const nav = runScript(await render());
   assert.deepEqual({ stopped: nav.stopped, replaced: nav.replaced, assigned: nav.assigned }, {
     stopped: true,
-    replaced: "/pages/customer-registration",
+    replaced: "/pages/customer-registration?tab=register",
     assigned: null,
   });
   assert.ok(Number(nav.storedAt) > 0, "records the redirect time for loop protection");
   // App-owned metafield (production path) behaves the same as the shop metafield fallback.
-  assert.equal(runScript(await render({ appOwned: true })).replaced, "/pages/customer-registration");
+  assert.equal(runScript(await render({ appOwned: true })).replaced, "/pages/customer-registration?tab=register");
 });
 
 test("locale prefixes and custom destinations follow routes.root_url like the runtime guard", async () => {
-  assert.equal(runScript(await render({ rootUrl: "/fr" })).replaced, "/fr/pages/customer-registration");
-  assert.equal(runScript(await render({ rootUrl: "/en-ca/" })).replaced, "/en-ca/pages/customer-registration");
+  assert.equal(runScript(await render({ rootUrl: "/fr" })).replaced, "/fr/pages/customer-registration?tab=register");
+  assert.equal(runScript(await render({ rootUrl: "/en-ca/" })).replaced, "/en-ca/pages/customer-registration?tab=register");
   const wholesale = { ...GUARD, guestCheckoutRedirectUrl: "/pages/wholesale?ref=register" };
-  assert.equal(runScript(await render({ guard: wholesale })).replaced, "/pages/wholesale?ref=register");
+  assert.equal(runScript(await render({ guard: wholesale })).replaced, "/pages/wholesale?ref=register&tab=register");
   const collection = { ...GUARD, guestCheckoutRedirectUrl: "/collections/trade" };
-  assert.equal(runScript(await render({ guard: collection, rootUrl: "/de" })).replaced, "/de/collections/trade");
+  assert.equal(runScript(await render({ guard: collection, rootUrl: "/de" })).replaced, "/de/collections/trade?tab=register");
 });
 
 test("no early redirect outside the confirmed guest register case", async () => {
@@ -152,9 +152,9 @@ test("a redirect that bounces straight back renders the page instead of looping"
   const bounced = runScript(html, { recentRedirectAt: Date.now() - 500 });
   assert.deepEqual([bounced.stopped, bounced.replaced], [false, null]);
   const later = runScript(html, { recentRedirectAt: Date.now() - 60_000 });
-  assert.equal(later.replaced, "/pages/customer-registration");
+  assert.equal(later.replaced, "/pages/customer-registration?tab=register");
   // Storage blocked (privacy modes): still redirects; the runtime guard remains the fallback.
-  assert.equal(runScript(html, { storageThrows: true }).replaced, "/pages/customer-registration");
+  assert.equal(runScript(html, { storageThrows: true }).replaced, "/pages/customer-registration?tab=register");
 });
 
 test("app embed renders the redirect first and drops only the config preload hint when it fires", () => {

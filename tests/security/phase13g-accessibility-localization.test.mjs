@@ -105,8 +105,8 @@ test("4. Merchant field label overrides are preserved over catalog defaults", as
   });
   // Merchant override wins.
   assert.equal(pack.email, "Courriel professionnel");
-  // Identical-to-EN merchant value is ignored so catalog locale string remains.
-  assert.equal(pack.company, "Nom de l'entreprise");
+  // Explicit merchant values win even when they match the English source copy.
+  assert.equal(pack.company, "Company Name");
 });
 
 test("5. Form Builder chrome packs complete for all core locales", async () => {

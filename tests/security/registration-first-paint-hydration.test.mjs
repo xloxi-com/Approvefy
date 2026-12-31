@@ -113,13 +113,13 @@ function computedDisplay(css, ctx) {
 
 function guestFixture(liquid) {
   const start = liquid.indexOf("data-afy-reg");
-  const registerOpen = liquid.indexOf('id="approvefy-panel-register"');
+  const registerOpen = liquid.indexOf('id="approvefy-panel-register');
   const formMarker = liquid.indexOf("data-approvefy-liquid-form");
   return {
     hasIntentScript: start >= 0 && start < registerOpen,
-    registerHidden: /id="approvefy-panel-register"[^>]*\bhidden\b/.test(liquid),
+    registerHidden: /id="approvefy-panel-register(?:\{\{ id_sfx \}\})?"[^>]*\bhidden\b/.test(liquid),
     formInsideRegister: registerOpen >= 0 && formMarker > registerOpen,
-    loginBeforeRegister: liquid.indexOf('id="approvefy-panel-login"') < registerOpen,
+    loginBeforeRegister: liquid.indexOf('id="approvefy-panel-login') < registerOpen,
   };
 }
 

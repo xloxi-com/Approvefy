@@ -12,7 +12,11 @@ import {
   applyFormChromePresentationToPack,
   applyFormFieldPresentationToPack,
 } from "./field-presentation";
-import { applyTranslationKeyAliases, formScopedTranslationKey } from "./translation-keys";
+import {
+  applyTranslationKeyAliases,
+  formScopedCatalogIdentity,
+  formScopedTranslationKey,
+} from "./translation-keys";
 import { readPersistedFormOptions } from "./translation-option-identity";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
@@ -131,6 +135,21 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
 
 const SECRET_KEY_RE =
   /password|secret|token|smtp|credential|apikey|api_key|authorization|private|encryption|supabase|database|access_token|refresh_token|bearer/i;
+
+/** Public Classic password labels and policy markers. Form IDs may contain "password". */
+function isPublicSnapshotKey(key: string): boolean {
+  const keyLower = key.toLowerCase();
+  if (keyLower === "password" || keyLower === "collectregistrationpassword") return true;
+  const identity = (formScopedCatalogIdentity(key) || key).toLowerCase();
+  if (
+    identity === "password" ||
+    identity === "password_help" ||
+    identity === "password_placeholder"
+  ) {
+    return true;
+  }
+  return !SECRET_KEY_RE.test(identity);
+}
 
 export type PublicStorefrontField = {
   type: string;
@@ -451,7 +470,7 @@ function pickPublicTranslations(
   const keys = new Set<string>([...PUBLIC_STOREFRONT_UI_KEYS, ...fieldKeys]);
   for (const key of keys) {
     // The Password label is public copy; every other secret-like key stays out.
-    if (SECRET_KEY_RE.test(key) && key !== "password") continue;
+    if (!isPublicSnapshotKey(key)) continue;
     if (Object.prototype.hasOwnProperty.call(resolved, key)) {
       out[key] = str(resolved[key], 500);
       continue;
@@ -704,13 +723,8 @@ export function assertSnapshotHasNoSecrets(snapshot: PublicStorefrontFormSnapsho
       return;
     }
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      const keyLower = k.toLowerCase();
-      if (
-        SECRET_KEY_RE.test(k) &&
-        keyLower !== "password" &&
-        keyLower !== "collectregistrationpassword"
-      ) {
-        // type:"password" and collectRegistrationPassword are public policy markers; no value stored.
+      if (!isPublicSnapshotKey(k)) {
+        // Password field type and collectRegistrationPassword stay public policy markers.
         hits.push(`${path}.${k}`);
       }
       walk(v, `${path}.${k}`);

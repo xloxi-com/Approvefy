@@ -557,11 +557,14 @@ const savedFields = (password = {}) => [
 
 test("restored fields keep saved visibility, requirement, order, and translations", async () => {
   const { buildPublicStorefrontFormSnapshot, assertSnapshotHasNoSecrets } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
+  const translations = await loadTsModule("app/lib/translations.server.ts", { keepServerModules: ["translations.server"] });
   const build = (fields, collect = true) =>
     buildPublicStorefrontFormSnapshot({
       revision: "1", formId: "f", formType: "wholesale", heading: "H", description: "D", submitButtonText: "Submit",
       fields, appearanceMode: "custom", appearanceCss: "", defaultLanguage: "fr", languages: ["fr", "en"],
       formTranslations: { fr: { password: "Votre mot de passe", smtpPassword: "leak" } },
+      catalogEn: translations.DEFAULT_TRANSLATIONS_EN,
+      catalogByLang: translations.DEFAULT_TRANSLATIONS_BY_LANG,
       messages: { pendingTitle: "", pendingMessage: "", successMessage: "" }, showAuthTabs: false,
       collectRegistrationPassword: collect, accountVersion: "classic",
     }).snapshot;

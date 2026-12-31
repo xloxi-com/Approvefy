@@ -78,7 +78,7 @@ describe("auth tab navigation", () => {
     const css = read(CSS);
     assert.match(liquid, /data-afy-reg/);
     assert.match(liquid, /register\|signup\|sign-up/);
-    assert.match(liquid, /id="approvefy-panel-register"[^>]*hidden/);
+    assert.match(liquid, /id="approvefy-panel-register\{\{ id_sfx \}\}"[^>]*hidden/);
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-tab="register"\]/);
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]/);
     assert.match(css, /html:not\(\[data-afy-reg\]\) \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]\[hidden\]/);

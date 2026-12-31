@@ -34,7 +34,7 @@ test("mobile auth CSS covers 320-440px and fills the theme content width", () =>
     mobile,
     /\[data-approvefy-registration-root\]:has\(\.approvefy-auth-tabs\) \{[\s\S]*?padding: 0;[\s\S]*?border: 0;[\s\S]*?box-shadow: none;/,
   );
-  assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, #approvefy-login-email/);
+  assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, \[id\^="approvefy-login-email"\]/);
   assert.match(mobile, /box-sizing: border-box/);
   assert.match(mobile, /\.approvefy-login-panel__title \{ text-align: center; \}/);
   assert.match(mobile, /\.approvefy-login-panel__desc, \.custom-form-field > label\) \{ text-align: left; \}/);
@@ -68,10 +68,10 @@ test("login email placeholder is localized and the visible label stays", () => {
 
   assert.match(liquid, /assign auth_email_label = pack\.email_address/);
   assert.match(liquid, /assign auth_email_placeholder = pack\.email \| default: 'Email'/);
-  assert.match(liquid, /<label for="approvefy-login-email">\{\{ auth_email_label \| escape \}\}<\/label>/);
+  assert.match(liquid, /<label for="approvefy-login-email\{\{ id_sfx \}\}">\{\{ auth_email_label \| escape \}\}<\/label>/);
   assert.match(
     liquid,
-    /<input id="approvefy-login-email" name="login_email" type="email" autocomplete="email" placeholder="\{\{ auth_email_placeholder \| escape \}\}" required>/,
+    /<input id="approvefy-login-email\{\{ id_sfx \}\}" data-approvefy-scoped-id="approvefy-login-email" name="login_email" type="email" autocomplete="email" placeholder="\{\{ auth_email_placeholder \| escape \}\}" required>/,
   );
 
   assert.match(translations, /\n\s+email: "Email"/);

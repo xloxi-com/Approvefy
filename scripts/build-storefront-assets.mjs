@@ -78,6 +78,36 @@ export const CSS_ASSET = {
 /** @deprecated Use JS_ASSETS — kept for older tests. */
 export const ASSETS = JS_ASSETS;
 
+/** Drop unused catch bindings; es2020 supports `catch {` and minify keeps the rest short. */
+export function stripUnusedCatchBindings(source) {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const idx = source.indexOf("catch (", i);
+    if (idx === -1) return out + source.slice(i);
+    out += source.slice(i, idx);
+    const match = source.slice(idx).match(/^catch \(([A-Za-z_]\w*)\)\s*\{/);
+    if (!match) {
+      out += "catch (";
+      i = idx + 7;
+      continue;
+    }
+    const name = match[1];
+    const bodyStart = idx + match[0].length;
+    let depth = 1;
+    let j = bodyStart;
+    while (j < source.length && depth) {
+      const ch = source[j++];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") depth -= 1;
+    }
+    const body = source.slice(bodyStart, j - 1);
+    out += new RegExp(`\\b${name}\\b`).test(body) ? source.slice(idx, j) : `catch {${body}}`;
+    i = j;
+  }
+  return out;
+}
+
 /**
  * Ships the country dial table as one compact string ("AF93AX358...") and expands
  * it at load. Order and values are unchanged; the source keeps the readable table.
@@ -129,12 +159,12 @@ export async function buildAsset({ src, target }) {
   if (isMainForm) {
     // `catch (e) { void e; }` only silences linters; es2020 supports `catch {}`.
     // Short names keep a `_afy` prefix so they cannot collide with other DOM properties.
-    source = packCountryPhones(source)
-      .replace(/catch \((\w+)\) \{\s*void \1;\s*\}/g, "catch {}")
-      .replace(
-        new RegExp(`\\.(${PRIVATE_FORM_PROPS.join("|")})\\b`, "g"),
-        (_all, name) => `._afy${PRIVATE_FORM_PROPS.indexOf(name)}`,
-      );
+    source = stripUnusedCatchBindings(
+      packCountryPhones(source).replace(/catch \((\w+)\) \{\s*void \1;\s*\}/g, "catch {}"),
+    ).replace(
+      new RegExp(`\\.(${PRIVATE_FORM_PROPS.join("|")})\\b`, "g"),
+      (_all, name) => `._afy${PRIVATE_FORM_PROPS.indexOf(name)}`,
+    );
   }
   const result = await transform(source, {
     loader: "js",

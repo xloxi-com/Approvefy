@@ -1,10 +1,10 @@
 {% # theme-check-disable ParserBlockingScript, UndefinedObject %} {% doc %}
   Parser-blocking checkout / Buy it now intercept.
-  @param {string} [guest_flag] - "on" or "off" (booleans are dropped by {% render %})
-  @param {string} [logged_in_flag] - "on" or "off"
-  @param {string} [redirect_url] - Registration page URL
-  @param {string} [popup_message] - Popup text
-  @param {string} [approved_tag] - Approved customer tag
+  @param {string} [guest_flag]
+  @param {string} [logged_in_flag]
+  @param {string} [redirect_url]
+  @param {string} [popup_message]
+  @param {string} [approved_tag]
 {% enddoc %} {% # Admin checkout_guard is authoritative when present; never re-enable after Admin false %} {% liquid
 assign intercept_guests = false
 assign intercept_logged_in = false

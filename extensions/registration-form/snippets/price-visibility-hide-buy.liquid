@@ -1,4 +1,3 @@
 {% doc %}
-Emits first-paint hide rules for merchant purchase selectors.
 @param {string} [raw]
 {% enddoc %} {%- if raw != blank -%} {%- assign parts = raw | split: ',' -%} {%- for sel in parts -%} {%- capture sel_trim -%}{% render 'price-visibility-css-selector', selector: sel %}{%- endcapture -%} {%- assign sel_trim = sel_trim | strip_html | strip -%} {%- if sel_trim != blank -%}html.approvefy-pv-restrict {{ sel_trim }}{display:none!important}{%- endif -%} {%- endfor -%} {%- endif -%}

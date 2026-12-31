@@ -1241,7 +1241,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
     background: transparent;
     overflow: visible;
   }
-  [data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, #approvefy-login-email, [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
+  [data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, [id^="approvefy-login-email"], [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;

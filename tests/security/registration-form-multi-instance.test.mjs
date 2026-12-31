@@ -249,7 +249,7 @@ describe("Liquid output for two blocks with the same Form ID", () => {
     // The appearance <style> repeats by design; its inline script keeps one while the page parses.
     assert.deepEqual(a.filter((id) => b.includes(id)), ["customer-approval-theme-style"]);
     assert.match(htmlA, /styles\[i\][\s\S]{0,200}other\.remove\(\)/);
-    for (const id of ["btn-text--b1", "btn-loading--b1", "phone-field--b1-error", "file-zone-2--b1", "file-zone-2--b1-error"]) {
+    for (const id of ["btn-text--b1", "btn-loading--b1", "phone-field--b1-error", "file-zone-2--b1", "file-zone-2--b1-error", "approvefy-tab-login--b1", "approvefy-tab-register--b1", "approvefy-panel-login--b1", "approvefy-panel-register--b1"]) {
       assert.ok(a.includes(id), `missing ${id}`);
     }
   });
@@ -259,6 +259,10 @@ describe("Liquid output for two blocks with the same Form ID", () => {
     assert.match(html, /id="btn-text--b1" data-approvefy-scoped-id="btn-text"/);
     assert.match(html, /id="btn-loading--b1" data-approvefy-scoped-id="btn-loading"/);
     assert.match(html, /id="phone-field--b1-error" data-approvefy-scoped-id="phone-field-error"/);
+    if (html.includes("approvefy-panel-login--b1")) {
+      assert.match(html, /id="approvefy-panel-login--b1" data-approvefy-scoped-id="approvefy-panel-login"/);
+      assert.match(html, /id="approvefy-panel-register--b1" data-approvefy-scoped-id="approvefy-panel-register"/);
+    }
     for (const [, target] of html.matchAll(/\sfor="([^"]+)"/g)) {
       assert.ok(ids(html).includes(target), `label for="${target}" has no matching id`);
     }

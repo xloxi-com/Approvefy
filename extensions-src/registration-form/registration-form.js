@@ -3173,7 +3173,7 @@
     var i;
     for (i = 0; i < nodes.length; i++) {
       var node = nodes[i];
-      if (node.closest && (node.closest('.approvefy-login-panel') || node.closest('#approvefy-otp-login-form'))) {
+      if (node.closest && (node.closest('.approvefy-login-panel') || node.closest('.approvefy-login-form'))) {
         continue;
       }
       var wrap =

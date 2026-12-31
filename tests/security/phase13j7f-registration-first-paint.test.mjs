@@ -128,12 +128,12 @@ test("guest Liquid first paint shows Login and hides the registration form", () 
     "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
   );
   assert.match(liquid, /data-approvefy-guest-auth/);
-  assert.match(liquid, /id="approvefy-panel-login"/);
-  assert.match(liquid, /id="approvefy-panel-register"[^>]*hidden/);
+  assert.match(liquid, /id="approvefy-panel-login\{\{ id_sfx \}\}"/);
+  assert.match(liquid, /id="approvefy-panel-register\{\{ id_sfx \}\}"[^>]*hidden/);
   assert.match(liquid, /data-approvefy-tab="login"/);
   assert.match(liquid, /Welcome back/);
   assert.match(liquid, /approvefy-otp-login-form/);
-  const loginIdx = liquid.indexOf('id="approvefy-panel-login"');
+  const loginIdx = liquid.indexOf('id="approvefy-panel-login');
   const formIdx = liquid.indexOf("data-approvefy-liquid-form");
   assert.ok(loginIdx >= 0 && formIdx > loginIdx, "Login panel must paint before the registration form");
 });
