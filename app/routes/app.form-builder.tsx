@@ -559,7 +559,7 @@ interface FormField {
     phoneCountryCode?: string;
     /** Country field only: when true, list every country; when false/omitted, limit to Shopify Markets. */
     showAllCountries?: boolean;
-    /** Address field only. Off unless the merchant enables Google Places suggestions. */
+    /** Address field only. Off unless the merchant enables Géoplateforme/BAN suggestions. */
     addressAutocomplete?: boolean;
     /** Plain strings (legacy) or `{ id, text|label }` for stable translation keys. */
     options?: Array<string | { id?: string; text?: string; label?: string; value?: string }>;

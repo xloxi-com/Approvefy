@@ -10,13 +10,32 @@ export const ADDRESS_AUTOCOMPLETE_DEBOUNCE_MS = 350;
 export const ADDRESS_AUTOCOMPLETE_MAX_SUGGESTIONS = 5;
 export const ADDRESS_AUTOCOMPLETE_TIMEOUT_MS = 4000;
 
-export type AddressSuggestion = {
-  placeId: string;
-  label: string;
-  secondary?: string;
+export const GEOPF_COMPLETION_URL = "https://data.geopf.fr/geocodage/completion/";
+
+/** ISO 3166-1 codes covered by BAN / Géoplateforme completion. */
+export const BAN_COUNTRY_TERR: Readonly<Record<string, string>> = {
+  FR: "METROPOLE",
+  GP: "971",
+  MQ: "972",
+  GF: "973",
+  RE: "974",
+  PM: "975",
+  YT: "976",
+  BL: "977",
+  MF: "978",
+  WF: "986",
+  PF: "987",
+  NC: "988",
 };
 
-export type MappedPlaceAddress = {
+export type AddressSuggestion = {
+  id: string;
+  label: string;
+  secondary?: string;
+  address: MappedAutocompleteAddress;
+};
+
+export type MappedAutocompleteAddress = {
   address1: string;
   address2: string;
   city: string;
@@ -25,28 +44,21 @@ export type MappedPlaceAddress = {
   province: string;
 };
 
-type AddressComponent = {
-  longText?: string;
-  shortText?: string;
-  types?: string[];
+type GeopfCompletionRow = {
+  fulltext?: unknown;
+  city?: unknown;
+  zipcode?: unknown;
+  street?: unknown;
+  kind?: unknown;
+  country?: unknown;
+  metropole?: unknown;
 };
-
-const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const PLACE_ID_RE = /^[A-Za-z0-9_-]{8,256}$/;
 
 export function isAddressAutocompleteEnabled(field: unknown): boolean {
   if (!field || typeof field !== "object") return false;
   const row = field as Record<string, unknown>;
   const type = String(row.type || "").trim().toLowerCase();
   return type === "address" && row.addressAutocomplete === true;
-}
-
-export function normalizePlacesRegionCode(countryRaw: unknown): string | null {
-  const iso = resolveCountryCode(countryRaw);
-  if (!iso) return null;
-  // Places includedRegionCodes / regionCode use ccTLD values. UK is "uk", not ISO "GB".
-  if (iso === "GB") return "uk";
-  return iso.toLowerCase();
 }
 
 export function sanitizeAutocompleteInput(raw: unknown): string {
@@ -56,72 +68,100 @@ export function sanitizeAutocompleteInput(raw: unknown): string {
     .slice(0, 200);
 }
 
-export function isValidPlacesSessionToken(raw: unknown): boolean {
-  return SESSION_TOKEN_RE.test(String(raw ?? "").trim());
+export function resolveAutocompleteCountry(raw: unknown): string | null {
+  return resolveCountryCode(raw);
 }
 
-export function isValidPlaceId(raw: unknown): boolean {
-  const id = String(raw ?? "").trim().replace(/^places\//, "");
-  return PLACE_ID_RE.test(id);
+export function isBanCoveredCountry(iso: string | null): boolean {
+  if (!iso) return true;
+  return Object.prototype.hasOwnProperty.call(BAN_COUNTRY_TERR, iso);
 }
 
-export function normalizePlaceId(raw: unknown): string {
-  return String(raw ?? "").trim().replace(/^places\//, "");
+export function geopfTerrForCountry(iso: string | null): string | null {
+  if (!iso) return null;
+  return BAN_COUNTRY_TERR[iso] || null;
 }
 
-function componentText(
-  components: AddressComponent[],
-  type: string,
-  short = false,
+export function countryCodeFromFrenchZip(
+  zipRaw: unknown,
+  selectedIso: string | null = null,
 ): string {
-  const match = components.find((item) => Array.isArray(item.types) && item.types.includes(type));
-  if (!match) return "";
-  const value = short ? match.shortText || match.longText : match.longText || match.shortText;
-  return String(value || "").trim();
+  const zip = String(zipRaw ?? "").replace(/\D/g, "");
+  if (zip.startsWith("974")) return "RE";
+  if (zip === "97133" || zip.startsWith("977")) return "BL";
+  if (zip === "97150" || zip.startsWith("978")) return "MF";
+  if (zip.startsWith("971")) return "GP";
+  if (zip.startsWith("972")) return "MQ";
+  if (zip.startsWith("973")) return "GF";
+  if (zip.startsWith("975")) return "PM";
+  if (zip.startsWith("976")) return "YT";
+  if (zip.startsWith("986")) return "WF";
+  if (zip.startsWith("987")) return "PF";
+  if (zip.startsWith("988")) return "NC";
+  if (selectedIso && isBanCoveredCountry(selectedIso) && selectedIso !== "FR") {
+    return selectedIso;
+  }
+  if (/^\d{5}$/.test(zip)) return "FR";
+  return selectedIso || "";
 }
 
-export function mapPlaceAddressComponents(components: unknown): MappedPlaceAddress {
-  const list = Array.isArray(components) ? (components as AddressComponent[]) : [];
-  const streetNumber = componentText(list, "street_number");
-  const route = componentText(list, "route");
-  const premise = componentText(list, "premise");
-  const address1 = [streetNumber, route].filter(Boolean).join(" ").trim() || premise;
-  const city =
-    componentText(list, "locality") ||
-    componentText(list, "postal_town") ||
-    componentText(list, "sublocality") ||
-    componentText(list, "administrative_area_level_2");
+function text(value: unknown): string {
+  return String(value ?? "").trim();
+}
+
+export function mapGeopfCompletionRow(
+  row: unknown,
+  selectedIso: string | null = null,
+): MappedAutocompleteAddress | null {
+  if (!row || typeof row !== "object") return null;
+  const item = row as GeopfCompletionRow;
+  const kind = text(item.kind).toLowerCase();
+  const fulltext = text(item.fulltext);
+  const street = text(item.street);
+  const city = text(item.city);
+  const zip = text(item.zipcode);
+  if (!fulltext && !street && !city) return null;
+  const first = fulltext.split(",")[0]?.trim() || "";
+  const address1 = kind === "municipality" ? "" : first || street;
   return {
     address1,
-    address2: componentText(list, "subpremise"),
+    address2: "",
     city,
-    zip: componentText(list, "postal_code"),
-    countryCode: componentText(list, "country", true).toUpperCase(),
-    province:
-      componentText(list, "administrative_area_level_1") ||
-      componentText(list, "administrative_area_level_1", true),
+    zip,
+    countryCode: countryCodeFromFrenchZip(zip, selectedIso),
+    province: "",
   };
 }
 
-export function parseAutocompleteSuggestions(payload: unknown): AddressSuggestion[] {
+function suggestionId(address: MappedAutocompleteAddress, label: string): string {
+  const raw = `${address.zip}|${address.city}|${label}`.slice(0, 180);
+  return raw.replace(/[^\w|:.-]+/g, "_");
+}
+
+export function parseGeopfCompletionSuggestions(
+  payload: unknown,
+  selectedIso: string | null = null,
+): AddressSuggestion[] {
   if (!payload || typeof payload !== "object") return [];
-  const suggestions = (payload as { suggestions?: unknown }).suggestions;
-  if (!Array.isArray(suggestions)) return [];
+  const status = text((payload as { status?: unknown }).status).toUpperCase();
+  if (status && status !== "OK") return [];
+  const results = (payload as { results?: unknown }).results;
+  if (!Array.isArray(results)) return [];
   const out: AddressSuggestion[] = [];
-  for (const row of suggestions) {
-    if (!row || typeof row !== "object") continue;
-    const prediction = (row as { placePrediction?: Record<string, unknown> }).placePrediction;
-    if (!prediction) continue;
-    const placeId = normalizePlaceId(prediction.placeId || prediction.place);
-    if (!isValidPlaceId(placeId)) continue;
-    const textObj = prediction.text as { text?: string } | undefined;
-    const structured = prediction.structuredFormat as
-      | { mainText?: { text?: string }; secondaryText?: { text?: string } }
-      | undefined;
-    const label = String(structured?.mainText?.text || textObj?.text || "").trim();
+  for (const row of results) {
+    const address = mapGeopfCompletionRow(row, selectedIso);
+    if (!address) continue;
+    if (selectedIso && address.countryCode && address.countryCode !== selectedIso) continue;
+    const item = row as GeopfCompletionRow;
+    const label = text(item.fulltext) || [address.address1, address.zip, address.city].filter(Boolean).join(", ");
     if (!label) continue;
-    const secondary = String(structured?.secondaryText?.text || "").trim();
-    out.push(secondary ? { placeId, label, secondary } : { placeId, label });
+    const secondary = [address.zip, address.city].filter(Boolean).join(" ");
+    out.push({
+      id: suggestionId(address, label),
+      label,
+      secondary: secondary && !label.includes(secondary) ? secondary : undefined,
+      address,
+    });
     if (out.length >= ADDRESS_AUTOCOMPLETE_MAX_SUGGESTIONS) break;
   }
   return out;

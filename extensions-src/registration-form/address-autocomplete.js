@@ -1,15 +1,16 @@
 /* Address autocomplete for the existing Address input. Loaded only when enabled. */
 (function (global) {
   var STYLE_ID = 'approvefy-address-autocomplete-style';
+  var ATTR = 'Base Adresse Nationale · IGN';
   var COPY = {
-    en: { list: 'Address suggestions', empty: 'No address suggestions', maps: 'Google Maps' },
-    fr: { list: 'Suggestions d\'adresse', empty: 'Aucune suggestion d\'adresse', maps: 'Google Maps' },
-    de: { list: 'Adressvorschlaege', empty: 'Keine Adressvorschlaege', maps: 'Google Maps' },
-    es: { list: 'Sugerencias de direccion', empty: 'No hay sugerencias de direccion', maps: 'Google Maps' },
-    it: { list: 'Suggerimenti di indirizzo', empty: 'Nessun suggerimento di indirizzo', maps: 'Google Maps' },
-    nl: { list: 'Adressuggesties', empty: 'Geen adressuggesties', maps: 'Google Maps' },
-    pl: { list: 'Podpowiedzi adresu', empty: 'Brak podpowiedzi adresu', maps: 'Google Maps' },
-    pt: { list: 'Sugestoes de endereco', empty: 'Sem sugestoes de endereco', maps: 'Google Maps' }
+    en: { list: 'Address suggestions', empty: 'No address suggestions' },
+    fr: { list: 'Suggestions d\'adresse', empty: 'Aucune suggestion d\'adresse' },
+    de: { list: 'Adressvorschlaege', empty: 'Keine Adressvorschlaege' },
+    es: { list: 'Sugerencias de direccion', empty: 'No hay sugerencias de direccion' },
+    it: { list: 'Suggerimenti di indirizzo', empty: 'Nessun suggerimento di indirizzo' },
+    nl: { list: 'Adressuggesties', empty: 'Geen adressuggesties' },
+    pl: { list: 'Podpowiedzi adresu', empty: 'Brak podpowiedzi adresu' },
+    pt: { list: 'Sugestoes de endereco', empty: 'Sem sugestoes de endereco' }
   };
 
   function langOf(opts) {
@@ -23,11 +24,6 @@
     style.id = STYLE_ID;
     style.textContent = '.approvefy-ac{position:relative;width:100%;min-width:0}.approvefy-ac-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 20px -12px rgba(15,23,42,.35);max-height:220px;overflow:auto}.approvefy-ac-item{display:block;width:100%;margin:0;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#0f172a;font:inherit;font-size:13.5px;line-height:1.35;text-align:left;cursor:pointer}.approvefy-ac-item[aria-selected="true"],.approvefy-ac-item:hover{background:#f1f5f9}.approvefy-ac-sec{display:block;color:#64748b;font-size:12px}.approvefy-ac-attr{padding:6px 10px 4px;color:#64748b;font-size:11px;text-align:right}';
     document.head.appendChild(style);
-  }
-
-  function token() {
-    if (global.crypto && crypto.randomUUID) return crypto.randomUUID();
-    return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
 
   function proxyBase() {
@@ -116,7 +112,6 @@
     var copy = COPY[langOf(opts)];
     list.setAttribute('aria-label', copy.list);
 
-    var session = token();
     var timer = 0;
     var seq = 0;
     var abort = null;
@@ -146,7 +141,6 @@
         btn.type = 'button';
         btn.className = 'approvefy-ac-item';
         btn.setAttribute('aria-selected', 'false');
-        btn.innerHTML = '';
         btn.appendChild(document.createTextNode(row.label || ''));
         if (row.secondary) {
           var sec = document.createElement('span');
@@ -161,7 +155,7 @@
       });
       var attr = document.createElement('li');
       attr.className = 'approvefy-ac-attr';
-      attr.textContent = copy.maps;
+      attr.textContent = ATTR;
       list.appendChild(attr);
       list.hidden = false;
       input.setAttribute('aria-expanded', 'true');
@@ -204,35 +198,21 @@
       if (!row) return;
       var form = input.form || input.closest('form');
       close();
-      post({
-        intent: 'details',
-        placeId: row.placeId,
-        sessionToken: session,
-        country: form ? selectedCountry(form) : '',
-        language: langOf(opts)
-      }).then(function (data) {
-        session = token();
-        var address = data && data.address;
-        if (!form || !address) {
-          if (row.label) input.value = row.label;
-          return;
-        }
-        if (address.address1) input.value = address.address1;
-        else if (row.label) input.value = row.label;
-        if (hasAddress2(form) && address.address2) {
-          setIfPresent(form, ['input[name="address2"]', 'input[data-field-type="address2"]'], address.address2);
-        }
-        setIfPresent(form, ['input[name="city"]', 'input[data-field-type="city"]'], address.city);
-        setIfPresent(form, ['input[name="zipCode"]', 'input[data-field-type="zip_code"]'], address.zip);
-        if (address.province) {
-          setIfPresent(form, ['input[name="state"]', 'input[data-field-type="state"]', 'select[name="state"]'], address.province);
-        }
-        if (address.countryCode) {
-          setIfPresent(form, ['input[name="country"]', 'select[name="country"]'], address.countryCode);
-        }
-      }).catch(function () {
-        session = token();
-      });
+      var address = row.address || {};
+      if (address.address1) input.value = address.address1;
+      else if (row.label) input.value = row.label;
+      if (!form) return;
+      if (hasAddress2(form) && address.address2) {
+        setIfPresent(form, ['input[name="address2"]', 'input[data-field-type="address2"]'], address.address2);
+      }
+      setIfPresent(form, ['input[name="city"]', 'input[data-field-type="city"]'], address.city);
+      setIfPresent(form, ['input[name="zipCode"]', 'input[data-field-type="zip_code"]'], address.zip);
+      if (address.province) {
+        setIfPresent(form, ['input[name="state"]', 'input[data-field-type="state"]', 'select[name="state"]'], address.province);
+      }
+      if (address.countryCode) {
+        setIfPresent(form, ['input[name="country"]', 'select[name="country"]'], address.countryCode);
+      }
     }
 
     function request() {
@@ -244,9 +224,7 @@
       var my = ++seq;
       var form = input.form || input.closest('form');
       post({
-        intent: 'suggest',
         input: q,
-        sessionToken: session,
         country: form ? selectedCountry(form) : '',
         language: langOf(opts)
       }).then(function (data) {

@@ -2,15 +2,8 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
 import { checkAddressAutocompleteRateLimit } from "../lib/rate-limit-durable.server";
-import {
-  fetchAddressSuggestions,
-  fetchPlaceAddressDetails,
-} from "../lib/google-places.server";
-import {
-  isValidPlaceId,
-  isValidPlacesSessionToken,
-  sanitizeAutocompleteInput,
-} from "../lib/address-autocomplete";
+import { fetchAddressSuggestions } from "../lib/geopf-autocomplete.server";
+import { sanitizeAutocompleteInput } from "../lib/address-autocomplete";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
@@ -71,38 +64,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   const rate = await checkAddressAutocompleteRateLimit({ shop: auth.shop });
   if (!rate.allowed) {
-    return json({ suggestions: [], address: null, unavailable: true });
+    return json({ suggestions: [], unavailable: true });
   }
 
   const body = await readBody(request);
-  const intent = String(body.intent || "suggest").trim();
-  const sessionToken = String(body.sessionToken || "").trim();
   const country = String(body.country || "").trim();
-  const language = String(body.language || body.locale || "en").trim();
-
-  if (!isValidPlacesSessionToken(sessionToken)) {
-    return json({ suggestions: [], address: null });
-  }
-
-  if (intent === "details") {
-    if (!isValidPlaceId(body.placeId)) return json({ address: null });
-    const details = await fetchPlaceAddressDetails({
-      placeId: body.placeId,
-      sessionToken,
-      country,
-      language,
-    });
-    if (!details.ok) return json({ address: null, unavailable: true });
-    return json({ address: details.data });
-  }
-
   const input = sanitizeAutocompleteInput(body.input);
   if (input.length < 3) return json({ suggestions: [] });
   const suggestions = await fetchAddressSuggestions({
     input,
-    sessionToken,
     country,
-    language,
   });
   if (!suggestions.ok) return json({ suggestions: [], unavailable: true });
   return json({ suggestions: suggestions.data });

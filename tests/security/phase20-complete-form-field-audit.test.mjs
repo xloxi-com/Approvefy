@@ -587,7 +587,7 @@ test("6. Liquid-first rendering + storefront JS Country/Dropdown/Address/Keyboar
   assert.match(html, /name="custom_field_shipcountry1"/);
   assert.match(html, /data-show-all-countries="true"/);
 
-  // Nominatim remains prohibited. Google Places autocomplete is optional and lazy-loaded.
+  // Nominatim remains prohibited. Géoplateforme/BAN autocomplete is optional and lazy-loaded.
   const jsSrc = read("extensions-src/registration-form/registration-form.js");
   const jsBuilt = read("extensions/registration-form/assets/registration-form.js");
   assert.doesNotMatch(jsSrc, /nominatim\.openstreetmap\.org|\binitAddressAutocomplete\b|address-autocomplete-wrap/i);
