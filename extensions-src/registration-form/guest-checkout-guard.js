@@ -309,11 +309,18 @@
   var guardRegisterStateResolved = false;
   var guardRegisterVerificationFailed = false;
   function guardLocaleParam() {
-    var loc = (document.documentElement.lang || '').toLowerCase().split('-')[0];
+    var loc = '';
+    var pathMatch = (window.location.pathname || '').match(/^\/([a-z]{2})(?:-[a-z]{2})?(\/|$)/);
+    if (pathMatch) loc = pathMatch[1].toLowerCase();
     if (!loc) {
-      var pathMatch = (window.location.pathname || '').match(/^\/([a-z]{2})(?:-[a-z]{2})?(\/|$)/);
-      loc = pathMatch ? pathMatch[1].toLowerCase() : '';
+      try {
+        var sl = window.Shopify && window.Shopify.locale;
+        loc = String(typeof sl === 'string' ? sl : (sl && (sl.iso_code || sl.isoCode || sl.language)) || '')
+          .toLowerCase()
+          .split('-')[0];
+      } catch (eLoc) { loc = ''; }
     }
+    if (!loc) loc = (document.documentElement.lang || '').toLowerCase().split('-')[0];
     if (!loc) loc = 'en';
     return loc;
   }

@@ -33,6 +33,12 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
   const out: Record<string, Record<string, string>> = {};
   if (!input || typeof input !== "object" || Array.isArray(input)) return out;
   for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (k === SOURCES_PACK || normalizeLangCode(k) === SOURCES_PACK) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        out[SOURCES_PACK] = v as Record<string, string>;
+      }
+      continue;
+    }
     const code = normalizeLangCode(k);
     if (!code || !v || typeof v !== "object" || Array.isArray(v)) continue;
     out[code] = v as Record<string, string>;
@@ -85,18 +91,12 @@ export function applyPlanLanguageLimitsForShop(
     const coreOptions = filterLanguageOptionsToCoreOnly(languageOptions);
     const allowed = new Set(coreOptions.map((l) => normalizeLangCode(l.code)));
     const defaultNorm = normalizeLangCode(input.defaultLanguage);
-    const trimmedTranslations: Record<string, Record<string, string>> = {};
-    for (const [k, v] of Object.entries(formTranslations)) {
-      const c = normalizeLangCode(k);
-      if (c === SOURCES_PACK || allowed.has(c)) trimmedTranslations[c] = v;
-    }
+    // Keep custom packs on disk so a later Premium upgrade can restore them.
+    // Storefront and Settings still hide custom languages when the plan does not allow them.
     return {
       defaultLanguage: allowed.has(defaultNorm) ? defaultNorm : "en",
       languageOptions: coreOptions.length > 0 ? coreOptions : [{ code: "en", name: "English" }],
-      formTranslations: preserveSourcesPack(
-        formTranslations,
-        sanitizeFormTranslations(trimmedTranslations),
-      ),
+      formTranslations: preserveSourcesPack(formTranslations, formTranslations),
     };
   }
 

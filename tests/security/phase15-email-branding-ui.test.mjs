@@ -246,13 +246,14 @@ test("storefront assets unchanged by branding UI work", () => {
   // Classic registration no longer collects a discarded password; leftover Liquid fields are stripped.
   // Classic activation success copy and pending login restriction.
   // Classic password rollout guard and stale-policy reconcile, offset by packing the country table (184128 B; 56475 B gzip).
-  assert.equal(js.length, 184128);
+  // Translation first-paint label/option alias lookups (185842 B; 56953 B default gzip).
+  assert.equal(js.length, 185842);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
   // Phone country list padding.
   assert.equal(css.length, 50266);
-  assert.equal(zlib.gzipSync(js).length, 56475);
+  assert.equal(zlib.gzipSync(js).length, 56953);
   assert.ok(zlib.gzipSync(css).length >= 8500);
 });
 

@@ -1004,7 +1004,7 @@
     'First Name': 'first_name', 'Last Name': 'last_name', 'Email': 'email', 'Password': 'password',
     'Phone Number': 'phone', 'Phone': 'phone', 'Company Name': 'company', 'Company': 'company',
     'Company ID': 'company_id', 'Tax ID': 'tax_id',
-    'Address': 'address', 'Address Line 2': 'address2', 'City': 'city', 'State / Province': 'state', 'State': 'state',
+    'Address': 'address', 'Address Line 2': 'address_line_2', 'City': 'city', 'State / Province': 'state', 'State': 'state',
     'Country': 'country', 'Zip / Postal Code': 'zip_code', 'Zip Code': 'zip_code',
     'Preferred Language': 'language', 'Street address': 'street_address',
     'Subscribe to newsletter': 'newsletter_label'
@@ -1210,8 +1210,10 @@
     if (!label && !translationKey && !fieldType) return '';
     var trimmed = String(label || '').trim();
     if (backendTranslations) {
+      var typeKey = normTransTypeKey(fieldType);
       var hit = nonEmptyTrans(translationKey && String(translationKey).trim()) ||
-        nonEmptyTrans(normTransTypeKey(fieldType)) ||
+        nonEmptyTrans(typeKey) ||
+        (typeKey === 'address2' ? nonEmptyTrans('address_line_2') : '') ||
         nonEmptyTrans(LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label]);
       if (hit) return hit;
     }

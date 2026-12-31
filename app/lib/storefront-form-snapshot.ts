@@ -7,6 +7,9 @@ import { sanitizeCompanyTaxInformationConfig } from "./company-tax-information";
 import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-logic";
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
 import { isPasswordFieldVisible } from "./legacy-password-workflow";
+import { resolveLanguagePack } from "./translation-resolver";
+import { applyTranslationKeyAliases } from "./translation-keys";
+import { readPersistedFormOptions } from "./translation-option-identity";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = 60_000;
@@ -144,6 +147,8 @@ export type PublicStorefrontField = {
   showAllCountries?: boolean;
   addressAutocomplete?: boolean;
   options?: string[];
+  /** Parallel persisted option IDs for Liquid first-paint option translations. */
+  optionIds?: string[];
   maxFileCount?: number;
   maxFileSizeMb?: number;
   minRequired?: number;
@@ -262,21 +267,40 @@ function num(v: unknown): number | undefined {
   return undefined;
 }
 
-function sanitizeOptions(raw: unknown): string[] | undefined {
+function sanitizeOptions(raw: unknown): { options: string[]; optionIds: string[] } | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const out = raw
-    .map((o) => {
-      if (typeof o === "string") return o;
-      if (o && typeof o === "object") {
-        const rec = o as { label?: unknown; text?: unknown; value?: unknown };
-        return String(rec.label ?? rec.text ?? rec.value ?? "");
-      }
-      return o != null ? String(o) : "";
-    })
-    .map((s) => s.trim().slice(0, 200))
-    .filter(Boolean)
-    .slice(0, 100);
-  return out.length ? out : undefined;
+  const persisted = readPersistedFormOptions(raw);
+  const options: string[] = [];
+  const optionIds: string[] = [];
+  if (persisted.length) {
+    for (const opt of persisted.slice(0, 100)) {
+      const text = String(opt.text || "").trim().slice(0, 200);
+      if (!text) continue;
+      options.push(text);
+      optionIds.push(String(opt.id || "").trim().slice(0, 32));
+    }
+  } else {
+    for (const o of raw.slice(0, 100)) {
+      const text =
+        typeof o === "string"
+          ? o
+          : o && typeof o === "object"
+            ? String(
+                (o as { label?: unknown; text?: unknown; value?: unknown }).label ??
+                  (o as { text?: unknown }).text ??
+                  (o as { value?: unknown }).value ??
+                  "",
+              )
+            : o != null
+              ? String(o)
+              : "";
+      const trimmed = text.trim().slice(0, 200);
+      if (!trimmed) continue;
+      options.push(trimmed);
+      optionIds.push("");
+    }
+  }
+  return options.length ? { options, optionIds } : undefined;
 }
 
 function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
@@ -331,7 +355,10 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
     field.addressAutocomplete = true;
   }
   const options = sanitizeOptions(o.options);
-  if (options) field.options = options;
+  if (options) {
+    field.options = options.options;
+    if (options.optionIds.some(Boolean)) field.optionIds = options.optionIds;
+  }
   const maxFileCount = num(o.maxFileCount);
   if (maxFileCount != null) field.maxFileCount = Math.max(1, Math.min(20, Math.floor(maxFileCount)));
   const maxFileSizeMb = num(o.maxFileSizeMb ?? o.max_file_size_mb);
@@ -396,18 +423,28 @@ function pickPublicTranslations(
   locale: string,
   packs: Record<string, Record<string, string>>,
   catalogEn: Record<string, string>,
+  catalogByLang: Record<string, Record<string, string>>,
+  defaultLanguage: string,
   fieldKeys: string[],
 ): Record<string, string> {
-  const pack = packs[locale] || {};
+  const resolved = applyTranslationKeyAliases(
+    resolveLanguagePack({
+      formTranslations: packs,
+      lang: locale,
+      sourceLang: defaultLanguage || "en",
+      catalogEn,
+      catalogByLang,
+    }),
+  );
   const out: Record<string, string> = {};
   const keys = new Set<string>([...PUBLIC_STOREFRONT_UI_KEYS, ...fieldKeys]);
   for (const key of keys) {
     // The Password label is public copy; every other secret-like key stays out.
     if (SECRET_KEY_RE.test(key) && key !== "password") continue;
-    const v = str(pack[key] ?? catalogEn[key], 500);
+    const v = str(resolved[key] ?? catalogEn[key], 500);
     if (v) out[key] = v;
   }
-  return out;
+  return applyTranslationKeyAliases(out);
 }
 
 function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
@@ -443,8 +480,21 @@ export function buildPublicStorefrontFormSnapshot(
     ...fields.map((f) => f.type).filter(Boolean),
     ...fields.flatMap((f) => {
       const keys: string[] = [];
-      if (f.translationKey) keys.push(`${f.translationKey}_placeholder`);
-      if (f.type) keys.push(`${f.type}_placeholder`);
+      if (f.translationKey) {
+        keys.push(`${f.translationKey}_placeholder`);
+        keys.push(`${f.translationKey}_help`);
+        (f.optionIds || []).forEach((id, index) => {
+          if (id) keys.push(`${f.translationKey}_opt_${id}`);
+          keys.push(`${f.translationKey}_option_${index}`);
+        });
+      }
+      if (f.type) {
+        keys.push(`${f.type}_placeholder`);
+        keys.push(`${f.type}_help`);
+      }
+      if (f.type === "address2") {
+        keys.push("address_line_2", "address_line_2_help", "address_line_2_placeholder");
+      }
       return keys;
     }),
   ];
@@ -458,16 +508,18 @@ export function buildPublicStorefrontFormSnapshot(
   const formTranslations = input.formTranslations || {};
   const catalogEn = input.catalogEn || {};
   const catalogByLang = input.catalogByLang || {};
-
-  const mergedPacks: Record<string, Record<string, string>> = { ...formTranslations };
-  for (const [lang, pack] of Object.entries(catalogByLang)) {
-    mergedPacks[lang] = { ...(pack || {}), ...(mergedPacks[lang] || {}) };
-  }
-  mergedPacks.en = { ...catalogEn, ...(mergedPacks.en || {}) };
+  const defaultLanguage = str(input.defaultLanguage, 16).toLowerCase() || "en";
 
   let translations: Record<string, Record<string, string>> = {};
   for (const lang of uniqLangs) {
-    translations[lang] = pickPublicTranslations(lang, mergedPacks, catalogEn, fieldKeys);
+    translations[lang] = pickPublicTranslations(
+      lang,
+      formTranslations,
+      catalogEn,
+      catalogByLang,
+      defaultLanguage,
+      fieldKeys,
+    );
   }
 
   const heading = str(input.heading, 200);
@@ -490,7 +542,7 @@ export function buildPublicStorefrontFormSnapshot(
   const submitBuiltin =
     typeof input.submitBuiltin === "boolean"
       ? input.submitBuiltin
-      : detectBuiltinSubmit(submitButtonText, mergedPacks);
+      : detectBuiltinSubmit(submitButtonText, { ...catalogByLang, en: catalogEn, ...formTranslations });
 
   let snapshot: PublicStorefrontFormSnapshot = {
     schemaVersion: STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION,

@@ -5,6 +5,11 @@
  */
 
 import { normalizeLangCode } from "./locale-normalize";
+import {
+  applyTranslationKeyAliases,
+  canonicalTranslationKey,
+  readPackValue,
+} from "./translation-keys";
 
 export type TranslationPacks = Record<string, Record<string, string>>;
 
@@ -43,27 +48,44 @@ export function resolveLanguagePack(opts: {
     if (!trimStr(out[k]) && trimStr(v)) out[k] = v;
   }
 
-  const merchant = opts.formTranslations[lang] || {};
-  for (const [key, val] of Object.entries(merchant)) {
-    const trimmed = trimStr(val);
-    if (!trimmed) continue;
-    if (lang !== "en") {
-      const enDefault = trimStr(catalogEn[key]);
-      if (enDefault && trimmed === enDefault) continue;
+  const overlayMerchant = (
+    pack: Record<string, string> | undefined,
+    fillOnly: boolean,
+  ) => {
+    if (!pack) return;
+    const canonicalMerchant: Record<string, { key: string; value: string }> = {};
+    for (const [rawKey, val] of Object.entries(pack)) {
+      const trimmed = trimStr(val);
+      if (!trimmed) continue;
+      const canonical = canonicalTranslationKey(rawKey) || rawKey;
+      const existing = canonicalMerchant[canonical];
+      if (existing && existing.key === canonical && rawKey !== canonical) continue;
+      canonicalMerchant[canonical] = { key: rawKey, value: trimmed };
     }
-    out[key] = trimmed;
-  }
+    for (const [canonical, entry] of Object.entries(canonicalMerchant)) {
+      if (fillOnly && (trimStr(out[canonical]) || trimStr(readPackValue(out, canonical)))) {
+        continue;
+      }
+      if (!fillOnly && lang !== "en") {
+        const enDefault =
+          trimStr(catalogEn[canonical]) ||
+          trimStr(catalogEn[entry.key]) ||
+          trimStr(readPackValue(catalogEn, canonical));
+        if (enDefault && entry.value === enDefault) continue;
+      }
+      out[canonical] = entry.value;
+      if (entry.key !== canonical) out[entry.key] = entry.value;
+    }
+  };
+
+  overlayMerchant(opts.formTranslations[lang], false);
 
   if (sourceLang !== lang) {
-    const sourceMerchant = opts.formTranslations[sourceLang] || {};
-    for (const [key, val] of Object.entries(sourceMerchant)) {
-      if (trimStr(out[key])) continue;
-      const trimmed = trimStr(val);
-      if (trimmed) out[key] = trimmed;
-    }
+    const sourceMerchant = opts.formTranslations[sourceLang];
+    overlayMerchant(sourceMerchant, true);
   }
 
-  return out;
+  return applyTranslationKeyAliases(out);
 }
 
 /**

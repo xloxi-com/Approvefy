@@ -10,7 +10,7 @@ import {
 } from "./translation-resolver";
 import {
   getTranslationProviderStatus,
-  translateTextsWithOfficialProvider,
+  translateTextsWithOfficialProviderDetailed,
   TranslationProviderError,
 } from "./translation-provider.server";
 import {
@@ -40,6 +40,8 @@ export function selectKeysForAutoTranslate(opts: {
   /** Previous English/source snapshots — when source changed, mark outdated */
   sourceSnapshots?: Record<string, string>;
   outdatedKeys?: ReadonlySet<string> | readonly string[];
+  /** Default `missing` never refreshes outdated keys. Use `outdated` for explicit review. */
+  mode?: "missing" | "outdated";
 }): Record<string, string> {
   const targetLang = normalizeLangCode(opts.targetLang) || "en";
   const sourceLang = normalizeLangCode(opts.sourceLang) || "en";
@@ -50,6 +52,7 @@ export function selectKeysForAutoTranslate(opts: {
       ? opts.outdatedKeys
       : new Set(opts.outdatedKeys)
     : null;
+  const mode = opts.mode === "outdated" ? "outdated" : "missing";
   const missing: Record<string, string> = {};
 
   for (const key of opts.keys) {
@@ -66,15 +69,17 @@ export function selectKeysForAutoTranslate(opts: {
       trimStr(DEFAULT_TRANSLATIONS_EN[key]) !== current &&
       sourceLang !== "en";
 
-    if (!current || pollutedEn || (isCustom && current === src && targetLang !== sourceLang)) {
-      missing[key] = src;
-      continue;
-    }
-    // Outdated rename: only refresh if value still equals old source (not a fresh manual edit).
-    if (outdated) {
+    if (mode === "outdated") {
+      if (!outdated) continue;
+      // Preserve manual translations that no longer match the previous source snapshot.
       if (!current || current === snap || current === src) {
         missing[key] = src;
       }
+      continue;
+    }
+
+    if (!current || pollutedEn || (isCustom && current === src && targetLang !== sourceLang)) {
+      missing[key] = src;
       continue;
     }
     // Still mirrors source language string exactly.
@@ -85,6 +90,22 @@ export function selectKeysForAutoTranslate(opts: {
   return missing;
 }
 
+const TOKEN_RE = /(\{[a-zA-Z0-9_]+\}|\{\{[a-zA-Z0-9_.]+\}\}|%[sd]|https?:\/\/[^\s]+)/g;
+
+export function protectTranslationTokens(text: string): { text: string; tokens: string[] } {
+  const tokens: string[] = [];
+  const protectedText = String(text || "").replace(TOKEN_RE, (match) => {
+    const idx = tokens.length;
+    tokens.push(match);
+    return `[[APV${idx}]]`;
+  });
+  return { text: protectedText, tokens };
+}
+
+export function restoreTranslationTokens(text: string, tokens: string[]): string {
+  return String(text || "").replace(/\[\[APV(\d+)\]\]/g, (_, n) => tokens[Number(n)] ?? "");
+}
+
 export async function buildAutoTranslateDraft(opts: {
   keys: readonly string[];
   targetLang: string;
@@ -93,11 +114,14 @@ export async function buildAutoTranslateDraft(opts: {
   sourceStrings: Record<string, string>;
   sourceSnapshots?: Record<string, string>;
   outdatedKeys?: ReadonlySet<string> | readonly string[];
+  mode?: "missing" | "outdated";
 }): Promise<{
   draft: Record<string, string>;
   translatedCount: number;
   skippedCount: number;
+  failedCount: number;
   targetLang: string;
+  partialError: string | null;
 }> {
   const targetLang = normalizeLangCode(opts.targetLang) || "en";
   const sourceLang = normalizeLangCode(opts.sourceLang) || "en";
@@ -114,16 +138,38 @@ export async function buildAutoTranslateDraft(opts: {
       draft: {},
       translatedCount: 0,
       skippedCount: opts.keys.length,
+      failedCount: 0,
       targetLang,
+      partialError: null,
     };
   }
 
-  const translated = await translateTextsWithOfficialProvider(missing, targetLang, sourceLang);
-  return {
-    draft: translated,
-    translatedCount: Object.keys(translated).length,
-    skippedCount: opts.keys.length - Object.keys(missing).length,
+  const protectedMap: Record<string, string> = {};
+  const tokenMap: Record<string, string[]> = {};
+  for (const [key, src] of Object.entries(missing)) {
+    const protectedSrc = protectTranslationTokens(src);
+    protectedMap[key] = protectedSrc.text;
+    tokenMap[key] = protectedSrc.tokens;
+  }
+
+  const translated = await translateTextsWithOfficialProviderDetailed(
+    protectedMap,
     targetLang,
+    sourceLang,
+    { allowPartial: true },
+  );
+  const draft: Record<string, string> = {};
+  for (const [key, value] of Object.entries(translated.texts)) {
+    const restored = restoreTranslationTokens(value, tokenMap[key] || []).trim();
+    if (restored) draft[key] = restored;
+  }
+  return {
+    draft,
+    translatedCount: Object.keys(draft).length,
+    skippedCount: opts.keys.length - Object.keys(missing).length,
+    failedCount: translated.failedKeys.length,
+    targetLang,
+    partialError: translated.error,
   };
 }
 

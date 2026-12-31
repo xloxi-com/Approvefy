@@ -60,6 +60,40 @@ assign pv_unavailable_text = 'Price unavailable'
 if pv != blank and pv.unavailableMessage != blank
 assign pv_unavailable_text = pv.unavailableMessage
 endif
+assign pv_loc = request.locale.iso_code | default: 'en' | downcase | split: '-' | first
+if pv != blank and pv.i18n != blank and pv.i18n[pv_loc] != blank
+assign pv_i18n = pv.i18n[pv_loc]
+if pv.loginBuiltin == true or pv.loginBuiltin == 'true'
+if pv_i18n.login != blank
+assign pv_login_text = pv_i18n.login
+endif
+endif
+if pv.registerBuiltin == true or pv.registerBuiltin == 'true'
+if pv_i18n.register != blank
+assign pv_register_text = pv_i18n.register
+endif
+endif
+if pv.pendingBuiltin == true or pv.pendingBuiltin == 'true'
+if pv_i18n.pending != blank
+assign pv_pending_text = pv_i18n.pending
+endif
+endif
+if pv.rejectedBuiltin == true or pv.rejectedBuiltin == 'true'
+if pv_i18n.rejected != blank
+assign pv_rejected_text = pv_i18n.rejected
+endif
+endif
+if pv.b2bBuiltin == true or pv.b2bBuiltin == 'true'
+if pv_i18n.b2b != blank
+assign pv_b2b_text = pv_i18n.b2b
+endif
+endif
+if pv.unavailableBuiltin == true or pv.unavailableBuiltin == 'true'
+if pv_i18n.unavailable != blank
+assign pv_unavailable_text = pv_i18n.unavailable
+endif
+endif
+endif
 assign pv_register_url = '/pages/customer-registration'
 if pv != blank and pv.registrationUrl != blank
 assign pv_register_url = pv.registrationUrl | strip

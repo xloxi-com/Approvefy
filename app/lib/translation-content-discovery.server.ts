@@ -71,6 +71,7 @@ const BUILTIN_TYPE_TO_LABEL_KEY: Record<string, string> = {
   company_id: "company_id",
   tax_id: "tax_id",
   address: "address",
+  address2: "address_line_2",
   city: "city",
   state: "state",
   zip_code: "zip_code",
@@ -367,8 +368,16 @@ export async function discoverShopTranslationContent(
             : typeof f.content === "string" && f.content.trim()
               ? f.content.trim()
               : "";
-        // Headings are content, not translation keys unless custom — skip dedicated key.
-        void headingText;
+        const headingKey =
+          typeof f.translationKey === "string" ? f.translationKey.trim() : "";
+        // Headings use a persisted custom_field_* key. Skip until Form Builder save/repair.
+        if (!headingKey || !isCustomFieldTranslationKey(headingKey)) continue;
+        const label = headingText || "Heading";
+        push(headingKey, label, "label", "form_fields", label);
+        const helpText = typeof f.helpText === "string" ? f.helpText.trim() : "";
+        if (helpText) {
+          push(`${headingKey}_help`, helpText, "help", "form_fields", `${label} · Help text`);
+        }
         continue;
       }
 

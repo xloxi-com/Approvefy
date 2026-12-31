@@ -51,6 +51,15 @@ export function isCustomTranslatableFieldType(type: unknown): boolean {
   return !BUILTIN_TRANSLATION_FIELD_TYPES.has(t);
 }
 
+/** Headings are display content with a stable custom_field_* key, not submit fields. */
+export function isHeadingTranslationFieldType(type: unknown): boolean {
+  return normalizeFieldType(type) === "heading";
+}
+
+export function fieldNeedsPersistedTranslationKey(type: unknown): boolean {
+  return isCustomTranslatableFieldType(type) || isHeadingTranslationFieldType(type);
+}
+
 export function newCustomFieldTranslationKey(): string {
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -153,7 +162,11 @@ export function planCustomFieldIdentityRepairs<T extends IdentityFieldShape>(
       seenPrimaryCountry = true;
     }
 
-    if (!isCustomTranslatableFieldType(field.type) && !isSecondaryCountry) {
+    if (
+      !isCustomTranslatableFieldType(field.type) &&
+      !isHeadingTranslationFieldType(field.type) &&
+      !isSecondaryCountry
+    ) {
       if (field.translationKey != null) {
         const cleaned = { ...field } as T & { translationKey?: string };
         delete cleaned.translationKey;
@@ -369,7 +382,7 @@ export function ctiNestedFieldTranslationKey(field: {
 export function ensureFieldTranslationKey<
   T extends { type?: unknown; translationKey?: unknown; sortKey?: unknown; id?: unknown },
 >(field: T, opts?: { formId?: string; index?: number }): T & { translationKey?: string } {
-  if (!isCustomTranslatableFieldType(field.type)) {
+  if (!fieldNeedsPersistedTranslationKey(field.type)) {
     const next = { ...field } as T & { translationKey?: string };
     delete next.translationKey;
     return next;
@@ -441,7 +454,10 @@ export function duplicateCustomFormField<
   };
   delete base.isDefault;
   base.sortKey = newSortKey();
-  if (isCustomTranslatableFieldType(base.type) || normalizeFieldType(base.type) === "country") {
+  if (
+    fieldNeedsPersistedTranslationKey(base.type) ||
+    normalizeFieldType(base.type) === "country"
+  ) {
     base.translationKey = newCustomFieldTranslationKey();
   } else {
     delete base.translationKey;

@@ -248,8 +248,9 @@ export function writeSourceSnapshots(
   formTranslations: Record<string, Record<string, string>>,
   sources: Record<string, string>,
 ): Record<string, Record<string, string>> {
+  const previous = readSourceSnapshots(formTranslations);
   return {
     ...formTranslations,
-    [TRANSLATION_SOURCES_PACK]: { ...sources },
+    [TRANSLATION_SOURCES_PACK]: { ...previous, ...sources },
   };
 }

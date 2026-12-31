@@ -180,6 +180,7 @@ test("9. Outdated rename only auto-translates when value still equals old source
     const targetBlock = opts.formTranslations[targetLang] || {};
     const snapshots = opts.sourceSnapshots || {};
     const outdatedSet = new Set(opts.outdatedKeys || []);
+    const mode = opts.mode === "outdated" ? "outdated" : "missing";
     const missing = {};
     for (const key of opts.keys) {
       const src = String(opts.sourceStrings[key] || "").trim();
@@ -188,12 +189,13 @@ test("9. Outdated rename only auto-translates when value still equals old source
       const isCustom = key.startsWith("custom_field_");
       const snap = String(snapshots[key] || "").trim();
       const outdated = outdatedSet.has(key) || Boolean(snap && snap !== src);
-      if (!current || (isCustom && current === src && targetLang !== sourceLang)) {
-        missing[key] = src;
+      if (mode === "outdated") {
+        if (!outdated) continue;
+        if (!current || current === snap || current === src) missing[key] = src;
         continue;
       }
-      if (outdated) {
-        if (!current || current === snap || current === src) missing[key] = src;
+      if (!current || (isCustom && current === src && targetLang !== sourceLang)) {
+        missing[key] = src;
         continue;
       }
       if (targetLang !== sourceLang && current === src) missing[key] = src;
@@ -202,6 +204,18 @@ test("9. Outdated rename only auto-translates when value still equals old source
   }
 
   const keys = ["custom_field_x"];
+  const defaultMissing = selectKeysForAutoTranslate({
+    keys,
+    targetLang: "fr",
+    sourceLang: "en",
+    formTranslations: { fr: { custom_field_x: "Old Label" } },
+    sourceStrings: { custom_field_x: "New Label" },
+    sourceSnapshots: { custom_field_x: "Old Label" },
+    outdatedKeys: ["custom_field_x"],
+    mode: "missing",
+  });
+  assert.equal(defaultMissing.custom_field_x, undefined);
+
   const manualPreserved = selectKeysForAutoTranslate({
     keys,
     targetLang: "fr",
@@ -210,6 +224,7 @@ test("9. Outdated rename only auto-translates when value still equals old source
     sourceStrings: { custom_field_x: "New Label" },
     sourceSnapshots: { custom_field_x: "Old Label" },
     outdatedKeys: ["custom_field_x"],
+    mode: "outdated",
   });
   assert.equal(Object.keys(manualPreserved).length, 0);
 
@@ -221,14 +236,21 @@ test("9. Outdated rename only auto-translates when value still equals old source
     sourceStrings: { custom_field_x: "New Label" },
     sourceSnapshots: { custom_field_x: "Old Label" },
     outdatedKeys: ["custom_field_x"],
+    mode: "outdated",
   });
   assert.equal(staleMirror.custom_field_x, "New Label");
+
+  const src = read("app/lib/translation-auto.server.ts");
+  assert.match(src, /mode === "outdated"/);
+  assert.match(src, /Default `missing` never refreshes outdated keys/);
 });
 
 test("10. Plan limits preserve _sources pack", () => {
   const src = read("app/lib/plan-language-limits.server.ts");
   assert.match(src, /_sources/);
   assert.match(src, /preserveSourcesPack/);
+  assert.match(src, /Keep custom packs on disk/);
+  assert.doesNotMatch(src, /trimmedTranslations/);
 });
 
 test("11. Feature gates hide auth/password/checkout sections when disabled", () => {

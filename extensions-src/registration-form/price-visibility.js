@@ -282,9 +282,21 @@
   function localeCode() {
     var lang = '';
     try {
-      lang = String((document.documentElement && document.documentElement.lang) || cfg.locale || 'en');
-    } catch (eLang) {
-      lang = 'en';
+      var pathMatch = String(window.location.pathname || '').match(/^\/([a-z]{2})(?:-[a-z]{2})?(?=\/|$)/i);
+      if (pathMatch) lang = pathMatch[1];
+    } catch (ePath) { lang = ''; }
+    if (!lang) {
+      try {
+        var sl = window.Shopify && window.Shopify.locale;
+        lang = String(typeof sl === 'string' ? sl : (sl && (sl.iso_code || sl.isoCode || sl.language)) || '');
+      } catch (eSl) { lang = ''; }
+    }
+    if (!lang) {
+      try {
+        lang = String((document.documentElement && document.documentElement.lang) || cfg.locale || 'en');
+      } catch (eLang) {
+        lang = 'en';
+      }
     }
     return lang.toLowerCase().split('-')[0] || 'en';
   }

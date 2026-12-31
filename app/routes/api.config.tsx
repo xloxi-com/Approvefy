@@ -23,7 +23,10 @@ import {
     isObsoleteStatusStockEn,
 } from "../lib/customer-status-presentation";
 import { REGISTRATION_PAGE_PATH } from "../lib/registration-page.constants";
-import { readCheckoutApprovalPopupSettings } from "../lib/checkout-approval-popup";
+import {
+    localizeCheckoutApprovalPopupCopy,
+    readCheckoutApprovalPopupSettings,
+} from "../lib/checkout-approval-popup";
 import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
 import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import {
@@ -654,9 +657,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                         const fromSettings = opts
                             .map((o) => normalizeLangCode(o?.code))
                             .filter(Boolean);
-                        const merged = [...CORE_LANGUAGES.map((l) => l.code), ...fromSettings];
                         const seen = new Set<string>();
-                        availableLocales = merged.filter((c) => {
+                        availableLocales = fromSettings.filter((c) => {
                             const code = normalizeLangCode(c);
                             if (!code || seen.has(code)) return false;
                             seen.add(code);
@@ -666,7 +668,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                     if (!planAllowsCustomManualLanguages(merchantPlan)) {
                         availableLocales = availableLocales.filter((c) => isCoreLanguageCode(c));
                     }
-                    if (!availableLocales.includes("en")) availableLocales.unshift("en");
+                    const shopDefaultLangEarly =
+                        normalizeLangCode(
+                            (settings as { defaultLanguage?: string }).defaultLanguage,
+                        ) || "en";
+                    if (!availableLocales.includes(shopDefaultLangEarly)) {
+                        availableLocales.unshift(shopDefaultLangEarly);
+                    }
+                    if (!availableLocales.includes("en") && shopDefaultLangEarly === "en") {
+                        availableLocales.unshift("en");
+                    }
 
                     const shopDefaultLang =
                         normalizeLangCode(
@@ -987,6 +998,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 catalogEn: DEFAULT_TRANSLATIONS_EN,
                 catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
             });
+        }
+        translations = sanitizeStorefrontStatusTranslations(translations, effectiveLocale);
+        if (customerApprovalSettings) {
+            customerApprovalSettings = {
+                ...customerApprovalSettings,
+                ...localizeCheckoutApprovalPopupCopy(
+                    readCheckoutApprovalPopupSettings(
+                        customerApprovalSettings as unknown as Record<string, unknown>,
+                    ),
+                    translations,
+                ),
+            };
         }
         const resolvedFormType =
             typeof config.formType === "string"

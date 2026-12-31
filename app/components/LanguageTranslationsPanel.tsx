@@ -6,8 +6,17 @@ import type {
   TranslationSectionId,
 } from "../lib/translation-content-discovery.server";
 import type { CustomFieldIdentityIssue } from "../lib/custom-field-translations";
+import {
+  calculateTranslationProgress,
+  classifyTranslationKey,
+  inheritedTranslationValue,
+} from "../lib/translation-admin";
+import { resolveLanguagePack } from "../lib/translation-resolver";
+import { readPackValue } from "../lib/translation-keys";
+import { normalizeLangCode } from "../lib/languages";
 
 type LangOption = { code: string; name: string };
+type ProgressFilter = "all" | "missing" | "needs_review";
 
 export function LanguageTranslationsPanel({
   forms,
@@ -19,6 +28,8 @@ export function LanguageTranslationsPanel({
   onSelectLang,
   enabledLangs,
   translations,
+  sourceLanguage,
+  defaultLanguage,
   defaultTranslationsEn,
   defaultTranslationsByLang,
   onUpdateTranslation,
@@ -33,6 +44,7 @@ export function LanguageTranslationsPanel({
   isResettingLanguage,
   planLanguageLocked,
   onAutoTranslate,
+  onReviewOutdated,
   onOpenReset,
   onSaveTranslations,
   isSavingTranslations,
@@ -51,6 +63,8 @@ export function LanguageTranslationsPanel({
   onSelectLang: (code: string) => void;
   enabledLangs: LangOption[];
   translations: Record<string, Record<string, string>>;
+  sourceLanguage: string;
+  defaultLanguage: string;
   defaultTranslationsEn: Record<string, string>;
   defaultTranslationsByLang: Record<string, Record<string, string>>;
   onUpdateTranslation: (lang: string, key: string, value: string) => void;
@@ -65,6 +79,7 @@ export function LanguageTranslationsPanel({
   isResettingLanguage: boolean;
   planLanguageLocked: boolean;
   onAutoTranslate: () => void;
+  onReviewOutdated?: () => void;
   onOpenReset: () => void;
   onSaveTranslations: () => void;
   isSavingTranslations: boolean;
@@ -83,6 +98,34 @@ export function LanguageTranslationsPanel({
     checkout_popup: false,
     price_visibility: false,
   });
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>("all");
+
+  const sourceLang = normalizeLangCode(sourceLanguage) || "en";
+  const targetLang = normalizeLangCode(selectedLangTab) || "en";
+  const merchantPack = translations[targetLang] || {};
+
+  const inheritedPack = useMemo(
+    () =>
+      resolveLanguagePack({
+        formTranslations: translations,
+        lang: targetLang,
+        sourceLang,
+        catalogEn: defaultTranslationsEn,
+        catalogByLang: defaultTranslationsByLang,
+      }),
+    [translations, targetLang, sourceLang, defaultTranslationsEn, defaultTranslationsByLang],
+  );
+
+  const sourceByKey = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const e of entries) map[e.key] = e.sourceText;
+    return map;
+  }, [entries]);
+
+  const outdatedKeys = useMemo(
+    () => new Set(entries.filter((e) => e.outdated).map((e) => e.key)),
+    [entries],
+  );
 
   const entryByKey = useMemo(() => {
     const m = new Map<string, DiscoveredTranslationEntry>();
@@ -90,11 +133,33 @@ export function LanguageTranslationsPanel({
     return m;
   }, [entries]);
 
+  const statusByKey = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof classifyTranslationKey>>();
+    for (const e of entries) {
+      map.set(
+        e.key,
+        classifyTranslationKey({
+          key: e.key,
+          lang: targetLang,
+          sourceLang,
+          merchantPack,
+          inheritedValue: inheritedPack[e.key] || "",
+          sourceText: e.sourceText,
+          outdated: e.outdated,
+        }),
+      );
+    }
+    return map;
+  }, [entries, targetLang, sourceLang, merchantPack, inheritedPack]);
+
   const filteredEntries = useMemo(() => {
     const raw = translationSearch.trim().toLowerCase();
-    if (!raw) return entries;
     return entries.filter((e) => {
-      const translated = String((translations[selectedLangTab] || {})[e.key] ?? "").toLowerCase();
+      const status = statusByKey.get(e.key);
+      if (progressFilter === "missing" && status !== "missing" && status !== "inherited") return false;
+      if (progressFilter === "needs_review" && status !== "needs_review") return false;
+      if (!raw) return true;
+      const translated = readPackValue(merchantPack, e.key).toLowerCase();
       return (
         e.key.toLowerCase().includes(raw) ||
         e.label.toLowerCase().includes(raw) ||
@@ -102,19 +167,23 @@ export function LanguageTranslationsPanel({
         translated.includes(raw)
       );
     });
-  }, [entries, translationSearch, translations, selectedLangTab]);
+  }, [entries, translationSearch, merchantPack, progressFilter, statusByKey]);
 
   const filteredKeys = useMemo(() => new Set(filteredEntries.map((e) => e.key)), [filteredEntries]);
 
-  const completion = useMemo(() => {
-    const pack = translations[selectedLangTab] || {};
-    let filled = 0;
-    for (const e of entries) {
-      const v = String(pack[e.key] ?? "").trim();
-      if (v) filled += 1;
-    }
-    return { filled, total: entries.length };
-  }, [entries, translations, selectedLangTab]);
+  const completion = useMemo(
+    () =>
+      calculateTranslationProgress({
+        keys: entries.map((e) => e.key),
+        lang: targetLang,
+        sourceLang,
+        merchantPack,
+        inheritedPack,
+        sourceByKey,
+        outdatedKeys,
+      }),
+    [entries, targetLang, sourceLang, merchantPack, inheritedPack, sourceByKey, outdatedKeys],
+  );
 
   const visibleSections = sections
     .map((s) => ({
@@ -127,28 +196,45 @@ export function LanguageTranslationsPanel({
     setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const selectedLangName =
+    enabledLangs.find((l) => l.code === targetLang)?.name || targetLang;
+  const defaultLangName =
+    enabledLangs.find((l) => l.code === (normalizeLangCode(defaultLanguage) || "en"))?.name ||
+    defaultLanguage;
+
   const renderField = (key: string, code: string): ReactNode => {
     const meta = entryByKey.get(key);
-    const englishText = meta?.sourceText || defaultTranslationsEn[key] || key;
-    const label = meta?.label || englishText;
-    const value =
-      (translations[code] || {})[key] ??
-      defaultTranslationsByLang[code]?.[key] ??
-      defaultTranslationsEn[key] ??
-      "";
+    const sourceText = meta?.sourceText || defaultTranslationsEn[key] || key;
+    const label = meta?.label || sourceText;
+    const merchantValue = readPackValue(merchantPack, key);
+    const inherited = inheritedTranslationValue({
+      key,
+      lang: code,
+      sourceLang,
+      formTranslations: translations,
+      catalogEn: defaultTranslationsEn,
+      catalogByLang: defaultTranslationsByLang,
+      sourceText,
+    });
+    const status = statusByKey.get(key) || "missing";
+    const statusLabel =
+      status === "translated"
+        ? "Translated"
+        : status === "needs_review"
+          ? "Needs review"
+          : status === "inherited"
+            ? "Inherited fallback"
+            : status === "intentionally_empty"
+              ? "Empty"
+              : "Missing";
     return (
       <s-stack key={key} gap="small-200">
+        <s-text color="subdued">Source: {sourceText}</s-text>
         <s-text-field
           label={label}
-          details={
-            meta?.outdated
-              ? "Source label changed — translation may be outdated"
-              : code !== "en"
-                ? `Key: ${key}`
-                : undefined
-          }
-          value={value}
-          placeholder={code !== "en" ? englishText : undefined}
+          details={`${statusLabel} · Key: ${key}`}
+          value={merchantValue}
+          placeholder={code !== sourceLang ? inherited || sourceText : sourceText}
           onInput={(e) => onUpdateTranslation(code, key, e.currentTarget.value)}
         />
       </s-stack>
@@ -159,9 +245,11 @@ export function LanguageTranslationsPanel({
     <s-stack gap="base">
       <s-heading>Form Translations</s-heading>
       <s-paragraph color="subdued">
-        Only fields from your saved Form Builder configuration appear here. Auto-translate fills
-        missing or outdated values for review — save when ready.
+        Source language is {defaultLangName}. Only fields from the saved Form Builder configuration
+        appear here. Auto-translate fills missing values for review. Use Review outdated after a
+        source label change. Save when ready.
       </s-paragraph>
+      <s-badge tone="info">Default language: {defaultLangName}</s-badge>
 
       {forms.length > 1 ? (
         <s-select
@@ -232,12 +320,14 @@ export function LanguageTranslationsPanel({
               onClick={() => onSelectLang(lang.code)}
             >
               {lang.name}
+              {lang.code === (normalizeLangCode(defaultLanguage) || "en") ? " · default" : ""}
             </s-button>
           ))}
         </s-stack>
         <s-stack direction="inline" gap="small-200" alignItems="center">
           <s-text color="subdued">
-            {completion.filled}/{completion.total} translated
+            {completion.translated}/{completion.total} translated · {completion.missing} missing ·{" "}
+            {completion.needsReview} need review · {completion.inherited} inherited
           </s-text>
           <s-button
             variant="secondary"
@@ -259,24 +349,62 @@ export function LanguageTranslationsPanel({
                 !translationProviderConfigured
               }
             >
-              {isAutoTranslating ? "Translating…" : "Auto-translate"}
+              {isAutoTranslating ? "Translating…" : "Auto-translate missing"}
+            </s-button>
+          ) : null}
+          {showAutoTranslateButton && onReviewOutdated ? (
+            <s-button
+              variant="secondary"
+              onClick={onReviewOutdated}
+              disabled={
+                isAutoTranslating ||
+                isResettingLanguage ||
+                planLanguageLocked ||
+                !translationProviderConfigured ||
+                completion.needsReview === 0
+              }
+            >
+              Review outdated
             </s-button>
           ) : null}
         </s-stack>
+      </s-stack>
+
+      <s-stack direction="inline" gap="small-200">
+        <s-button
+          variant={progressFilter === "all" ? "primary" : "secondary"}
+          onClick={() => setProgressFilter("all")}
+        >
+          All
+        </s-button>
+        <s-button
+          variant={progressFilter === "missing" ? "primary" : "secondary"}
+          onClick={() => setProgressFilter("missing")}
+        >
+          Missing
+        </s-button>
+        <s-button
+          variant={progressFilter === "needs_review" ? "primary" : "secondary"}
+          onClick={() => setProgressFilter("needs_review")}
+        >
+          Needs review
+        </s-button>
       </s-stack>
 
       <s-search-field
         label="Search translations"
         labelAccessibilityVisibility="exclusive"
         value={translationSearch}
-        placeholder="Search by label or key…"
+        placeholder="Search by source label or key…"
         onInput={(e) => onSearchChange(e.currentTarget.value)}
       />
 
       {visibleSections.length === 0 ? (
         <s-banner tone="info">
           <s-paragraph>
-            No translation fields match this form and search. Add fields in Form Builder and save.
+            {entries.length === 0
+              ? "No translation fields match this form. Add fields in Form Builder and save."
+              : `No ${selectedLangName} translations match this search or filter.`}
           </s-paragraph>
         </s-banner>
       ) : (
