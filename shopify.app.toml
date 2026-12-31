@@ -19,6 +19,10 @@ compliance_topics = [
 ]
 uri = "https://approvefy.vercel.app/api/webhooks"
 
+[[webhooks.subscriptions]]
+topics = [ "app/scopes_update" ]
+uri = "https://approvefy.vercel.app/webhooks/app/scopes_update"
+
 [access_scopes]
 # Keep in sync with app/lib/app-scopes.server.ts (APP_OAUTH_SCOPES)
 # write_online_store_pages — create / publish Customer Registration page (pageCreate)
