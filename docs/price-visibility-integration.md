@@ -16,7 +16,7 @@ Liquid-first hiding is supported when the **Approvefy** app embed is enabled on:
 
 Verified status in Settings is based on the published theme name: Dawn, Horizon, or Trade. Other themes stay Partial and use conservative generic selectors. Optional custom price, card, and purchase selectors can be saved for unsupported markup. Approvefy does not edit merchant theme files.
 
-App embed JavaScript cannot provide universal flash-free restriction. The app embed injects CSS during Liquid render, before first paint.
+App embed JavaScript cannot provide universal flash-free restriction. The app embed injects hide CSS during Liquid render, before first paint. Restricted prices are collapsed with `display:none` so hidden price boxes do not keep layout space. Client-side hiding is storefront UX, not confidential pricing.
 
 ## Merchant setup
 

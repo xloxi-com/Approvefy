@@ -14,6 +14,17 @@
   if (window.__approvefyPriceVisibilityLoaded) return;
   window.__approvefyPriceVisibilityLoaded = true;
 
+  var VIEW_PRICE = {
+    en: 'View price',
+    fr: 'Voir le prix',
+    de: 'Preis ansehen',
+    es: 'Ver precio',
+    it: 'Vedi prezzo',
+    nl: 'Prijs bekijken',
+    pl: 'Zobacz cenę',
+    pt: 'Ver preço'
+  };
+
   var ADAPTERS = {
     dawn: {
       price: [
@@ -26,9 +37,13 @@
         '.cart-item__price',
         '.cart-item__totals',
         '.cart-item__details > .product-option',
+        '.cart-item__discounted-prices',
         '.predictive-search__item-price',
         '.totals__total-value',
-        '.totals__subtotal-value'
+        '.totals__subtotal-value',
+        '.cart-discounts__value',
+        '.unit-price',
+        '.compare-at-price'
       ],
       card: [
         '.card-wrapper',
@@ -47,7 +62,9 @@
         '.cart-items__unit-price-wrapper',
         '.cart__total-value',
         '.cart-totals__total-value',
-        '.cart-totals__original-value'
+        '.cart-totals__original-value',
+        '.cart-discounts__value',
+        '.compare-at-price'
       ],
       card: [
         'product-card',
@@ -70,7 +87,10 @@
         '.cart-item__details > .product-option',
         '.predictive-search__item-price',
         '.totals__total-value',
-        '.totals__subtotal-value'
+        '.totals__subtotal-value',
+        '.cart-discounts__value',
+        '.unit-price',
+        '.compare-at-price'
       ],
       card: ['.product-card', '.card-wrapper', '.cart-item', '.product-item', '.predictive-search__item']
     },
@@ -86,7 +106,11 @@
         '.cart-items__price',
         '.cart-totals__total-value',
         '.totals__total-value',
-        '.totals__subtotal-value'
+        '.totals__subtotal-value',
+        '.cart__total-value',
+        '.cart-discounts__value',
+        '.unit-price',
+        '.compare-at-price'
       ],
       card: [
         'product-card',
@@ -99,14 +123,28 @@
     }
   };
 
+  var SUMMARY_SEL = [
+    '.totals__total-value',
+    '.totals__subtotal-value',
+    '.cart__total-value',
+    '.cart-totals__total-value',
+    '.cart-totals__original-value',
+    '.cart-discounts__value'
+  ];
+
   function splitSelectors(raw) {
     var out = [];
     var parts = String(raw || '').split(',');
     for (var i = 0; i < parts.length; i++) {
       var sel = parts[i].replace(/^\s+|\s+$/g, '');
       if (!sel) continue;
-      if (/[{}<>]|url\(|javascript:/i.test(sel)) continue;
+      if (/[{}<>\\]|url\(|expression\(|javascript:|@/i.test(sel)) continue;
       if (/^(\*|html|body|:root)$/i.test(sel)) continue;
+      try {
+        if (document.querySelector) document.querySelector(sel);
+      } catch (eSel) {
+        continue;
+      }
       out.push(sel);
     }
     return out;
@@ -135,8 +173,10 @@
   }
 
   var adapter = ADAPTERS[detectAdapter()] || ADAPTERS.generic;
-  var PRICE_SEL = adapter.price.concat(splitSelectors(cfg.customPriceSelectors)).join(',');
-  var CARD_SEL = adapter.card.concat(splitSelectors(cfg.customCardSelectors)).join(',');
+  var PRICE_SELS = adapter.price.concat(splitSelectors(cfg.customPriceSelectors));
+  var CARD_SELS = adapter.card.concat(splitSelectors(cfg.customCardSelectors));
+  var PRICE_SEL = PRICE_SELS.join(',');
+  var CARD_SEL = CARD_SELS.join(',');
 
   function safePath(raw) {
     var path = String(raw || '/');
@@ -178,7 +218,6 @@
     var storefrontLogin = String(cfg.loginUrl || '');
     var accountLogin = String(cfg.accountLoginUrl || '/account/login');
     var ret = encodeURIComponent(safePath(cfg.returnPath));
-    // Native new customer accounts: storefront_login_url already returns to the originating page.
     if (storefrontLogin && storefrontLogin !== accountLogin) {
       return storefrontLogin;
     }
@@ -190,21 +229,94 @@
     return base + (base.indexOf('?') === -1 ? '?' : '&') + 'return_url=' + ret;
   }
 
-  function matchesSel(el, sel) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.matches) return el.matches(sel);
-    if (el.msMatchesSelector) return el.msMatchesSelector(sel);
+  function localeCode() {
+    var lang = '';
+    try {
+      lang = String((document.documentElement && document.documentElement.lang) || cfg.locale || 'en');
+    } catch (eLang) {
+      lang = 'en';
+    }
+    return lang.toLowerCase().split('-')[0] || 'en';
+  }
+
+  function viewPriceText() {
+    var fromCfg = String(cfg.viewPriceText || '').trim();
+    if (fromCfg) return fromCfg;
+    var pack = cfg.i18n && cfg.i18n[localeCode()];
+    if (pack && pack.view) return String(pack.view);
+    return VIEW_PRICE[localeCode()] || VIEW_PRICE.en;
+  }
+
+  function matchesOne(el, sel) {
+    if (!el || el.nodeType !== 1 || !sel) return false;
+    try {
+      if (el.matches) return el.matches(sel);
+      if (el.msMatchesSelector) return el.msMatchesSelector(sel);
+    } catch (eMatch) {
+      return false;
+    }
     return false;
+  }
+
+  function matchesAny(el, selectors) {
+    for (var i = 0; i < selectors.length; i++) {
+      if (matchesOne(el, selectors[i])) return true;
+    }
+    return false;
+  }
+
+  function queryAny(scope, selectors) {
+    var out = [];
+    if (!scope || !scope.querySelectorAll) return out;
+    for (var i = 0; i < selectors.length; i++) {
+      var found;
+      try {
+        found = scope.querySelectorAll(selectors[i]);
+      } catch (eQuery) {
+        continue;
+      }
+      for (var j = 0; j < found.length; j++) {
+        if (out.indexOf(found[j]) === -1) out.push(found[j]);
+      }
+    }
+    return out;
   }
 
   function isCta(el) {
     return !!(el && el.className && String(el.className).indexOf('approvefy-price-cta') !== -1);
   }
 
+  function classHas(el, name) {
+    return !!(el && el.className && (' ' + String(el.className) + ' ').indexOf(' ' + name + ' ') !== -1);
+  }
+
+  function addClass(el, name) {
+    if (!el || classHas(el, name)) return;
+    el.className = el.className ? el.className + ' ' + name : name;
+  }
+
+  function hostHasControls(el) {
+    if (!el || !el.querySelector) return false;
+    try {
+      return !!el.querySelector(
+        'input, select, textarea, button, quantity-input, .quantity, [name="quantity"]'
+      );
+    } catch (eCtrl) {
+      return false;
+    }
+  }
+
+  function isPriceHost(el) {
+    if (!el || isCta(el) || classHas(el, 'approvefy-price-cta')) return false;
+    if (!matchesAny(el, PRICE_SELS) && !classHas(el, 'approvefy-pv-off')) return false;
+    if (hostHasControls(el)) return false;
+    return true;
+  }
+
   function hasPriceAncestor(el) {
     var p = el && el.parentNode;
     while (p && p.nodeType === 1) {
-      if (matchesSel(p, PRICE_SEL)) return true;
+      if (isPriceHost(p)) return true;
       p = p.parentNode;
     }
     return false;
@@ -240,13 +352,18 @@
     return text;
   }
 
-  function ctaNode() {
+  function isSummaryHost(el) {
+    return matchesAny(el, SUMMARY_SEL);
+  }
+
+  function ctaNode(summary) {
     var kind = cfg.cta || 'hidden';
     if (kind === 'none' || kind === 'hidden') return null;
     if (kind === 'pending' || kind === 'restricted') {
       var span = document.createElement('span');
       span.className =
         'approvefy-price-cta approvefy-price-cta--' + (kind === 'pending' ? 'pending' : 'restricted');
+      if (summary) span.className += ' approvefy-price-cta--summary';
       span.textContent =
         kind === 'pending'
           ? displayCopy(
@@ -258,10 +375,15 @@
       return span;
     }
     var a = document.createElement('a');
-    a.className = 'approvefy-price-cta';
+    a.className = summary ? 'approvefy-price-cta approvefy-price-cta--summary' : 'approvefy-price-cta';
     if (kind === 'register') {
       a.href = withAuthTabQuery(cfg.registerUrl || '/pages/customer-registration', 'register');
-      a.textContent = displayCopy(cfg.registerText, 'Register to see price', 'Apply for wholesale access');
+      a.textContent = summary
+        ? viewPriceText()
+        : displayCopy(cfg.registerText, 'Register to see price', 'Apply for wholesale access');
+    } else if (summary) {
+      a.href = withAuthTabQuery(cfg.registerUrl || '/pages/customer-registration', 'login');
+      a.textContent = viewPriceText();
     } else {
       a.href = loginHref();
       a.rel = 'nofollow';
@@ -286,8 +408,8 @@
     return keep;
   }
 
-  function ensureCta(existing, anchor) {
-    var desired = ctaNode();
+  function ensureCta(existing, anchor, summary) {
+    var desired = ctaNode(summary);
     var keep = existing.length ? existing[0] : null;
     for (var i = 1; i < existing.length; i++) removeNode(existing[i]);
     if (!desired) {
@@ -303,26 +425,91 @@
     }
   }
 
+  function collapseHost(host) {
+    if (!host || hostHasControls(host) || isCta(host)) return;
+    addClass(host, 'approvefy-pv-off');
+  }
+
+  function onlyResidue(el) {
+    if (!el || !el.childNodes) return false;
+    var kids = el.childNodes;
+    var saw = false;
+    for (var i = 0; i < kids.length; i++) {
+      var node = kids[i];
+      if (!node) continue;
+      if (node.nodeType === 3) {
+        if (String(node.textContent || '').replace(/^\s+|\s+$/g, '')) return false;
+        continue;
+      }
+      if (node.nodeType !== 1) continue;
+      if (isCta(node) || classHas(node, 'approvefy-pv-off') || isPriceHost(node)) {
+        saw = true;
+        continue;
+      }
+      return false;
+    }
+    return saw;
+  }
+
+  function collapseEmptyAncestors(host) {
+    var p = host && host.parentNode;
+    var hops = 0;
+    while (p && p.nodeType === 1 && hops < 3) {
+      if (p === document.body || p === document.documentElement) break;
+      if (matchesAny(p, CARD_SELS) || hostHasControls(p)) break;
+      if (isSummaryHost(host) && hops === 0) {
+        addClass(p, 'approvefy-pv-summary-row');
+        break;
+      }
+      if (!onlyResidue(p)) break;
+      addClass(p, 'approvefy-pv-off');
+      p = p.parentNode;
+      hops += 1;
+    }
+  }
+
+  function ensureSummaryLayout() {
+    if (!document.getElementById) return;
+    if (document.getElementById('approvefy-pv-summary-css')) return;
+    var style = document.createElement('style');
+    style.setAttribute('id', 'approvefy-pv-summary-css');
+    style.textContent =
+      'html.approvefy-pv-restrict .approvefy-pv-summary-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}' +
+      'html.approvefy-pv-restrict .approvefy-price-cta--summary{margin:0 0 0 auto;flex:0 1 auto;white-space:nowrap}';
+    var root = document.head || document.documentElement;
+    if (root && root.appendChild) root.appendChild(style);
+  }
+
   function collectHosts(scope) {
     var hosts = [];
     var nodes = [];
-    if (scope && scope.nodeType === 1 && matchesSel(scope, PRICE_SEL)) nodes.push(scope);
-    if (scope && scope.querySelectorAll) {
-      var found = scope.querySelectorAll(PRICE_SEL);
-      for (var i = 0; i < found.length; i++) nodes.push(found[i]);
-    }
+    if (scope && scope.nodeType === 1 && isPriceHost(scope)) nodes.push(scope);
+    var found = queryAny(scope, PRICE_SELS);
+    for (var i = 0; i < found.length; i++) nodes.push(found[i]);
     for (var j = 0; j < nodes.length; j++) {
       var el = nodes[j];
-      if (!el || isCta(el)) continue;
+      if (!isPriceHost(el)) continue;
       if (el.closest && el.closest('.approvefy-price-cta')) continue;
       if (hasPriceAncestor(el)) continue;
-      hosts.push(el);
+      if (hosts.indexOf(el) === -1) hosts.push(el);
     }
     return hosts;
   }
 
+  function decorateCard(card, fallbackHost) {
+    var cardHosts = collectHosts(card);
+    var anchor = cardHosts.length ? cardHosts[0] : fallbackHost;
+    var summary = isSummaryHost(anchor);
+    ensureCta(listCtas(card), anchor, summary);
+    for (var i = 0; i < cardHosts.length; i++) {
+      collapseHost(cardHosts[i]);
+      collapseEmptyAncestors(cardHosts[i]);
+    }
+  }
+
   function decorate(root) {
     var scope = root && root.querySelectorAll ? root : document;
+    ensureSummaryLayout();
     var hosts = collectHosts(scope);
     var handled = [];
     function already(card) {
@@ -331,15 +518,27 @@
     }
     for (var h = 0; h < hosts.length; h++) {
       var host = hosts[h];
-      var card = host.closest ? host.closest(CARD_SEL) : null;
+      var card = null;
+      try {
+        card = host.closest ? host.closest(CARD_SEL) : null;
+      } catch (eCard) {
+        card = null;
+        for (var c = 0; c < CARD_SELS.length; c++) {
+          if (host.closest && host.closest(CARD_SELS[c])) {
+            card = host.closest(CARD_SELS[c]);
+            break;
+          }
+        }
+      }
       if (card) {
         if (already(card)) continue;
         handled.push(card);
-        var cardHosts = collectHosts(card);
-        var anchor = cardHosts.length ? cardHosts[0] : host;
-        ensureCta(listCtas(card), anchor);
+        decorateCard(card, host);
       } else {
-        ensureCta(nearbyCtas(host), host);
+        var summary = isSummaryHost(host);
+        ensureCta(nearbyCtas(host), host, summary);
+        collapseHost(host);
+        collapseEmptyAncestors(host);
       }
     }
   }
@@ -353,13 +552,16 @@
     if (node.nodeType === 3) node = node.parentNode;
     if (!node || node.nodeType !== 1) return false;
     if (isCta(node)) return false;
+    if (matchesAny(node, PRICE_SELS) || matchesAny(node, CARD_SELS)) return true;
+    if (queryAny(node, PRICE_SELS).length || queryAny(node, CARD_SELS).length) return true;
     try {
-      if (matchesSel(node, PRICE_SEL) || matchesSel(node, CARD_SEL)) return true;
-      if (node.querySelector && (node.querySelector(PRICE_SEL) || node.querySelector(CARD_SEL))) return true;
       if (node.closest && (node.closest(PRICE_SEL) || node.closest(CARD_SEL))) return true;
-    } catch (eScan) {
-      /* Invalid theme selectors fall back to a decorate pass. */
-      return true;
+    } catch (eClosest) {
+      for (var i = 0; i < PRICE_SELS.length; i++) {
+        try {
+          if (node.closest && node.closest(PRICE_SELS[i])) return true;
+        } catch (eOne) {}
+      }
     }
     return false;
   }
@@ -377,13 +579,8 @@
       for (var r = 0; r < removed.length; r++) {
         var gone = removed[r];
         if (!gone || gone.nodeType !== 1 || isCta(gone)) continue;
-        try {
-          if (matchesSel(gone, PRICE_SEL) || matchesSel(gone, CARD_SEL)) return true;
-          if (gone.querySelector && (gone.querySelector(PRICE_SEL) || gone.querySelector(CARD_SEL))) return true;
-        } catch (eRemoved) {
-          /* Invalid theme selectors fall back to a decorate pass. */
-          return true;
-        }
+        if (matchesAny(gone, PRICE_SELS) || matchesAny(gone, CARD_SELS)) return true;
+        if (queryAny(gone, PRICE_SELS).length || queryAny(gone, CARD_SELS).length) return true;
       }
     }
     return false;
@@ -421,7 +618,8 @@
       }
       if (scheduled) return;
       scheduled = true;
-      setTimeout(flushMutations, 50);
+      if (window.queueMicrotask) window.queueMicrotask(flushMutations);
+      else flushMutations();
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }

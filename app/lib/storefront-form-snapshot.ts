@@ -92,6 +92,7 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
   "price_register_to_see",
   "price_pending_approval",
   "price_access_restricted",
+  "price_view_price",
   "my_account",
   "approved_account_heading",
   "approved_account_message",

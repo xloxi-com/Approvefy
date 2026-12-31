@@ -88,7 +88,7 @@ export const SUPPORTED_PRICE_VISIBILITY_THEMES = Object.freeze([
 
 const COPY_MAX = 180;
 const SELECTOR_MAX = 240;
-const SELECTOR_TOKEN = /^[a-zA-Z0-9_[\]="'#.:>+~*\s-]+$/;
+const SELECTOR_TOKEN = /^[a-zA-Z0-9_[\]="'#.:>+~*()\s:-]+$/;
 
 function stripControlChars(value: string): string {
   let out = "";
@@ -151,10 +151,13 @@ export function isDefaultPriceVisibilityCopy(
 
 export function buildPriceVisibilityI18n(
   catalogByLang: Record<string, Record<string, string>> | null | undefined,
-): Record<string, { login: string; register: string; pending: string; restricted: string }> {
+): Record<
+  string,
+  { login: string; register: string; pending: string; restricted: string; view: string }
+> {
   const out: Record<
     string,
-    { login: string; register: string; pending: string; restricted: string }
+    { login: string; register: string; pending: string; restricted: string; view: string }
   > = {};
   for (const [lang, pack] of Object.entries(catalogByLang || {})) {
     const code = String(lang || "")
@@ -176,6 +179,7 @@ export function buildPriceVisibilityI18n(
         PRICE_VISIBILITY_DEFAULTS.pricePendingApprovalMessage,
       ),
       restricted: sanitizePriceVisibilityCopy(pack?.price_access_restricted, "Access restricted"),
+      view: sanitizePriceVisibilityCopy(pack?.price_view_price, "View price"),
     };
   }
   return out;
@@ -489,6 +493,16 @@ export function classifyPriceVisibilityTheme(themeName: string | null | undefine
   return { status: "partial", adapter: "generic", themeName: name };
 }
 
+function selectorParensBalanced(value: string): boolean {
+  let depth = 0;
+  for (const ch of value) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 /** Comma-separated CSS selectors only. Rejects braces, at-rules, and script-like input. */
 export function sanitizePriceVisibilitySelectorList(raw: unknown): string {
   const parts = String(raw ?? "")
@@ -499,7 +513,8 @@ export function sanitizePriceVisibilitySelectorList(raw: unknown): string {
   for (const part of parts) {
     if (part.length > 80) continue;
     if (!SELECTOR_TOKEN.test(part)) continue;
-    if (/[{}<>]|url\(|expression\(|javascript:|@import/i.test(part)) continue;
+    if (!selectorParensBalanced(part)) continue;
+    if (/:{3,}|[{}<>\\]|url\(|expression\(|javascript:|@import/i.test(part)) continue;
     if (/^(\*|html|body|:root)$/i.test(part)) continue;
     if (!safe.includes(part)) safe.push(part);
     if (safe.join(", ").length > SELECTOR_MAX) {
@@ -514,7 +529,10 @@ export function priceVisibilityPayloadFromSettings(
   input: unknown,
   extras?: {
     registrationUrl?: string;
-    i18n?: Record<string, { login: string; register: string; pending: string; restricted?: string }>;
+    i18n?: Record<
+      string,
+      { login: string; register: string; pending: string; restricted?: string; view?: string }
+    >;
   },
 ): Record<string, unknown> {
   const settings = readPriceVisibilitySettings(input);

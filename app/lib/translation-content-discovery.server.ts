@@ -151,6 +151,7 @@ const PRICE_VISIBILITY_KEYS = [
   "price_register_to_see",
   "price_pending_approval",
   "price_access_restricted",
+  "price_view_price",
 ] as const;
 
 const CHECKOUT_POPUP_KEYS = [

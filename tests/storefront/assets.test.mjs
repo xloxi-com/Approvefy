@@ -205,7 +205,9 @@ test("Horizon cart unit prices and estimated totals hide without waiting for che
 
 test("cart checkout stays visible unless Hide purchase buttons is on", async () => {
   const shown = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in");
-  assert.doesNotMatch(priceVisCss(shown), /display:\s*none\s*!important/);
+  assert.doesNotMatch(priceVisCss(shown), /#checkout/);
+  assert.doesNotMatch(priceVisCss(shown), /cart__checkout-button/);
+  assert.doesNotMatch(priceVisCss(shown), /button\[name="checkout"\]/);
 
   const hidden = await renderedHtml("/cart", "priceVis=1&priceMode=logged_in&hideBuy=1");
   const css = priceVisCss(hidden);

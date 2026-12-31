@@ -243,7 +243,7 @@ test("Liquid snippet is Liquid-first, fail-closed, and does not grant checkout",
 
 test("storefront helper never fetches product prices or polls", () => {
   const src = read("extensions-src/registration-form/price-visibility.js");
-  assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|setInterval/);
+  assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|setInterval|setTimeout/);
   assert.doesNotMatch(src, /\/products\/|\.js\?/);
   assert.match(src, /shopify:section:load/);
   assert.match(src, /return_to/);
@@ -283,6 +283,12 @@ test("custom selectors stay CSS-safe and persist with price visibility settings"
   assert.equal(policy.sanitizePriceVisibilitySelectorList("url(javascript:alert(1))"), "");
   assert.equal(policy.sanitizePriceVisibilitySelectorList("*"), "");
   assert.equal(policy.sanitizePriceVisibilitySelectorList("html, .safe-price"), ".safe-price");
+  assert.equal(
+    policy.sanitizePriceVisibilitySelectorList(".price:not(.hidden), .merchant-price"),
+    ".price:not(.hidden), .merchant-price",
+  );
+  assert.equal(policy.sanitizePriceVisibilitySelectorList(".ok, :::bad"), ".ok");
+  assert.equal(policy.sanitizePriceVisibilitySelectorList(".price:not(.x"), "");
   const settings = policy.readPriceVisibilitySettings({
     priceCustomPriceSelectors: ".merchant-price, <script>",
     priceCustomCardSelectors: ".merchant-card",
@@ -355,6 +361,12 @@ test("Liquid uses locale packs, fails closed, and skips hiding in the theme edit
   assert.match(liquid, /pv_custom_price_parts/);
   assert.match(liquid, /pv_adapter/);
   assert.match(liquid, /price-visibility-css-selector/);
+  assert.match(liquid, /display:none !important/);
+  assert.match(liquid, /classList.add\('approvefy-pv-restrict'\)/);
+  assert.ok(
+    liquid.indexOf("classList.add('approvefy-pv-restrict')") <
+      liquid.indexOf('id="approvefy-price-visibility-css"'),
+  );
   assert.match(liquid, /#checkout/);
   assert.match(liquid, /cart__checkout-button/);
   assert.match(liquid, /button\[name="checkout"\]/);

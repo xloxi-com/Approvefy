@@ -164,7 +164,8 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     price_login_to_see: "Log in to see price",
     price_register_to_see: "Apply for wholesale access",
     price_pending_approval: "Approval pending",
-    price_access_restricted: "Access restricted"
+    price_access_restricted: "Access restricted",
+    price_view_price: "View price"
 };
 
 /** Default French strings (same keys as EN). Used when locale=fr and no custom translations saved. */
@@ -324,7 +325,8 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     price_login_to_see: "Connectez-vous pour voir le prix",
     price_register_to_see: "Demander un accès grossiste",
     price_pending_approval: "Approbation en attente",
-    price_access_restricted: "Accès restreint"
+    price_access_restricted: "Accès restreint",
+    price_view_price: "Voir le prix"
 };
 
 /** Default German strings (same keys as EN). */
@@ -484,7 +486,8 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     price_login_to_see: "Anmelden, um den Preis zu sehen",
     price_register_to_see: "Großhandelszugang beantragen",
     price_pending_approval: "Genehmigung ausstehend",
-    price_access_restricted: "Zugriff eingeschränkt"
+    price_access_restricted: "Zugriff eingeschränkt",
+    price_view_price: "Preis ansehen"
 };
 
 /** Default Spanish strings (same keys as EN). */
@@ -644,7 +647,8 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     price_login_to_see: "Inicie sesión para ver el precio",
     price_register_to_see: "Solicitar acceso mayorista",
     price_pending_approval: "Aprobación pendiente",
-    price_access_restricted: "Acceso restringido"
+    price_access_restricted: "Acceso restringido",
+    price_view_price: "Ver precio"
 };
 
 /** Default Italian strings (same keys as EN). */
@@ -804,7 +808,8 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     price_login_to_see: "Accedi per vedere il prezzo",
     price_register_to_see: "Richiedi l'accesso all'ingrosso",
     price_pending_approval: "Approvazione in sospeso",
-    price_access_restricted: "Accesso limitato"
+    price_access_restricted: "Accesso limitato",
+    price_view_price: "Vedi prezzo"
 };
 
 /** Default Dutch strings (same keys as EN). */
@@ -964,7 +969,8 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     price_login_to_see: "Log in om de prijs te zien",
     price_register_to_see: "Groothandelstoegang aanvragen",
     price_pending_approval: "Goedkeuring in behandeling",
-    price_access_restricted: "Toegang beperkt"
+    price_access_restricted: "Toegang beperkt",
+    price_view_price: "Prijs bekijken"
 };
 
 /** Default Polish strings (same keys as EN). */
@@ -1124,7 +1130,8 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     price_login_to_see: "Zaloguj się, aby zobaczyć cenę",
     price_register_to_see: "Poproś o dostęp hurtowy",
     price_pending_approval: "Oczekiwanie na zatwierdzenie",
-    price_access_restricted: "Dostęp ograniczony"
+    price_access_restricted: "Dostęp ograniczony",
+    price_view_price: "Zobacz cenę"
 };
 
 /** Default Portuguese strings (same keys as EN). */
@@ -1284,7 +1291,8 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     price_login_to_see: "Inicie sessão para ver o preço",
     price_register_to_see: "Pedir acesso grossista",
     price_pending_approval: "Aprovação pendente",
-    price_access_restricted: "Acesso restrito"
+    price_access_restricted: "Acesso restrito",
+    price_view_price: "Ver preço"
 };
 
 /** Map of language code to default translations (all 8 core languages). */
