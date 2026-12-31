@@ -39,7 +39,7 @@ test("3. Language panel is compact collapsible with form selector + completion",
   assert.match(panel, /Active form fields|form_fields/);
   assert.match(panel, /translated/);
   assert.match(panel, /onSelectForm/);
-  assert.match(panel, /Auto-translate/);
+  assert.match(panel, /autoTranslateMissing/);
   const settings = read("app/routes/app.settings.tsx");
   assert.match(settings, /LanguageTranslationsPanel/);
   assert.match(settings, /translationEntries/);
@@ -141,17 +141,24 @@ test("8. Reorder-safe option sync preserves ids by text", () => {
     const prev = normalizeFormOptions(previous);
     const lines = parseLines(text);
     const used = new Set();
-    return lines.map((line, index) => {
+    const assigned = lines.map(() => null);
+    lines.forEach((line, index) => {
       const byText = prev.find((p) => p.text === line && !used.has(p.id));
-      if (byText) {
-        used.add(byText.id);
-        return { id: byText.id, text: line };
-      }
-      const byIndex = prev[index];
-      if (byIndex && byIndex.text === line && !used.has(byIndex.id)) {
+      if (!byText) return;
+      used.add(byText.id);
+      assigned[index] = { id: byText.id, text: line };
+    });
+    if (lines.length === prev.length) {
+      lines.forEach((line, index) => {
+        if (assigned[index]) return;
+        const byIndex = prev[index];
+        if (!byIndex || used.has(byIndex.id)) return;
         used.add(byIndex.id);
-        return { id: byIndex.id, text: line };
-      }
+        assigned[index] = { id: byIndex.id, text: line };
+      });
+    }
+    return lines.map((line, index) => {
+      if (assigned[index]) return assigned[index];
       let id = newOptionId();
       while (used.has(id)) id = newOptionId();
       used.add(id);
@@ -171,6 +178,14 @@ test("8. Reorder-safe option sync preserves ids by text", () => {
     reordered.map((o) => o.id),
     ["ccc", "aaa", "bbb"],
   );
+  const renamed = syncOptionsFromText(prev, "Alpha\nNavy\nGamma", (t) =>
+    t.split("\n").map((l) => l.trim()).filter(Boolean),
+  );
+  assert.deepEqual(
+    renamed.map((o) => o.id),
+    ["aaa", "bbb", "ccc"],
+  );
+  assert.equal(renamed[1].text, "Navy");
 });
 
 test("9. Outdated rename only auto-translates when value still equals old source", () => {
@@ -186,19 +201,14 @@ test("9. Outdated rename only auto-translates when value still equals old source
       const src = String(opts.sourceStrings[key] || "").trim();
       if (!src) continue;
       const current = String(targetBlock[key] || "").trim();
-      const isCustom = key.startsWith("custom_field_");
       const snap = String(snapshots[key] || "").trim();
       const outdated = outdatedSet.has(key) || Boolean(snap && snap !== src);
       if (mode === "outdated") {
         if (!outdated) continue;
-        if (!current || current === snap || current === src) missing[key] = src;
+        if (!current || (snap && current === snap)) missing[key] = src;
         continue;
       }
-      if (!current || (isCustom && current === src && targetLang !== sourceLang)) {
-        missing[key] = src;
-        continue;
-      }
-      if (targetLang !== sourceLang && current === src) missing[key] = src;
+      if (!current) missing[key] = src;
     }
     return missing;
   }

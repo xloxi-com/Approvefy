@@ -6,8 +6,10 @@
 
 import { normalizeLangCode } from "./locale-normalize";
 import {
+  FORM_SCOPED_CATALOG_KEYS,
   applyTranslationKeyAliases,
   canonicalTranslationKey,
+  formScopedTranslationKey,
   readPackValue,
 } from "./translation-keys";
 
@@ -27,6 +29,7 @@ export function resolveLanguagePack(opts: {
   sourceLang?: string;
   catalogByLang?: Record<string, Record<string, string>>;
   catalogEn: Record<string, string>;
+  formId?: string | null;
 }): Record<string, string> {
   const lang = normalizeLangCode(opts.lang) || "en";
   const sourceLang = normalizeLangCode(opts.sourceLang) || "en";
@@ -66,13 +69,7 @@ export function resolveLanguagePack(opts: {
       if (fillOnly && (trimStr(out[canonical]) || trimStr(readPackValue(out, canonical)))) {
         continue;
       }
-      if (!fillOnly && lang !== "en") {
-        const enDefault =
-          trimStr(catalogEn[canonical]) ||
-          trimStr(catalogEn[entry.key]) ||
-          trimStr(readPackValue(catalogEn, canonical));
-        if (enDefault && entry.value === enDefault) continue;
-      }
+      // Explicit merchant values always win, including intentional matches with English or source copy.
       out[canonical] = entry.value;
       if (entry.key !== canonical) out[entry.key] = entry.value;
     }
@@ -85,11 +82,35 @@ export function resolveLanguagePack(opts: {
     overlayMerchant(sourceMerchant, true);
   }
 
+  applyFormScopedMerchantOverlay(out, opts.formTranslations[lang], opts.formId);
+
   return applyTranslationKeyAliases(out);
 }
 
+function applyFormScopedMerchantOverlay(
+  out: Record<string, string>,
+  pack: Record<string, string> | undefined,
+  formId?: string | null,
+) {
+  if (!pack || !formId) return;
+  const identities = new Set<string>(FORM_SCOPED_CATALOG_KEYS);
+  for (const key of FORM_SCOPED_CATALOG_KEYS) {
+    identities.add(`${key}_help`);
+    identities.add(`${key}_placeholder`);
+  }
+  for (const identity of identities) {
+    const scoped = formScopedTranslationKey(formId, identity);
+    const value = trimStr(pack[scoped]) || trimStr(readPackValue(pack, scoped));
+    if (!value) continue;
+    out[identity] = value;
+    const canonical = canonicalTranslationKey(identity) || identity;
+    out[canonical] = value;
+  }
+}
+
 /**
- * Non-destructive in-memory repair of English packs polluted with default-language copy.
+ * In-memory cleanup of empty English values only.
+ * Legitimate merchant overrides are never replaced by catalog copy.
  */
 export function repairEnglishPackInMemory(
   formTranslations: TranslationPacks,
@@ -98,26 +119,14 @@ export function repairEnglishPackInMemory(
     catalogEn: Record<string, string>;
   },
 ): { formTranslations: TranslationPacks; changed: boolean } {
-  const sourceLang = normalizeLangCode(opts.defaultLanguage) || "en";
-  const catalogEn = opts.catalogEn;
+  void opts;
   const enBlock = { ...(formTranslations.en || {}) };
-  const sourceBlock =
-    sourceLang !== "en" && formTranslations[sourceLang]
-      ? formTranslations[sourceLang]
-      : null;
 
   let changed = false;
   for (const [k, v] of Object.entries(enBlock)) {
     const val = trimStr(v);
     if (!val) {
       delete enBlock[k];
-      changed = true;
-      continue;
-    }
-    const srcVal = sourceBlock ? trimStr(sourceBlock[k]) : "";
-    const builtinEn = trimStr(catalogEn[k]);
-    if (srcVal && val === srcVal && builtinEn && builtinEn !== val) {
-      enBlock[k] = builtinEn;
       changed = true;
     }
   }

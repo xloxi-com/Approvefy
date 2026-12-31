@@ -78,13 +78,17 @@ import {
 } from "../lib/translation-resolver";
 import {
     hydrateMerchantTranslationState,
+    isTranslationOutdated,
     mergeResetDraftIntoPack,
+    mergeTranslationDocuments,
+    writeLanguageReviewSnapshots,
 } from "../lib/translation-admin";
 import {
     isReservedTranslationPackCode,
     isValidCustomLanguageCode,
     normalizeCustomLanguageCode,
 } from "../lib/translation-keys";
+import { getTranslationPanelUiStrings } from "../lib/translation-panel-i18n";
 import {
     sanitizeSafeReturnToPath,
     type ExtendedCustomerAccountsVersion,
@@ -320,9 +324,14 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
     const out: Record<string, Record<string, string>> = {};
     if (!input || typeof input !== "object" || Array.isArray(input)) return out;
     let sourcesPack: Record<string, string> | null = null;
+    let reviewPack: Record<string, string> | null = null;
     for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
         if ((k === "_sources" || normalizeLangCode(k) === "_sources") && v && typeof v === "object" && !Array.isArray(v)) {
             sourcesPack = v as Record<string, string>;
+            continue;
+        }
+        if (k === "_review" && v && typeof v === "object" && !Array.isArray(v)) {
+            reviewPack = v as Record<string, string>;
             continue;
         }
         const code = normalizeLangCode(k);
@@ -334,6 +343,7 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
         if (!out[core.code]) out[core.code] = {};
     }
     if (sourcesPack) out._sources = sourcesPack;
+    if (reviewPack) out._review = reviewPack;
     return out;
 }
 
@@ -1722,21 +1732,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     // Ignore malformed editor overlay; saved packs remain the source of truth.
                 }
             }
-            const sourcePack = resolveLanguagePack({
-                formTranslations: packs,
-                lang: sourceLang,
-                sourceLang,
-                catalogEn: discovered.sourceDefaultsEn,
-                catalogByLang: (
-                    await import("../lib/translations.server")
-                ).DEFAULT_TRANSLATIONS_BY_LANG,
-            });
             const sourceStrings: Record<string, string> = {};
-            for (const key of discovered.keys) {
-                const v = String(sourcePack[key] ?? discovered.sourceDefaultsEn[key] ?? "").trim();
-                if (v) sourceStrings[key] = v;
+            for (const entry of discovered.entries) {
+                const v = String(entry.sourceText || discovered.sourceDefaultsEn[entry.key] || "").trim();
+                if (v) sourceStrings[entry.key] = v;
             }
-            const outdatedKeys = discovered.entries.filter((e) => e.outdated).map((e) => e.key);
+            const outdatedKeys = discovered.entries
+                .filter((e) =>
+                    isTranslationOutdated({
+                        key: e.key,
+                        lang: targetLang,
+                        sourceText: e.sourceText,
+                        formTranslations: packs,
+                    }),
+                )
+                .map((e) => e.key);
             const result = await buildAutoTranslateDraft({
                 keys: discovered.keys,
                 targetLang,
@@ -1752,6 +1762,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 autoTranslateDraft: true,
                 alreadyTranslated: result.translatedCount === 0 && result.failedCount === 0,
                 targetLang: result.targetLang,
+                formId,
                 draft: result.draft,
                 translatedCount: result.translatedCount,
                 skippedCount: result.skippedCount,
@@ -1808,9 +1819,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 },
                 formTranslations: sanitizeFormTranslations(existing?.formTranslations),
             });
+            const resetKeys = discovered.entries
+                .filter((e) => e.section === "form_fields" || e.key.startsWith("f_"))
+                .map((e) => e.key);
             const draft = buildResetLanguageDraft({
                 targetLang,
-                keys: discovered.keys,
+                keys: resetKeys,
                 sourceDefaultsEn: discovered.sourceDefaultsEn,
             });
             return {
@@ -1917,6 +1931,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             const parsed = translationsJson ? (JSON.parse(translationsJson) as Record<string, Record<string, string>>) : {};
             let formTranslations = sanitizeFormTranslations(parsed);
             const existing = await prisma.appSettings.findUnique({ where: { shop } });
+            const clientRevision = String(formData.get("settingsUpdatedAt") || "").trim();
+            if (
+                clientRevision &&
+                existing?.updatedAt &&
+                existing.updatedAt.toISOString() !== clientRevision
+            ) {
+                return {
+                    error: "Translations were updated in another session. Reload Settings and save again.",
+                };
+            }
+            const latestTranslations = sanitizeFormTranslations(existing?.formTranslations);
+            formTranslations = sanitizeFormTranslations(
+                mergeTranslationDocuments(latestTranslations, formTranslations),
+            );
             const base = existing || { defaultLanguage: "en", languageOptions: [] };
             const existingLanguageOptions = sanitizeLanguageOptions(
                 Array.isArray((base as { languageOptions?: unknown }).languageOptions)
@@ -1950,6 +1978,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 formTranslations,
                 discovered.legacyOptionMigrations,
             ).formTranslations;
+            const selectedLangForReview = normalizeLangCode(String(formData.get("targetLang") || "")) || "";
+            const reviewedKeys = String(formData.get("reviewedKeys") || "")
+                .split(",")
+                .map((k) => k.trim())
+                .filter(Boolean);
+            if (selectedLangForReview) {
+                const reviewSources: Record<string, string> = {};
+                for (const entry of discovered.entries) {
+                    const outdated = isTranslationOutdated({
+                        key: entry.key,
+                        lang: selectedLangForReview,
+                        sourceText: entry.sourceText,
+                        formTranslations: latestTranslations,
+                    });
+                    if (outdated && !reviewedKeys.includes(entry.key)) continue;
+                    if (entry.sourceText) reviewSources[entry.key] = entry.sourceText;
+                }
+                formTranslations = writeLanguageReviewSnapshots(
+                    formTranslations,
+                    selectedLangForReview,
+                    reviewSources,
+                );
+            }
             formTranslations = writeSourceSnapshots(
                 formTranslations,
                 discovered.sourceDefaultsEn,
@@ -2060,8 +2111,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         languageOptions,
         formTranslations:
             formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)
-                ? sanitizeFormTranslations(formTranslations)
-                : {},
+                ? sanitizeFormTranslations(
+                      mergeTranslationDocuments(
+                          sanitizeFormTranslations(existingRow?.formTranslations),
+                          sanitizeFormTranslations(formTranslations),
+                      ),
+                  )
+                : sanitizeFormTranslations(existingRow?.formTranslations),
     });
     languageOptions = limitedLanguageSettings.languageOptions;
     const safeDefaultLanguage = limitedLanguageSettings.defaultLanguage;
@@ -2947,6 +3003,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const lastHandledAutoTranslateRef = useRef<string | null>(null);
     const lastHandledLanguageResetRef = useRef<string | null>(null);
     const pendingAutoTranslateRequestRef = useRef<string | null>(null);
+    const pendingAutoTranslateOriginalRef = useRef<Record<string, string>>({});
+    const reviewedTranslationKeysRef = useRef<string[]>([]);
     const pendingResetRequestRef = useRef<string | null>(null);
     const discardedAutoTranslateRef = useRef(false);
     const resetLanguageModalRef = useRef<(HTMLElement & { showOverlay?: () => void; hideOverlay?: () => void }) | null>(null);
@@ -2987,6 +3045,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   autoTranslateDraft?: boolean;
                   alreadyTranslated?: boolean;
                   targetLang?: string;
+                  formId?: string | null;
                   draft?: Record<string, string>;
                   translatedCount?: number;
                   failedCount?: number;
@@ -3025,6 +3084,13 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             setAutoTranslateNotice("Translation finished for another language tab. Open that tab to review.");
             return;
         }
+        if (
+            data.formId &&
+            selectedTranslationFormId &&
+            data.formId !== selectedTranslationFormId
+        ) {
+            return;
+        }
         if (data.alreadyTranslated || !data.draft || Object.keys(data.draft).length === 0) {
             setAutoTranslateNotice(
                 data.partialError
@@ -3033,13 +3099,17 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             );
             return;
         }
-        setTranslations((prev) => ({
-            ...prev,
-            [targetLang]: {
-                ...(prev[targetLang] || {}),
-                ...data.draft,
-            },
-        }));
+        setTranslations((prev) => {
+            const current = { ...(prev[targetLang] || {}) };
+            const originals = pendingAutoTranslateOriginalRef.current || {};
+            for (const [key, value] of Object.entries(data.draft || {})) {
+                const now = String(current[key] || "");
+                const original = String(originals[key] || "");
+                if (now.trim() !== original.trim()) continue;
+                current[key] = value;
+            }
+            return { ...prev, [targetLang]: current };
+        });
         const n = data.translatedCount ?? Object.keys(data.draft).length;
         const failed = data.failedCount ?? 0;
         setAutoTranslateNotice(
@@ -3656,6 +3726,11 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         formData.set("intent", "saveTranslations");
         formData.set("formTranslations", JSON.stringify(translations));
         formData.set("customerAccountsVersion", customerAccountsVersionForTranslate);
+        formData.set("targetLang", selectedLangTab);
+        if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
+        if (reviewedTranslationKeysRef.current.length > 0) {
+            formData.set("reviewedKeys", reviewedTranslationKeysRef.current.join(","));
+        }
         if (selectedTranslationFormId) {
             formData.set("translationFormId", selectedTranslationFormId);
         }
@@ -3683,6 +3758,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         discardedAutoTranslateRef.current = false;
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         pendingAutoTranslateRequestRef.current = requestId;
+        pendingAutoTranslateOriginalRef.current = { ...(translations[targetLang] || {}) };
         setAutoTranslateError(null);
         setAutoTranslateNotice("Translating missing fields…");
         const formData = new FormData();
@@ -3712,6 +3788,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         discardedAutoTranslateRef.current = false;
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         pendingAutoTranslateRequestRef.current = requestId;
+        pendingAutoTranslateOriginalRef.current = { ...(translations[targetLang] || {}) };
         setAutoTranslateError(null);
         setAutoTranslateNotice("Updating outdated translations for review…");
         const formData = new FormData();
@@ -3753,6 +3830,29 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         formData.set("intent", "repairFormTranslationIdentities");
         formData.set("translationFormId", selectedTranslationFormId);
         identityRepairFetcher.submit(formData, { method: "POST" });
+    };
+
+    const handleMarkReviewed = () => {
+        const targetLang = normalizeLangCode(selectedLangTab) || "en";
+        const keys = editorEntries
+            .filter((e) =>
+                isTranslationOutdated({
+                    key: e.key,
+                    lang: targetLang,
+                    sourceText: e.sourceText,
+                    formTranslations: translations,
+                }),
+            )
+            .map((e) => e.key);
+        reviewedTranslationKeysRef.current = keys;
+        setTranslations((prev) =>
+            writeLanguageReviewSnapshots(
+                prev,
+                targetLang,
+                Object.fromEntries(editorEntries.map((e) => [e.key, e.sourceText])),
+            ),
+        );
+        setAutoTranslateNotice("Marked current source text as reviewed for this language. Save when ready.");
     };
 
     const updateTranslation = (lang: string, key: string, value: string) => {
@@ -4118,6 +4218,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         planLanguageLocked={planLanguageLocked}
                                         onAutoTranslate={handleAutoTranslate}
                                         onReviewOutdated={handleReviewOutdated}
+                                        onMarkReviewed={handleMarkReviewed}
+                                        adminLanguage={adminUiLanguage}
                                         onOpenReset={() => setResetLanguageModalOpen(true)}
                                         onSaveTranslations={handleSaveTranslations}
                                         isSavingTranslations={isSaving}
@@ -4140,21 +4242,24 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                   })
                                                 | null;
                                         }}
-                                        heading="Reset language translations?"
+                                        heading={getTranslationPanelUiStrings(adminUiLanguage).resetHeading}
                                         onHide={() => {
                                             if (!isResettingLanguage) setResetLanguageModalOpen(false);
                                         }}
                                     >
                                         <s-paragraph>
-                                            This replaces all{" "}
-                                            <s-text type="strong">
-                                                {[...allLanguages, ...customLanguages].find(
-                                                    (l) => l.code === selectedLangTab,
-                                                )?.name || selectedLangTab}
-                                            </s-text>{" "}
-                                            form translations with the built-in defaults for that language
-                                            (for example French → Prénom, Mot de passe). Custom edits on this
-                                            tab will be lost until you Discard. Continue?
+                                            {getTranslationPanelUiStrings(adminUiLanguage)
+                                                .resetBody.replace(
+                                                    "{language}",
+                                                    [...allLanguages, ...customLanguages].find(
+                                                        (l) => l.code === selectedLangTab,
+                                                    )?.name || selectedLangTab,
+                                                )
+                                                .replace(
+                                                    "{form}",
+                                                    translationForms.find((f) => f.id === selectedTranslationFormId)
+                                                        ?.name || "this form",
+                                                )}
                                         </s-paragraph>
                                         <s-button
                                             slot="secondary-actions"

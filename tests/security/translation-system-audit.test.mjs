@@ -25,20 +25,17 @@ test("editor hydrates merchant packs instead of resolved catalog fallbacks", () 
   assert.match(settings, /hydrateMerchantTranslationState/);
   assert.doesNotMatch(settings, /function getLangTranslations/);
   const panel = read("app/components/LanguageTranslationsPanel.tsx");
-  assert.match(panel, /Inherited fallback/);
-  assert.match(panel, /Auto-translate missing/);
-  assert.match(panel, /Review outdated/);
+  assert.match(panel, /ui.inherited/);
+  assert.match(panel, /autoTranslateMissing/);
+  assert.match(panel, /reviewOutdated/);
   assert.match(panel, /needs_review/);
-  assert.match(panel, /Source:/);
+  assert.match(panel, /sourcePrefix/);
 });
 
 test("progress does not count inherited fallbacks as translated", () => {
   function classify({ merchant, inherited, source, outdated, lang, sourceLang }) {
     if (outdated) return "needs_review";
-    if (merchant) {
-      if (lang !== sourceLang && merchant === source) return "missing";
-      return "translated";
-    }
+    if (merchant) return "translated";
     if (inherited) return "inherited";
     return "missing";
   }
@@ -76,14 +73,10 @@ test("auto-translate missing mode leaves outdated and manual values alone", () =
       const outdated = outdatedSet.has(key) || Boolean(snap && snap !== src);
       if (mode === "outdated") {
         if (!outdated) continue;
-        if (!current || current === snap || current === src) missing[key] = src;
+        if (!current || (snap && current === snap)) missing[key] = src;
         continue;
       }
-      if (!current) {
-        missing[key] = src;
-        continue;
-      }
-      if (opts.targetLang !== opts.sourceLang && current === src) missing[key] = src;
+      if (!current) missing[key] = src;
     }
     return missing;
   }
@@ -131,18 +124,14 @@ test("auto-translate missing mode leaves outdated and manual values alone", () =
 test("reset merge keeps translations for other forms", () => {
   function mergeResetDraftIntoPack(currentPack, draft) {
     const next = { ...currentPack };
-    for (const [key, value] of Object.entries(draft)) {
-      const trimmed = String(value || "").trim();
-      if (trimmed) next[key] = trimmed;
-      else delete next[key];
-    }
+    for (const key of Object.keys(draft)) delete next[key];
     return next;
   }
   const next = mergeResetDraftIntoPack(
     { first_name: "Boutique", custom_field_otherform: "Autre" },
-    { first_name: "Prénom" },
+    { first_name: "" },
   );
-  assert.equal(next.first_name, "Prénom");
+  assert.equal(next.first_name, undefined);
   assert.equal(next.custom_field_otherform, "Autre");
   assert.match(read("app/lib/translation-admin.ts"), /mergeResetDraftIntoPack/);
   assert.match(read("app/routes/app.settings.tsx"), /mergeResetDraftIntoPack/);

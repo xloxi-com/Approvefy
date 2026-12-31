@@ -33,9 +33,9 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
   const out: Record<string, Record<string, string>> = {};
   if (!input || typeof input !== "object" || Array.isArray(input)) return out;
   for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-    if (k === SOURCES_PACK || normalizeLangCode(k) === SOURCES_PACK) {
+    if (k === SOURCES_PACK || k === "_review" || normalizeLangCode(k) === SOURCES_PACK) {
       if (v && typeof v === "object" && !Array.isArray(v)) {
-        out[SOURCES_PACK] = v as Record<string, string>;
+        out[k === "_review" ? "_review" : SOURCES_PACK] = v as Record<string, string>;
       }
       continue;
     }
@@ -75,15 +75,11 @@ export function applyPlanLanguageLimitsForShop(
   const formTranslations = sanitizeFormTranslations(input.formTranslations);
 
   if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
-    const enBlock =
-      formTranslations.en && typeof formTranslations.en === "object" ? formTranslations.en : {};
+    // Hide extra languages in entitlements without deleting stored translation packs.
     return {
       defaultLanguage: "en",
       languageOptions: [{ code: "en", name: "English" }],
-      formTranslations: preserveSourcesPack(
-        formTranslations,
-        sanitizeFormTranslations({ en: enBlock }),
-      ),
+      formTranslations: preserveSourcesPack(formTranslations, formTranslations),
     };
   }
 

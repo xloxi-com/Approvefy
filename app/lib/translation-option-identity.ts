@@ -173,8 +173,9 @@ export function planOptionIdentityRepairs(
 }
 
 /**
- * Sync options from one-per-line editor text while preserving ids when text matches
- * an existing option (reorder-safe) or same index with same text.
+ * Sync options from one-per-line editor text.
+ * Unchanged labels keep IDs across reorder. Same line-count edits keep IDs by index
+ * so a rename does not mint a new identity. Added/removed lines get new IDs.
  */
 export function syncOptionsFromText(
   previous: unknown,
@@ -184,17 +185,27 @@ export function syncOptionsFromText(
   const prev = normalizeFormOptions(previous);
   const lines = parseLines(text);
   const used = new Set<string>();
-  return lines.map((line, index) => {
+  const assigned: Array<NormalizedOption | null> = lines.map(() => null);
+
+  lines.forEach((line, index) => {
     const byText = prev.find((p) => p.text === line && !used.has(p.id));
-    if (byText) {
-      used.add(byText.id);
-      return { id: byText.id, text: line };
-    }
-    const byIndex = prev[index];
-    if (byIndex && byIndex.text === line && !used.has(byIndex.id)) {
+    if (!byText) return;
+    used.add(byText.id);
+    assigned[index] = { id: byText.id, text: line };
+  });
+
+  if (lines.length === prev.length) {
+    lines.forEach((line, index) => {
+      if (assigned[index]) return;
+      const byIndex = prev[index];
+      if (!byIndex || used.has(byIndex.id)) return;
       used.add(byIndex.id);
-      return { id: byIndex.id, text: line };
-    }
+      assigned[index] = { id: byIndex.id, text: line };
+    });
+  }
+
+  return lines.map((line, index) => {
+    if (assigned[index]) return assigned[index] as NormalizedOption;
     let id = newOptionId();
     while (used.has(id)) id = newOptionId();
     used.add(id);

@@ -1023,6 +1023,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             shop && settings
                 ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
                 : {};
+        const resolvedFormIdForTranslations = String(resolvedConfig.id || requestedFormId || "").trim();
+        if (resolvedFormIdForTranslations) {
+            translations = resolveLanguagePack({
+                formTranslations: formTranslationsAll,
+                lang: effectiveLocale,
+                sourceLang: shopDefaultForResolve,
+                catalogEn: DEFAULT_TRANSLATIONS_EN,
+                catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
+                formId: resolvedFormIdForTranslations,
+            });
+            translations = sanitizeStorefrontStatusTranslations(translations, effectiveLocale);
+        }
         const resolvedStorefrontHeading = resolveLocalizedStorefrontHeading(
             resolvedFormType,
             config.storefrontHeading,

@@ -14,6 +14,7 @@ import {
   type CustomFieldIdentityIssue,
 } from "./custom-field-translations";
 import { normalizeLangCode } from "./locale-normalize";
+import { formScopedTranslationKey } from "./translation-keys";
 import {
   legacyOptionTranslationKey,
   readPersistedFormOptions,
@@ -388,20 +389,27 @@ export async function discoverShopTranslationContent(
       // Built-in fields
       if (BUILTIN_TRANSLATION_FIELD_TYPES.has(type)) {
         const labelKey = BUILTIN_TYPE_TO_LABEL_KEY[type] || type;
+        const scopedLabelKey = formScopedTranslationKey(selected.id, labelKey);
         if (type === "password" && !features.passwordCollectionAllowed) continue;
         const label =
           typeof f.label === "string" && f.label.trim()
             ? f.label.trim()
             : catalogText(labelKey);
-        push(labelKey, label, "label", "form_fields", label);
+        push(scopedLabelKey, label, "label", "form_fields", label);
         const helpText = typeof f.helpText === "string" ? f.helpText.trim() : "";
         if (helpText) {
-          push(`${labelKey}_help`, helpText, "help", "form_fields", `${label} · Help text`);
+          push(
+            formScopedTranslationKey(selected.id, `${labelKey}_help`),
+            helpText,
+            "help",
+            "form_fields",
+            `${label} · Help text`,
+          );
         }
         const placeholder = typeof f.placeholder === "string" ? f.placeholder.trim() : "";
         if (placeholder) {
           push(
-            `${labelKey}_placeholder`,
+            formScopedTranslationKey(selected.id, `${labelKey}_placeholder`),
             placeholder,
             "placeholder",
             "form_fields",
@@ -409,10 +417,22 @@ export async function discoverShopTranslationContent(
           );
         }
         if (type === "newsletter") {
-          push("newsletter_option_email", catalogText("newsletter_option_email"), "option", "form_fields", "Newsletter · Email");
-          push("newsletter_option_sms", catalogText("newsletter_option_sms"), "option", "form_fields", "Newsletter · SMS");
           push(
-            "newsletter_option_whatsapp",
+            formScopedTranslationKey(selected.id, "newsletter_option_email"),
+            catalogText("newsletter_option_email"),
+            "option",
+            "form_fields",
+            "Newsletter · Email",
+          );
+          push(
+            formScopedTranslationKey(selected.id, "newsletter_option_sms"),
+            catalogText("newsletter_option_sms"),
+            "option",
+            "form_fields",
+            "Newsletter · SMS",
+          );
+          push(
+            formScopedTranslationKey(selected.id, "newsletter_option_whatsapp"),
             catalogText("newsletter_option_whatsapp"),
             "option",
             "form_fields",
@@ -518,14 +538,20 @@ export async function discoverShopTranslationContent(
       selected.storefrontDescription.trim()
         ? selected.storefrontDescription.trim()
         : catalogText(descKey);
-    push(headingKey, heading, "message", "form_chrome", heading);
-    push(descKey, description, "message", "form_chrome", "Form description");
+    push(formScopedTranslationKey(selected.id, headingKey), heading, "message", "form_chrome", heading);
+    push(
+      formScopedTranslationKey(selected.id, descKey),
+      description,
+      "message",
+      "form_chrome",
+      "Form description",
+    );
     const submit =
       typeof selected.storefrontSubmitButtonText === "string" &&
       selected.storefrontSubmitButtonText.trim()
         ? selected.storefrontSubmitButtonText.trim()
         : catalogText("submit");
-    push("submit", submit, "message", "form_chrome", "Submit button");
+    push(formScopedTranslationKey(selected.id, "submit"), submit, "message", "form_chrome", "Submit button");
     for (const key of FORM_CHROME_ALWAYS) {
       push(key, catalogText(key), "message", "form_chrome", catalogText(key));
     }

@@ -426,6 +426,7 @@ function pickPublicTranslations(
   catalogByLang: Record<string, Record<string, string>>,
   defaultLanguage: string,
   fieldKeys: string[],
+  formId?: string,
 ): Record<string, string> {
   const resolved = applyTranslationKeyAliases(
     resolveLanguagePack({
@@ -434,6 +435,7 @@ function pickPublicTranslations(
       sourceLang: defaultLanguage || "en",
       catalogEn,
       catalogByLang,
+      formId,
     }),
   );
   const out: Record<string, string> = {};
@@ -519,6 +521,7 @@ export function buildPublicStorefrontFormSnapshot(
       catalogByLang,
       defaultLanguage,
       fieldKeys,
+      input.formId,
     );
   }
 

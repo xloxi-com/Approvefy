@@ -5,9 +5,13 @@
 
 import { normalizeLangCode } from "./languages";
 import {
+  TRANSLATION_REVIEW_PACK,
   TRANSLATION_SOURCES_PACK,
   applyTranslationKeyAliases,
+  formScopedCatalogIdentity,
   readPackValue,
+  reviewSnapshotKey,
+  translationKeyAliases,
 } from "./translation-keys";
 import { resolveLanguagePack, type TranslationPacks } from "./translation-resolver";
 
@@ -55,6 +59,10 @@ export function hydrateMerchantTranslationState(
   if (sources && typeof sources === "object") {
     init[TRANSLATION_SOURCES_PACK] = { ...sources };
   }
+  const review = formTranslations?.[TRANSLATION_REVIEW_PACK];
+  if (review && typeof review === "object") {
+    init[TRANSLATION_REVIEW_PACK] = { ...review };
+  }
   for (const lang of langs) {
     const code = normalizeLangCode(lang);
     if (!code || code === TRANSLATION_SOURCES_PACK) continue;
@@ -96,17 +104,16 @@ export function classifyTranslationKey(opts: {
   sourceText: string;
   outdated?: boolean;
 }): TranslationProgressStatus {
-  const merchant = readPackValue(opts.merchantPack, opts.key);
+  const merchant =
+    readPackValue(opts.merchantPack, opts.key) ||
+    (formScopedCatalogIdentity(opts.key)
+      ? readPackValue(opts.merchantPack, formScopedCatalogIdentity(opts.key) || "")
+      : "");
   if (opts.outdated) return "needs_review";
-  if (merchant) {
-    if (
-      normalizeLangCode(opts.lang) !== normalizeLangCode(opts.sourceLang) &&
-      merchant === trimStr(opts.sourceText)
-    ) {
-      return "missing";
-    }
-    return "translated";
+  if (Object.prototype.hasOwnProperty.call(opts.merchantPack, opts.key) && !trimStr(opts.merchantPack[opts.key])) {
+    return "intentionally_empty";
   }
+  if (merchant) return "translated";
   if (!trimStr(opts.sourceText) && !trimStr(opts.inheritedValue)) {
     return "intentionally_empty";
   }
@@ -142,7 +149,11 @@ export function calculateTranslationProgress(opts: {
       lang: opts.lang,
       sourceLang: opts.sourceLang,
       merchantPack: opts.merchantPack,
-      inheritedValue: readPackValue(opts.inheritedPack, key),
+      inheritedValue:
+        readPackValue(opts.inheritedPack, key) ||
+        (formScopedCatalogIdentity(key)
+          ? readPackValue(opts.inheritedPack, formScopedCatalogIdentity(key) || "")
+          : ""),
       sourceText: opts.sourceByKey[key] || "",
       outdated: outdated.has(key),
     });
@@ -160,12 +171,82 @@ export function mergeResetDraftIntoPack(
   draft: Record<string, string>,
 ): Record<string, string> {
   const next = { ...currentPack };
-  for (const [key, value] of Object.entries(draft)) {
-    const trimmed = trimStr(value);
-    if (trimmed) next[key] = trimmed;
-    else delete next[key];
+  for (const key of Object.keys(draft)) {
+    for (const alias of translationKeyAliases(key)) {
+      delete next[alias];
+    }
+    delete next[key];
   }
   return next;
+}
+
+export function readLanguageReviewSnapshots(
+  formTranslations: TranslationPacks | null | undefined,
+  lang: string,
+): Record<string, string> {
+  const review = formTranslations?.[TRANSLATION_REVIEW_PACK] || {};
+  const legacy = formTranslations?.[TRANSLATION_SOURCES_PACK] || {};
+  const code = normalizeLangCode(lang) || "en";
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(legacy)) {
+    if (typeof v === "string" && v.trim() && !k.includes("::")) out[k] = v.trim();
+  }
+  for (const [k, v] of Object.entries(review)) {
+    if (typeof v !== "string" || !v.trim()) continue;
+    const prefix = `${code}::`;
+    if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v.trim();
+  }
+  return out;
+}
+
+export function writeLanguageReviewSnapshots(
+  formTranslations: TranslationPacks,
+  lang: string,
+  sources: Record<string, string>,
+): TranslationPacks {
+  const code = normalizeLangCode(lang) || "en";
+  const previous = { ...(formTranslations[TRANSLATION_REVIEW_PACK] || {}) };
+  for (const [key, value] of Object.entries(sources)) {
+    const text = trimStr(value);
+    if (!key || !text) continue;
+    previous[reviewSnapshotKey(code, key)] = text;
+  }
+  return { ...formTranslations, [TRANSLATION_REVIEW_PACK]: previous };
+}
+
+export function isTranslationOutdated(opts: {
+  key: string;
+  lang: string;
+  sourceText: string;
+  formTranslations: TranslationPacks;
+}): boolean {
+  const source = trimStr(opts.sourceText);
+  if (!source) return false;
+  const snaps = readLanguageReviewSnapshots(opts.formTranslations, opts.lang);
+  const snap = trimStr(snaps[opts.key]);
+  return Boolean(snap && snap !== source);
+}
+
+export function mergeTranslationDocuments(
+  latest: TranslationPacks,
+  submitted: TranslationPacks,
+): TranslationPacks {
+  const out: TranslationPacks = { ...latest };
+  for (const [lang, pack] of Object.entries(submitted || {})) {
+    if (!pack || typeof pack !== "object") continue;
+    if (lang === TRANSLATION_SOURCES_PACK || lang === TRANSLATION_REVIEW_PACK) {
+      out[lang] = { ...(latest[lang] || {}), ...pack };
+      continue;
+    }
+    out[lang] = { ...pack };
+  }
+  if (latest[TRANSLATION_SOURCES_PACK] && !submitted[TRANSLATION_SOURCES_PACK]) {
+    out[TRANSLATION_SOURCES_PACK] = latest[TRANSLATION_SOURCES_PACK];
+  }
+  if (latest[TRANSLATION_REVIEW_PACK] && !submitted[TRANSLATION_REVIEW_PACK]) {
+    out[TRANSLATION_REVIEW_PACK] = { ...latest[TRANSLATION_REVIEW_PACK] };
+  }
+  return out;
 }
 
 export function sanitizeMerchantTranslationPacks(
@@ -174,13 +255,18 @@ export function sanitizeMerchantTranslationPacks(
   const out: TranslationPacks = {};
   if (!input || typeof input !== "object" || Array.isArray(input)) return out;
   for (const [rawLang, pack] of Object.entries(input as Record<string, unknown>)) {
-    if (rawLang === TRANSLATION_SOURCES_PACK || normalizeLangCode(rawLang) === TRANSLATION_SOURCES_PACK) {
+    if (
+      rawLang === TRANSLATION_SOURCES_PACK ||
+      rawLang === TRANSLATION_REVIEW_PACK ||
+      normalizeLangCode(rawLang) === TRANSLATION_SOURCES_PACK
+    ) {
       if (pack && typeof pack === "object" && !Array.isArray(pack)) {
         const sources: Record<string, string> = {};
         for (const [k, v] of Object.entries(pack as Record<string, unknown>)) {
           if (typeof v === "string" && v.trim()) sources[k] = v;
         }
-        out[TRANSLATION_SOURCES_PACK] = sources;
+        out[rawLang === TRANSLATION_REVIEW_PACK ? TRANSLATION_REVIEW_PACK : TRANSLATION_SOURCES_PACK] =
+          sources;
       }
       continue;
     }
