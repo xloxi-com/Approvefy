@@ -32,6 +32,11 @@ class MiniNode {
     const i = siblings.indexOf(this);
     return i > 0 ? siblings[i - 1] : null;
   }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.childNodes.indexOf(this);
+    return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+  }
   appendChild(node) {
     return this.insertBefore(node, null);
   }
@@ -264,13 +269,13 @@ test("Approvefy unregistered CTA links to the registration page", () => {
       enabled: true,
       showPrice: false,
       cta: "register",
-      registerText: "Apply for wholesale access",
+      registerText: "Register to see price",
       registerUrl: "/pages/customer-registration",
     },
     (doc) => [horizonCard(doc, "$10.00")],
   );
   const cta = document.querySelector(".approvefy-price-cta");
-  assert.equal(cta.textContent, "Apply for wholesale access");
+  assert.equal(cta.textContent, "Register to see price");
   assert.equal(cta.getAttribute("href"), "/pages/customer-registration?tab=register");
 });
 
@@ -322,32 +327,36 @@ test("Dawn cards and Horizon cart rows still get exactly one CTA", () => {
   assert.equal(ctaCount(horizonSearch.document.querySelector(".resource-card")), 1);
 });
 
-test("pending and restricted states render one non-link status CTA", () => {
+test("pending and rejected states render one status CTA without login or register tabs", () => {
   const pending = boot(
     {
       enabled: true,
       showPrice: false,
       cta: "pending",
-      pendingMessage: "Approval pending",
+      pendingMessage: "Pending account approval",
+      registerUrl: "/pages/customer-registration",
     },
     (doc) => [horizonCard(doc, "$10.00")],
   );
   const pendingCta = pending.document.querySelector(".approvefy-price-cta");
   assert.equal(ctaCount(pending.document.querySelector("product-card")), 1);
-  assert.equal(pendingCta.tagName, "SPAN");
-  assert.equal(pendingCta.textContent, "Approval pending");
+  assert.equal(pendingCta.tagName, "A");
+  assert.equal(pendingCta.textContent, "Pending account approval");
+  assert.equal(pendingCta.getAttribute("href"), "/pages/customer-registration");
 
-  const restricted = boot(
+  const rejected = boot(
     {
       enabled: true,
       showPrice: false,
-      cta: "restricted",
-      restrictedMessage: "Access restricted",
+      cta: "rejected",
+      rejectedMessage: "Account not approved",
+      registerUrl: "/pages/customer-registration",
     },
     (doc) => [horizonCard(doc, "$10.00")],
   );
-  const restrictedCta = restricted.document.querySelector(".approvefy-price-cta");
-  assert.equal(ctaCount(restricted.document.querySelector("product-card")), 1);
-  assert.equal(restrictedCta.tagName, "SPAN");
-  assert.equal(restrictedCta.textContent, "Access restricted");
+  const rejectedCta = rejected.document.querySelector(".approvefy-price-cta");
+  assert.equal(ctaCount(rejected.document.querySelector("product-card")), 1);
+  assert.equal(rejectedCta.tagName, "A");
+  assert.equal(rejectedCta.textContent, "Account not approved");
+  assert.equal(rejectedCta.getAttribute("href"), "/pages/customer-registration");
 });

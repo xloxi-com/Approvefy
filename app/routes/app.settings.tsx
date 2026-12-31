@@ -431,6 +431,9 @@ export type CustomerApprovalSettings = {
     priceLoginButtonText: string;
     priceRegisterButtonText: string;
     pricePendingApprovalMessage: string;
+    priceRejectedAccountMessage: string;
+    priceB2bAccessMessage: string;
+    priceUnavailableMessage: string;
     priceCustomPriceSelectors: string;
     priceCustomCardSelectors: string;
     priceCustomPurchaseSelectors: string;

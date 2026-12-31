@@ -60,6 +60,7 @@ import { filterFieldsForFormType } from "../lib/default-form-config";
 import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.server";
 import { checkConfigShopRateLimit } from "../lib/rate-limit-durable.server";
 import { scheduleStorefrontFormSnapshotEnsure } from "../lib/storefront-form-snapshot.server";
+import { syncCustomerPriceAccessBestEffort } from "../lib/price-visibility.server";
 import { isDirectUploadEnabled } from "../lib/upload-intent.server";
 import { parseB2bAccessSettings } from "../lib/b2b-persistence.server";
 import {
@@ -869,6 +870,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         });
         // Missing Admin tags with no registration row is unknown, never eligible.
         const customerExperienceState = tagsUnavailable || registrationLookupFailed ? "" : derivedExperienceState;
+        if (admin && verifiedShop && pendingCheckDigits && !registrationLookupFailed) {
+            syncCustomerPriceAccessBestEffort(admin, {
+                shop: verifiedShop,
+                customerGid: `gid://shopify/Customer/${pendingCheckDigits}`,
+            });
+        }
         const hasApprovedTag = hasApprovedTagFromShopify;
         const casRawObj =
             settings &&

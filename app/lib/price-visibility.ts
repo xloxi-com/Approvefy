@@ -37,6 +37,9 @@ export type PriceVisibilitySettings = {
   priceLoginButtonText: string;
   priceRegisterButtonText: string;
   pricePendingApprovalMessage: string;
+  priceRejectedAccountMessage: string;
+  priceB2bAccessMessage: string;
+  priceUnavailableMessage: string;
   priceCustomPriceSelectors: string;
   priceCustomCardSelectors: string;
   priceCustomPurchaseSelectors: string;
@@ -53,10 +56,21 @@ export type PriceAccessPayload = {
   rev: number;
 };
 
+export type PriceVisibilityCta =
+  | "none"
+  | "login"
+  | "register"
+  | "pending"
+  | "rejected"
+  | "b2b"
+  | "unavailable"
+  | "restricted"
+  | "hidden";
+
 export type PriceVisibilityDecision = {
   showPrice: boolean;
   hidePurchaseButtons: boolean;
-  cta: "none" | "login" | "register" | "pending" | "restricted" | "hidden";
+  cta: PriceVisibilityCta;
   reason: string;
 };
 
@@ -65,8 +79,11 @@ export const PRICE_VISIBILITY_DEFAULTS: PriceVisibilitySettings = Object.freeze(
   priceVisibilityMode: "logged_in",
   hidePurchaseButtons: false,
   priceLoginButtonText: "Log in to see price",
-  priceRegisterButtonText: "Apply for wholesale access",
-  pricePendingApprovalMessage: "Approval pending",
+  priceRegisterButtonText: "Register to see price",
+  pricePendingApprovalMessage: "Pending account approval",
+  priceRejectedAccountMessage: "Account not approved",
+  priceB2bAccessMessage: "B2B access required",
+  priceUnavailableMessage: "Price unavailable",
   priceCustomPriceSelectors: "",
   priceCustomCardSelectors: "",
   priceCustomPurchaseSelectors: "",
@@ -74,10 +91,14 @@ export const PRICE_VISIBILITY_DEFAULTS: PriceVisibilitySettings = Object.freeze(
 
 const PRICE_VISIBILITY_LEGACY_DEFAULTS = Object.freeze({
   login: ["Login to see price"],
-  register: ["Register to see price"],
+  register: ["Register to see price", "Apply for wholesale access"],
   pending: [
     "Your registration is pending approval. Prices will appear after your account is approved.",
+    "Approval pending",
   ],
+  rejected: ["Access restricted", "Account not approved"],
+  b2b: ["B2B access required"],
+  unavailable: ["Price unavailable", "Access restricted"],
 });
 
 export const SUPPORTED_PRICE_VISIBILITY_THEMES = Object.freeze([
@@ -136,7 +157,7 @@ export function sanitizeStorefrontRelativePath(
 
 export function isDefaultPriceVisibilityCopy(
   value: string,
-  kind: "login" | "register" | "pending",
+  kind: "login" | "register" | "pending" | "rejected" | "b2b" | "unavailable",
 ): boolean {
   const text = String(value ?? "").trim();
   const current =
@@ -144,8 +165,14 @@ export function isDefaultPriceVisibilityCopy(
       ? PRICE_VISIBILITY_DEFAULTS.priceLoginButtonText
       : kind === "register"
         ? PRICE_VISIBILITY_DEFAULTS.priceRegisterButtonText
-        : PRICE_VISIBILITY_DEFAULTS.pricePendingApprovalMessage;
-  if (text === current) return true;
+        : kind === "pending"
+          ? PRICE_VISIBILITY_DEFAULTS.pricePendingApprovalMessage
+          : kind === "rejected"
+            ? PRICE_VISIBILITY_DEFAULTS.priceRejectedAccountMessage
+            : kind === "b2b"
+              ? PRICE_VISIBILITY_DEFAULTS.priceB2bAccessMessage
+              : PRICE_VISIBILITY_DEFAULTS.priceUnavailableMessage;
+  if (!text || text === current) return true;
   return (PRICE_VISIBILITY_LEGACY_DEFAULTS[kind] as readonly string[]).includes(text);
 }
 
@@ -153,11 +180,39 @@ export function buildPriceVisibilityI18n(
   catalogByLang: Record<string, Record<string, string>> | null | undefined,
 ): Record<
   string,
-  { login: string; register: string; pending: string; restricted: string; view: string }
+  {
+    login: string;
+    register: string;
+    pending: string;
+    rejected: string;
+    b2b: string;
+    unavailable: string;
+    restricted: string;
+    view: string;
+    viewRegister: string;
+    viewPending: string;
+    viewRejected: string;
+    viewB2b: string;
+    viewUnavailable: string;
+  }
 > {
   const out: Record<
     string,
-    { login: string; register: string; pending: string; restricted: string; view: string }
+    {
+      login: string;
+      register: string;
+      pending: string;
+      rejected: string;
+      b2b: string;
+      unavailable: string;
+      restricted: string;
+      view: string;
+      viewRegister: string;
+      viewPending: string;
+      viewRejected: string;
+      viewB2b: string;
+      viewUnavailable: string;
+    }
   > = {};
   for (const [lang, pack] of Object.entries(catalogByLang || {})) {
     const code = String(lang || "")
@@ -178,8 +233,28 @@ export function buildPriceVisibilityI18n(
         pack?.price_pending_approval,
         PRICE_VISIBILITY_DEFAULTS.pricePendingApprovalMessage,
       ),
-      restricted: sanitizePriceVisibilityCopy(pack?.price_access_restricted, "Access restricted"),
+      rejected: sanitizePriceVisibilityCopy(
+        pack?.price_account_not_approved,
+        PRICE_VISIBILITY_DEFAULTS.priceRejectedAccountMessage,
+      ),
+      b2b: sanitizePriceVisibilityCopy(
+        pack?.price_b2b_access_required,
+        PRICE_VISIBILITY_DEFAULTS.priceB2bAccessMessage,
+      ),
+      unavailable: sanitizePriceVisibilityCopy(
+        pack?.price_unavailable,
+        PRICE_VISIBILITY_DEFAULTS.priceUnavailableMessage,
+      ),
+      restricted: sanitizePriceVisibilityCopy(
+        pack?.price_account_not_approved || pack?.price_access_restricted,
+        PRICE_VISIBILITY_DEFAULTS.priceRejectedAccountMessage,
+      ),
       view: sanitizePriceVisibilityCopy(pack?.price_view_price, "View price"),
+      viewRegister: sanitizePriceVisibilityCopy(pack?.price_summary_register, "Register"),
+      viewPending: sanitizePriceVisibilityCopy(pack?.price_summary_pending, "Pending approval"),
+      viewRejected: sanitizePriceVisibilityCopy(pack?.price_summary_rejected, "Not approved"),
+      viewB2b: sanitizePriceVisibilityCopy(pack?.price_summary_b2b, "B2B access required"),
+      viewUnavailable: sanitizePriceVisibilityCopy(pack?.price_summary_unavailable, "Unavailable"),
     };
   }
   return out;
@@ -214,6 +289,18 @@ export function readPriceVisibilitySettings(input: unknown): PriceVisibilitySett
     pricePendingApprovalMessage: sanitizePriceVisibilityCopy(
       o.pricePendingApprovalMessage,
       PRICE_VISIBILITY_DEFAULTS.pricePendingApprovalMessage,
+    ),
+    priceRejectedAccountMessage: sanitizePriceVisibilityCopy(
+      o.priceRejectedAccountMessage,
+      PRICE_VISIBILITY_DEFAULTS.priceRejectedAccountMessage,
+    ),
+    priceB2bAccessMessage: sanitizePriceVisibilityCopy(
+      o.priceB2bAccessMessage,
+      PRICE_VISIBILITY_DEFAULTS.priceB2bAccessMessage,
+    ),
+    priceUnavailableMessage: sanitizePriceVisibilityCopy(
+      o.priceUnavailableMessage,
+      PRICE_VISIBILITY_DEFAULTS.priceUnavailableMessage,
     ),
     priceCustomPriceSelectors: sanitizePriceVisibilitySelectorList(o.priceCustomPriceSelectors),
     priceCustomCardSelectors: sanitizePriceVisibilitySelectorList(o.priceCustomCardSelectors),
@@ -398,7 +485,7 @@ export function evaluatePriceVisibility(input: {
     return {
       showPrice: false,
       hidePurchaseButtons: settings.hidePurchaseButtons,
-      cta: input.loggedIn ? "hidden" : "login",
+      cta: input.loggedIn ? "b2b" : "login",
       reason: input.loggedIn ? "not_shopify_b2b" : "guest",
     };
   }
@@ -418,8 +505,8 @@ export function evaluatePriceVisibility(input: {
     return {
       showPrice: false,
       hidePurchaseButtons: settings.hidePurchaseButtons,
-      cta: "register",
-      reason: "unregistered_or_unsynced",
+      cta: "unavailable",
+      reason: "unresolved_status",
     };
   }
 
@@ -459,11 +546,20 @@ export function evaluatePriceVisibility(input: {
     };
   }
 
+  if (access.st === "rejected" || access.st === "revoked") {
+    return {
+      showPrice: false,
+      hidePurchaseButtons: settings.hidePurchaseButtons,
+      cta: "rejected",
+      reason: access.st,
+    };
+  }
+
   return {
     showPrice: false,
     hidePurchaseButtons: settings.hidePurchaseButtons,
-    cta: "restricted",
-    reason: access.st,
+    cta: "unavailable",
+    reason: access.st || "unknown",
   };
 }
 
@@ -529,10 +625,7 @@ export function priceVisibilityPayloadFromSettings(
   input: unknown,
   extras?: {
     registrationUrl?: string;
-    i18n?: Record<
-      string,
-      { login: string; register: string; pending: string; restricted?: string; view?: string }
-    >;
+    i18n?: Record<string, Record<string, string>>;
   },
 ): Record<string, unknown> {
   const settings = readPriceVisibilitySettings(input);
@@ -544,9 +637,15 @@ export function priceVisibilityPayloadFromSettings(
     loginText: settings.priceLoginButtonText,
     registerText: settings.priceRegisterButtonText,
     pendingMessage: settings.pricePendingApprovalMessage,
+    rejectedMessage: settings.priceRejectedAccountMessage,
+    b2bMessage: settings.priceB2bAccessMessage,
+    unavailableMessage: settings.priceUnavailableMessage,
     loginBuiltin: isDefaultPriceVisibilityCopy(settings.priceLoginButtonText, "login"),
     registerBuiltin: isDefaultPriceVisibilityCopy(settings.priceRegisterButtonText, "register"),
     pendingBuiltin: isDefaultPriceVisibilityCopy(settings.pricePendingApprovalMessage, "pending"),
+    rejectedBuiltin: isDefaultPriceVisibilityCopy(settings.priceRejectedAccountMessage, "rejected"),
+    b2bBuiltin: isDefaultPriceVisibilityCopy(settings.priceB2bAccessMessage, "b2b"),
+    unavailableBuiltin: isDefaultPriceVisibilityCopy(settings.priceUnavailableMessage, "unavailable"),
     registrationUrl: sanitizeStorefrontRelativePath(extras?.registrationUrl),
     customPriceSelectors: settings.priceCustomPriceSelectors,
     customCardSelectors: settings.priceCustomCardSelectors,

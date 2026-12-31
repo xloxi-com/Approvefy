@@ -97,6 +97,10 @@ export type SettingsStoreUiStrings = {
     priceLoginButtonTextLabel: string;
     priceRegisterButtonTextLabel: string;
     pricePendingMessageLabel: string;
+    priceRejectedMessageLabel: string;
+    priceB2bMessageLabel: string;
+    priceUnavailableMessageLabel: string;
+    priceResetMessagesLabel: string;
     priceVisibilityThemeNotice: string;
     priceVisibilityCheckoutNotice: string;
     priceThemeCompatHeading: string;
@@ -220,9 +224,13 @@ const EN: SettingsStoreUiStrings = {
     priceHidePurchaseLabel: "Hide purchase buttons for restricted customers",
     priceHidePurchaseHelp:
         "Direct purchase attempts still depend on Checkout Protection.",
-    priceLoginButtonTextLabel: "Custom login button text",
-    priceRegisterButtonTextLabel: "Custom registration button text",
-    pricePendingMessageLabel: "Custom pending approval message",
+    priceLoginButtonTextLabel: "Guest login message",
+    priceRegisterButtonTextLabel: "Registration-required message",
+    pricePendingMessageLabel: "Pending approval message",
+    priceRejectedMessageLabel: "Rejected account message",
+    priceB2bMessageLabel: "B2B access-required message",
+    priceUnavailableMessageLabel: "Unavailable price message",
+    priceResetMessagesLabel: "Reset messages to default",
     priceVisibilityThemeNotice:
         "Dawn, Horizon, and Trade have built-in adapters. Other themes may need custom selectors.",
     priceVisibilityCheckoutNotice:
@@ -358,9 +366,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Masquer les boutons d’achat pour les clients restreints",
         priceHidePurchaseHelp:
             "Les achats directs dépendent encore de la Protection du paiement.",
-        priceLoginButtonTextLabel: "Texte personnalisé du bouton de connexion",
-        priceRegisterButtonTextLabel: "Texte personnalisé du bouton d’inscription",
-        pricePendingMessageLabel: "Message personnalisé d’approbation en attente",
+        priceLoginButtonTextLabel: "Message de connexion invité",
+        priceRegisterButtonTextLabel: "Message d’inscription requise",
+        pricePendingMessageLabel: "Message d’approbation en attente",
+        priceRejectedMessageLabel: "Message de compte refusé",
+        priceB2bMessageLabel: "Message d’accès B2B requis",
+        priceUnavailableMessageLabel: "Message de prix indisponible",
+        priceResetMessagesLabel: "Rétablir les messages par défaut",
         priceVisibilityThemeNotice:
             "Thèmes pris en charge : Dawn, Horizon et Trade. Les autres thèmes peuvent nécessiter une revue manuelle. Approvefy ne modifie pas les fichiers de thème du marchand. Activez l’intégration Approvefy pour un masquage Liquid sans flash de prix.",
         priceVisibilityCheckoutNotice:
@@ -495,9 +507,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Kaufschaltflächen für eingeschränkte Kunden ausblenden",
         priceHidePurchaseHelp:
             "Direkte Käufe hängen weiterhin vom Checkout-Schutz ab.",
-        priceLoginButtonTextLabel: "Benutzerdefinierter Anmeldebutton-Text",
-        priceRegisterButtonTextLabel: "Benutzerdefinierter Registrierungsbutton-Text",
-        pricePendingMessageLabel: "Benutzerdefinierte Nachricht bei ausstehender Genehmigung",
+        priceLoginButtonTextLabel: "Anmeldenachricht für Gäste",
+        priceRegisterButtonTextLabel: "Nachricht bei erforderlicher Registrierung",
+        pricePendingMessageLabel: "Nachricht bei ausstehender Genehmigung",
+        priceRejectedMessageLabel: "Nachricht bei abgelehntem Konto",
+        priceB2bMessageLabel: "Nachricht bei erforderlichem B2B-Zugang",
+        priceUnavailableMessageLabel: "Nachricht bei nicht verfügbarem Preis",
+        priceResetMessagesLabel: "Nachrichten auf Standard zurücksetzen",
         priceVisibilityThemeNotice:
             "Unterstützte Themes: Dawn, Horizon und Trade. Andere Themes können eine manuelle Prüfung erfordern. Approvefy bearbeitet keine Theme-Dateien des Händlers. Aktivieren Sie die Approvefy-App-Einbettung für Liquid-basiertes Ausblenden ohne Preisflash.",
         priceVisibilityCheckoutNotice:
@@ -632,9 +648,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Ocultar botones de compra para clientes restringidos",
         priceHidePurchaseHelp:
             "Las compras directas siguen dependiendo de Protección del pago.",
-        priceLoginButtonTextLabel: "Texto personalizado del botón de inicio de sesión",
-        priceRegisterButtonTextLabel: "Texto personalizado del botón de registro",
-        pricePendingMessageLabel: "Mensaje personalizado de aprobación pendiente",
+        priceLoginButtonTextLabel: "Mensaje de inicio de sesión para invitados",
+        priceRegisterButtonTextLabel: "Mensaje de registro obligatorio",
+        pricePendingMessageLabel: "Mensaje de aprobación pendiente",
+        priceRejectedMessageLabel: "Mensaje de cuenta rechazada",
+        priceB2bMessageLabel: "Mensaje de acceso B2B requerido",
+        priceUnavailableMessageLabel: "Mensaje de precio no disponible",
+        priceResetMessagesLabel: "Restablecer mensajes predeterminados",
         priceVisibilityThemeNotice:
             "Temas compatibles: Dawn, Horizon y Trade. Otros temas pueden requerir revisión manual. Approvefy no edita los archivos del tema del comercio. Active la incrustación de Approvefy para ocultar con Liquid sin destello de precios.",
         priceVisibilityCheckoutNotice:
@@ -769,9 +789,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Nascondi i pulsanti di acquisto per i clienti con restrizioni",
         priceHidePurchaseHelp:
             "Gli acquisti diretti dipendono ancora da Protezione checkout.",
-        priceLoginButtonTextLabel: "Testo personalizzato del pulsante di accesso",
-        priceRegisterButtonTextLabel: "Testo personalizzato del pulsante di registrazione",
-        pricePendingMessageLabel: "Messaggio personalizzato di approvazione in sospeso",
+        priceLoginButtonTextLabel: "Messaggio di accesso per gli ospiti",
+        priceRegisterButtonTextLabel: "Messaggio di registrazione richiesta",
+        pricePendingMessageLabel: "Messaggio di approvazione in sospeso",
+        priceRejectedMessageLabel: "Messaggio di account rifiutato",
+        priceB2bMessageLabel: "Messaggio di accesso B2B richiesto",
+        priceUnavailableMessageLabel: "Messaggio di prezzo non disponibile",
+        priceResetMessagesLabel: "Ripristina i messaggi predefiniti",
         priceVisibilityThemeNotice:
             "Temi supportati: Dawn, Horizon e Trade. Altri temi possono richiedere una revisione manuale. Approvefy non modifica i file tema del merchant. Abilita l’incorporamento app Approvefy per nascondere i prezzi con Liquid senza flash.",
         priceVisibilityCheckoutNotice:
@@ -906,9 +930,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Aankoopknoppen verbergen voor beperkte klanten",
         priceHidePurchaseHelp:
             "Directe aankopen blijven afhankelijk van Checkout Protection.",
-        priceLoginButtonTextLabel: "Aangepaste tekst voor inlogknop",
-        priceRegisterButtonTextLabel: "Aangepaste tekst voor registratieknop",
-        pricePendingMessageLabel: "Aangepast bericht bij goedkeuring in behandeling",
+        priceLoginButtonTextLabel: "Inlogbericht voor gasten",
+        priceRegisterButtonTextLabel: "Bericht bij verplichte registratie",
+        pricePendingMessageLabel: "Bericht bij goedkeuring in behandeling",
+        priceRejectedMessageLabel: "Bericht bij afgewezen account",
+        priceB2bMessageLabel: "Bericht bij vereiste B2B-toegang",
+        priceUnavailableMessageLabel: "Bericht bij niet-beschikbare prijs",
+        priceResetMessagesLabel: "Berichten terugzetten naar standaard",
         priceVisibilityThemeNotice:
             "Ondersteunde thema’s: Dawn, Horizon en Trade. Andere thema’s kunnen handmatige controle vereisen. Approvefy bewerkt geen themabestanden van de merchant. Schakel de Approvefy-app-embed in voor Liquid-verbergen zonder prijsflash.",
         priceVisibilityCheckoutNotice:
@@ -1043,9 +1071,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Ukryj przyciski zakupu dla klientów z ograniczeniami",
         priceHidePurchaseHelp:
             "Bezpośrednie zakupy nadal zależą od Ochrony kasy.",
-        priceLoginButtonTextLabel: "Niestandardowy tekst przycisku logowania",
-        priceRegisterButtonTextLabel: "Niestandardowy tekst przycisku rejestracji",
-        pricePendingMessageLabel: "Niestandardowy komunikat oczekiwania na zatwierdzenie",
+        priceLoginButtonTextLabel: "Komunikat logowania dla gości",
+        priceRegisterButtonTextLabel: "Komunikat o wymaganej rejestracji",
+        pricePendingMessageLabel: "Komunikat oczekiwania na zatwierdzenie",
+        priceRejectedMessageLabel: "Komunikat o odrzuconym koncie",
+        priceB2bMessageLabel: "Komunikat o wymaganym dostępie B2B",
+        priceUnavailableMessageLabel: "Komunikat o niedostępnej cenie",
+        priceResetMessagesLabel: "Przywróć domyślne komunikaty",
         priceVisibilityThemeNotice:
             "Obsługiwane motywy: Dawn, Horizon i Trade. Inne motywy mogą wymagać ręcznej weryfikacji. Approvefy nie edytuje plików motywu sprzedawcy. Włącz osadzenie aplikacji Approvefy, aby ukrywać ceny przez Liquid bez mignięcia ceny.",
         priceVisibilityCheckoutNotice:
@@ -1180,9 +1212,13 @@ const BY_LANG: Record<string, Partial<SettingsStoreUiStrings>> = {
         priceHidePurchaseLabel: "Ocultar botões de compra para clientes restritos",
         priceHidePurchaseHelp:
             "Compras diretas continuam a depender da Proteção de checkout.",
-        priceLoginButtonTextLabel: "Texto personalizado do botão de início de sessão",
-        priceRegisterButtonTextLabel: "Texto personalizado do botão de registo",
-        pricePendingMessageLabel: "Mensagem personalizada de aprovação pendente",
+        priceLoginButtonTextLabel: "Mensagem de início de sessão para visitantes",
+        priceRegisterButtonTextLabel: "Mensagem de registo obrigatório",
+        pricePendingMessageLabel: "Mensagem de aprovação pendente",
+        priceRejectedMessageLabel: "Mensagem de conta rejeitada",
+        priceB2bMessageLabel: "Mensagem de acesso B2B necessário",
+        priceUnavailableMessageLabel: "Mensagem de preço indisponível",
+        priceResetMessagesLabel: "Repor mensagens predefinidas",
         priceVisibilityThemeNotice:
             "Temas suportados: Dawn, Horizon e Trade. Outros temas podem exigir revisão manual. A Approvefy não edita ficheiros de tema do comerciante. Ative a incorporação da aplicação Approvefy para ocultação Liquid sem flash de preços.",
         priceVisibilityCheckoutNotice:

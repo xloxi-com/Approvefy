@@ -36,6 +36,11 @@ class MiniNode {
     const i = siblings.indexOf(this);
     return i > 0 ? siblings[i - 1] : null;
   }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.childNodes.indexOf(this);
+    return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+  }
   appendChild(node) {
     return this.insertBefore(node, null);
   }
@@ -405,7 +410,11 @@ test("product cards collapse hidden prices and keep one full login CTA", () => {
   const cta = document.querySelector(".approvefy-price-cta");
   assert.equal(document.querySelectorAll(".approvefy-price-cta").length, 1);
   assert.equal(cta.textContent, "Log in to see price");
-  assert.equal(cta.getAttribute("href"), "/account/login?return_url=%2Fcart");
+  assert.equal(
+    cta.getAttribute("href"),
+    "/pages/customer-registration?tab=login&return_to=%2Fcart",
+  );
+  assert.equal(ctaAncestorHidden(cta), false);
   assert.match(host.className, /approvefy-pv-off/);
 });
 
@@ -478,7 +487,10 @@ test("cart drawer unit prices and summary totals get compact replacements", () =
   assert.equal(row.querySelectorAll(".approvefy-price-cta").length, 1);
   assert.equal(row.querySelector(".approvefy-price-cta").textContent, "Log in to see price");
   assert.equal(summaryCta.textContent, "View price");
-  assert.equal(summaryCta.getAttribute("href"), "/pages/customer-registration?tab=login");
+  assert.equal(
+    summaryCta.getAttribute("href"),
+    "/pages/customer-registration?tab=login&return_to=%2Fcart",
+  );
   assert.match(summary.className, /approvefy-pv-off/);
   assert.match(document.querySelector(".cart-totals").className, /approvefy-pv-summary-row/);
   document.dispatchEvent({ type: "cart:update" });
@@ -565,7 +577,136 @@ test("preview packaging stays isolated from the production proxy path", () => {
 
 test("helper never polls, fetches prices, or trusts browser storage", () => {
   assert.doesNotMatch(source, /fetch\(|XMLHttpRequest|setInterval|setTimeout|localStorage|sessionStorage/);
-  assert.match(source, /tab=login|wanted/);
+  assert.match(source, /tab: 'login'|tab=login/);
   assert.match(source, /View price/);
   assert.match(source, /Voir le prix/);
+});
+
+function ctaAncestorHidden(cta) {
+  let node = cta;
+  while (node && node.nodeType === 1) {
+    if (String(node.className || "").includes("approvefy-pv-off")) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
+test("product page CTA stays visible outside collapsed price wrappers", () => {
+  const { document } = boot(guestCfg, (doc) => [
+    h(doc, "div", { class: "product__info-container" }, [
+      h(doc, "div", { class: "price-block" }, [
+        h(doc, "div", { class: "price" }, [
+          h(doc, "div", { class: "price__container" }, [h(doc, "span", { class: "price-item" }, ["$10.00"])]),
+        ]),
+      ]),
+      h(doc, "input", { name: "quantity", value: "1" }),
+    ]),
+  ]);
+  const cta = document.querySelector(".approvefy-price-cta");
+  assert.ok(cta);
+  assert.equal(cta.textContent, "Log in to see price");
+  assert.equal(ctaAncestorHidden(cta), false);
+  assert.match(document.querySelector(".price").className, /approvefy-pv-off/);
+  assert.match(document.querySelector(".price-block").className, /approvefy-pv-off/);
+  assert.equal(document.querySelector(".product__info-container").querySelector("input").getAttribute("name"), "quantity");
+});
+
+test("logged-in unregistered, pending, rejected, and unresolved states use the correct replacement", () => {
+  const register = boot(
+    { ...guestCfg, cta: "register", registerText: "Register to see price" },
+    (doc) => [h(doc, "div", { class: "price" }, ["$10.00"])],
+  );
+  assert.equal(register.document.querySelector(".approvefy-price-cta").textContent, "Register to see price");
+  assert.match(register.document.querySelector(".approvefy-price-cta").getAttribute("href"), /tab=register/);
+
+  const pending = boot(
+    { ...guestCfg, cta: "pending", pendingMessage: "Pending account approval" },
+    (doc) => [h(doc, "div", { class: "price" }, ["$10.00"])],
+  );
+  assert.equal(pending.document.querySelector(".approvefy-price-cta").textContent, "Pending account approval");
+  assert.doesNotMatch(pending.document.querySelector(".approvefy-price-cta").getAttribute("href") || "", /tab=login|tab=register/);
+
+  const rejected = boot(
+    { ...guestCfg, cta: "rejected", rejectedMessage: "Account not approved" },
+    (doc) => [h(doc, "div", { class: "price" }, ["$10.00"])],
+  );
+  assert.equal(rejected.document.querySelector(".approvefy-price-cta").textContent, "Account not approved");
+
+  const unavailable = boot(
+    { ...guestCfg, cta: "unavailable", unavailableMessage: "Price unavailable" },
+    (doc) => [h(doc, "div", { class: "price" }, ["$10.00"])],
+  );
+  const status = unavailable.document.querySelector(".approvefy-price-cta");
+  assert.equal(status.tagName, "SPAN");
+  assert.equal(status.textContent, "Price unavailable");
+});
+
+test("missing metafield is unresolved rather than unregistered", () => {
+  const settings = policy.readPriceVisibilitySettings({
+    priceRestrictionEnabled: true,
+    priceVisibilityMode: "approvefy_approved",
+  });
+  const missing = policy.evaluatePriceVisibility({
+    settings,
+    loggedIn: true,
+    shopifyB2b: false,
+    access: null,
+  });
+  assert.equal(missing.showPrice, false);
+  assert.equal(missing.cta, "unavailable");
+  const unregistered = policy.evaluatePriceVisibility({
+    settings,
+    loggedIn: true,
+    shopifyB2b: false,
+    access: { src: "approvefy", st: "unregistered", ok: false, v: 1, rev: 1 },
+  });
+  assert.equal(unregistered.cta, "register");
+});
+
+test("Shopify B2B mode shows a B2B access message for ineligible logged-in customers", () => {
+  const decision = policy.evaluatePriceVisibility({
+    settings: policy.readPriceVisibilitySettings({
+      priceRestrictionEnabled: true,
+      priceVisibilityMode: "shopify_b2b",
+    }),
+    loggedIn: true,
+    shopifyB2b: false,
+    access: { src: "approvefy", st: "pending", ok: false, v: 1, rev: 1 },
+  });
+  assert.equal(decision.showPrice, false);
+  assert.equal(decision.cta, "b2b");
+});
+
+test("custom merchant messages persist and empty values fall back", () => {
+  const custom = policy.readPriceVisibilitySettings({
+    priceLoginButtonText: "Members only pricing",
+    priceRejectedAccountMessage: "Please contact wholesale",
+  });
+  assert.equal(custom.priceLoginButtonText, "Members only pricing");
+  assert.equal(custom.priceRejectedAccountMessage, "Please contact wholesale");
+  const empty = policy.readPriceVisibilitySettings({
+    priceLoginButtonText: "",
+    priceRegisterButtonText: "",
+  });
+  assert.equal(empty.priceLoginButtonText, "Log in to see price");
+  assert.equal(empty.priceRegisterButtonText, "Register to see price");
+  const payload = policy.priceVisibilityPayloadFromSettings({
+    priceRestrictionEnabled: true,
+    priceLoginButtonText: "Members only pricing",
+  });
+  assert.equal(payload.loginBuiltin, false);
+  assert.equal(payload.loginText, "Members only pricing");
+});
+
+test("French defaults cover the full and compact status messages", () => {
+  const packs = { fr: translations.DEFAULT_TRANSLATIONS_FR };
+  const i18n = policy.buildPriceVisibilityI18n(packs);
+  assert.equal(i18n.fr.login, "Connectez-vous pour voir le prix");
+  assert.equal(i18n.fr.register, "Inscrivez-vous pour voir le prix");
+  assert.equal(i18n.fr.pending, "En attente d’approbation");
+  assert.equal(i18n.fr.rejected, "Compte non approuvé");
+  assert.equal(i18n.fr.b2b, "Accès B2B requis");
+  assert.equal(i18n.fr.unavailable, "Prix indisponible");
+  assert.equal(i18n.fr.view, "Voir le prix");
+  assert.equal(i18n.fr.viewRegister, "S’inscrire");
 });

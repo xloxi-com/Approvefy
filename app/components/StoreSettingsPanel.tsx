@@ -365,6 +365,59 @@ export function StoreSettingsPanel({
                   }));
                 }}
               />
+              <s-text-field
+                label={storeUi.priceRejectedMessageLabel}
+                value={settings.priceRejectedAccountMessage || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceRejectedAccountMessage = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceRejectedAccountMessage,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceB2bMessageLabel}
+                value={settings.priceB2bAccessMessage || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceB2bAccessMessage = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceB2bAccessMessage,
+                  }));
+                }}
+              />
+              <s-text-field
+                label={storeUi.priceUnavailableMessageLabel}
+                value={settings.priceUnavailableMessage || ""}
+                disabled={priceFieldsDisabled}
+                onInput={(e) => {
+                  const priceUnavailableMessage = e.currentTarget.value;
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceUnavailableMessage,
+                  }));
+                }}
+              />
+              <s-button
+                variant="secondary"
+                disabled={priceFieldsDisabled}
+                onClick={() => {
+                  setSettings((prev) => ({
+                    ...prev,
+                    priceLoginButtonText: "",
+                    priceRegisterButtonText: "",
+                    pricePendingApprovalMessage: "",
+                    priceRejectedAccountMessage: "",
+                    priceB2bAccessMessage: "",
+                    priceUnavailableMessage: "",
+                  }));
+                }}
+              >
+                {storeUi.priceResetMessagesLabel}
+              </s-button>
             </s-stack>
           </StoreDisclosure>
           <StoreDisclosure heading={storeUi.priceAdvancedThemeHeading}>

@@ -29,6 +29,11 @@ class MiniNode {
     const i = siblings.indexOf(this);
     return i > 0 ? siblings[i - 1] : null;
   }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.childNodes.indexOf(this);
+    return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+  }
   appendChild(node) {
     return this.insertBefore(node, null);
   }
@@ -226,6 +231,7 @@ const guestCfg = {
   loginText: "Log in to see price",
   loginUrl: "/customer_authentication/login?locale=en",
   accountLoginUrl: "/account/login",
+  registerUrl: "/pages/customer-registration",
   returnPath: "/collections/all",
 };
 
@@ -233,20 +239,37 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-test("native storefront login URL is returned unchanged", () => {
+test("guest login CTA opens the registration page on the login tab", () => {
   const { card } = boot(guestCfg);
   const cta = card.querySelector(".approvefy-price-cta");
-  assert.equal(cta.getAttribute("href"), "/customer_authentication/login?locale=en");
+  assert.equal(
+    cta.getAttribute("href"),
+    "/pages/customer-registration?tab=login&return_to=%2Fcollections%2Fall",
+  );
 });
 
-test("legacy account login still appends a safe return_url", () => {
+test("guest login CTA keeps a locale-prefixed registration path", () => {
   const { card } = boot({
     ...guestCfg,
-    loginUrl: "/account/login",
-    accountLoginUrl: "/account/login",
+    registerUrl: "/en/pages/customer-registration",
   });
   const cta = card.querySelector(".approvefy-price-cta");
-  assert.equal(cta.getAttribute("href"), "/account/login?return_url=%2Fcollections%2Fall");
+  assert.equal(
+    cta.getAttribute("href"),
+    "/en/pages/customer-registration?tab=login&return_to=%2Fcollections%2Fall",
+  );
+});
+
+test("guest login CTA prefixes the registration path from a localized return URL", () => {
+  const { card } = boot({
+    ...guestCfg,
+    returnPath: "/en/collections/all",
+  });
+  const cta = card.querySelector(".approvefy-price-cta");
+  assert.equal(
+    cta.getAttribute("href"),
+    "/en/pages/customer-registration?tab=login&return_to=%2Fen%2Fcollections%2Fall",
+  );
 });
 
 test("unrelated DOM mutations skip a full price rescan", async () => {

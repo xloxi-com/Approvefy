@@ -139,16 +139,23 @@ test("Approvefy-approved mode requires verified price_access, not tags", async (
     "priceVis=1&priceMode=approvefy_approved&customer=unregistered",
   );
   assert.match(taggedOnly, /cta:\s*"register"/);
-  assert.match(taggedOnly, /registerText:\s*"Apply for wholesale access"/);
+  assert.match(taggedOnly, /registerText:\s*"Register to see price"/);
   assert.match(taggedOnly, /registerUrl:\s*"\/pages\/customer-registration"/);
   assert.equal(priceVisScripts(taggedOnly), 1);
+
+  const missing = await renderedHtml(
+    "/products/widget",
+    "priceVis=1&priceMode=approvefy_approved&customer=missing",
+  );
+  assert.match(missing, /cta:\s*"unavailable"/);
+  assert.match(missing, /unavailableMessage:\s*"Price unavailable"/);
 
   const pending = await renderedHtml(
     "/products/widget",
     "priceVis=1&priceMode=approvefy_approved&customer=pending",
   );
   assert.match(pending, /cta:\s*"pending"/);
-  assert.match(pending, /pendingMessage:\s*"Approval pending"/);
+  assert.match(pending, /pendingMessage:\s*"Pending account approval"/);
 
   const processing = await renderedHtml(
     "/products/widget",
@@ -160,14 +167,14 @@ test("Approvefy-approved mode requires verified price_access, not tags", async (
     "/products/widget",
     "priceVis=1&priceMode=approvefy_approved&customer=rejected",
   );
-  assert.match(rejected, /cta:\s*"restricted"/);
-  assert.match(rejected, /restrictedMessage:\s*"Access restricted"/);
+  assert.match(rejected, /cta:\s*"rejected"/);
+  assert.match(rejected, /rejectedMessage:\s*"Account not approved"/);
 
   const revoked = await renderedHtml(
     "/products/widget",
     "priceVis=1&priceMode=approvefy_approved&customer=revoked",
   );
-  assert.match(revoked, /cta:\s*"restricted"/);
+  assert.match(revoked, /cta:\s*"rejected"/);
 
   const approved = await renderedHtml(
     "/products/widget",

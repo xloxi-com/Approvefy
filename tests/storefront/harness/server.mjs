@@ -116,6 +116,7 @@ function customerFor(state, scenario) {
     state !== "rejected" &&
     state !== "revoked" &&
     state !== "unregistered" &&
+    state !== "missing" &&
     state !== "b2b"
   ) {
     return null;
@@ -131,7 +132,9 @@ function customerFor(state, scenario) {
             ? { v: 1, src: "approvefy", st: "rejected", ok: false, rev: 1 }
             : state === "revoked"
               ? { v: 1, src: "approvefy", st: "revoked", ok: false, rev: 1 }
-              : null;
+              : state === "unregistered"
+                ? { v: 1, src: "approvefy", st: "unregistered", ok: false, rev: 1 }
+                : null;
   return {
     id: state === "approved" ? 9001001 : state === "pending" ? 9001002 : 9001003,
     email: `${state}@example.com`,
@@ -251,24 +254,36 @@ async function renderPage(pathname, scenario) {
         mode: scenario.priceMode || "logged_in",
         hidePurchaseButtons: scenario.hideBuy === true,
         loginText: "Log in to see price",
-        registerText: "Apply for wholesale access",
-        pendingMessage: "Approval pending",
+        registerText: "Register to see price",
+        pendingMessage: "Pending account approval",
+        rejectedMessage: "Account not approved",
+        b2bMessage: "B2B access required",
+        unavailableMessage: "Price unavailable",
         loginBuiltin: true,
         registerBuiltin: true,
         pendingBuiltin: true,
+        rejectedBuiltin: true,
+        b2bBuiltin: true,
+        unavailableBuiltin: true,
         registrationUrl: "/pages/customer-registration",
         i18n: {
           en: {
             login: "Log in to see price",
-            register: "Apply for wholesale access",
-            pending: "Approval pending",
-            restricted: "Access restricted",
+            register: "Register to see price",
+            pending: "Pending account approval",
+            rejected: "Account not approved",
+            b2b: "B2B access required",
+            unavailable: "Price unavailable",
+            restricted: "Account not approved",
           },
           fr: {
             login: "Connectez-vous pour voir le prix",
-            register: "Demander un accès grossiste",
-            pending: "Approbation en attente",
-            restricted: "Accès restreint",
+            register: "Inscrivez-vous pour voir le prix",
+            pending: "En attente d’approbation",
+            rejected: "Compte non approuvé",
+            b2b: "Accès B2B requis",
+            unavailable: "Prix indisponible",
+            restricted: "Compte non approuvé",
           },
         },
       }

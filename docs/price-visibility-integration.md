@@ -38,7 +38,9 @@ The feature is off by default for existing merchants.
 
 Approved access requires both Approvefy registration provenance and the verified approval state stored in the app-owned customer metafield `$app:approvefy.price_access`.
 
-If approval or revocation synchronization fails, storefront access fails closed for missing or unverified state. Revocation is not instant when Shopify metafield sync fails. A previously approved customer metafield can remain visible until the revoked state is written successfully.
+If approval or revocation synchronization fails, storefront access fails closed for missing or unverified state. Missing `$app:approvefy.price_access` is treated as unresolved, not as an unregistered customer. Logged-in unregistered customers receive the registration CTA only after Approvefy writes `st=unregistered`. Revocation is not instant when Shopify metafield sync fails. A previously approved customer metafield can remain visible until the revoked state is written successfully.
+
+Replacement messages are inserted outside collapsed price wrappers so empty-wrapper cleanup cannot hide the CTA.
 
 ## Remaining limitations
 

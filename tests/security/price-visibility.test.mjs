@@ -159,7 +159,7 @@ test("Approvefy-approved mode requires provenance and verified approval", () => 
     }),
   });
   assert.equal(rejected.showPrice, false);
-  assert.equal(rejected.cta, "restricted");
+  assert.equal(rejected.cta, "rejected");
 
   const revoked = policy.buildPriceAccessFromRegistration({
     hasRegistration: true,
@@ -174,7 +174,7 @@ test("Approvefy-approved mode requires provenance and verified approval", () => 
     access: revoked,
   });
   assert.equal(revokedDecision.showPrice, false);
-  assert.equal(revokedDecision.cta, "restricted");
+  assert.equal(revokedDecision.cta, "rejected");
 
   const tagOnly = policy.parsePriceAccessPayload({
     v: 1,
@@ -196,7 +196,7 @@ test("Approvefy-approved mode requires provenance and verified approval", () => 
     }),
   });
   assert.equal(failed.showPrice, false);
-  assert.equal(failed.cta, "restricted");
+  assert.equal(failed.cta, "unavailable");
 });
 
 test("tags, login, and missing metafields never grant Approvefy price access", () => {
@@ -211,7 +211,8 @@ test("tags, login, and missing metafields never grant Approvefy price access", (
     access: null,
   });
   assert.equal(decision.showPrice, false);
-  assert.equal(decision.reason, "unregistered_or_unsynced");
+  assert.equal(decision.reason, "unresolved_status");
+  assert.equal(decision.cta, "unavailable");
 });
 
 test("Preview packaging includes Price Visibility without the production proxy path", () => {
@@ -234,7 +235,7 @@ test("Liquid snippet is Liquid-first, fail-closed, and does not grant checkout",
   assert.match(liquid, /price_access/);
   assert.match(liquid, /customer\.b2b\?/);
   assert.match(liquid, /approvefy-pv-restrict/);
-  assert.match(liquid, /storefront_login_url/);
+  assert.match(liquid, /registrationUrl|customer-registration/);
   assert.doesNotMatch(liquid, /status:approved/);
   assert.doesNotMatch(liquid, /localStorage|sessionStorage/);
   assert.doesNotMatch(liquid, /checkoutProtection|grantCheckout/);
@@ -247,6 +248,8 @@ test("storefront helper never fetches product prices or polls", () => {
   assert.doesNotMatch(src, /\/products\/|\.js\?/);
   assert.match(src, /shopify:section:load/);
   assert.match(src, /return_to/);
+  assert.match(src, /tab: 'login'|tab=login|tab:'login'/);
+  assert.match(src, /visibleInsertPoint/);
   assert.match(src, /hasPriceAncestor/);
   assert.match(src, /product-card/);
   assert.match(src, /ADAPTERS/);
@@ -318,9 +321,10 @@ test("payload includes locale copy only for builtin merchant defaults", () => {
       i18n: policy.buildPriceVisibilityI18n({
         fr: {
           price_login_to_see: "Connectez-vous pour voir le prix",
-          price_register_to_see: "Demander un accès grossiste",
-          price_pending_approval: "Approbation en attente",
+          price_register_to_see: "Inscrivez-vous pour voir le prix",
+          price_pending_approval: "En attente d’approbation",
           price_access_restricted: "Accès restreint",
+          price_account_not_approved: "Compte non approuvé",
         },
       }),
     },
@@ -328,7 +332,8 @@ test("payload includes locale copy only for builtin merchant defaults", () => {
   assert.equal(payload.loginBuiltin, true);
   assert.equal(payload.registrationUrl, "/pages/register");
   assert.equal(payload.i18n.fr.login, "Connectez-vous pour voir le prix");
-  assert.equal(payload.i18n.fr.restricted, "Accès restreint");
+  assert.equal(payload.i18n.fr.restricted, "Compte non approuvé");
+  assert.equal(payload.i18n.fr.rejected, "Compte non approuvé");
   assert.equal(
     policy.isDefaultPriceVisibilityCopy("Register to see price", "register"),
     true,
@@ -345,14 +350,15 @@ test("payload includes locale copy only for builtin merchant defaults", () => {
 test("Liquid uses locale packs, fails closed, and skips hiding in the theme editor", () => {
   const liquid = read("extensions/registration-form/snippets/price-visibility-early.liquid");
   assert.match(liquid, /request\.design_mode/);
-  assert.match(liquid, /loginBuiltin/);
-  assert.match(liquid, /pv\.i18n/);
+  assert.match(liquid, /price_access/);
   assert.match(liquid, /shopify-buy-it-now-button/);
   assert.match(liquid, /pv_access_st == 'processing'/);
-  assert.match(liquid, /restricted/);
-  assert.match(liquid, /restrictedMessage/);
-  assert.match(liquid, /Apply for wholesale access/);
-  assert.match(liquid, /Approval pending/);
+  assert.match(liquid, /pv_cta = 'unavailable'/);
+  assert.match(liquid, /rejectedMessage/);
+  assert.match(liquid, /Register to see price/);
+  assert.match(liquid, /Pending account approval/);
+  assert.match(liquid, /Account not approved/);
+  assert.match(liquid, /Price unavailable/);
   assert.match(liquid, /cart-items__price/);
   assert.match(liquid, /cart-totals__total-value/);
   assert.match(liquid, /cart-item__details > \.product-option/);

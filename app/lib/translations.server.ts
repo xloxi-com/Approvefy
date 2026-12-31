@@ -162,10 +162,18 @@ export const DEFAULT_TRANSLATIONS_EN: Record<string, string> = {
     status_refresh_error: "We could not refresh your status. Please try again.",
     status_refresh_unchanged: "Your application is still under review.",
     price_login_to_see: "Log in to see price",
-    price_register_to_see: "Apply for wholesale access",
-    price_pending_approval: "Approval pending",
+    price_register_to_see: "Register to see price",
+    price_pending_approval: "Pending account approval",
     price_access_restricted: "Access restricted",
-    price_view_price: "View price"
+    price_account_not_approved: "Account not approved",
+    price_b2b_access_required: "B2B access required",
+    price_unavailable: "Price unavailable",
+    price_view_price: "View price",
+    price_summary_register: "Register",
+    price_summary_pending: "Pending approval",
+    price_summary_rejected: "Not approved",
+    price_summary_b2b: "B2B access required",
+    price_summary_unavailable: "Unavailable"
 };
 
 /** Default French strings (same keys as EN). Used when locale=fr and no custom translations saved. */
@@ -323,10 +331,18 @@ export const DEFAULT_TRANSLATIONS_FR: Record<string, string> = {
     status_refresh_error: "Impossible d'actualiser votre statut. Veuillez réessayer.",
     status_refresh_unchanged: "Votre demande est toujours en cours d'examen.",
     price_login_to_see: "Connectez-vous pour voir le prix",
-    price_register_to_see: "Demander un accès grossiste",
-    price_pending_approval: "Approbation en attente",
+    price_register_to_see: "Inscrivez-vous pour voir le prix",
+    price_pending_approval: "En attente d’approbation",
     price_access_restricted: "Accès restreint",
-    price_view_price: "Voir le prix"
+    price_account_not_approved: "Compte non approuvé",
+    price_b2b_access_required: "Accès B2B requis",
+    price_unavailable: "Prix indisponible",
+    price_view_price: "Voir le prix",
+    price_summary_register: "S’inscrire",
+    price_summary_pending: "En attente",
+    price_summary_rejected: "Non approuvé",
+    price_summary_b2b: "Accès B2B requis",
+    price_summary_unavailable: "Indisponible"
 };
 
 /** Default German strings (same keys as EN). */
@@ -484,10 +500,18 @@ export const DEFAULT_TRANSLATIONS_DE: Record<string, string> = {
     status_refresh_error: "Der Status konnte nicht aktualisiert werden. Bitte versuchen Sie es erneut.",
     status_refresh_unchanged: "Ihr Antrag wird noch geprüft.",
     price_login_to_see: "Anmelden, um den Preis zu sehen",
-    price_register_to_see: "Großhandelszugang beantragen",
-    price_pending_approval: "Genehmigung ausstehend",
+    price_register_to_see: "Registrieren, um den Preis zu sehen",
+    price_pending_approval: "Kontofreigabe ausstehend",
     price_access_restricted: "Zugriff eingeschränkt",
-    price_view_price: "Preis ansehen"
+    price_account_not_approved: "Konto nicht genehmigt",
+    price_b2b_access_required: "B2B-Zugang erforderlich",
+    price_unavailable: "Preis nicht verfügbar",
+    price_view_price: "Preis ansehen",
+    price_summary_register: "Registrieren",
+    price_summary_pending: "Ausstehend",
+    price_summary_rejected: "Nicht genehmigt",
+    price_summary_b2b: "B2B-Zugang erforderlich",
+    price_summary_unavailable: "Nicht verfügbar"
 };
 
 /** Default Spanish strings (same keys as EN). */
@@ -645,10 +669,18 @@ export const DEFAULT_TRANSLATIONS_ES: Record<string, string> = {
     status_refresh_error: "No pudimos actualizar su estado. Inténtelo de nuevo.",
     status_refresh_unchanged: "Su solicitud sigue en revisión.",
     price_login_to_see: "Inicie sesión para ver el precio",
-    price_register_to_see: "Solicitar acceso mayorista",
-    price_pending_approval: "Aprobación pendiente",
+    price_register_to_see: "Regístrese para ver el precio",
+    price_pending_approval: "Pendiente de aprobación",
     price_access_restricted: "Acceso restringido",
-    price_view_price: "Ver precio"
+    price_account_not_approved: "Cuenta no aprobada",
+    price_b2b_access_required: "Acceso B2B requerido",
+    price_unavailable: "Precio no disponible",
+    price_view_price: "Ver precio",
+    price_summary_register: "Registrarse",
+    price_summary_pending: "Pendiente",
+    price_summary_rejected: "No aprobada",
+    price_summary_b2b: "Acceso B2B requerido",
+    price_summary_unavailable: "No disponible"
 };
 
 /** Default Italian strings (same keys as EN). */
@@ -806,10 +838,18 @@ export const DEFAULT_TRANSLATIONS_IT: Record<string, string> = {
     status_refresh_error: "Non è stato possibile aggiornare lo stato. Riprova.",
     status_refresh_unchanged: "La tua richiesta è ancora in revisione.",
     price_login_to_see: "Accedi per vedere il prezzo",
-    price_register_to_see: "Richiedi l'accesso all'ingrosso",
-    price_pending_approval: "Approvazione in sospeso",
+    price_register_to_see: "Registrati per vedere il prezzo",
+    price_pending_approval: "In attesa di approvazione",
     price_access_restricted: "Accesso limitato",
-    price_view_price: "Vedi prezzo"
+    price_account_not_approved: "Account non approvato",
+    price_b2b_access_required: "Accesso B2B richiesto",
+    price_unavailable: "Prezzo non disponibile",
+    price_view_price: "Vedi prezzo",
+    price_summary_register: "Registrati",
+    price_summary_pending: "In attesa",
+    price_summary_rejected: "Non approvato",
+    price_summary_b2b: "Accesso B2B richiesto",
+    price_summary_unavailable: "Non disponibile"
 };
 
 /** Default Dutch strings (same keys as EN). */
@@ -967,10 +1007,18 @@ export const DEFAULT_TRANSLATIONS_NL: Record<string, string> = {
     status_refresh_error: "We konden uw status niet vernieuwen. Probeer het opnieuw.",
     status_refresh_unchanged: "Uw aanvraag is nog in beoordeling.",
     price_login_to_see: "Log in om de prijs te zien",
-    price_register_to_see: "Groothandelstoegang aanvragen",
-    price_pending_approval: "Goedkeuring in behandeling",
+    price_register_to_see: "Registreer om de prijs te zien",
+    price_pending_approval: "In afwachting van goedkeuring",
     price_access_restricted: "Toegang beperkt",
-    price_view_price: "Prijs bekijken"
+    price_account_not_approved: "Account niet goedgekeurd",
+    price_b2b_access_required: "B2B-toegang vereist",
+    price_unavailable: "Prijs niet beschikbaar",
+    price_view_price: "Prijs bekijken",
+    price_summary_register: "Registreren",
+    price_summary_pending: "In behandeling",
+    price_summary_rejected: "Niet goedgekeurd",
+    price_summary_b2b: "B2B-toegang vereist",
+    price_summary_unavailable: "Niet beschikbaar"
 };
 
 /** Default Polish strings (same keys as EN). */
@@ -1128,10 +1176,18 @@ export const DEFAULT_TRANSLATIONS_PL: Record<string, string> = {
     status_refresh_error: "Nie udało się odświeżyć statusu. Spróbuj ponownie.",
     status_refresh_unchanged: "Twoje zgłoszenie nadal jest w trakcie weryfikacji.",
     price_login_to_see: "Zaloguj się, aby zobaczyć cenę",
-    price_register_to_see: "Poproś o dostęp hurtowy",
+    price_register_to_see: "Zarejestruj się, aby zobaczyć cenę",
     price_pending_approval: "Oczekiwanie na zatwierdzenie",
     price_access_restricted: "Dostęp ograniczony",
-    price_view_price: "Zobacz cenę"
+    price_account_not_approved: "Konto niezatwierdzone",
+    price_b2b_access_required: "Wymagany dostęp B2B",
+    price_unavailable: "Cena niedostępna",
+    price_view_price: "Zobacz cenę",
+    price_summary_register: "Zarejestruj się",
+    price_summary_pending: "Oczekuje",
+    price_summary_rejected: "Niezatwierdzone",
+    price_summary_b2b: "Wymagany dostęp B2B",
+    price_summary_unavailable: "Niedostępna"
 };
 
 /** Default Portuguese strings (same keys as EN). */
@@ -1289,10 +1345,18 @@ export const DEFAULT_TRANSLATIONS_PT: Record<string, string> = {
     status_refresh_error: "Não foi possível atualizar o seu estado. Tente novamente.",
     status_refresh_unchanged: "O seu pedido ainda está em análise.",
     price_login_to_see: "Inicie sessão para ver o preço",
-    price_register_to_see: "Pedir acesso grossista",
-    price_pending_approval: "Aprovação pendente",
+    price_register_to_see: "Registe-se para ver o preço",
+    price_pending_approval: "A aguardar aprovação",
     price_access_restricted: "Acesso restrito",
-    price_view_price: "Ver preço"
+    price_account_not_approved: "Conta não aprovada",
+    price_b2b_access_required: "Acesso B2B necessário",
+    price_unavailable: "Preço indisponível",
+    price_view_price: "Ver preço",
+    price_summary_register: "Registar",
+    price_summary_pending: "Em espera",
+    price_summary_rejected: "Não aprovada",
+    price_summary_b2b: "Acesso B2B necessário",
+    price_summary_unavailable: "Indisponível"
 };
 
 /** Map of language code to default translations (all 8 core languages). */
