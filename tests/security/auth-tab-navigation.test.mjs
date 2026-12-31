@@ -81,6 +81,8 @@ describe("auth tab navigation", () => {
     assert.match(liquid, /id="approvefy-panel-register"[^>]*hidden/);
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-tab="register"\]/);
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]/);
+    assert.match(css, /html:not\(\[data-afy-reg\]\) \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]\[hidden\]/);
+    assert.match(css, /html\[data-afy-reg\] \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]\[hidden\]/);
   });
 
   test("manual tab switches update history without reload and honor back/forward", () => {

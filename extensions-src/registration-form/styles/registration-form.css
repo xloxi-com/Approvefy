@@ -25,6 +25,13 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 html:has([data-approvefy-registration-block]),
 html:has(#custom-registration-container) { scrollbar-gutter: stable; }
 
+:is(.shopify-app-block, .shopify-block):has([data-approvefy-registration-block]) {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+  justify-self: stretch;
+}
+
 [data-approvefy-registration-block] {
   width: 100%;
   max-width: 100%;
@@ -39,6 +46,7 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   z-index: 0;
   isolation: isolate;
   color: inherit;
+  align-self: stretch;
 }
 
 [data-approvefy-registration-block] .approvefy-registration-mount {
@@ -49,6 +57,7 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
 
 #custom-registration-container,
 [data-approvefy-registration-root],
+[data-approvefy-awaiting-config],
 #custom-registration-container.approvefy-registration,
 [data-approvefy-registration-root].approvefy-registration {
   position: relative;
@@ -67,6 +76,7 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   max-width: min(100%, var(--approvefy-form-max-width, 700px));
   margin-inline: var(--approvefy-form-align-margin-inline, auto);
   text-align: var(--approvefy-form-align-text, inherit);
+  align-self: stretch;
 }
 
 [data-approvefy-registration-root].approvefy-card-layout--borderless,
@@ -130,6 +140,7 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
 
 [data-approvefy-registration-root] .approvefy-auth-tabs {
   display: flex;
+  width: 100%;
   gap: 4px;
   margin: 0 0 24px 0;
   padding: 4px;
@@ -157,6 +168,7 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   justify-content: center;
   cursor: pointer;
   text-align: center;
+  white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
   transition: color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
@@ -182,15 +194,17 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   padding: 4px 0 8px 0;
 }
 [data-approvefy-registration-root] .approvefy-login-panel[hidden],
-[data-approvefy-registration-root] #approvefy-panel-register[hidden],
-[data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden],
-[data-approvefy-registration-root] [data-approvefy-scoped-id="approvefy-panel-register"][hidden] {
+[data-approvefy-registration-root] [id^="approvefy-panel-login"][hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] #approvefy-panel-register[hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] [data-approvefy-scoped-id="approvefy-panel-register"][hidden] {
   display: none !important;
 }
 html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-login"] {
   display: none !important;
 }
-html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"] {
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"],
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden] {
   display: block !important;
 }
 html[data-afy-reg] [data-approvefy-tab="login"]{background:0 0;color:var(--approvefy-secondary-text,#64748b);font-weight:500;box-shadow:none}
