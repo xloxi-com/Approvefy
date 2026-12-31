@@ -1147,11 +1147,23 @@
   }
 
   approvefyLoadI18nModule();
+  function chromeOverrideFromPack(pack, key) {
+    if (pack && Object.prototype.hasOwnProperty.call(pack, key) && pack[key] != null) {
+      return String(pack[key]);
+    }
+    return null;
+  }
   function t(key) {
     if (backendTranslations) {
       var backKey = UI_KEY_TO_BACKEND[key] || key;
-      var val = backendTranslations[backKey] || backendTranslations[key];
+      var hasExplicit =
+        Object.prototype.hasOwnProperty.call(backendTranslations, backKey) ||
+        Object.prototype.hasOwnProperty.call(backendTranslations, key);
+      var val = Object.prototype.hasOwnProperty.call(backendTranslations, backKey)
+        ? backendTranslations[backKey]
+        : backendTranslations[key];
       var str = val != null ? String(val).trim() : '';
+      if (hasExplicit && str === '') return '';
       if (str !== '' && str !== key && str !== backKey) {
         // Skip English built-ins wrongly stored in non-English translation packs.
         var enLine = TRANSLATIONS.en && TRANSLATIONS.en[key];
@@ -4858,9 +4870,12 @@
         '</div></div>';
     }
     
-    var headingFromApi = config ? config.storefrontHeading : null;
-    var descFromApi = config ? config.storefrontDescription : null;
-    var submitFromApi = config ? config.storefrontSubmitButtonText : null;
+    var headingPack = chromeOverrideFromPack(backendTranslations, 'storefront_heading');
+    var descPack = chromeOverrideFromPack(backendTranslations, 'storefront_description');
+    var submitPack = chromeOverrideFromPack(backendTranslations, 'storefront_submit');
+    var headingFromApi = headingPack !== null ? headingPack : (config ? config.storefrontHeading : null);
+    var descFromApi = descPack !== null ? descPack : (config ? config.storefrontDescription : null);
+    var submitFromApi = submitPack !== null ? submitPack : (config ? config.storefrontSubmitButtonText : null);
     /** Explicit empty string from Form Builder = hide; null/undefined = use defaults. */
     var headingCleared = headingFromApi === '';
     var descCleared = descFromApi === '';
@@ -4868,6 +4883,7 @@
       !headingCleared && typeof headingFromApi === 'string' ? String(headingFromApi).trim() : '';
     var cfgDesc =
       !descCleared && typeof descFromApi === 'string' ? String(descFromApi).trim() : '';
+    var submitCleared = submitFromApi === '';
     var cfgSubmitBtn = typeof submitFromApi === 'string' ? String(submitFromApi).trim() : '';
     var blockHeading =
       isInline && inlineRoot && inlineRoot.getAttribute('data-heading')
@@ -4962,7 +4978,11 @@
       var v = (text || '').trim();
       return !v || !!BUILTIN_SUBMIT_LABELS[v];
     }
-    var submitLabel = isBuiltinSubmitButton(cfgSubmitBtn) ? (t('submit') || 'Submit') : cfgSubmitBtn;
+    var submitLabel = submitCleared
+      ? ''
+      : isBuiltinSubmitButton(cfgSubmitBtn)
+        ? (t('submit') || 'Submit')
+        : cfgSubmitBtn;
     var formHeaderHtml = '';
     if (!skipFormHeader && (h2Text || descText)) {
       formHeaderHtml =

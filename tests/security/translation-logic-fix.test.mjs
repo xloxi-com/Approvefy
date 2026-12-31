@@ -206,34 +206,22 @@ test("provider token validation rejects broken placeholders", () => {
   assert.match(read("app/lib/translation-auto.server.ts"), /translationResultKeepsTokens/);
 });
 
-test("option rename and reorder preserve identities", () => {
-  function sync(previous, lines) {
-    const used = new Set();
-    const assigned = lines.map(() => null);
-    lines.forEach((line, index) => {
-      const byText = previous.find((p) => p.text === line && !used.has(p.id));
-      if (!byText) return;
-      used.add(byText.id);
-      assigned[index] = { id: byText.id, text: line };
-    });
-    if (lines.length === previous.length) {
-      lines.forEach((line, index) => {
-        if (assigned[index]) return;
-        const byIndex = previous[index];
-        if (!byIndex || used.has(byIndex.id)) return;
-        used.add(byIndex.id);
-        assigned[index] = { id: byIndex.id, text: line };
-      });
-    }
-    return lines.map((line, index) => assigned[index] || { id: `new${index}`, text: line });
-  }
+test("option rename and reorder preserve identities", async () => {
+  const { loadTsModule } = await import("../lib/load-ts.mjs");
+  const { syncOptionsFromText, updateOptionText } = await loadTsModule(
+    "app/lib/translation-option-identity.ts",
+  );
   const prev = [
-    { id: "aaa", text: "Alpha" },
-    { id: "bbb", text: "Beta" },
+    { id: "aaa", label: "Alpha" },
+    { id: "bbb", label: "Beta" },
   ];
-  assert.deepEqual(sync(prev, ["Alpha", "Navy"]).map((o) => o.id), ["aaa", "bbb"]);
-  assert.deepEqual(sync(prev, ["Beta", "Alpha"]).map((o) => o.id), ["bbb", "aaa"]);
-  assert.match(read("app/lib/translation-option-identity.ts"), /Same line-count edits keep IDs by index/);
+  const parse = (raw) => raw.split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.deepEqual(
+    syncOptionsFromText(prev, "Beta\nAlpha", parse).map((o) => o.id),
+    ["bbb", "aaa"],
+  );
+  assert.equal(updateOptionText(prev, "bbb", "Navy").find((o) => o.id === "bbb")?.text, "Navy");
+  assert.notEqual(syncOptionsFromText(prev, "Alpha\nNavy", parse)[1].id, "bbb");
 });
 
 test("plan downgrade keeps stored translation packs", () => {

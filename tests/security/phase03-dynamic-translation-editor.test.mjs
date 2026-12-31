@@ -18,7 +18,7 @@ test("1. Option identity module uses persistent _opt_ ids (not index-only)", () 
   assert.match(src, /migrateLegacyOptionKeysInPacks/);
   assert.match(src, /TRANSLATION_SOURCES_PACK/);
   assert.match(src, /normalizeFormOptions/);
-  assert.match(src, /syncOptionsFromText/);
+  assert.match(src, /addFormOption/);
 });
 
 test("2. Discovery is sectioned and never dumps full catalog into keys", () => {
@@ -77,8 +77,8 @@ test("5. Auto-translate stays draft-only and respects outdated snapshots", () =>
 
 test("6. Form Builder + storefront keep stable option ids", () => {
   const fb = read("app/routes/app.form-builder.tsx");
-  assert.match(fb, /normalizeFormOptions/);
-  assert.match(fb, /syncOptionsFromText/);
+  assert.match(fb, /updateOptionText/);
+  assert.match(fb, /addFormOption/);
   const sf = read("extensions-src/registration-form/registration-form.js");
   assert.match(sf, /_opt_/);
   assert.match(sf, /_option_/);
@@ -126,46 +126,10 @@ test("7. migrateLegacyOptionKeysInPacks is non-destructive", () => {
   assert.equal(noOp.changed, false);
 });
 
-test("8. Reorder-safe option sync preserves ids by text", () => {
-  function newOptionId() {
-    return `id${Math.random().toString(36).slice(2, 8)}`;
-  }
-  function normalizeFormOptions(raw) {
-    if (!Array.isArray(raw)) return [];
-    return raw.map((item, i) => {
-      if (typeof item === "string") return { id: `g${i}`, text: item.trim() };
-      return { id: String(item.id), text: String(item.label || item.text || "").trim() };
-    });
-  }
-  function syncOptionsFromText(previous, text, parseLines) {
-    const prev = normalizeFormOptions(previous);
-    const lines = parseLines(text);
-    const used = new Set();
-    const assigned = lines.map(() => null);
-    lines.forEach((line, index) => {
-      const byText = prev.find((p) => p.text === line && !used.has(p.id));
-      if (!byText) return;
-      used.add(byText.id);
-      assigned[index] = { id: byText.id, text: line };
-    });
-    if (lines.length === prev.length) {
-      lines.forEach((line, index) => {
-        if (assigned[index]) return;
-        const byIndex = prev[index];
-        if (!byIndex || used.has(byIndex.id)) return;
-        used.add(byIndex.id);
-        assigned[index] = { id: byIndex.id, text: line };
-      });
-    }
-    return lines.map((line, index) => {
-      if (assigned[index]) return assigned[index];
-      let id = newOptionId();
-      while (used.has(id)) id = newOptionId();
-      used.add(id);
-      return { id, text: line };
-    });
-  }
-
+test("8. Reorder-safe option sync preserves ids by text", async () => {
+  const { loadTsModule } = await import("../lib/load-ts.mjs");
+  const { syncOptionsFromText, updateOptionText, removeOptionById, addFormOption } =
+    await loadTsModule("app/lib/translation-option-identity.ts");
   const prev = [
     { id: "aaa", label: "Alpha" },
     { id: "bbb", label: "Beta" },
@@ -178,14 +142,10 @@ test("8. Reorder-safe option sync preserves ids by text", () => {
     reordered.map((o) => o.id),
     ["ccc", "aaa", "bbb"],
   );
-  const renamed = syncOptionsFromText(prev, "Alpha\nNavy\nGamma", (t) =>
-    t.split("\n").map((l) => l.trim()).filter(Boolean),
-  );
-  assert.deepEqual(
-    renamed.map((o) => o.id),
-    ["aaa", "bbb", "ccc"],
-  );
-  assert.equal(renamed[1].text, "Navy");
+  const renamed = updateOptionText(prev, "bbb", "Navy");
+  assert.equal(renamed.find((o) => o.id === "bbb")?.text, "Navy");
+  const replaced = addFormOption(removeOptionById(prev, "bbb"), "Navy");
+  assert.notEqual(replaced.find((o) => o.text === "Navy")?.id, "bbb");
 });
 
 test("9. Outdated rename only auto-translates when value still equals old source", () => {

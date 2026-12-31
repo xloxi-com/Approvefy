@@ -8,7 +8,7 @@ import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-l
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
 import { isPasswordFieldVisible } from "./legacy-password-workflow";
 import { resolveLanguagePack } from "./translation-resolver";
-import { applyTranslationKeyAliases } from "./translation-keys";
+import { applyTranslationKeyAliases, formScopedTranslationKey } from "./translation-keys";
 import { readPersistedFormOptions } from "./translation-option-identity";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
@@ -427,6 +427,7 @@ function pickPublicTranslations(
   defaultLanguage: string,
   fieldKeys: string[],
   formId?: string,
+  formType?: string,
 ): Record<string, string> {
   const resolved = applyTranslationKeyAliases(
     resolveLanguagePack({
@@ -443,8 +444,30 @@ function pickPublicTranslations(
   for (const key of keys) {
     // The Password label is public copy; every other secret-like key stays out.
     if (SECRET_KEY_RE.test(key) && key !== "password") continue;
-    const v = str(resolved[key] ?? catalogEn[key], 500);
+    if (Object.prototype.hasOwnProperty.call(resolved, key)) {
+      out[key] = str(resolved[key], 500);
+      continue;
+    }
+    const v = str(catalogEn[key], 500);
     if (v) out[key] = v;
+  }
+  const merchant = packs[locale] || {};
+  const company = String(formType || "").trim().toLowerCase() === "company";
+  const chrome: Array<[string, string]> = [
+    [company ? "b2b_company_heading" : "create_your_account", "storefront_heading"],
+    [company ? "b2b_company_description" : "form_description", "storefront_description"],
+    ["submit", "storefront_submit"],
+  ];
+  if (formId) {
+    for (const [identity, publicKey] of chrome) {
+      const scoped = formScopedTranslationKey(formId, identity);
+      if (Object.prototype.hasOwnProperty.call(out, publicKey)) continue;
+      if (Object.prototype.hasOwnProperty.call(merchant, scoped) && typeof merchant[scoped] === "string") {
+        out[publicKey] = str(merchant[scoped], 500);
+      } else if (Object.prototype.hasOwnProperty.call(merchant, identity) && typeof merchant[identity] === "string") {
+        out[publicKey] = str(merchant[identity], 500);
+      }
+    }
   }
   return applyTranslationKeyAliases(out);
 }
@@ -522,6 +545,7 @@ export function buildPublicStorefrontFormSnapshot(
       defaultLanguage,
       fieldKeys,
       input.formId,
+      input.formType,
     );
   }
 

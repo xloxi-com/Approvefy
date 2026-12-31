@@ -109,8 +109,17 @@ export function classifyTranslationKey(opts: {
     (formScopedCatalogIdentity(opts.key)
       ? readPackValue(opts.merchantPack, formScopedCatalogIdentity(opts.key) || "")
       : "");
+  const hasBlankOverride =
+    (Object.prototype.hasOwnProperty.call(opts.merchantPack, opts.key) &&
+      !trimStr(opts.merchantPack[opts.key])) ||
+    (formScopedCatalogIdentity(opts.key) &&
+      Object.prototype.hasOwnProperty.call(
+        opts.merchantPack,
+        formScopedCatalogIdentity(opts.key) || "",
+      ) &&
+      !trimStr(opts.merchantPack[formScopedCatalogIdentity(opts.key) || ""]));
   if (opts.outdated) return "needs_review";
-  if (Object.prototype.hasOwnProperty.call(opts.merchantPack, opts.key) && !trimStr(opts.merchantPack[opts.key])) {
+  if (hasBlankOverride) {
     return "intentionally_empty";
   }
   if (merchant) return "translated";
@@ -180,6 +189,15 @@ export function mergeResetDraftIntoPack(
   return next;
 }
 
+export function languageHasReviewSnapshots(
+  formTranslations: TranslationPacks | null | undefined,
+  lang: string,
+): boolean {
+  const review = formTranslations?.[TRANSLATION_REVIEW_PACK] || {};
+  const prefix = `${normalizeLangCode(lang) || "en"}::`;
+  return Object.keys(review).some((key) => key.startsWith(prefix));
+}
+
 export function readLanguageReviewSnapshots(
   formTranslations: TranslationPacks | null | undefined,
   lang: string,
@@ -188,15 +206,72 @@ export function readLanguageReviewSnapshots(
   const legacy = formTranslations?.[TRANSLATION_SOURCES_PACK] || {};
   const code = normalizeLangCode(lang) || "en";
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(legacy)) {
-    if (typeof v === "string" && v.trim() && !k.includes("::")) out[k] = v.trim();
+  const prefix = `${code}::`;
+  const hasLangReview = Object.keys(review).some((key) => key.startsWith(prefix));
+  if (!hasLangReview) {
+    for (const [k, v] of Object.entries(legacy)) {
+      if (typeof v === "string" && v.trim() && !k.includes("::")) out[k] = v.trim();
+    }
   }
   for (const [k, v] of Object.entries(review)) {
     if (typeof v !== "string" || !v.trim()) continue;
-    const prefix = `${code}::`;
     if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v.trim();
   }
   return out;
+}
+
+/** Copy shared `_sources` into per-language `_review` before `_sources` is rewritten. */
+export function migrateLegacyReviewSnapshots(
+  formTranslations: TranslationPacks,
+  langs: Iterable<string>,
+): TranslationPacks {
+  const legacy = formTranslations[TRANSLATION_SOURCES_PACK] || {};
+  const review = { ...(formTranslations[TRANSLATION_REVIEW_PACK] || {}) };
+  let changed = false;
+  for (const lang of langs) {
+    const code = normalizeLangCode(lang);
+    if (!code || languageHasReviewSnapshots({ ...formTranslations, [TRANSLATION_REVIEW_PACK]: review }, code)) {
+      continue;
+    }
+    for (const [key, value] of Object.entries(legacy)) {
+      const text = trimStr(value);
+      if (!key || key.includes("::") || !text) continue;
+      review[reviewSnapshotKey(code, key)] = text;
+      changed = true;
+    }
+  }
+  if (!changed && formTranslations[TRANSLATION_REVIEW_PACK]) return formTranslations;
+  return { ...formTranslations, [TRANSLATION_REVIEW_PACK]: review };
+}
+
+/**
+ * Save-lifecycle review update: migrate legacy shared snapshots, write the
+ * selected language, then refresh `_sources` for backward compatibility.
+ */
+export function applyTranslationReviewOnSave(opts: {
+  formTranslations: TranslationPacks;
+  langs: Iterable<string>;
+  selectedLang: string;
+  currentSources: Record<string, string>;
+  skipKeys?: Iterable<string>;
+}): TranslationPacks {
+  const skip = new Set(opts.skipKeys || []);
+  let next = migrateLegacyReviewSnapshots(opts.formTranslations, opts.langs);
+  const selected = normalizeLangCode(opts.selectedLang) || "";
+  if (selected) {
+    const reviewSources: Record<string, string> = {};
+    for (const [key, value] of Object.entries(opts.currentSources)) {
+      if (skip.has(key)) continue;
+      const text = trimStr(value);
+      if (text) reviewSources[key] = text;
+    }
+    next = writeLanguageReviewSnapshots(next, selected, reviewSources);
+  }
+  const previousSources = { ...(next[TRANSLATION_SOURCES_PACK] || {}) };
+  return {
+    ...next,
+    [TRANSLATION_SOURCES_PACK]: { ...previousSources, ...opts.currentSources },
+  };
 }
 
 export function writeLanguageReviewSnapshots(

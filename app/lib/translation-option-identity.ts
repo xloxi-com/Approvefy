@@ -173,9 +173,9 @@ export function planOptionIdentityRepairs(
 }
 
 /**
- * Sync options from one-per-line editor text.
- * Unchanged labels keep IDs across reorder. Same line-count edits keep IDs by index
- * so a rename does not mint a new identity. Added/removed lines get new IDs.
+ * Sync options from leftover one-per-line text.
+ * Unchanged labels keep IDs across reorder. A deleted option never donates its ID
+ * to a replacement line. Per-option Form Builder editing is the stable path.
  */
 export function syncOptionsFromText(
   previous: unknown,
@@ -194,16 +194,6 @@ export function syncOptionsFromText(
     assigned[index] = { id: byText.id, text: line };
   });
 
-  if (lines.length === prev.length) {
-    lines.forEach((line, index) => {
-      if (assigned[index]) return;
-      const byIndex = prev[index];
-      if (!byIndex || used.has(byIndex.id)) return;
-      used.add(byIndex.id);
-      assigned[index] = { id: byIndex.id, text: line };
-    });
-  }
-
   return lines.map((line, index) => {
     if (assigned[index]) return assigned[index] as NormalizedOption;
     let id = newOptionId();
@@ -211,6 +201,63 @@ export function syncOptionsFromText(
     used.add(id);
     return { id, text: line };
   });
+}
+
+/** Read option rows for Form Builder editing, keeping IDs even when the label is temporarily empty. */
+export function readEditableFormOptions(raw: unknown): NormalizedOption[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NormalizedOption[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const text = item.trim() || item;
+      if (!text && item === "") continue;
+      let id = newOptionId();
+      while (seenIds.has(id)) id = newOptionId();
+      seenIds.add(id);
+      out.push({ id, text });
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const text = String(o.label ?? o.text ?? o.value ?? "");
+    let id = String(o.id ?? "")
+      .trim()
+      .replace(/[^a-z0-9]/gi, "");
+    if (!id || seenIds.has(id)) {
+      id = newOptionId();
+      while (seenIds.has(id)) id = newOptionId();
+    }
+    seenIds.add(id);
+    out.push({ id, text });
+  }
+  return out;
+}
+
+/** Rename or edit one option without changing its persisted identity. */
+export function updateOptionText(
+  previous: unknown,
+  optionId: string,
+  text: string,
+): NormalizedOption[] {
+  const id = String(optionId || "").trim();
+  return readEditableFormOptions(previous).map((option) =>
+    option.id === id ? { id: option.id, text: String(text ?? "") } : option,
+  );
+}
+
+export function removeOptionById(previous: unknown, optionId: string): NormalizedOption[] {
+  const id = String(optionId || "").trim();
+  return readEditableFormOptions(previous).filter((option) => option.id !== id);
+}
+
+export function addFormOption(previous: unknown, text = "Option"): NormalizedOption[] {
+  const next = readEditableFormOptions(previous);
+  const used = new Set(next.map((option) => option.id));
+  let id = newOptionId();
+  while (used.has(id)) id = newOptionId();
+  next.push({ id, text: String(text ?? "Option") });
+  return next;
 }
 
 export function optionsToPlainLabels(options: unknown): string[] {

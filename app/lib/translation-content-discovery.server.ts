@@ -214,7 +214,12 @@ function isFieldEnabled(field: Record<string, unknown>): boolean {
   return field.enabled !== false;
 }
 
-function catalogText(key: string): string {
+function catalogText(key: string, sourceLang = "en"): string {
+  const lang = normalizeLangCode(sourceLang) || "en";
+  if (lang !== "en") {
+    const localized = String(DEFAULT_TRANSLATIONS_BY_LANG[lang]?.[key] ?? "").trim();
+    if (localized) return localized;
+  }
   return String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim() || key.replace(/_/g, " ");
 }
 
@@ -263,6 +268,13 @@ export async function discoverShopTranslationContent(
   /** Read-only identity issues — never auto-persisted on Settings load. */
   identityIssues: CustomFieldIdentityIssue[];
 }> {
+  const settings = await prisma.appSettings.findUnique({
+    where: { shop },
+    select: { defaultLanguage: true },
+  });
+  const sourceLang = normalizeLangCode(settings?.defaultLanguage) || "en";
+  const catalogForSource = (key: string) => catalogText(key, sourceLang);
+
   const formsDb = await prisma.formConfig.findMany({
     where: { shop },
     select: {
@@ -340,7 +352,7 @@ export async function discoverShopTranslationContent(
   ) => {
     for (const key of keys) {
       if (filter && !filter(key)) continue;
-      push(key, catalogText(key), "message", section, catalogText(key));
+      push(key, catalogForSource(key), "message", section, catalogForSource(key));
     }
   };
 
@@ -394,7 +406,7 @@ export async function discoverShopTranslationContent(
         const label =
           typeof f.label === "string" && f.label.trim()
             ? f.label.trim()
-            : catalogText(labelKey);
+            : catalogForSource(labelKey);
         push(scopedLabelKey, label, "label", "form_fields", label);
         const helpText = typeof f.helpText === "string" ? f.helpText.trim() : "";
         if (helpText) {
@@ -419,21 +431,21 @@ export async function discoverShopTranslationContent(
         if (type === "newsletter") {
           push(
             formScopedTranslationKey(selected.id, "newsletter_option_email"),
-            catalogText("newsletter_option_email"),
+            catalogForSource("newsletter_option_email"),
             "option",
             "form_fields",
             "Newsletter · Email",
           );
           push(
             formScopedTranslationKey(selected.id, "newsletter_option_sms"),
-            catalogText("newsletter_option_sms"),
+            catalogForSource("newsletter_option_sms"),
             "option",
             "form_fields",
             "Newsletter · SMS",
           );
           push(
             formScopedTranslationKey(selected.id, "newsletter_option_whatsapp"),
-            catalogText("newsletter_option_whatsapp"),
+            catalogForSource("newsletter_option_whatsapp"),
             "option",
             "form_fields",
             "Newsletter · WhatsApp",
@@ -532,12 +544,12 @@ export async function discoverShopTranslationContent(
     const heading =
       typeof selected.storefrontHeading === "string" && selected.storefrontHeading.trim()
         ? selected.storefrontHeading.trim()
-        : catalogText(headingKey);
+        : catalogForSource(headingKey);
     const description =
       typeof selected.storefrontDescription === "string" &&
       selected.storefrontDescription.trim()
         ? selected.storefrontDescription.trim()
-        : catalogText(descKey);
+        : catalogForSource(descKey);
     push(formScopedTranslationKey(selected.id, headingKey), heading, "message", "form_chrome", heading);
     push(
       formScopedTranslationKey(selected.id, descKey),
@@ -550,14 +562,14 @@ export async function discoverShopTranslationContent(
       typeof selected.storefrontSubmitButtonText === "string" &&
       selected.storefrontSubmitButtonText.trim()
         ? selected.storefrontSubmitButtonText.trim()
-        : catalogText("submit");
+        : catalogForSource("submit");
     push(formScopedTranslationKey(selected.id, "submit"), submit, "message", "form_chrome", "Submit button");
     for (const key of FORM_CHROME_ALWAYS) {
-      push(key, catalogText(key), "message", "form_chrome", catalogText(key));
+      push(key, catalogForSource(key), "message", "form_chrome", catalogForSource(key));
     }
     if (caps.multiStep) {
       for (const key of FORM_CHROME_MULTISTEP) {
-        push(key, catalogText(key), "message", "form_chrome", catalogText(key));
+        push(key, catalogForSource(key), "message", "form_chrome", catalogForSource(key));
       }
     }
   }
@@ -580,13 +592,13 @@ export async function discoverShopTranslationContent(
       return true;
     });
     if (features.passwordCollectionAllowed) {
-      push("password", catalogText("password"), "label", "auth", catalogText("password"));
+      push("password", catalogForSource("password"), "label", "auth", catalogForSource("password"));
       push(
         "enter_password",
-        catalogText("enter_password"),
+        catalogForSource("enter_password"),
         "placeholder",
         "auth",
-        catalogText("enter_password"),
+        catalogForSource("enter_password"),
       );
     }
   }

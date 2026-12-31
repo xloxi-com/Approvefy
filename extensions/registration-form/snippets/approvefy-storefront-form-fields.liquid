@@ -17,11 +17,11 @@ continue
 endif
 assign flabel = field.label | default: ftype
 if pack != blank
-if field.translationKey != blank and pack[field.translationKey] != blank
+if field.translationKey != blank and pack[field.translationKey] != nil
 assign flabel = pack[field.translationKey]
-elsif ftype == 'address2' and pack.address_line_2 != blank
+elsif ftype == 'address2' and pack.address_line_2 != nil
 assign flabel = pack.address_line_2
-elsif pack[ftype] != blank
+elsif pack[ftype] != nil
 assign flabel = pack[ftype]
 endif
 endif

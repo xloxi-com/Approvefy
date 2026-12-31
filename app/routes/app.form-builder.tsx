@@ -45,9 +45,12 @@ import {
     isCustomTranslatableFieldType,
 } from "../lib/custom-field-translations";
 import {
+    addFormOption,
     normalizeFormOptions,
     optionsToPlainLabels,
-    syncOptionsFromText,
+    readEditableFormOptions,
+    removeOptionById,
+    updateOptionText,
 } from "../lib/translation-option-identity";
 import {
     buildBuiltinFieldLabelsMap,
@@ -1329,29 +1332,70 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                                   {["dropdown", "checkbox", "radio"].includes(
                                                       (field.type || "").toLowerCase(),
                                                   ) && (
-                                                      <s-text-area
-                                                          label={fbUi.optionsOnePerLine}
-                                                          value={optionsToPlainLabels(
-                                                              field.options,
-                                                          ).join("\n")}
-                                                          onInput={(e) =>
-                                                              onUpdate(
-                                                                  index,
-                                                                  "options",
-                                                                  syncOptionsFromText(
-                                                                      field.options,
-                                                                      readFieldValue(e),
-                                                                      parseOptionsFromText,
-                                                                  ).map((o) => ({
-                                                                      id: o.id,
-                                                                      label: o.text,
-                                                                  })),
-                                                              )
-                                                          }
-                                                          autocomplete="off"
-                                                          rows={3}
-                                                          placeholder="Option 1\nOption 2\nOption 3"
-                                                      />
+                                                      <s-stack gap="small-200">
+                                                          <s-text type="strong">{fbUi.optionsOnePerLine}</s-text>
+                                                          {readEditableFormOptions(field.options).map((option) => (
+                                                              <s-stack
+                                                                  key={option.id}
+                                                                  direction="inline"
+                                                                  gap="small-200"
+                                                                  alignItems="end"
+                                                              >
+                                                                  <s-text-field
+                                                                      label={fbUi.label}
+                                                                      value={option.text}
+                                                                      onInput={(e) =>
+                                                                          onUpdate(
+                                                                              index,
+                                                                              "options",
+                                                                              updateOptionText(
+                                                                                  field.options,
+                                                                                  option.id,
+                                                                                  String(readFieldValue(e) ?? ""),
+                                                                              ).map((o) => ({
+                                                                                  id: o.id,
+                                                                                  label: o.text,
+                                                                              })),
+                                                                          )
+                                                                      }
+                                                                      autocomplete="off"
+                                                                  />
+                                                                  <s-button
+                                                                      variant="tertiary"
+                                                                      onClick={() =>
+                                                                          onUpdate(
+                                                                              index,
+                                                                              "options",
+                                                                              removeOptionById(
+                                                                                  field.options,
+                                                                                  option.id,
+                                                                              ).map((o) => ({
+                                                                                  id: o.id,
+                                                                                  label: o.text,
+                                                                              })),
+                                                                          )
+                                                                      }
+                                                                  >
+                                                                      {fbUi.removeField}
+                                                                  </s-button>
+                                                              </s-stack>
+                                                          ))}
+                                                          <s-button
+                                                              variant="secondary"
+                                                              onClick={() =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "options",
+                                                                      addFormOption(field.options, "").map((o) => ({
+                                                                          id: o.id,
+                                                                          label: o.text,
+                                                                      })),
+                                                                  )
+                                                              }
+                                                          >
+                                                              {fbUi.addOption}
+                                                          </s-button>
+                                                      </s-stack>
                                                   )}
 
                                                   {normalizedFieldType === "newsletter" && (

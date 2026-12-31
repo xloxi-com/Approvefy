@@ -55,7 +55,9 @@ assign description_text = snap.description | default: ''
 assign submit_text = snap.submitButtonText | default: 'Submit'
 endif
 if pack != blank
-if snap.headingKey != blank and pack[snap.headingKey] != blank
+if pack.storefront_heading != nil
+assign heading_text = pack.storefront_heading
+elsif snap.headingKey != blank and pack[snap.headingKey] != blank
 assign heading_text = pack[snap.headingKey]
 elsif snap.formType == 'company' and pack.b2b_company_heading != blank
 if heading_text == blank or heading_text == 'B2B Company' or heading_text == 'Create Your Account' or heading_text == 'Créez votre compte'
@@ -66,7 +68,9 @@ if heading_text == blank or heading_text == 'Create Your Account' or heading_tex
 assign heading_text = pack.create_your_account
 endif
 endif
-if snap.descriptionKey != blank and pack[snap.descriptionKey] != blank
+if pack.storefront_description != nil
+assign description_text = pack.storefront_description
+elsif snap.descriptionKey != blank and pack[snap.descriptionKey] != blank
 assign description_text = pack[snap.descriptionKey]
 elsif snap.formType == 'company' and pack.b2b_company_description != blank
 if description_text == blank
@@ -77,7 +81,9 @@ if description_text == blank
 assign description_text = pack.form_description
 endif
 endif
-if snap.submitBuiltin == true or snap.submitBuiltin == 'true' or submit_text == blank or submit_text == 'Submit' or submit_text == 'Envoyer'
+if pack.storefront_submit != nil
+assign submit_text = pack.storefront_submit
+elsif snap.submitBuiltin == true or snap.submitBuiltin == 'true' or submit_text == blank or submit_text == 'Submit' or submit_text == 'Envoyer'
 if pack.submit != blank
 assign submit_text = pack.submit
 endif

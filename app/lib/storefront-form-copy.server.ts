@@ -13,6 +13,7 @@ import {
     DEFAULT_TRANSLATIONS_BY_LANG,
     DEFAULT_TRANSLATIONS_EN,
 } from "./translations.server";
+import { formScopedTranslationKey } from "./translation-keys";
 
 const HEADING_KEYS = ["create_your_account", "b2b_company_heading"] as const;
 const DESCRIPTION_KEYS = ["form_description", "b2b_company_description"] as const;
@@ -124,8 +125,30 @@ function matchSubmitKey(
 }
 
 function localizedOrNull(translations: Record<string, string>, key: string): string | null {
+    if (translations && Object.prototype.hasOwnProperty.call(translations, key)) {
+        return String(translations[key] ?? "");
+    }
     const loc = norm(translations[key]);
     return loc || null;
+}
+
+/** Explicit form-scoped or legacy merchant chrome override, including intentional empty. */
+export function readMerchantChromeOverride(
+    formTranslations: FormTranslations | null | undefined,
+    lang: string | null | undefined,
+    formId: string | null | undefined,
+    identity: string,
+): string | null {
+    const pack = lang && formTranslations ? formTranslations[lang] : null;
+    if (!pack || typeof pack !== "object") return null;
+    const scoped = formId ? formScopedTranslationKey(formId, identity) : "";
+    if (scoped && Object.prototype.hasOwnProperty.call(pack, scoped) && typeof pack[scoped] === "string") {
+        return pack[scoped];
+    }
+    if (Object.prototype.hasOwnProperty.call(pack, identity) && typeof pack[identity] === "string") {
+        return pack[identity];
+    }
+    return null;
 }
 
 /**
@@ -137,9 +160,18 @@ export function resolveLocalizedStorefrontHeading(
     heading: string | null | undefined,
     translations: Record<string, string>,
     formTranslations?: FormTranslations | null,
+    formId?: string | null,
+    lang?: string | null,
 ): string | null {
     if (typeof heading === "string" && !heading.trim()) return "";
     const trimmed = typeof heading === "string" ? heading.trim() : "";
+    const identity =
+        matchHeadingKey(trimmed, formType, formTranslations) ||
+        ((formType || "").trim().toLowerCase() === "company"
+            ? "b2b_company_heading"
+            : "create_your_account");
+    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, identity);
+    if (explicit !== null) return explicit;
     const key = matchHeadingKey(trimmed, formType, formTranslations);
     if (!key) {
         return trimmed || null;
@@ -155,9 +187,18 @@ export function resolveLocalizedStorefrontDescription(
     description: string | null | undefined,
     translations: Record<string, string>,
     formTranslations?: FormTranslations | null,
+    formId?: string | null,
+    lang?: string | null,
 ): string | null {
     if (typeof description === "string" && !description.trim()) return "";
     const trimmed = typeof description === "string" ? description.trim() : "";
+    const identity =
+        matchDescriptionKey(trimmed, formType, formTranslations) ||
+        ((formType || "").trim().toLowerCase() === "company"
+            ? "b2b_company_description"
+            : "form_description");
+    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, identity);
+    if (explicit !== null) return explicit;
     const key = matchDescriptionKey(trimmed, formType, formTranslations);
     if (!key) {
         return trimmed || null;
@@ -172,7 +213,11 @@ export function resolveLocalizedStorefrontSubmitButton(
     submitButtonText: string | null | undefined,
     translations: Record<string, string>,
     formTranslations?: FormTranslations | null,
+    formId?: string | null,
+    lang?: string | null,
 ): string | null {
+    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, "submit");
+    if (explicit !== null) return explicit;
     const trimmed = typeof submitButtonText === "string" ? submitButtonText.trim() : "";
     if (trimmed && !matchSubmitKey(trimmed, formTranslations)) {
         return trimmed;

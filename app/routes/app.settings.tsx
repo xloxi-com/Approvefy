@@ -77,12 +77,18 @@ import {
     resolveLanguagePack,
 } from "../lib/translation-resolver";
 import {
+    applyTranslationReviewOnSave,
     hydrateMerchantTranslationState,
     isTranslationOutdated,
     mergeResetDraftIntoPack,
     mergeTranslationDocuments,
+    migrateLegacyReviewSnapshots,
     writeLanguageReviewSnapshots,
 } from "../lib/translation-admin";
+import {
+    isStaleSettingsRevision,
+    optimisticLockHeld,
+} from "../lib/settings-optimistic-lock";
 import {
     isReservedTranslationPackCode,
     isValidCustomLanguageCode,
@@ -1932,11 +1938,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             let formTranslations = sanitizeFormTranslations(parsed);
             const existing = await prisma.appSettings.findUnique({ where: { shop } });
             const clientRevision = String(formData.get("settingsUpdatedAt") || "").trim();
-            if (
-                clientRevision &&
-                existing?.updatedAt &&
-                existing.updatedAt.toISOString() !== clientRevision
-            ) {
+            if (isStaleSettingsRevision(existing?.updatedAt, clientRevision)) {
                 return {
                     error: "Translations were updated in another session. Reload Settings and save again.",
                 };
@@ -1983,44 +1985,50 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 .split(",")
                 .map((k) => k.trim())
                 .filter(Boolean);
-            if (selectedLangForReview) {
-                const reviewSources: Record<string, string> = {};
-                for (const entry of discovered.entries) {
+            const skipReviewKeys = discovered.entries
+                .filter((entry) => {
                     const outdated = isTranslationOutdated({
                         key: entry.key,
                         lang: selectedLangForReview,
                         sourceText: entry.sourceText,
                         formTranslations: latestTranslations,
                     });
-                    if (outdated && !reviewedKeys.includes(entry.key)) continue;
-                    if (entry.sourceText) reviewSources[entry.key] = entry.sourceText;
-                }
-                formTranslations = writeLanguageReviewSnapshots(
-                    formTranslations,
-                    selectedLangForReview,
-                    reviewSources,
-                );
-            }
-            formTranslations = writeSourceSnapshots(
+                    return outdated && !reviewedKeys.includes(entry.key);
+                })
+                .map((entry) => entry.key);
+            formTranslations = applyTranslationReviewOnSave({
                 formTranslations,
-                discovered.sourceDefaultsEn,
-            );
+                langs: existingLanguageOptions.map((option) => option.code),
+                selectedLang: selectedLangForReview,
+                currentSources: discovered.sourceDefaultsEn,
+                skipKeys: skipReviewKeys,
+            });
             const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
                 defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
                 languageOptions: existingLanguageOptions,
                 formTranslations,
             });
             formTranslations = limited.formTranslations;
-            await prisma.appSettings.upsert({
-                where: { shop },
-                update: { formTranslations, updatedAt: new Date() },
-                create: {
-                    shop,
-                    defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
-                    languageOptions: (base as { languageOptions?: unknown }).languageOptions || [],
-                    formTranslations,
-                },
-            });
+            if (existing) {
+                const locked = await prisma.appSettings.updateMany({
+                    where: { shop, updatedAt: existing.updatedAt },
+                    data: { formTranslations, updatedAt: new Date() },
+                });
+                if (!optimisticLockHeld(locked.count)) {
+                    return {
+                        error: "Translations were updated in another session. Reload Settings and save again.",
+                    };
+                }
+            } else {
+                await prisma.appSettings.create({
+                    data: {
+                        shop,
+                        defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
+                        languageOptions: (base as { languageOptions?: unknown }).languageOptions || [],
+                        formTranslations,
+                    },
+                });
+            }
             invalidateCache(shopKey(shop, "appSettings"));
             const snapshotPublish = await publishStorefrontFormSnapshotSafe(admin, shop);
             if (!snapshotPublish.ok) {
@@ -2046,6 +2054,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
 
     const existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+    const clientRevision = String(formData.get("settingsUpdatedAt") || "").trim();
+    if (isStaleSettingsRevision(existingRow?.updatedAt, clientRevision)) {
+        return {
+            error: "Settings were updated in another session. Reload Settings and save again.",
+        };
+    }
 
     const defaultLanguage = (formData.get("defaultLanguage") as string) || "en";
     let themeSettings: ThemeSettings = THEME_DEFAULTS;
@@ -2127,6 +2141,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             const discoveredForSave = await discoverShopTranslationContent(shop, {
                 formTranslations,
             });
+            formTranslations = migrateLegacyReviewSnapshots(
+                formTranslations,
+                languageOptions.map((option) => option.code),
+            );
             formTranslations = writeSourceSnapshots(
                 formTranslations,
                 discoveredForSave.sourceDefaultsEn,
@@ -2494,19 +2512,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             updatePayload.formTranslations = toDbJson(formTranslations);
         }
         updatePayload.customerApprovalSettings = customerApprovalJson;
-        await prisma.appSettings.upsert({
-            where: { shop },
-            update: updatePayload,
-            create: {
-                shop,
-                defaultLanguage: safeDefaultLanguage,
-                languageOptions: toDbJson(languageOptions),
-                formTranslations: formTranslations ? toDbJson(formTranslations) : undefined,
-                customCss,
-                themeSettings: toDbJson(themeSettings),
-                customerApprovalSettings: customerApprovalJson,
-            },
-        });
+        if (existingRow) {
+            const locked = await prisma.appSettings.updateMany({
+                where: { shop, updatedAt: existingRow.updatedAt },
+                data: updatePayload,
+            });
+            if (!optimisticLockHeld(locked.count)) {
+                return {
+                    error: "Settings were updated in another session. Reload Settings and save again.",
+                };
+            }
+        } else {
+            await prisma.appSettings.create({
+                data: {
+                    shop,
+                    defaultLanguage: safeDefaultLanguage,
+                    languageOptions: toDbJson(languageOptions),
+                    formTranslations: formTranslations ? toDbJson(formTranslations) : undefined,
+                    customCss,
+                    themeSettings: toDbJson(themeSettings),
+                    customerApprovalSettings: customerApprovalJson,
+                },
+            });
+        }
         invalidateCustomerApprovalModeCache(shop);
         invalidateCache(shopKey(shop, "appSettings"));
         invalidateCache(shopKey(shop, "registrationAfterSubmit"));
@@ -3530,6 +3558,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             formData.append("languageEnabled[]", "en");
         }
         formData.set("formTranslations", JSON.stringify(translations));
+        if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
         submit(formData, { method: "POST" });
     }, [
         customerApprovalSettings,
@@ -3546,6 +3575,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpLoaded,
         submit,
         translations,
+        lastSavedAtDisplay,
     ]);
 
     const handleSaveBarSubmit = useCallback(

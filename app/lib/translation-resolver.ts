@@ -21,7 +21,7 @@ function trimStr(v: unknown): string {
 
 /**
  * Resolve one language pack for storefront / Settings preview.
- * Never returns empty strings for keys that have a fallback.
+ * Stored blank merchant overrides stay empty and do not fall back.
  */
 export function resolveLanguagePack(opts: {
   formTranslations: TranslationPacks;
@@ -58,8 +58,8 @@ export function resolveLanguagePack(opts: {
     if (!pack) return;
     const canonicalMerchant: Record<string, { key: string; value: string }> = {};
     for (const [rawKey, val] of Object.entries(pack)) {
-      const trimmed = trimStr(val);
-      if (!trimmed) continue;
+      if (typeof val !== "string") continue;
+      const trimmed = val.trim();
       const canonical = canonicalTranslationKey(rawKey) || rawKey;
       const existing = canonicalMerchant[canonical];
       if (existing && existing.key === canonical && rawKey !== canonical) continue;
@@ -70,6 +70,7 @@ export function resolveLanguagePack(opts: {
         continue;
       }
       // Explicit merchant values always win, including intentional matches with English or source copy.
+      // A stored blank is an intentional empty override and must not fall back.
       out[canonical] = entry.value;
       if (entry.key !== canonical) out[entry.key] = entry.value;
     }
@@ -100,8 +101,16 @@ function applyFormScopedMerchantOverlay(
   }
   for (const identity of identities) {
     const scoped = formScopedTranslationKey(formId, identity);
-    const value = trimStr(pack[scoped]) || trimStr(readPackValue(pack, scoped));
-    if (!value) continue;
+    if (!Object.prototype.hasOwnProperty.call(pack, scoped) && pack[scoped] == null) {
+      const aliased = readPackValue(pack, scoped);
+      if (!aliased) continue;
+      out[identity] = aliased;
+      const canonical = canonicalTranslationKey(identity) || identity;
+      out[canonical] = aliased;
+      continue;
+    }
+    if (typeof pack[scoped] !== "string") continue;
+    const value = pack[scoped].trim();
     out[identity] = value;
     const canonical = canonicalTranslationKey(identity) || identity;
     out[canonical] = value;

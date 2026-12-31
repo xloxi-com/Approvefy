@@ -40,6 +40,7 @@ import {
     planAllowsMultipleStorefrontLanguages,
 } from "../lib/plan-limits.server";
 import { planAllowsMultipleForms } from "../lib/plan-limits";
+import { effectiveStorefrontTranslationPacks } from "../lib/plan-language-limits.server";
 import {
     enforceFormPlanLimitsForShop,
     isFormIdAllowedForPlan,
@@ -651,7 +652,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         } | null = null;
         if (shop && settings) {
             try {
-                const ft = (settings.formTranslations as Record<string, Record<string, string>>) || {};
+                const ft = effectiveStorefrontTranslationPacks(
+                    merchantPlan,
+                    (settings.formTranslations as Record<string, Record<string, string>>) || {},
+                );
                     const opts = (settings.languageOptions as Array<{ code: string }>) || [];
                     if (Array.isArray(opts) && opts.length > 0) {
                         const fromSettings = opts
@@ -962,16 +966,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         if (!planAllowsMultipleStorefrontLanguages(merchantPlan)) {
             effectiveLocale = "en";
             effectiveAvailableLocales = ["en"];
-            const ftAll =
+            const ftAll = effectiveStorefrontTranslationPacks(
+                merchantPlan,
                 shop && settings
                     ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
-                    : {};
-            const enOnly: Record<string, Record<string, string>> = {};
-            if (ftAll.en && typeof ftAll.en === "object") {
-                enOnly.en = ftAll.en;
-            }
+                    : {},
+            );
             translations = resolveLanguagePack({
-                formTranslations: enOnly,
+                formTranslations: ftAll,
                 lang: "en",
                 sourceLang: "en",
                 catalogEn: DEFAULT_TRANSLATIONS_EN,
@@ -981,16 +983,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             effectiveAvailableLocales = effectiveAvailableLocales.filter((c) => isCoreLanguageCode(c));
             if (!effectiveAvailableLocales.includes("en")) effectiveAvailableLocales.unshift("en");
             if (!isCoreLanguageCode(effectiveLocale)) effectiveLocale = "en";
-            const ftAll =
+            const ftAll = effectiveStorefrontTranslationPacks(
+                merchantPlan,
                 shop && settings
                     ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
-                    : {};
-            const coreOnly: Record<string, Record<string, string>> = {};
-            for (const [k, v] of Object.entries(ftAll)) {
-                if (isCoreLanguageCode(k)) coreOnly[normalizeLangCode(k)] = v;
-            }
+                    : {},
+            );
             translations = resolveLanguagePack({
-                formTranslations: coreOnly,
+                formTranslations: ftAll,
                 lang: effectiveLocale,
                 sourceLang: isCoreLanguageCode(shopDefaultForResolve)
                     ? shopDefaultForResolve
@@ -1019,10 +1019,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             filterStorefrontFieldsForPlan(fieldsForStorefront, merchantPlan),
             resolvedFormType,
         );
-        const formTranslationsAll =
+        const formTranslationsAll = effectiveStorefrontTranslationPacks(
+            merchantPlan,
             shop && settings
                 ? ((settings.formTranslations as Record<string, Record<string, string>>) || {})
-                : {};
+                : {},
+        );
         const resolvedFormIdForTranslations = String(resolvedConfig.id || requestedFormId || "").trim();
         if (resolvedFormIdForTranslations) {
             translations = resolveLanguagePack({
@@ -1040,18 +1042,33 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             config.storefrontHeading,
             translations,
             formTranslationsAll,
+            resolvedFormIdForTranslations,
+            effectiveLocale,
         );
         const resolvedStorefrontDescription = resolveLocalizedStorefrontDescription(
             resolvedFormType,
             config.storefrontDescription,
             translations,
             formTranslationsAll,
+            resolvedFormIdForTranslations,
+            effectiveLocale,
         );
         const resolvedStorefrontSubmitButtonText = resolveLocalizedStorefrontSubmitButton(
             config.storefrontSubmitButtonText,
             translations,
             formTranslationsAll,
+            resolvedFormIdForTranslations,
+            effectiveLocale,
         );
+        if (resolvedStorefrontHeading !== null) {
+            translations = { ...translations, storefront_heading: resolvedStorefrontHeading };
+        }
+        if (resolvedStorefrontDescription !== null) {
+            translations = { ...translations, storefront_description: resolvedStorefrontDescription };
+        }
+        if (resolvedStorefrontSubmitButtonText !== null) {
+            translations = { ...translations, storefront_submit: resolvedStorefrontSubmitButtonText };
+        }
 
         const availableForms =
             themeEditorPreview && shop
