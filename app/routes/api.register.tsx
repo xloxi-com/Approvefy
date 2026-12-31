@@ -40,6 +40,7 @@ import {
 } from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { resolveCustomerRegistration } from "../lib/customer-registration-lookup.server";
 import {
     type saveRegistration,
     checkEmailExists,
@@ -1300,6 +1301,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (loggedInIdStr && hasUserEmail) {
             verifiedShopifyOwnerGid = await verifyShopifyCustomerOwnsEmail(admin, loggedInIdStr, email);
         }
+        if (loggedInIdStr) {
+            try {
+                if (hasUserEmail && !verifiedShopifyOwnerGid) throw new Error("customer_identity_unverified");
+                const existing = await resolveCustomerRegistration(shop, loggedInIdStr, admin);
+                // Pending applications may not be overwritten by another storefront submit.
+                // Keep the previously supported reapplication path for denied registrations.
+                if (existing && existing.status !== "denied") {
+                    return new Response(JSON.stringify({ error: existing.status === "pending" ? "email_already_pending_registration" : "email_already_registered" }), {
+                        status: 409,
+                        headers: { "Content-Type": "application/json" },
+                    });
+                }
+            } catch {
+                return new Response(JSON.stringify({ error: "registration_save_failed" }), {
+                    status: 409,
+                    headers: { "Content-Type": "application/json" },
+                });
+            }
+        }
         // Fetch status alongside id/customerId so we don't re-query the same rows below.
         const existingRows = hasUserEmail
             ? await prisma.registration.findMany({
@@ -1712,7 +1732,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }
                 try {
                     const updatedExisting = await prisma.registration.updateMany({
-                        where: { id: existingRow.id, shop },
+                        where: { id: existingRow.id, shop, customerId: existingRow.customerId, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -1762,7 +1782,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (orphan) {
                 try {
                     const updatedOrphan = await prisma.registration.updateMany({
-                        where: { id: orphan.id, shop },
+                        where: { id: orphan.id, shop, customerId: null, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -1804,7 +1824,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 });
                 if (fallbackRow) {
                     const updatedFallback = await prisma.registration.updateMany({
-                        where: { id: fallbackRow.id, shop },
+                        where: { id: fallbackRow.id, shop, customerId: fallbackRow.customerId, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -2398,3 +2418,4 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
     }
 };
+

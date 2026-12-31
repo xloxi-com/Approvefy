@@ -1,29 +1,16 @@
 /* Generated from extensions-src/registration-form/styles/registration-form.css by scripts/build-storefront-assets.mjs. Edit the source, not this file. */
-.approvefy-registration .ap-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
-}
+.approvefy-registration .ap-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0, 0, 0, 0);white-space:nowrap;border-width:0}
 
-.approvefy-registration .ap-mx-auto {
-  margin-left: auto;
-  margin-right: auto;
-}
+.approvefy-registration .ap-mx-auto{margin-left:auto;margin-right:auto}
 
-.approvefy-registration .ap-w-full {
-  width: 100%;
-}
+.approvefy-registration .ap-w-full{width:100%}
 
-.approvefy-registration .ap-text-center {
-  text-align: center;
-}
+.approvefy-registration .ap-text-center{text-align:center}
 
+.approvefy-form-not-configured{padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:14px;line-height:1.5;margin:0}
+.approvefy-auto-approval-opt-out{margin:0 0 12px}
+.approvefy-auto-approval-opt-out .custom-checkbox-item{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.approvefy-auto-approval-opt-out .form-description{margin:4px 0 0;font-size:12px;opacity:.85}
 .approvefy-registration .afy-hp,
 .custom-registration-form-el .afy-hp {
   position: absolute !important;

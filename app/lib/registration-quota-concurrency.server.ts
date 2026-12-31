@@ -210,8 +210,9 @@ export async function persistNewRegistrationAtomically(
     const txOutcome = await withShopRegistrationPersistLock(
       normalizedShop,
       async (tx): Promise<PersistNewRegistrationResult> => {
-        // 1. Re-verify email duplicate invariant inside the shop advisory lock for guest submissions.
-        if (input.hasUserEmail && trimmedUserEmail && !input.ownerForWrite) {
+        // 1. Re-verify duplicates inside the lock for guests AND authenticated submissions.
+        // Existing owner reapplications are updates before this insert path, not new rows.
+        if (input.hasUserEmail && trimmedUserEmail) {
           const existingByEmail = await tx.registration.findMany({
             where: {
               shop: normalizedShop,
@@ -226,6 +227,15 @@ export async function persistNewRegistrationAtomically(
               errorCode: classifyExistingGuestEmailRows(existingByEmail),
             };
           }
+        }
+        if (input.ownerForWrite) {
+          const digits = input.ownerForWrite.replace(/^gid:\/\/shopify\/Customer\//, "");
+          if (!/^\d{1,20}$/.test(digits)) return { ok: false, reason: "persistence_failed", error: "invalid_customer_id" };
+          const existingByCustomer = await tx.registration.findMany({
+            where: { shop: normalizedShop, customerId: { in: [digits, `gid://shopify/Customer/${digits}`] } },
+            select: { id: true, status: true },
+          });
+          if (existingByCustomer.length) return { ok: false, reason: "duplicate_email", errorCode: classifyExistingGuestEmailRows(existingByCustomer) };
         }
 
         // 2. Re-verify phone duplicate invariant inside the shop advisory lock.
@@ -398,3 +408,4 @@ export async function persistNewRegistrationAtomically(
     };
   }
 }
+

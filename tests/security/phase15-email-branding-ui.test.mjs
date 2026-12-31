@@ -255,7 +255,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
   // Phone country list padding.
   // Mobile auth full-width selector matches suffixed login email ids (49705 B).
-  assert.equal(css.length, 49705);
+  // Layout rules moved out of Liquid to keep first-paint snippets under 100 KiB (50036 B).
+  assert.equal(css.length, 50036);
   assert.equal(zlib.gzipSync(js).length, 57024);
   assert.ok(zlib.gzipSync(css).length >= 8200);
 });

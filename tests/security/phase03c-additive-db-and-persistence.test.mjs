@@ -45,9 +45,9 @@ const cryptoMod = await loadTsModule("app/lib/crypto.server.ts");
 
 const NEW_MIGRATION_NAME = "20261204153000_phase03c_additive_b2b_audit_and_files";
 const NEW_MIGRATION_SQL_PATH = path.join(repoRoot, "prisma", "migrations", NEW_MIGRATION_NAME, "migration.sql");
-/** Latest additive migration (billing verified snapshot). Fresh DBs must apply all historical + this. */
-const LATEST_MIGRATION_NAME = "20261220120000_billing_verified_snapshot";
-const EXPECTED_MIGRATION_COUNT = "36";
+/** Latest additive migration (Resend email delivery). Fresh DBs must apply all historical + this. */
+const LATEST_MIGRATION_NAME = "20270101020000_resend_email_delivery";
+const EXPECTED_MIGRATION_COUNT = "37";
 
 function makePngBuffer(seed = 0x42) {
   return Buffer.concat([
@@ -283,7 +283,7 @@ describe("Phase 03C — 2. Mocked Integration Tests (Failed Upload Recovery & Ze
 });
 
 describe("Phase 03C — 3. Real Local PostgreSQL 17.9 Database Integration Tests (Isolated Staging Only)", () => {
-  test("fresh database bootstrap (36/36 migrations) and existing database upgrade (35 -> 36) preserve legacy records", async () => {
+  test("fresh database bootstrap (37/37 migrations) and existing database upgrade (36 -> 37) preserve legacy records", async () => {
     const freshDb = "approvefy_v2_phase03c_fresh";
     const upgradeDb = "approvefy_v2_phase03c_upgrade";
     const freshUrl = `postgresql://postgres@127.0.0.1:${staging.STAGING_PORT}/${freshDb}`;
@@ -331,7 +331,8 @@ describe("Phase 03C — 3. Real Local PostgreSQL 17.9 Database Integration Tests
         .map((d) => d.name)
         .sort();
       assert.ok(allMigs.includes(NEW_MIGRATION_NAME), "Phase 03C migration must remain present");
-      assert.ok(allMigs.includes(LATEST_MIGRATION_NAME), "Billing verified snapshot migration must be present");
+      assert.ok(allMigs.includes("20261220120000_billing_verified_snapshot"), "Billing verified snapshot migration must be present");
+      assert.ok(allMigs.includes(LATEST_MIGRATION_NAME), "Resend email delivery migration must be present");
       assert.ok(
         allMigs.includes("20261208060000_phase18_merchant_agreement_acceptance"),
         "Phase 18 merchant agreement acceptance migration must remain present",

@@ -54,8 +54,9 @@ describe("Registration persistence and Admin Customers synchronization", () => {
     );
     const config = read("app/routes/api.config.tsx");
     assert.match(config, /loggedInCustomerHasPendingRegistration/);
-    assert.match(config, /customerId: gid/);
-    assert.match(config, /customerId: pendingCheckDigits/);
+    assert.match(config, /resolveCustomerRegistration\(verifiedShop, gid \|\| pendingCheckDigits/);
+    const lookup = read("app/lib/customer-registration-lookup.server.ts");
+    assert.match(lookup, /customerId: \{ in: \[gid, digits\] \}/);
   });
 
   test("Admin customer-list and count reads stay shop-scoped and uncached", () => {
