@@ -41,6 +41,8 @@ export const RATE_LIMIT_SCOPES = [
   /** Serializes Shopify appSubscriptionCreate per shop across Worker isolates. */
   "billing_create_shop",
   "address_autocomplete_shop",
+  /** Global Géoplateforme outbound cap shared across Worker isolates. */
+  "address_autocomplete_geopf",
 ] as const;
 
 export type RateLimitScope = (typeof RATE_LIMIT_SCOPES)[number];
@@ -467,6 +469,47 @@ export async function checkAddressAutocompleteRateLimit(opts: {
   );
   if (!inc.ok) {
     return { allowed: false, remaining: 0, retryAfterSeconds: 30, mode: "unavailable", count: 0, reason: "unavailable" };
+  }
+  return evaluateResults(inc.results, "durable");
+}
+
+/**
+ * Cross-isolate Géoplateforme outbound limit: 8 requests per second.
+ * Isolate-local counters are not a global guarantee.
+ */
+export async function checkGeopfOutboundRateLimit(opts?: {
+  db?: DbClient;
+}): Promise<DurableRateResult> {
+  const LIMIT = 8;
+  const shop = "geopf-outbound";
+  if (!isDurableRateLimitEnabled()) {
+    const local = checkRateLimit("address-autocomplete:geopf-outbound", LIMIT, 1000);
+    return local.allowed
+      ? { allowed: true, remaining: local.remaining, retryAfterSeconds: 0, mode: "emergency_local", count: 0 }
+      : { allowed: false, remaining: 0, retryAfterSeconds: local.retryAfterSeconds, mode: "emergency_local", count: LIMIT, reason: "limited" };
+  }
+  const pepper = resolveRateLimitPepper();
+  if (!pepper.ok) {
+    return { allowed: false, remaining: 0, retryAfterSeconds: 1, mode: "unavailable", count: 0, reason: "unavailable" };
+  }
+  const inc = await incrementDurableRateLimits(
+    [
+      {
+        scope: "address_autocomplete_geopf",
+        keyHash: hmacRateLimitKey({
+          pepper: pepper.pepper,
+          shop,
+          scope: "address_autocomplete_geopf",
+          material: "global",
+        }),
+        limit: LIMIT,
+        windowSeconds: 1,
+      },
+    ],
+    { shop, db: opts?.db },
+  );
+  if (!inc.ok) {
+    return { allowed: false, remaining: 0, retryAfterSeconds: 1, mode: "unavailable", count: 0, reason: "unavailable" };
   }
   return evaluateResults(inc.results, "durable");
 }

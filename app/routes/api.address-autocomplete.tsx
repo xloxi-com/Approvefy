@@ -1,9 +1,16 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
-import { checkAddressAutocompleteRateLimit } from "../lib/rate-limit-durable.server";
+import {
+  checkAddressAutocompleteRateLimit,
+  checkGeopfOutboundRateLimit,
+} from "../lib/rate-limit-durable.server";
 import { fetchAddressSuggestions } from "../lib/geopf-autocomplete.server";
-import { sanitizeAutocompleteInput } from "../lib/address-autocomplete";
+import {
+  isBanCoveredCountry,
+  resolveAutocompleteCountry,
+  sanitizeAutocompleteInput,
+} from "../lib/address-autocomplete";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
@@ -71,6 +78,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const country = String(body.country || "").trim();
   const input = sanitizeAutocompleteInput(body.input);
   if (input.length < 3) return json({ suggestions: [] });
+  const iso = resolveAutocompleteCountry(country);
+  if (iso && !isBanCoveredCountry(iso)) {
+    return json({ suggestions: [] });
+  }
+  const outbound = await checkGeopfOutboundRateLimit();
+  if (!outbound.allowed) {
+    return json({ suggestions: [], unavailable: true });
+  }
   const suggestions = await fetchAddressSuggestions({
     input,
     country,

@@ -557,7 +557,7 @@
     }
   }
 
-  var approvefyAddressAutocompletePromise = null;
+  var acPromise = null;
   function maybeInitAddressAutocomplete(form, config) {
     var fields = config && config.fields;
     if (!form || !fields || !fields.some(function (f) { return f && f.enabled !== false && String(f.type || '').toLowerCase() === 'address' && f.addressAutocomplete === true; })) return;
@@ -566,8 +566,8 @@
     var scripts = document.querySelectorAll('script[src*="registration-form.js"]');
     var src = scripts.length ? String(scripts[scripts.length - 1].getAttribute('src') || '') : '';
     if (!src) return;
-    if (!approvefyAddressAutocompletePromise) approvefyAddressAutocompletePromise = approvefyLoadScriptOnce(src.replace(/registration-form\.js(\?.*)?$/, 'address-autocomplete.js$1'));
-    approvefyAddressAutocompletePromise.then(function (ok) { if (ok) start(); });
+    if (!acPromise) acPromise = approvefyLoadScriptOnce(src.replace(/registration-form\.js(\?.*)?$/, 'address-autocomplete.js$1'));
+    acPromise.then(function (ok) { if (ok) start(); });
   }
 
   var approvefyScriptLoads = {};

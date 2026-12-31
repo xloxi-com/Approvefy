@@ -164,11 +164,22 @@ test("storefront autocomplete is lazy, uses the existing Address input, and neve
   assert.match(ac, /q\.length < 3/);
   assert.match(ac, /Base Adresse Nationale/);
   assert.match(ac, /\/address-autocomplete/);
+  assert.match(ac, /if \(address\.address1\) input\.value = address\.address1/);
+  assert.doesNotMatch(ac, /else if \(row\.label\) input\.value = row\.label/);
+  assert.match(ac, /hasAddress2\(form\)/);
+  assert.match(ac, /if \(el\.disabled\) continue/);
   assert.doesNotMatch(ac, /\/api\/address-autocomplete/);
   assert.doesNotMatch(ac, /GOOGLE_PLACES_API_KEY/);
   assert.doesNotMatch(ac, /Google Maps/);
   assert.doesNotMatch(ac, /sessionToken/);
   assert.match(route, /authenticate\.public\.appProxy/);
+  assert.match(route, /checkGeopfOutboundRateLimit/);
+  const durable = read("app/lib/rate-limit-durable.server.ts");
+  assert.match(durable, /address_autocomplete_geopf/);
+  assert.match(durable, /windowSeconds: 1/);
+  const packager = read("scripts/package-preview-storefront.mjs");
+  assert.match(packager, /address-autocomplete\.js/);
+  assert.match(packager, /customer-approval-preview/);
   assert.match(helpers, /data\.geopf\.fr\/geocodage\/completion/);
   assert.match(client, /GEOPF_COMPLETION_URL/);
   assert.doesNotMatch(client, /api-adresse\.data\.gouv\.fr/);
@@ -255,6 +266,42 @@ test("mocked Géoplateforme requests use the official completion endpoint and co
   });
   assert.equal(limited.ok, false);
   assert.equal(limited.unavailable, true);
+
+  geopf.setAutocompleteFetchForTests(null);
+  if (previousMock == null) delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  else process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK = previousMock;
+});
+
+test("unsupported-country and provider-failure paths keep empty suggestions", async () => {
+  const previousMock = process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  geopf.resetAutocompleteOutboundLimitForTests();
+  geopf.setAutocompleteFetchForTests(async () => {
+    throw new Error("timeout");
+  });
+  const timedOut = await geopf.fetchAddressSuggestions({
+    input: "12 Rue de Paris",
+    country: "FR",
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.unavailable, true);
+
+  geopf.setAutocompleteFetchForTests(async () => ({
+    ok: true,
+    json: async () => ({ status: "OK", results: [] }),
+  }));
+  const empty = await geopf.fetchAddressSuggestions({
+    input: "12 Rue de Paris",
+    country: "FR",
+  });
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.data, []);
+
+  const france = autocomplete.geopfTerrForCountry(autocomplete.resolveAutocompleteCountry("France"));
+  const reunion = autocomplete.geopfTerrForCountry(autocomplete.resolveAutocompleteCountry("Réunion"));
+  assert.equal(france, "METROPOLE");
+  assert.equal(reunion, "974");
+  assert.equal(autocomplete.isBanCoveredCountry(autocomplete.resolveAutocompleteCountry("US")), false);
 
   geopf.setAutocompleteFetchForTests(null);
   if (previousMock == null) delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;

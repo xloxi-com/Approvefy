@@ -73,6 +73,7 @@
     for (var i = 0; i < selectors.length; i++) {
       var el = form.querySelector(selectors[i]);
       if (!el) continue;
+      if (el.disabled) continue;
       el.value = value;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -200,7 +201,6 @@
       close();
       var address = row.address || {};
       if (address.address1) input.value = address.address1;
-      else if (row.label) input.value = row.label;
       if (!form) return;
       if (hasAddress2(form) && address.address2) {
         setIfPresent(form, ['input[name="address2"]', 'input[data-field-type="address2"]'], address.address2);

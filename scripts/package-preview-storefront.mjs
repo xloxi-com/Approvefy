@@ -49,6 +49,11 @@ const JS_ASSETS = [
     out: "assets/price-visibility.js",
     target: "es5",
   },
+  {
+    src: "extensions-src/registration-form/address-autocomplete.js",
+    out: "assets/address-autocomplete.js",
+    target: "es2020",
+  },
 ];
 
 const SHARED_LIQUID_FILES = [
@@ -97,9 +102,18 @@ function applyPreviewResolver(source) {
 
 async function minifyPreviewAsset({ src, target }) {
   const raw = await readFile(path.join(root, src), "utf8");
-  const source = raw.includes("function approvefyResolveAppProxyBase()")
+  let source = raw.includes("function approvefyResolveAppProxyBase()")
     ? applyPreviewResolver(raw)
     : raw;
+  if (src.endsWith("address-autocomplete.js")) {
+    source = source.replace(
+      "var fallback = '/apps/customer-approval';",
+      "var fallback = '/apps/customer-approval-preview';",
+    );
+    if (source.includes("var fallback = '/apps/customer-approval';")) {
+      throw new Error("Preview autocomplete still falls back to the production proxy path");
+    }
+  }
   const result = await transform(source, {
     loader: "js",
     minify: true,
