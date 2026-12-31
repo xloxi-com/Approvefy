@@ -54,11 +54,19 @@ type GeopfCompletionRow = {
   metropole?: unknown;
 };
 
+/** Native Shopify B2B street field is `address1`; Form Builder stores it as `address`. */
+export function isAddressLineFieldType(type: unknown): boolean {
+  const key = String(type || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  return key === "address" || key === "address1" || key === "address_1" || key === "address_line_1";
+}
+
 export function isAddressAutocompleteEnabled(field: unknown): boolean {
   if (!field || typeof field !== "object") return false;
   const row = field as Record<string, unknown>;
-  const type = String(row.type || "").trim().toLowerCase();
-  return type === "address" && row.addressAutocomplete === true;
+  return isAddressLineFieldType(row.type) && row.addressAutocomplete === true;
 }
 
 export function sanitizeAutocompleteInput(raw: unknown): string {

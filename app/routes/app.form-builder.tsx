@@ -372,7 +372,7 @@ function normalizeFieldType(value: unknown): string {
     if (raw === "company_id") return "company_id";
     if (raw === "tax_id") return "tax_id";
     if (raw === "company_tax_information") return "company_tax_information";
-    if (raw === "address") return "address";
+    if (["address", "address1", "address_1", "address_line_1", "address_line1", "address line 1"].includes(raw)) return "address";
     if (["address2", "address_2", "address_line_2", "address_line2", "address line 2"].includes(raw)) return "address2";
     if (raw === "city") return "city";
     if (["state", "state_province", "province", "state / province"].includes(raw)) return "state";
@@ -1454,7 +1454,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                                       </s-stack>
                                                   )}
 
-                                                  {(field.type || "").toLowerCase() === "address" && (
+                                                  {normalizedFieldType === "address" && (
                                                       <s-stack gap="small-200">
                                                           <s-paragraph>{fbUi.addressAutocomplete}</s-paragraph>
                                                           <s-checkbox

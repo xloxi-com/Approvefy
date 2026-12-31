@@ -647,6 +647,7 @@ function getInputType(fieldType: string) {
     textarea: "text",
     file_upload: "file",
     address: "text",
+    address1: "text",
     zip_code: "text",
     city: "text",
     state: "text",
@@ -660,7 +661,7 @@ function getPreviewTextPlaceholder(field: LivePreviewFormField) {
   const formatPh = getTextFormatPlaceholder(field.textFormat ?? "text");
   const type = (field.type || "").toLowerCase();
   if (formatPh && (type === "text" || type === "textarea")) return formatPh;
-  if (type === "address") return "Enter Address";
+  if (type === "address" || type === "address1") return "Enter Address";
   return `Enter ${field.label}`;
 }
 
@@ -677,7 +678,8 @@ export function FormBuilderLivePreviewField({
   fieldKey,
   onPreviewValueChange,
 }: Props) {
-  const type = (field.type || "").toLowerCase();
+  const rawType = (field.type || "").toLowerCase();
+  const type = rawType === "address1" || rawType === "address_1" ? "address" : rawType;
   const widthClass = `field-w-${field.width ?? "100"}`;
   const emitPreview = (value: string) => {
     if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, value);

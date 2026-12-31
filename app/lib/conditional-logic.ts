@@ -130,6 +130,7 @@ export function normalizeFieldTypeKey(type: unknown): string {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
+  if (key === "address1" || key === "address_1" || key === "address_line_1" || key === "address_line1") return "address";
   if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
   if (key === "state_province" || key === "province") return "state";
   if (key === "zip" || key === "postal_code" || key === "postcode") return "zip_code";

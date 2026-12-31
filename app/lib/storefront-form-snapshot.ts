@@ -273,7 +273,11 @@ function sanitizeOptions(raw: unknown): string[] | undefined {
 function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
   const o = asRecord(raw);
   if (!o) return null;
-  const type = str(o.type, 64).toLowerCase();
+  const rawType = str(o.type, 64).toLowerCase().replace(/[\s-]+/g, "_");
+  const type =
+    rawType === "address1" || rawType === "address_1" || rawType === "address_line_1" || rawType === "address_line1"
+      ? "address"
+      : rawType;
   /* Allow field type "password" as a Classic-only marker; still block other secret-like types. */
   if (!type || (SECRET_KEY_RE.test(type) && type !== "password")) return null;
   // Never publish password field values; markup may still indicate type for enhancement.
@@ -314,7 +318,7 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
   if (phoneCountryCode) field.phoneCountryCode = phoneCountryCode;
   const showAllCountries = bool(o.showAllCountries);
   if (showAllCountries != null) field.showAllCountries = showAllCountries;
-  if (String(o.type || "").trim().toLowerCase() === "address" && bool(o.addressAutocomplete) === true) {
+  if (type === "address" && bool(o.addressAutocomplete) === true) {
     field.addressAutocomplete = true;
   }
   const options = sanitizeOptions(o.options);

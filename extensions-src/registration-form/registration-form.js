@@ -560,7 +560,7 @@
   var acPromise = null;
   function maybeInitAddressAutocomplete(form, config) {
     var fields = config && config.fields;
-    if (!form || !fields || !fields.some(function (f) { return f && f.enabled !== false && String(f.type || '').toLowerCase() === 'address' && f.addressAutocomplete === true; })) return;
+    if (!form || !fields || !fields.some(function (f) { var t = String(f && f.type || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); return f && f.enabled !== false && (t === 'address' || t === 'address1' || t === 'address_1') && f.addressAutocomplete === true; })) return;
     var start = function () { if (window.ApprovefyAddressAutocomplete) window.ApprovefyAddressAutocomplete.init(form, { fields: fields, language: config.locale || config.language || 'en', shop: config.shop || '' }); };
     if (window.ApprovefyAddressAutocomplete) return start();
     var scripts = document.querySelectorAll('script[src*="registration-form.js"]');
@@ -2710,6 +2710,8 @@
       tax_id: 'taxId',
       password: 'password',
       address: 'address',
+      address1: 'address',
+      address_1: 'address',
       address2: 'address2',
       address_2: 'address2',
       address_line_2: 'address2',
@@ -3900,7 +3902,8 @@
       );
     }
 
-    var isAddr1 = field.type === 'address' || LABEL_TO_KEY[field.label] === 'address';
+    var addrType = String(field.type || '').trim().toLowerCase();
+    var isAddr1 = addrType === 'address' || addrType === 'address1' || addrType === 'address_1' || LABEL_TO_KEY[field.label] === 'address';
     var effType = isAddr1 ? 'address' : field.type;
     var inputPlaceholder = isAddr1
       ? translateFieldPlaceholder(field, t('addressPlaceholder') || 'Enter your address')

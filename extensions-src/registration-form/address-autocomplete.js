@@ -258,9 +258,12 @@
     var fields = (opts && opts.fields) || [];
     var enabled = false;
     for (var i = 0; i < fields.length; i++) {
-      if (fields[i] && String(fields[i].type || '').toLowerCase() === 'address' && fields[i].addressAutocomplete === true) {
-        enabled = true;
-        break;
+      if (fields[i] && fields[i].addressAutocomplete === true) {
+        var t = String(fields[i].type || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (t === 'address' || t === 'address1' || t === 'address_1') {
+          enabled = true;
+          break;
+        }
       }
     }
     if (!enabled) return;

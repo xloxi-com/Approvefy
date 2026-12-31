@@ -4,6 +4,9 @@ assign field_id_prefix = 'approvefy-field'
 endif
 %}<div class="form-fields-grid">{%- for field in snap_fields -%} {%- liquid
 assign ftype = field.type | default: 'text' | downcase
+if ftype == 'address1' or ftype == 'address_1'
+assign ftype = 'address'
+endif
 if ftype == 'password'
 unless snap.customerAuth.collectRegistrationPassword == true
 continue

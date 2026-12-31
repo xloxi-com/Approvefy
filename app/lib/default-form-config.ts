@@ -68,6 +68,7 @@ export function normalizeFormFieldType(raw: unknown): string {
         .toLowerCase()
         .replace(/[\s-]+/g, "_")
         .replace(/_\/_/g, "_");
+    if (key === "address1" || key === "address_1" || key === "address_line_1" || key === "address_line1") return "address";
     if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
     if (key === "state_province" || key === "province") return "state";
     if (key === "zip" || key === "postal_code" || key === "postcode" || key === "zip_postal_code") return "zip_code";

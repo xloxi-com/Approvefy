@@ -25,10 +25,13 @@ const geopf = await loadTsModule("app/lib/geopf-autocomplete.server.ts", {
 test("autocomplete stays off unless the Address field explicitly enables it", () => {
   assert.equal(autocomplete.isAddressAutocompleteEnabled({ type: "address" }), false);
   assert.equal(autocomplete.isAddressAutocompleteEnabled({ type: "address", addressAutocomplete: true }), true);
+  assert.equal(autocomplete.isAddressAutocompleteEnabled({ type: "address1", addressAutocomplete: true }), true);
   assert.equal(autocomplete.isAddressAutocompleteEnabled({ type: "city", addressAutocomplete: true }), false);
   const builder = read("app/routes/app.form-builder.tsx");
   assert.match(builder, /addressAutocompleteEnable/);
+  assert.match(builder, /normalizedFieldType === "address"/);
   assert.match(builder, /normalizedType === "address" \? o.addressAutocomplete === true/);
+  assert.match(builder, /"address1"/);
 });
 
 test("BAN completion mapping is country-aware and caps suggestions at five", () => {
@@ -160,6 +163,10 @@ test("storefront autocomplete is lazy, uses the existing Address input, and neve
   const helpers = read("app/lib/address-autocomplete.ts");
   assert.match(main, /maybeInitAddressAutocomplete/);
   assert.match(main, /address-autocomplete\.js/);
+  assert.match(main, /addrType === 'address1'/);
+  assert.match(main, /address1: 'address'/);
+  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  assert.match(liquid, /ftype == 'address1'/);
   assert.match(ac, /350/);
   assert.match(ac, /q\.length < 3/);
   assert.match(ac, /Base Adresse Nationale/);
