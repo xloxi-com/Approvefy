@@ -16,6 +16,7 @@ import {
 import { resolveLanguagePack, type TranslationPacks } from "./translation-resolver";
 import {
   applyDiscoveredSourcePresentation,
+  catalogTextForLang,
   isCustomizedFieldSource,
 } from "./field-presentation";
 
@@ -141,6 +142,42 @@ export function classifyTranslationKey(opts: {
       ) &&
       !trimStr(opts.merchantPack[formScopedCatalogIdentity(opts.key) || ""]));
   if (opts.outdated) return "needs_review";
+  const identity = formScopedCatalogIdentity(opts.key) || opts.key;
+  const customized =
+    Boolean(opts.catalogEn) &&
+    isCustomizedFieldSource(
+      identity,
+      opts.sourceText,
+      opts.catalogEn || {},
+      opts.catalogByLang || {},
+      opts.sourceLang,
+    );
+  const scopedMerchant = Object.prototype.hasOwnProperty.call(opts.merchantPack, opts.key)
+    ? opts.merchantPack[opts.key]
+    : null;
+  if (customized && normalizeLangCode(opts.lang) === normalizeLangCode(opts.sourceLang)) {
+    return trimStr(opts.sourceText) || trimStr(opts.inheritedValue) ? "inherited" : "intentionally_empty";
+  }
+  if (customized && normalizeLangCode(opts.lang) !== normalizeLangCode(opts.sourceLang)) {
+    if (typeof scopedMerchant === "string" && !trimStr(scopedMerchant)) {
+      return "intentionally_empty";
+    }
+    if (
+      typeof scopedMerchant === "string" &&
+      trimStr(scopedMerchant) &&
+      opts.catalogEn &&
+      trimStr(scopedMerchant) !==
+        catalogTextForLang(
+          identity,
+          opts.lang,
+          opts.catalogEn,
+          opts.catalogByLang || {},
+        )
+    ) {
+      return "translated";
+    }
+    return "missing";
+  }
   if (hasBlankOverride) {
     return "intentionally_empty";
   }
@@ -148,17 +185,9 @@ export function classifyTranslationKey(opts: {
   if (!trimStr(opts.sourceText) && !trimStr(opts.inheritedValue)) {
     return "intentionally_empty";
   }
-  const identity = formScopedCatalogIdentity(opts.key) || opts.key;
   if (
     normalizeLangCode(opts.lang) !== normalizeLangCode(opts.sourceLang) &&
-    opts.catalogEn &&
-    isCustomizedFieldSource(
-      identity,
-      opts.sourceText,
-      opts.catalogEn,
-      opts.catalogByLang || {},
-      opts.sourceLang,
-    )
+    customized
   ) {
     return "missing";
   }

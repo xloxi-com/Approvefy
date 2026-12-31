@@ -111,7 +111,7 @@ function parseFormTranslations(raw: unknown): Record<string, Record<string, stri
     if (!p) continue;
     const cleaned: Record<string, string> = {};
     for (const [k, v] of Object.entries(p)) {
-      if (typeof v === "string" && v.trim()) cleaned[k] = v;
+      if (typeof v === "string") cleaned[k] = v;
     }
     if (Object.keys(cleaned).length) out[lang.toLowerCase()] = cleaned;
   }

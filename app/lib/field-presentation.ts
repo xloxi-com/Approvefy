@@ -143,10 +143,8 @@ export function readExplicitMerchantText(
   return null;
 }
 
-function localeMerchantKeys(formId: string | null | undefined, identity: string): string[] {
-  const keys: string[] = [];
-  if (formId) keys.push(formScopedTranslationKey(formId, identity));
-  keys.push(identity);
+function aliasMerchantKeys(identity: string): string[] {
+  const keys = [identity];
   const canonical = canonicalTranslationKey(identity);
   if (canonical && canonical !== identity) keys.push(canonical);
   if (identity === "address_line_2") keys.push("address2");
@@ -154,10 +152,36 @@ function localeMerchantKeys(formId: string | null | undefined, identity: string)
   return keys;
 }
 
+function scopedMerchantKeys(formId: string | null | undefined, identity: string): string[] {
+  if (!formId) return [];
+  return aliasMerchantKeys(identity).map((key) => formScopedTranslationKey(formId, key));
+}
+
+function legacyMerchantKeys(identity: string): string[] {
+  return aliasMerchantKeys(identity);
+}
+
+function localeMerchantKeys(formId: string | null | undefined, identity: string): string[] {
+  return [...scopedMerchantKeys(formId, identity), ...legacyMerchantKeys(identity)];
+}
+
+function isStaleCatalogScopedText(
+  identity: string,
+  value: string,
+  lang: string,
+  catalogEn: Record<string, string>,
+  catalogByLang: Record<string, Record<string, string>>,
+): boolean {
+  const text = trimStr(value);
+  if (!text) return false;
+  return catalogTextForLang(identity, lang, catalogEn, catalogByLang) === text;
+}
+
 /**
  * Resolve visible field copy for one locale.
- * Explicit locale translations win, including intentional blanks.
- * Customized Form Builder source is shown when that locale has no translation.
+ * Form Builder is authoritative for customized source-language content.
+ * Intentional form-scoped translations win in other languages, including blanks.
+ * Stale legacy shared values are fallback only and never override customized source.
  */
 export function resolveFieldPresentationText(opts: {
   identity: string;
@@ -174,19 +198,43 @@ export function resolveFieldPresentationText(opts: {
   const sourceLang = normalizeLangCode(opts.sourceLang) || "en";
   const identity = canonicalTranslationKey(opts.identity) || opts.identity;
   const localePack = opts.merchantPacks[lang];
-  const explicit = readExplicitMerchantText(localePack, localeMerchantKeys(opts.formId, identity));
-  if (explicit !== null) return explicit;
-
   const sourceText = typeof opts.sourceText === "string" ? opts.sourceText : "";
-  if (isCustomizedFieldSource(identity, sourceText, opts.catalogEn, opts.catalogByLang, sourceLang)) {
-    if (lang !== sourceLang) {
-      const sourceExplicit = readExplicitMerchantText(
-        opts.merchantPacks[sourceLang],
-        localeMerchantKeys(opts.formId, identity),
-      );
-      if (sourceExplicit !== null) return sourceExplicit;
-    }
+  const customized = isCustomizedFieldSource(
+    identity,
+    sourceText,
+    opts.catalogEn,
+    opts.catalogByLang,
+    sourceLang,
+  );
+  const scoped = readExplicitMerchantText(localePack, scopedMerchantKeys(opts.formId, identity));
+
+  if (customized && lang === sourceLang) {
     return sourceText;
+  }
+
+  if (scoped !== null) {
+    if (
+      customized &&
+      isStaleCatalogScopedText(identity, scoped, lang, opts.catalogEn, opts.catalogByLang)
+    ) {
+      return sourceText;
+    }
+    return scoped;
+  }
+
+  if (customized) {
+    return sourceText;
+  }
+
+  const legacy = readExplicitMerchantText(localePack, legacyMerchantKeys(identity));
+  if (legacy !== null) return legacy;
+
+  if (lang !== sourceLang) {
+    const sourceLegacy = readExplicitMerchantText(
+      opts.merchantPacks[sourceLang],
+      localeMerchantKeys(opts.formId, identity),
+    );
+    if (sourceLegacy !== null) return sourceLegacy;
   }
 
   if (opts.resolvedPack && hasOwnString(opts.resolvedPack, identity)) {
@@ -361,6 +409,70 @@ export function applyFormFieldPresentationToPack(
     overlayFieldCopy(out, field, opts);
     if (String(field.type || "").trim().toLowerCase() === "company_tax_information") {
       overlayCtiNested(out, field, opts);
+    }
+  }
+  return out;
+}
+
+/** Overlay heading, description, and submit copy with the same precedence as field labels. */
+export function applyFormChromePresentationToPack(
+  pack: Record<string, string>,
+  opts: {
+    lang: string;
+    sourceLang: string;
+    formId?: string | null;
+    formType?: string | null;
+    heading: string;
+    description: string;
+    submitButtonText: string;
+    headingKey?: string | null;
+    descriptionKey?: string | null;
+    merchantPacks: FieldPresentationPacks;
+    catalogEn: Record<string, string>;
+    catalogByLang: Record<string, Record<string, string>>;
+  },
+): Record<string, string> {
+  const out = { ...pack };
+  const company = String(opts.formType || "").trim().toLowerCase() === "company";
+  const headingIdentity =
+    trimStr(opts.headingKey) || (company ? "b2b_company_heading" : "create_your_account");
+  const descriptionIdentity =
+    trimStr(opts.descriptionKey) || (company ? "b2b_company_description" : "form_description");
+  const chrome: Array<[string, string, string]> = [
+    [headingIdentity, opts.heading, "storefront_heading"],
+    [descriptionIdentity, opts.description, "storefront_description"],
+    ["submit", opts.submitButtonText, "storefront_submit"],
+  ];
+  for (const [identity, sourceText, publicKey] of chrome) {
+    const value = resolveFieldPresentationText({
+      identity,
+      sourceText,
+      lang: opts.lang,
+      sourceLang: opts.sourceLang,
+      formId: opts.formId,
+      merchantPacks: opts.merchantPacks,
+      resolvedPack: out,
+      catalogEn: opts.catalogEn,
+      catalogByLang: opts.catalogByLang,
+    });
+    writePackValue(out, identity, value);
+    const customized = isCustomizedFieldSource(
+      identity,
+      sourceText,
+      opts.catalogEn,
+      opts.catalogByLang,
+      opts.sourceLang,
+    );
+    const scoped = opts.formId
+      ? formScopedTranslationKey(opts.formId, identity)
+      : "";
+    const localePack = opts.merchantPacks[opts.lang];
+    const hasMerchantChrome =
+      Boolean(localePack) &&
+      ((scoped && Object.prototype.hasOwnProperty.call(localePack, scoped)) ||
+        Object.prototype.hasOwnProperty.call(localePack || {}, identity));
+    if (customized || hasMerchantChrome || Object.prototype.hasOwnProperty.call(out, publicKey)) {
+      out[publicKey] = value;
     }
   }
   return out;

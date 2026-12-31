@@ -69,7 +69,7 @@ const BUILTIN_FIELDS = [
   { type: "heading", label: "Trade desk", translationKey: "custom_field_head01" },
 ];
 
-function snapshotInput(fields, formTranslations, formId = "dealerform") {
+function snapshotInput(fields, formTranslations, formId = "dealerform", defaultLanguage = "en") {
   return {
     revision: "r-fields",
     formId,
@@ -83,7 +83,7 @@ function snapshotInput(fields, formTranslations, formId = "dealerform") {
     fields: fields.map((field) => ({ ...field, enabled: true, required: false })),
     appearanceMode: "custom",
     appearanceCss: "",
-    defaultLanguage: "en",
+    defaultLanguage,
     languages: [...CORE],
     formTranslations,
     catalogByLang,
@@ -93,6 +93,10 @@ function snapshotInput(fields, formTranslations, formId = "dealerform") {
     collectRegistrationPassword: true,
     accountVersion: "classic",
   };
+}
+
+function catalogPack(lang) {
+  return lang === "en" ? catalogEn : { ...catalogEn, ...(catalogByLang[lang] || {}) };
 }
 
 function identityFor(field) {
@@ -191,14 +195,14 @@ test("unchanged built-in placeholders still use localized catalog copy", () => {
   );
 });
 
-test("explicit source-language overrides stay visible when another locale is untranslated", () => {
+test("source-language Form Builder copy stays authoritative over scoped source translations", () => {
   const formId = "dealerform";
   const packs = { en: { [`f_${formId}_company_id`]: "VAT number" } };
   const built = snapshot.buildPublicStorefrontFormSnapshot(
     snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs, formId),
   );
-  assert.equal(built.snapshot.translations.en.company_id, "VAT number");
-  assert.equal(built.snapshot.translations.fr.company_id, "VAT number");
+  assert.equal(built.snapshot.translations.en.company_id, "Numéro de TVA");
+  assert.equal(built.snapshot.translations.fr.company_id, "Numéro de TVA");
 });
 
 test("every field category keeps customized source labels across all eight languages", () => {
@@ -231,12 +235,220 @@ test("explicit locale translations still win over customized Form Builder labels
   assert.equal(built.snapshot.translations.fr.company_id, "N° TVA FR");
 });
 
-test("legacy unscoped translations remain compatible when no scoped override exists", () => {
+test("legacy unscoped translations remain compatible for unchanged built-in labels", () => {
   const packs = { fr: { company_id: "Identifiant legacy" } };
   const built = snapshot.buildPublicStorefrontFormSnapshot(
-    snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs),
+    snapshotInput([{ type: "company_id", label: "Company ID", enabled: true }], packs),
   );
   assert.equal(built.snapshot.translations.fr.company_id, "Identifiant legacy");
+});
+
+test("stored French legacy company_id catalog copy cannot override a customized Form Builder label", async () => {
+  const formId = "cmyasdkga000bpsp7k00xiluu";
+  const fields = [
+    {
+      type: "company_id",
+      label: "Numéro de TVA",
+      placeholder: "Numéro de TVA",
+      enabled: true,
+    },
+  ];
+  const packs = {
+    fr: {
+      company_id: catalogByLang.fr.company_id,
+      company_id_placeholder: "Numéro de TVA",
+      tax_id: catalogByLang.fr.tax_id,
+    },
+    en: {
+      company_id: "VAT Number",
+      company_id_placeholder: "VAT Number",
+      tax_id: "SIREN Number",
+    },
+  };
+  const built = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput(fields, packs, formId, "fr"),
+  );
+  assert.equal("error" in built, false);
+  assert.equal(built.snapshot.defaultLanguage, "fr");
+  assert.equal(built.snapshot.translations.fr.company_id, "Numéro de TVA");
+  assert.equal(built.snapshot.translations.fr.company_id_placeholder, "Numéro de TVA");
+  assert.equal(built.snapshot.translations.fr.tax_id, catalogByLang.fr.tax_id);
+  assert.equal(built.snapshot.fields[0].type, "company_id");
+
+  const liquidSrc = fs.readFileSync(
+    path.join(root, "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
+    "utf8",
+  );
+  const rendered = await new Liquid().parseAndRender(liquidSrc, {
+    snap_fields: built.snapshot.fields,
+    pack: built.snapshot.translations.fr,
+    field_id_prefix: "approvefy-field",
+    form_id_attr: "approvefy-form",
+    id_sfx: "",
+    shop: { address: { country_code: "FR" } },
+  });
+  assert.match(rendered, />Numéro de TVA/);
+  assert.doesNotMatch(rendered, /ID entreprise/);
+
+  const helpers = extractFunctions("extensions-src/registration-form/registration-form.js", [
+    "explicitTrans",
+    "normTransTypeKey",
+    "translateLabel",
+    "lookupFieldTransSuffix",
+    "translateFieldPlaceholder",
+  ]);
+  const runtime = new Function(
+    "backendTranslations",
+    "locale",
+    "FIELD_LABEL_BY_LOCALE",
+    "LABEL_TO_KEY",
+    `${helpers}; return { translateLabel, translateFieldPlaceholder };`,
+  )(
+    built.snapshot.translations.fr,
+    "fr",
+    { fr: { "Company ID": "ID entreprise" } },
+    { "Company ID": "company_id" },
+  );
+  assert.equal(runtime.translateLabel("Numéro de TVA", null, "company_id"), "Numéro de TVA");
+});
+
+test("stale scoped catalog fills do not override customized source labels", () => {
+  const formId = "dealerform";
+  const packs = {
+    fr: { [`f_${formId}_company_id`]: catalogByLang.fr.company_id },
+  };
+  const built = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs, formId),
+  );
+  assert.equal(built.snapshot.translations.fr.company_id, "Numéro de TVA");
+});
+
+test("customized labels ignore legacy catalog packs across all eight languages", () => {
+  const packs = {};
+  for (const lang of CORE) {
+    packs[lang] = {
+      company_id: catalogPack(lang).company_id,
+      first_name: catalogPack(lang).first_name,
+      tax_id: catalogPack(lang).tax_id,
+    };
+  }
+  const built = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput(
+      [
+        { type: "company_id", label: "Numéro de TVA", enabled: true },
+        { type: "first_name", label: "Given name", enabled: true },
+        { type: "tax_id", label: "VAT number", enabled: true },
+      ],
+      packs,
+    ),
+  );
+  for (const lang of CORE) {
+    assert.equal(built.snapshot.translations[lang].company_id, "Numéro de TVA");
+    assert.equal(built.snapshot.translations[lang].first_name, "Given name");
+    assert.equal(built.snapshot.translations[lang].tax_id, "VAT number");
+    assert.notEqual(built.snapshot.translations[lang].company_id, built.snapshot.translations[lang].tax_id);
+  }
+});
+
+test("two forms keep independent customized labels when a shared legacy pack exists", () => {
+  const packs = { fr: { company_id: catalogByLang.fr.company_id } };
+  const a = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs, "forma", "fr"),
+  );
+  const b = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "company_id", label: "Company ID", enabled: true }], packs, "formb", "fr"),
+  );
+  assert.equal(a.snapshot.translations.fr.company_id, "Numéro de TVA");
+  assert.equal(b.snapshot.translations.fr.company_id, catalogByLang.fr.company_id);
+});
+
+test("resetting a locale translation restores customized source copy", () => {
+  const formId = "dealerform";
+  const packs = {
+    fr: {
+      [`f_${formId}_company_id`]: "N° TVA FR",
+      company_id: catalogByLang.fr.company_id,
+    },
+  };
+  const translated = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs, formId),
+  );
+  assert.equal(translated.snapshot.translations.fr.company_id, "N° TVA FR");
+  const resetPacks = { fr: { company_id: catalogByLang.fr.company_id } };
+  const reset = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], resetPacks, formId),
+  );
+  assert.equal(reset.snapshot.translations.fr.company_id, "Numéro de TVA");
+});
+
+test("legacy address2 aliases remain compatible for unchanged Address line 2 labels", () => {
+  const packs = { fr: { address2: "Complément legacy" } };
+  const built = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput([{ type: "address2", label: "Address Line 2", enabled: true }], packs),
+  );
+  assert.equal(built.snapshot.translations.fr.address_line_2, "Complément legacy");
+});
+
+test("customized placeholders, help text, options, and consent labels ignore stale legacy packs", () => {
+  const formId = "dealerform";
+  const packs = {
+    fr: {
+      company_id_placeholder: catalogByLang.fr.enter_company_id,
+      company_id_help: "Aide catalogue",
+      newsletter_label: catalogByLang.fr.newsletter_label,
+      custom_field_drop01: "Liste catalogue",
+      custom_field_drop01_option_0: "Option catalogue",
+    },
+  };
+  const built = snapshot.buildPublicStorefrontFormSnapshot(
+    snapshotInput(
+      [
+        {
+          type: "company_id",
+          label: "Company ID",
+          placeholder: "Saisir le numéro",
+          helpText: "Aide marchand",
+          enabled: true,
+        },
+        {
+          type: "dropdown",
+          label: "Account type",
+          translationKey: "custom_field_drop01",
+          options: ["Dealer", "Workshop"],
+          optionIds: ["optDealer1", "optWorkshp"],
+          enabled: true,
+        },
+        { type: "newsletter", label: "Dealer updates", enabled: true },
+      ],
+      packs,
+      formId,
+    ),
+  );
+  assert.equal(built.snapshot.translations.fr.company_id, catalogByLang.fr.company_id);
+  assert.equal(built.snapshot.translations.fr.company_id_placeholder, "Saisir le numéro");
+  assert.equal(built.snapshot.translations.fr.company_id_help, "Aide marchand");
+  assert.equal(built.snapshot.translations.fr.custom_field_drop01, "Account type");
+  assert.equal(built.snapshot.translations.fr.custom_field_drop01_option_0, "Dealer");
+  assert.equal(built.snapshot.translations.fr.newsletter_label, "Dealer updates");
+});
+
+test("customized heading and submit copy stay authoritative in the source language", () => {
+  const formId = "dealerform";
+  const packs = {
+    en: {
+      create_your_account: "Create Your Account",
+      submit: "Submit",
+    },
+  };
+  const built = snapshot.buildPublicStorefrontFormSnapshot({
+    ...snapshotInput([{ type: "email", label: "Email", enabled: true }], packs, formId),
+    heading: "VIP Members",
+    submitButtonText: "Join now",
+    headingKey: null,
+    submitBuiltin: false,
+  });
+  assert.equal(built.snapshot.translations.en.storefront_heading, "VIP Members");
+  assert.equal(built.snapshot.translations.en.storefront_submit, "Join now");
 });
 
 test("dealer company_id labeled Tax ID keeps Company ID identity and mapping label", () => {
@@ -367,13 +579,26 @@ test("customized source labels are missing in Settings until the locale is trans
       key,
       lang: "fr",
       sourceLang: "en",
-      merchantPack: {},
+      merchantPack: { company_id: catalogByLang.fr.company_id },
       inheritedValue: "Numéro de TVA",
       sourceText: "Numéro de TVA",
       catalogEn,
       catalogByLang,
     }),
     "missing",
+  );
+  assert.equal(
+    admin.classifyTranslationKey({
+      key,
+      lang: "fr",
+      sourceLang: "fr",
+      merchantPack: { company_id: catalogByLang.fr.company_id },
+      inheritedValue: "Numéro de TVA",
+      sourceText: "Numéro de TVA",
+      catalogEn,
+      catalogByLang,
+    }),
+    "inherited",
   );
   assert.equal(
     admin.classifyTranslationKey({

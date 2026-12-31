@@ -13,7 +13,10 @@ import {
     resolveEnabledStorefrontLocale,
 } from "../lib/locale-normalize";
 import { resolveLanguagePack } from "../lib/translation-resolver";
-import { applyFormFieldPresentationToPack } from "../lib/field-presentation";
+import {
+    applyFormChromePresentationToPack,
+    applyFormFieldPresentationToPack,
+} from "../lib/field-presentation";
 import { getGoogleFontName, normalizeThemeSettings } from "../lib/theme-settings";
 import { getAppearanceTemplateId } from "../lib/appearance-templates";
 import { resolveStorefrontAppearanceCss } from "../lib/storefront-appearance-css";
@@ -1044,6 +1047,28 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 catalogEn: DEFAULT_TRANSLATIONS_EN,
                 catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
             });
+            translations = applyFormChromePresentationToPack(translations, {
+                lang: effectiveLocale,
+                sourceLang: shopDefaultForResolve,
+                formId: resolvedFormIdForTranslations,
+                formType: resolvedFormType,
+                heading:
+                    typeof config.storefrontHeading === "string"
+                        ? config.storefrontHeading
+                        : "",
+                description:
+                    typeof config.storefrontDescription === "string"
+                        ? config.storefrontDescription
+                        : "",
+                submitButtonText:
+                    typeof config.storefrontSubmitButtonText === "string" &&
+                    config.storefrontSubmitButtonText.trim()
+                        ? config.storefrontSubmitButtonText
+                        : "Submit",
+                merchantPacks: formTranslationsAll,
+                catalogEn: DEFAULT_TRANSLATIONS_EN,
+                catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
+            });
             translations = sanitizeStorefrontStatusTranslations(translations, effectiveLocale);
         }
         const resolvedStorefrontHeading = resolveLocalizedStorefrontHeading(
@@ -1053,6 +1078,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             formTranslationsAll,
             resolvedFormIdForTranslations,
             effectiveLocale,
+            shopDefaultForResolve,
         );
         const resolvedStorefrontDescription = resolveLocalizedStorefrontDescription(
             resolvedFormType,
@@ -1061,6 +1087,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             formTranslationsAll,
             resolvedFormIdForTranslations,
             effectiveLocale,
+            shopDefaultForResolve,
         );
         const resolvedStorefrontSubmitButtonText = resolveLocalizedStorefrontSubmitButton(
             config.storefrontSubmitButtonText,
@@ -1068,6 +1095,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             formTranslationsAll,
             resolvedFormIdForTranslations,
             effectiveLocale,
+            shopDefaultForResolve,
         );
         if (resolvedStorefrontHeading !== null) {
             translations = { ...translations, storefront_heading: resolvedStorefrontHeading };

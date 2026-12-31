@@ -14,6 +14,7 @@ import {
     DEFAULT_TRANSLATIONS_EN,
 } from "./translations.server";
 import { formScopedTranslationKey } from "./translation-keys";
+import { resolveFieldPresentationText } from "./field-presentation";
 
 const HEADING_KEYS = ["create_your_account", "b2b_company_heading"] as const;
 const DESCRIPTION_KEYS = ["form_description", "b2b_company_description"] as const;
@@ -162,6 +163,7 @@ export function resolveLocalizedStorefrontHeading(
     formTranslations?: FormTranslations | null,
     formId?: string | null,
     lang?: string | null,
+    sourceLang?: string | null,
 ): string | null {
     if (typeof heading === "string" && !heading.trim()) return "";
     const trimmed = typeof heading === "string" ? heading.trim() : "";
@@ -170,8 +172,19 @@ export function resolveLocalizedStorefrontHeading(
         ((formType || "").trim().toLowerCase() === "company"
             ? "b2b_company_heading"
             : "create_your_account");
-    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, identity);
-    if (explicit !== null) return explicit;
+    if (formTranslations && lang) {
+        return resolveFieldPresentationText({
+            identity,
+            sourceText: trimmed || DEFAULT_TRANSLATIONS_EN[identity] || "",
+            lang,
+            sourceLang: sourceLang || "en",
+            formId,
+            merchantPacks: formTranslations,
+            resolvedPack: translations,
+            catalogEn: DEFAULT_TRANSLATIONS_EN,
+            catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
+        });
+    }
     const key = matchHeadingKey(trimmed, formType, formTranslations);
     if (!key) {
         return trimmed || null;
@@ -189,6 +202,7 @@ export function resolveLocalizedStorefrontDescription(
     formTranslations?: FormTranslations | null,
     formId?: string | null,
     lang?: string | null,
+    sourceLang?: string | null,
 ): string | null {
     if (typeof description === "string" && !description.trim()) return "";
     const trimmed = typeof description === "string" ? description.trim() : "";
@@ -197,8 +211,19 @@ export function resolveLocalizedStorefrontDescription(
         ((formType || "").trim().toLowerCase() === "company"
             ? "b2b_company_description"
             : "form_description");
-    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, identity);
-    if (explicit !== null) return explicit;
+    if (formTranslations && lang) {
+        return resolveFieldPresentationText({
+            identity,
+            sourceText: trimmed || DEFAULT_TRANSLATIONS_EN[identity] || "",
+            lang,
+            sourceLang: sourceLang || "en",
+            formId,
+            merchantPacks: formTranslations,
+            resolvedPack: translations,
+            catalogEn: DEFAULT_TRANSLATIONS_EN,
+            catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
+        });
+    }
     const key = matchDescriptionKey(trimmed, formType, formTranslations);
     if (!key) {
         return trimmed || null;
@@ -215,10 +240,22 @@ export function resolveLocalizedStorefrontSubmitButton(
     formTranslations?: FormTranslations | null,
     formId?: string | null,
     lang?: string | null,
+    sourceLang?: string | null,
 ): string | null {
-    const explicit = readMerchantChromeOverride(formTranslations, lang, formId, "submit");
-    if (explicit !== null) return explicit;
     const trimmed = typeof submitButtonText === "string" ? submitButtonText.trim() : "";
+    if (formTranslations && lang) {
+        return resolveFieldPresentationText({
+            identity: "submit",
+            sourceText: trimmed || DEFAULT_TRANSLATIONS_EN.submit || "Submit",
+            lang,
+            sourceLang: sourceLang || "en",
+            formId,
+            merchantPacks: formTranslations,
+            resolvedPack: translations,
+            catalogEn: DEFAULT_TRANSLATIONS_EN,
+            catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
+        });
+    }
     if (trimmed && !matchSubmitKey(trimmed, formTranslations)) {
         return trimmed;
     }

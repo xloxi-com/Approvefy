@@ -8,7 +8,10 @@ import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-l
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
 import { isPasswordFieldVisible } from "./legacy-password-workflow";
 import { resolveLanguagePack } from "./translation-resolver";
-import { applyFormFieldPresentationToPack } from "./field-presentation";
+import {
+  applyFormChromePresentationToPack,
+  applyFormFieldPresentationToPack,
+} from "./field-presentation";
 import { applyTranslationKeyAliases, formScopedTranslationKey } from "./translation-keys";
 import { readPersistedFormOptions } from "./translation-option-identity";
 
@@ -586,6 +589,23 @@ export function buildPublicStorefrontFormSnapshot(
     typeof input.submitBuiltin === "boolean"
       ? input.submitBuiltin
       : detectBuiltinSubmit(submitButtonText, { ...catalogByLang, en: catalogEn, ...formTranslations });
+
+  for (const lang of uniqLangs) {
+    translations[lang] = applyFormChromePresentationToPack(translations[lang] || {}, {
+      lang,
+      sourceLang: defaultLanguage,
+      formId: input.formId,
+      formType,
+      heading,
+      description,
+      submitButtonText,
+      headingKey,
+      descriptionKey,
+      merchantPacks: formTranslations,
+      catalogEn,
+      catalogByLang,
+    });
+  }
 
   let snapshot: PublicStorefrontFormSnapshot = {
     schemaVersion: STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION,
