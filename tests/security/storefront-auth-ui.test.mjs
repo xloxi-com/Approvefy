@@ -102,7 +102,7 @@ function mountLoginFixture() {
 describe("Storefront auth panel UI", () => {
   test("login email uses the shared .custom-form-field system (root cause of the unstyled input)", () => {
     const src = read(RUNTIME);
-    const start = src.indexOf("var loginNote = tLocalized('loginSecureNote');");
+    const start = src.indexOf("var loginHead =");
     assert.ok(start > 0, "login panel markup block present");
     const block = src.slice(start, src.indexOf("const formHTML", start));
     assert.match(block, /<div class="custom-form-field">/);
@@ -112,6 +112,11 @@ describe("Storefront auth panel UI", () => {
     assert.ok(!/form-input|form-label|form-group/.test(block), "theme-styled generic classes must not return");
     assert.match(block, /t\('logInHeading'\)/);
     assert.match(block, /tLocalized\('emailAddress', 'email'\)/);
+    assert.match(block, /placeholder="' \+ escapeHtml\(tOr\('email', 'Email'\)\)/);
+    assert.match(block, /autocomplete="email"/);
+    assert.match(block, /type="email"/);
+    assert.doesNotMatch(block, /you@company\.com/);
+    assert.doesNotMatch(block, /approvefy-login-panel__note/);
 
     const css = read("extensions-src/registration-form/styles/registration-form.css");
     assert.ok(!css.includes(".approvefy-login-error"), "bespoke login error box replaced by shared field error");
@@ -221,8 +226,8 @@ describe("Storefront auth panel UI", () => {
     const packs = src.split(/export const DEFAULT_TRANSLATIONS_[A-Z]{2}\b/).slice(1);
     assert.equal(packs.length, 8);
     for (const pack of packs) {
+      assert.match(pack, /\n\s+email: "/);
       assert.match(pack, /\n\s+email_address: "/);
-      assert.match(pack, /\n\s+login_secure_note: "/);
       assert.match(pack, /\n\s+log_in_heading: "/);
     }
   });

@@ -72,6 +72,7 @@ fr: {
       loginClassicDescription: 'Connectez-vous en toute s\u00e9curit\u00e9 avec votre compte client Shopify de la boutique.',
       loginOtpDescription: 'Saisissez votre adresse e-mail pour vous connecter avec un code de v\u00e9rification \u00e0 usage unique envoy\u00e9 par Shopify.',
       emailAddress: 'Adresse e-mail',
+      email: 'E-mail',
       loginSecureNote: 'Connexion s\u00e9curis\u00e9e par Shopify',
       emailPendingApproval: 'Votre inscription a ete envoyee et est en attente d\'approbation.',
       emailAlreadyPendingRegistration: 'Ce client est deja enregistre. L\'approbation est en attente.',

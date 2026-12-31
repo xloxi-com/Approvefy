@@ -10,18 +10,20 @@
   white-space: nowrap;
   border-width: 0;
 }
+
 .approvefy-registration .ap-mx-auto {
   margin-left: auto;
   margin-right: auto;
 }
+
 .approvefy-registration .ap-w-full {
   width: 100%;
 }
+
 .approvefy-registration .ap-text-center {
   text-align: center;
 }
 
-/* Lightweight honeypot */
 .approvefy-registration .afy-hp,
 .custom-registration-form-el .afy-hp {
   position: absolute !important;
@@ -153,7 +155,6 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   text-align: var(--approvefy-desc-text-align, left);
 }
 
-/* 3. Auth Tabs (Log in / Sign up) */
 [data-approvefy-registration-root] .approvefy-auth-tabs {
   display: flex;
   gap: 4px;
@@ -201,7 +202,6 @@ html:has(#custom-registration-container) { scrollbar-gutter: stable; }
   cursor: default;
 }
 
-/* 3b. Phase 06 Custom Login Panel & Verified Status Cards */
 [data-approvefy-registration-root] .approvefy-login-panel {
   display: flex;
   flex-direction: column;
@@ -230,18 +230,11 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   letter-spacing: -0.01em;
   color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a));
 }
-[data-approvefy-registration-root] :is(.approvefy-login-panel__desc, .approvefy-login-panel__note) {
+[data-approvefy-registration-root] .approvefy-login-panel__desc {
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
   color: var(--approvefy-secondary-text, #64748b);
-}
-[data-approvefy-registration-root] .approvefy-login-panel__note {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font-size: 12.5px;
 }
 [data-approvefy-registration-root] .approvefy-login-panel__cta {
   text-decoration: none;
@@ -250,10 +243,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 }
 [data-approvefy-registration-root] .approvefy-login-panel__cta[aria-busy="true"] { opacity: 0.8; cursor: progress; }
 
-/*
- * Status-only mode — strip form-card chrome; keep normal registration card intact.
- * .approvefy-status-mode is the dedicated switch (also on .approvefy-status-panel roots).
- */
 #custom-registration-container.approvefy-status-mode,
 [data-approvefy-registration-root].approvefy-status-mode {
   background: transparent !important;
@@ -320,7 +309,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   height: 26px;
   display: block;
 }
-/* Beat form-title / theme h2 left-align tokens */
+
 .approvefy-status-mode :is(h2.approvefy-status-panel__title, .approvefy-status-panel__title) {
   display: block !important;
   width: 100%;
@@ -411,7 +400,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   }
 }
 
-/* 4. Compact unresolved customer-state region — card chrome stays visible */
 [data-approvefy-eligibility-loading]:not([hidden]),
 .approvefy-customer-state-pending:not([hidden]) {
   min-height: 3rem;
@@ -454,9 +442,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-btn-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff; animation: custom-spin 0.65s linear infinite; flex-shrink: 0; }
 @keyframes custom-spin { to { transform: rotate(360deg); } }
 
-/* 5. Responsive 12-Column Grid, Fields & Headings
- * Margin stack + --approvefy-field-stack-gap (!important beats older published gap:).
- */
 #custom-registration-form.custom-registration-form-el .form-fields-grid,
 .custom-registration-form-el .form-fields-grid {
   display: grid;
@@ -469,7 +454,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 }
 
 .custom-registration-form-el .form-step { overflow: visible; }
-/* Default: full-width single column unless an explicit field-w-* span is set */
+
 #custom-registration-form.custom-registration-form-el .form-fields-grid > .custom-form-field,
 .custom-registration-form-el .form-fields-grid > .custom-form-field {
   grid-column: span 12;
@@ -485,7 +470,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-registration-form-el .custom-form-field.field-w-30 { grid-column: span 4; }
 .custom-registration-form-el .custom-form-field.field-w-50 { grid-column: span 6; }
 .custom-registration-form-el .custom-form-field.field-w-100 { grid-column: span 12; }
-/* Conditional logic: remove from layout (no blank half-width gaps); not CSS-only — inputs also disabled. */
+
 .custom-registration-form-el .custom-form-field.approvefy-cond-hidden {
   display: none !important;
 }
@@ -508,7 +493,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-form-heading .custom-heading-h4 { font-size: 0.9rem; font-weight: 600; color: #334155; margin: 4px 0 2px; }
 .custom-form-heading .custom-help-text { margin: 0 0 8px; }
 
-/* CTI is a transparent field group: Company/Country/BTW/KVK use the same stack as other inputs. */
 .custom-registration-form-el .company-tax-information-block {
   grid-column: 1 / -1;
   display: flex;
@@ -551,7 +535,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   margin-bottom: 0 !important;
 }
 
-/* 6. Inputs, Textarea, Select & Validation Errors */
 .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select:not(.custom-phone-country-select), textarea) {
   width: 100%;
   box-sizing: border-box;
@@ -567,7 +550,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 }
 
 .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select:not(.custom-phone-country-select)) {
-  /* !important: older appearanceCss height:var(--approvefy-input-height) must not shrink controls */
+  
   height: var(--approvefy-control-height, 44px) !important;
   min-height: var(--approvefy-control-height, 44px) !important;
   padding: 0 12px;
@@ -616,7 +599,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
 }
 
-/* 7. Custom Dropdowns, Country Select & Portaled Panels */
 .custom-select-dropdown,
 .custom-country-select-dropdown { position: relative; width: 100%; min-width: 0; overflow: visible; }
 
@@ -707,7 +689,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-select-list.open { display: block; }
 .custom-country-select-list { max-height: 300px; }
 
-/* Shared select/country/phone panels — fixed portal while open */
 :is(.custom-dropdown-panel, .custom-select-list).approvefy-anchored-open,
 :is(.custom-dropdown-panel, .custom-select-list).approvefy-dropdown-ported {
   position: fixed !important;
@@ -764,7 +745,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 
 .custom-country-select-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 8. Phone Input — compact face + padded country list + tel */
 .ap-sr-only {
   position: absolute;
   width: 1px;
@@ -813,8 +793,9 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
-  /* Intrinsic width so longer dials (+1242, +1868) are never clipped by the flex row */
+  
   min-width: -moz-fit-content;
+  
   min-width: fit-content;
 }
 
@@ -846,7 +827,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   justify-content: center;
   overflow: hidden;
   border-radius: 2px;
-  /* Reserve face geometry before flag image paints (no layout jump). */
+  
   background: var(--approvefy-input-border, #e2e8f0);
 }
 
@@ -898,7 +879,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   color: var(--approvefy-secondary-text, #64748b);
 }
 
-/* Transparent native select overlays the compact face — remains focusable/interactive */
 .custom-phone-country-select {
   position: absolute;
   inset: 0;
@@ -986,7 +966,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   }
 }
 
-/* 9. Date Input & Calendar Picker */
 .custom-date-input-wrap {
   position: relative;
   display: block;
@@ -1065,7 +1044,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-date-picker-day button:hover { background: #0f172a; color: #ffffff; }
 .custom-date-picker-day.other-month button { color: #94a3b8; }
 
-/* 10. Radio, Checkbox & Newsletter Options */
 .custom-options-group { display: flex; flex-direction: column; gap: 8px; }
 
 .custom-radio-item,
@@ -1129,7 +1107,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-registration-form-el .custom-radio-item input[type="radio"]::before,
 .custom-registration-form-el .custom-radio-item input[type="radio"]::after { content: none !important; display: none !important; }
 
-/* 11. File Upload Dropzone & Address Autocomplete */
 .custom-file-upload-zone {
   position: relative;
   display: flex;
@@ -1168,14 +1145,13 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-file-item-remove:focus-visible { outline: 2px solid var(--approvefy-accent-color, #0f172a); outline-offset: 2px; }
 .custom-file-item-remove:hover { color: #dc2626; background: #fee2e2; }
 
-/* 12. Multi-Step Progress & Buttons */
 .custom-registration-form-el .approvefy-step-nav-wrap { margin-top: 24px; }
 .custom-registration-form-el .approvefy-step-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 [data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-track { flex: 1; min-width: 0; height: 6px; border-radius: 999px; background-color: var(--approvefy-input-border, #e2e8f0) !important; overflow: hidden; }
 [data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-bar { display: block !important; height: 100%; border-radius: 999px; background-color: var(--approvefy-accent-color, #0f172a) !important; transition: width 250ms ease; }
 .custom-registration-form-el .approvefy-step-progress-text { flex-shrink: 0; font-size: 12.5px; font-weight: 500; color: var(--approvefy-secondary-text, #64748b); min-width: 4.5em; text-align: right; }
 .custom-registration-form-el .form-step-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0 0; }
-/* Submit separation from last field group (preview + storefront; independent of field spacing). */
+
 .custom-registration-form-el > .custom-submit-btn,
 .custom-registration-form-el .custom-submit-btn.form-final-step {
   margin-top: 24px;
@@ -1207,7 +1183,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   transition: background-color 150ms ease, opacity 150ms ease;
 }
 
-/* Keep merchant primary/outline colours — do not force a slate hover paint. */
 :is(.custom-submit-btn, .custom-next-btn):hover:not(:disabled) { filter: brightness(1.08); }
 :is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):focus-visible {
   outline: 2px solid var(--approvefy-accent-color, #0f172a);
@@ -1215,7 +1190,6 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 }
 :is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
-/* 13. Form Messages */
 .custom-message, .approvefy-form-message { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 13.5px; line-height: 1.5; display: none; }
 [data-approvefy-registration-root] > .custom-message { width: 100%; margin-top: 20px; }
 .custom-message.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; text-align: center; }
@@ -1223,11 +1197,10 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
 .custom-message.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; text-align: center; }
 .custom-message .approvefy-contact-link { font-weight: 600; text-decoration: underline; color: inherit; }
 
-/* 14. Responsive Breakpoints & Reduced Motion */
 @media (max-width: 749px) {
   [data-approvefy-registration-root] :is(.approvefy-form-title, h2.approvefy-form-title, h2) { text-align: var(--approvefy-title-text-align-mobile, left); }
   [data-approvefy-registration-root] :is(.approvefy-form-description, .form-description) { text-align: var(--approvefy-desc-text-align-mobile, left); }
-  /* Mobile card padding: cap at 20px without a new theme schema key. */
+  
   #custom-registration-container,
   [data-approvefy-registration-root] {
     padding: max(16px, min(var(--approvefy-card-pad, var(--approvefy-card-padding, 32px)), 20px));
@@ -1242,12 +1215,35 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   .approvefy-status-mode .approvefy-status-panel__title {
     text-align: center !important;
   }
+  [data-approvefy-registration-block]:has(.approvefy-auth-tabs) { padding-inline: 0; }
+  [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
+    width: 100%;
+    max-width: 100%;
+    margin-inline: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    overflow: visible;
+  }
+  [data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, #approvefy-login-email, [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  [data-approvefy-registration-root] .approvefy-login-panel { gap: 12px; padding: 0; }
+  [data-approvefy-registration-root] .approvefy-login-panel__title { text-align: center; }
+  [data-approvefy-registration-root] :is(.approvefy-login-panel__desc, .custom-form-field > label) { text-align: left; }
 }
 
 @media (max-width: 640px) {
   /* Viewport gutter on the transparent outer shell only — do not override card padding/radius tokens */
   [data-approvefy-registration-block] {
     padding-inline: 16px;
+  }
+  [data-approvefy-registration-block]:has(.approvefy-auth-tabs) {
+    padding-inline: 0;
   }
 
   [data-approvefy-registration-root],
@@ -1270,7 +1266,7 @@ html[data-afy-reg] [data-approvefy-tab="register"]{background:var(--approvefy-in
   .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }
   .custom-registration-form-el .company-tax-information-block { padding: 0; }
 
-  /* iOS zooms on focus below 16px; selectors must match the base input rule's specificity to win. */
+  
   .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select, textarea),
   .custom-select-trigger,
   .custom-country-select-trigger,

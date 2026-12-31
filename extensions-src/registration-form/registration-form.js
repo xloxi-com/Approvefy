@@ -1099,6 +1099,7 @@
       loginClassicDescription: 'Sign in securely using your store customer account on Shopify.',
       loginOtpDescription: 'Enter your email address to receive a secure one-time verification code.',
       emailAddress: 'Email address',
+      email: 'Email',
       loginSecureNote: 'Secure sign-in powered by Shopify',
       emailPendingApproval:
         'Your application is currently under review. Please check back for updates.',
@@ -5674,31 +5675,25 @@
             '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-register" tabindex="' + (!loginSelected ? '0' : '-1') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
           '</div>';
 
-        var loginNote = tLocalized('loginSecureNote');
         var loginHead =
           '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
             '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInHeading')) + '</h2>' +
             '<p class="approvefy-login-panel__desc">' + escapeHtml(t(accountVersion === 'classic' ? 'loginClassicDescription' : 'loginOtpDescription')) + '</p>';
-        var loginFoot =
-            (loginNote
-              ? '<p class="approvefy-login-panel__note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg>' + escapeHtml(loginNote) + '</p>'
-              : '') +
-          '</div>';
         if (accountVersion === 'classic') {
           loginPanelHtml = loginHead +
             '<a class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1" href="' + escapeHtml(loginHrefClassic) + '">' + escapeHtml(t('continueToSignIn')) + '</a>' +
-            loginFoot;
+            '</div>';
         } else {
           loginPanelHtml = loginHead +
             '<form id="approvefy-otp-login-form" class="approvefy-login-form" novalidate>' +
               '<div class="custom-form-field">' +
                 '<label for="approvefy-login-email">' + escapeHtml(tLocalized('emailAddress', 'email')) + ' <span class="required" aria-hidden="true">*</span></label>' +
-                '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@company.com" aria-describedby="approvefy-login-error" required />' +
+                '<input id="approvefy-login-email" name="login_email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="' + escapeHtml(tOr('email', 'Email')) + '" aria-describedby="approvefy-login-error" required />' +
                 '<div id="approvefy-login-error" class="custom-field-error" role="alert" hidden></div>' +
               '</div>' +
               '<button type="submit" class="custom-submit-btn approvefy-login-panel__cta" data-approvefy-intentional-login="1">' + escapeHtml(t('continueToSignIn')) + '</button>' +
             '</form>' +
-            loginFoot;
+            '</div>';
         }
       }
     }

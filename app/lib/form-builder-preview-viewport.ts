@@ -126,6 +126,15 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
 [data-fb-preview-mode="mobile"] #custom-registration-container h2 {
   text-align: var(--approvefy-title-text-align-mobile, left) !important;
 }
+[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-login-panel__title {
+  text-align: center !important;
+}
+[data-fb-preview-mode="mobile"] [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
 [data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-description,
 [data-fb-preview-mode="mobile"] #custom-registration-container .form-description {
   text-align: var(--approvefy-desc-text-align-mobile, left) !important;
