@@ -2066,6 +2066,7 @@ export default function CustomerDetailPage() {
               gap="base"
               alignItems="start"
             >
+              <s-stack gap="base">
               <s-section>
                 <s-stack gap="large-100">
                   <s-heading>{cdUi.registrationDetails}</s-heading>
@@ -2465,6 +2466,85 @@ export default function CustomerDetailPage() {
                     )}
                 </s-stack>
               </s-section>
+              {data.isCompanyRegistration ? (
+                <>
+                  <s-section>
+                    <s-stack gap="small">
+                      <s-heading>Tax details</s-heading>
+                      <s-text-field
+                        label={cdUi.taxId}
+                        name="b2bTaxRegistrationId"
+                        value={b2bTaxId}
+                        onInput={(e) => setB2bTaxId(readFieldValue(e))}
+                        autocomplete="off"
+                      />
+                      <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
+                      <s-select
+                        label={cdUi.taxSettings}
+                        value={b2bTaxSetting}
+                        onChange={(e) => setB2bTaxSetting(readFieldValue(e) as B2bTaxSetting)}
+                      >
+                        {B2B_TAX_SETTING_OPTIONS.map((opt) => (
+                          <s-option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </s-option>
+                        ))}
+                      </s-select>
+                    </s-stack>
+                  </s-section>
+                  <B2bCatalogMarketSection
+                    language={adminUiLanguage}
+                    planDisplayName={data.b2bCatalogCapabilities?.planDisplayName ?? null}
+                    b2bAvailable={data.b2bCatalogCapabilities?.b2bCompaniesAccessible === true}
+                    directCatalogsSupported={
+                      data.b2bCatalogCapabilities?.directCatalogsSupported === true
+                    }
+                    method={b2bCatalogMethod}
+                    marketId={b2bCatalogMarketId}
+                    catalogId={b2bCatalogId}
+                    useAsDefault={b2bCatalogUseAsDefault}
+                    record={
+                      data.b2bCatalogAssignment ?? {
+                        method: b2bCatalogMethod,
+                        marketId: b2bCatalogMarketId,
+                        catalogId: b2bCatalogId,
+                        override: true,
+                        syncStatus: "not_configured",
+                        lastError: null,
+                        verifiedAt: null,
+                        inheritedCatalogTitles: [],
+                        addressWarning: null,
+                        volumePricingNote: null,
+                        assignedDirectCatalogId: "",
+                      }
+                    }
+                    markets={catalogOptionsFetcher.data?.markets ?? []}
+                    catalogs={catalogOptionsFetcher.data?.catalogs ?? []}
+                    optionsLoading={catalogOptionsFetcher.state !== "idle"}
+                    optionsError={
+                      catalogOptionsFetcher.data && catalogOptionsFetcher.data.ok === false
+                        ? catalogOptionsFetcher.data.error || null
+                        : null
+                    }
+                    canRetry={data.status === "approved"}
+                    retrying={
+                      isWorkflowBusy &&
+                      workflowFetcher.formData?.get("intent") === "retryCatalogSync"
+                    }
+                    onMethodChange={setB2bCatalogMethod}
+                    onMarketChange={setB2bCatalogMarketId}
+                    onCatalogChange={setB2bCatalogId}
+                    onUseAsDefaultChange={setB2bCatalogUseAsDefault}
+                    onRetry={() =>
+                      workflowFetcher.submit(
+                        { intent: "retryCatalogSync" },
+                        { method: "post" },
+                      )
+                    }
+                  />
+                </>
+              ) : null}
+              </s-stack>
 
               <s-stack gap="base">
                 <s-section>
@@ -2947,31 +3027,7 @@ export default function CustomerDetailPage() {
                         )
                       : null}
                     <s-section>
-                      <s-stack gap="base">
-                        <s-heading>Tax details</s-heading>
-                        <s-text-field
-                          label={cdUi.taxId}
-                          name="b2bTaxRegistrationId"
-                          value={b2bTaxId}
-                          onInput={(e) => setB2bTaxId(readFieldValue(e))}
-                          autocomplete="off"
-                        />
-                        <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
-                        <s-select
-                          label={cdUi.taxSettings}
-                          value={b2bTaxSetting}
-                          onChange={(e) => setB2bTaxSetting(readFieldValue(e) as B2bTaxSetting)}
-                        >
-                          {B2B_TAX_SETTING_OPTIONS.map((opt) => (
-                            <s-option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </s-option>
-                          ))}
-                        </s-select>
-                      </s-stack>
-                    </s-section>
-                    <s-section>
-                      <s-stack gap="base">
+                      <s-stack gap="small">
                         <s-heading>Payment terms</s-heading>
                         <s-select
                           label={cdUi.paymentTerms}
@@ -2988,56 +3044,6 @@ export default function CustomerDetailPage() {
                         <input type="hidden" name="b2bPaymentTermsTemplateId" value={b2bPaymentTerms} />
                       </s-stack>
                     </s-section>
-                    <B2bCatalogMarketSection
-                      language={adminUiLanguage}
-                      planDisplayName={data.b2bCatalogCapabilities?.planDisplayName ?? null}
-                      b2bAvailable={data.b2bCatalogCapabilities?.b2bCompaniesAccessible === true}
-                      directCatalogsSupported={
-                        data.b2bCatalogCapabilities?.directCatalogsSupported === true
-                      }
-                      method={b2bCatalogMethod}
-                      marketId={b2bCatalogMarketId}
-                      catalogId={b2bCatalogId}
-                      useAsDefault={b2bCatalogUseAsDefault}
-                      record={
-                        data.b2bCatalogAssignment ?? {
-                          method: b2bCatalogMethod,
-                          marketId: b2bCatalogMarketId,
-                          catalogId: b2bCatalogId,
-                          override: true,
-                          syncStatus: "not_configured",
-                          lastError: null,
-                          verifiedAt: null,
-                          inheritedCatalogTitles: [],
-                          addressWarning: null,
-                          volumePricingNote: null,
-                          assignedDirectCatalogId: "",
-                        }
-                      }
-                      markets={catalogOptionsFetcher.data?.markets ?? []}
-                      catalogs={catalogOptionsFetcher.data?.catalogs ?? []}
-                      optionsLoading={catalogOptionsFetcher.state !== "idle"}
-                      optionsError={
-                        catalogOptionsFetcher.data && catalogOptionsFetcher.data.ok === false
-                          ? catalogOptionsFetcher.data.error || null
-                          : null
-                      }
-                      canRetry={data.status === "approved"}
-                      retrying={
-                        isWorkflowBusy &&
-                        workflowFetcher.formData?.get("intent") === "retryCatalogSync"
-                      }
-                      onMethodChange={setB2bCatalogMethod}
-                      onMarketChange={setB2bCatalogMarketId}
-                      onCatalogChange={setB2bCatalogId}
-                      onUseAsDefaultChange={setB2bCatalogUseAsDefault}
-                      onRetry={() =>
-                        workflowFetcher.submit(
-                          { intent: "retryCatalogSync" },
-                          { method: "post" },
-                        )
-                      }
-                    />
                   </>
                 )}
               </s-stack>

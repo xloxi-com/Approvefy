@@ -53,13 +53,34 @@ test("direct catalog assignment uses catalogContextUpdate and preserves other co
   assert.doesNotMatch(server, /ECO-OI/);
 });
 
-test("customer details places catalog controls below payment terms", () => {
+test("customer details places catalog controls in the main column and payment terms in the sidebar", () => {
   const page = read("app/routes/app.customers.$id.tsx");
-  const payment = page.indexOf("<s-heading>Payment terms</s-heading>");
+  const registration = page.indexOf("{cdUi.registrationDetails}");
+  const tax = page.indexOf("<s-heading>Tax details</s-heading>");
   const catalogUi = page.indexOf("<B2bCatalogMarketSection");
-  assert.ok(payment > 0 && catalogUi > payment);
+  const status = page.indexOf("{cdUi.status}");
+  const checkout = page.indexOf("<s-heading>Checkout</s-heading>");
+  const payment = page.indexOf("<s-heading>Payment terms</s-heading>");
+  assert.ok(
+    registration > 0 &&
+      tax > registration &&
+      catalogUi > tax &&
+      status > catalogUi &&
+      checkout > status &&
+      payment > checkout,
+  );
+  assert.equal(page.split("<s-heading>Tax details</s-heading>").length - 1, 1);
+  assert.equal(page.split("<B2bCatalogMarketSection").length - 1, 1);
+  assert.match(page, /gridTemplateColumns="@container \(inline-size > 768px\) 2fr 1fr, 1fr"/);
+  assert.match(page, /maxInlineSize="1014px"/);
   assert.match(page, /retryCatalogSync/);
   assert.match(page, /b2bCatalogUseAsDefault/);
+  const catalog = read("app/components/B2bCatalogMarketSection.tsx");
+  assert.match(catalog, /commandFor="b2b-catalog-info-popover"/);
+  assert.match(catalog, /ui\.nativePricingNote/);
+  assert.match(catalog, /retryNeeded/);
+  assert.doesNotMatch(catalog, /\{canRetry \? \(/);
+  assert.match(catalog, /\{ui\.planLabel\}: \{planDisplayName \|\| "—"\} · \{ui\.b2bCapabilityLabel\}/);
 });
 
 test("market membership requires country and never invents specified-location membership", () => {
@@ -185,6 +206,9 @@ test("catalog UI strings exist for all eight admin languages", () => {
     assert.ok(pack.heading.length > 0);
     assert.ok(pack.retrySync.length > 0);
     assert.ok(pack.manualSetup.length > 0);
+    assert.ok(pack.useAsDefault.length > 0);
+    assert.ok(pack.infoLabel.length > 0);
+    assert.ok(pack.infoHeading.length > 0);
   }
 });
 

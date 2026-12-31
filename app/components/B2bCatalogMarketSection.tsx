@@ -64,19 +64,47 @@ export function B2bCatalogMarketSection({
         : record.syncStatus === "manual_setup_required"
           ? "warning"
           : "neutral";
+  const retryNeeded =
+    canRetry &&
+    (record.syncStatus === "failed" ||
+      record.syncStatus === "pending" ||
+      record.syncStatus === "manual_setup_required" ||
+      Boolean(record.lastError) ||
+      Boolean(record.addressWarning) ||
+      (method !== "none" && record.syncStatus === "not_configured"));
+  const showAddressWarning = Boolean(record.addressWarning);
+  const showLastError =
+    Boolean(record.lastError) &&
+    (!showAddressWarning || record.lastError !== record.addressWarning);
+  const showManualSetup = record.syncStatus === "manual_setup_required" && !showLastError;
 
   return (
     <s-section>
-      <s-stack gap="base">
-        <s-heading>{ui.heading}</s-heading>
-        <s-stack gap="small-200">
-          <s-text color="subdued">
-            {ui.planLabel}: {planDisplayName || "—"}
-          </s-text>
-          <s-text color="subdued">
-            {ui.b2bCapabilityLabel}: {b2bAvailable ? ui.b2bAvailable : ui.b2bUnavailable}
-          </s-text>
+      <s-stack gap="small">
+        <s-stack direction="inline" gap="small" alignItems="center" justifyContent="space-between">
+          <s-heading>{ui.heading}</s-heading>
+          <s-button
+            variant="tertiary"
+            icon="info"
+            commandFor="b2b-catalog-info-popover"
+            command="--toggle"
+            accessibilityLabel={ui.infoLabel}
+          />
         </s-stack>
+        <s-popover id="b2b-catalog-info-popover" inlineSize="280px">
+          <s-box padding="base">
+            <s-stack gap="small">
+              <s-text type="strong">{ui.infoHeading}</s-text>
+              <s-paragraph>{ui.nativePricingNote}</s-paragraph>
+              <s-paragraph>{ui.volumePricingNote}</s-paragraph>
+            </s-stack>
+          </s-box>
+        </s-popover>
+
+        <s-text color="subdued">
+          {ui.planLabel}: {planDisplayName || "—"} · {ui.b2bCapabilityLabel}:{" "}
+          {b2bAvailable ? ui.b2bAvailable : ui.b2bUnavailable}
+        </s-text>
 
         {!b2bAvailable ? (
           <s-banner tone="warning">
@@ -98,7 +126,7 @@ export function B2bCatalogMarketSection({
         <input type="hidden" name="b2bCatalogMethod" value={method} />
 
         {method === "market" ? (
-          <s-stack gap="small">
+          <s-stack gap="small-200">
             <s-select
               label={ui.marketSelector}
               value={marketId}
@@ -112,17 +140,17 @@ export function B2bCatalogMarketSection({
               ))}
             </s-select>
             <input type="hidden" name="b2bCatalogMarketId" value={marketId} />
-            <s-text color="subdued">{ui.inheritedCatalogs}</s-text>
-            <s-paragraph>
+            <s-text color="subdued">
+              {ui.inheritedCatalogs}:{" "}
               {inherited.length > 0 ? inherited.join(", ") : ui.noInheritedCatalogs}
-            </s-paragraph>
+            </s-text>
           </s-stack>
         ) : (
           <input type="hidden" name="b2bCatalogMarketId" value="" />
         )}
 
         {method === "direct" && directCatalogsSupported ? (
-          <s-stack gap="small">
+          <s-stack gap="small-200">
             <s-select
               label={ui.catalogSelector}
               value={catalogId}
@@ -158,17 +186,17 @@ export function B2bCatalogMarketSection({
           <s-text color="subdued">{ui.syncStatus}</s-text>
           <s-badge tone={statusTone}>{statusLabel}</s-badge>
         </s-stack>
-        {record.lastError ? (
+        {showLastError ? (
           <s-banner tone={record.syncStatus === "manual_setup_required" ? "warning" : "critical"}>
             <s-paragraph>{record.lastError}</s-paragraph>
           </s-banner>
         ) : null}
-        {record.syncStatus === "manual_setup_required" ? (
+        {showManualSetup ? (
           <s-banner tone="warning">
             <s-paragraph>{ui.manualSetup}</s-paragraph>
           </s-banner>
         ) : null}
-        {record.addressWarning ? (
+        {showAddressWarning ? (
           <s-banner tone="warning">
             <s-paragraph>{ui.addressWarning}</s-paragraph>
           </s-banner>
@@ -179,9 +207,7 @@ export function B2bCatalogMarketSection({
             <s-paragraph>{optionsError || ui.optionsFailed}</s-paragraph>
           </s-banner>
         ) : null}
-        <s-paragraph color="subdued">{ui.nativePricingNote}</s-paragraph>
-        <s-paragraph color="subdued">{ui.volumePricingNote}</s-paragraph>
-        {canRetry ? (
+        {retryNeeded ? (
           <s-button disabled={retrying} onClick={onRetry}>
             {ui.retrySync}
           </s-button>
