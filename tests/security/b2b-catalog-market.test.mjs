@@ -1,0 +1,155 @@
+/**
+ * B2B catalog and market assignment, address gating, and Checkout Protection Off.
+ * Shopify and the database are not contacted.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { loadTsModule } from "../lib/load-ts.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+const catalog = await loadTsModule("app/lib/b2b-catalog-assignment.ts");
+const catalogI18n = await loadTsModule("app/lib/b2b-catalog-ui-i18n.ts");
+const checkout = await loadTsModule("app/lib/checkout-validation-config.ts");
+const persistence = await loadTsModule("app/lib/b2b-persistence.server.ts", {
+  keepServerModules: ["form-customer-tags.server"],
+});
+
+test("approval no longer creates company locations without a later catalog step", () => {
+  const engine = read("app/lib/b2b-approval-engine.server.ts");
+  assert.match(engine, /applyCatalogAssignment/);
+  assert.match(engine, /catalog_assignment/);
+  assert.doesNotMatch(engine, /marketUpdate/);
+  assert.doesNotMatch(engine, /if \(formFields\.length === 0\) return;/);
+  const createBlock = engine.slice(engine.indexOf("mutation V2CompanyCreate"), engine.indexOf("mutation V2CompanyCreate") + 900);
+  assert.doesNotMatch(createBlock, /catalog/i);
+});
+
+test("direct catalog assignment uses catalogContextUpdate and preserves other contexts", () => {
+  const server = read("app/lib/b2b-catalog-assignment.server.ts");
+  assert.match(server, /catalogContextUpdate/);
+  assert.match(server, /contextsToAdd: \{ companyLocationIds: \$companyLocationIds \}/);
+  assert.doesNotMatch(server, /contextsToRemove/);
+  assert.doesNotMatch(server, /mutation[^{]*marketUpdate/);
+  assert.doesNotMatch(server, /marketUpdate\s*\(/);
+  assert.doesNotMatch(server, /ECO-OI/);
+});
+
+test("customer details places catalog controls below payment terms", () => {
+  const page = read("app/routes/app.customers.$id.tsx");
+  const payment = page.indexOf("<s-heading>Payment terms</s-heading>");
+  const catalogUi = page.indexOf("<B2bCatalogMarketSection");
+  assert.ok(payment > 0 && catalogUi > payment);
+  assert.match(page, /retryCatalogSync/);
+  assert.match(page, /b2bCatalogUseAsDefault/);
+});
+
+test("market membership requires country and never invents specified-location membership", () => {
+  const missingCountry = catalog.evaluateMarketMembership({
+    marketStatus: "ACTIVE",
+    marketType: "COMPANY_LOCATION",
+    conditionTypes: ["COMPANY_LOCATION", "REGION"],
+    companyLocationApplicationLevel: "ALL",
+    specifiedCompanyLocationIds: [],
+    regionApplicationLevel: "SPECIFIED",
+    regionCountryCodes: ["DE"],
+    companyLocationId: "gid://shopify/CompanyLocation/11",
+    shippingCountryCode: null,
+  });
+  assert.equal(missingCountry.member, false);
+  assert.equal(missingCountry.missingAddress, true);
+
+  const specified = catalog.evaluateMarketMembership({
+    marketStatus: "ACTIVE",
+    marketType: "COMPANY_LOCATION",
+    conditionTypes: ["COMPANY_LOCATION"],
+    companyLocationApplicationLevel: "SPECIFIED",
+    specifiedCompanyLocationIds: ["gid://shopify/CompanyLocation/99"],
+    regionApplicationLevel: null,
+    regionCountryCodes: [],
+    companyLocationId: "gid://shopify/CompanyLocation/11",
+    shippingCountryCode: "DE",
+  });
+  assert.equal(specified.member, false);
+  assert.equal(specified.requiresManualSetup, true);
+
+  const inherited = catalog.evaluateMarketMembership({
+    marketStatus: "ACTIVE",
+    marketType: "COMPANY_LOCATION",
+    conditionTypes: ["COMPANY_LOCATION", "REGION"],
+    companyLocationApplicationLevel: "ALL",
+    specifiedCompanyLocationIds: [],
+    regionApplicationLevel: "SPECIFIED",
+    regionCountryCodes: ["DE"],
+    companyLocationId: "gid://shopify/CompanyLocation/11",
+    shippingCountryCode: "DE",
+  });
+  assert.equal(inherited.member, true);
+});
+
+test("shop defaults and per-customer overrides resolve without hardcoded IDs", () => {
+  const defaults = persistence.parseB2bAccessSettings({
+    catalogAssignmentDefault: {
+      method: "market",
+      marketId: "gid://shopify/Market/22",
+      catalogId: "",
+    },
+  });
+  assert.equal(defaults.catalogAssignmentDefault.method, "market");
+  assert.equal(defaults.catalogAssignmentDefault.marketId, "gid://shopify/Market/22");
+
+  const inherited = catalog.resolveCatalogAssignmentSelection({}, defaults.catalogAssignmentDefault);
+  assert.equal(inherited.override, false);
+  assert.equal(inherited.marketId, "gid://shopify/Market/22");
+
+  const customData = {};
+  catalog.writeCatalogAssignmentRecord(customData, {
+    method: "direct",
+    catalogId: "gid://shopify/CompanyLocationCatalog/33",
+    override: true,
+    syncStatus: "failed",
+  });
+  const override = catalog.resolveCatalogAssignmentSelection(customData, defaults.catalogAssignmentDefault);
+  assert.equal(override.method, "direct");
+  assert.equal(override.catalogId, "gid://shopify/CompanyLocationCatalog/33");
+  assert.equal(catalog.readCatalogAssignmentRecord(customData).syncStatus, "failed");
+});
+
+test("catalog UI strings exist for all eight admin languages", () => {
+  for (const lang of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
+    const pack = catalogI18n.getB2bCatalogUiStrings(lang);
+    assert.equal(typeof pack.heading, "string");
+    assert.ok(pack.heading.length > 0);
+    assert.ok(pack.retrySync.length > 0);
+    assert.ok(pack.manualSetup.length > 0);
+  }
+});
+
+test("Checkout Protection Off hides Grant permissions unless a live rule may still run", () => {
+  assert.deepEqual(
+    checkout.resolveCheckoutProtectionView({
+      desiredMode: "off",
+      selectedMode: "off",
+      remote: { activationStatus: "missing_permission", remoteEnabled: false },
+      hasRequiredScopes: false,
+      verifiedLive: true,
+    }),
+    { status: "inactive", showPermissionRequest: false },
+  );
+  assert.deepEqual(
+    checkout.resolveCheckoutProtectionView({
+      desiredMode: "off",
+      selectedMode: "legacy_tag",
+      remote: { activationStatus: "not_configured", remoteEnabled: false },
+      hasRequiredScopes: false,
+      verifiedLive: true,
+    }),
+    { status: "inactive", showPermissionRequest: true },
+  );
+  const lifecycle = read("app/lib/checkout-validation-lifecycle.server.ts");
+  assert.match(lifecycle, /desiredMode === "off" && !unverifiedRemoteRule/);
+});

@@ -72,6 +72,21 @@ import {
   type B2bTaxSetting,
 } from "../lib/b2b-company-admin-settings";
 import {
+  parseShopCatalogAssignmentDefault,
+  readCatalogAssignmentRecord,
+  resolveCatalogAssignmentSelection,
+  type CatalogAssignmentMethod,
+  type CatalogAssignmentRecord,
+} from "../lib/b2b-catalog-assignment";
+import {
+  applyCatalogAssignment,
+  inspectB2bCatalogCapabilities,
+  mergeCatalogAssignmentFromForm,
+  saveShopCatalogAssignmentDefault,
+} from "../lib/b2b-catalog-assignment.server";
+import { getB2bAccessSettingsForShop } from "../lib/b2b-persistence.server";
+import { B2bCatalogMarketSection } from "../components/B2bCatalogMarketSection";
+import {
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
 } from "../lib/shopify-company.server";
@@ -148,6 +163,12 @@ type LoaderData =
       isCompanyRegistration: boolean;
       paymentTermsOptions: { label: string; value: string }[];
       b2bCompanySettings: ReturnType<typeof readB2bCompanyAdminSettings> | null;
+      b2bCatalogAssignment: CatalogAssignmentRecord | null;
+      b2bCatalogCapabilities: {
+        planDisplayName: string | null;
+        b2bCompaniesAccessible: boolean;
+        directCatalogsSupported: boolean;
+      } | null;
       workflowMeta: ApprovefyV2WorkflowMeta;
       recentAuditLogs: AuditLogItem[];
     });
@@ -193,6 +214,7 @@ function mergeRegistrationCustomDataFromForm(
       taxSetting: String(formData.get("b2bTaxSetting") ?? "collect_unless_exemptions") as B2bTaxSetting,
       taxRegistrationId: String(formData.get("b2bTaxRegistrationId") ?? ""),
     });
+    mergeCatalogAssignmentFromForm(merged, formData);
     normalizeB2bInternalCustomDataKeys(merged);
   }
 
@@ -484,6 +506,7 @@ function registrationLoaderRevision(data: LoaderData): string {
     JSON.stringify(data.customData ?? null),
     String(data.registrationLayout.length),
     data.isCompanyRegistration ? JSON.stringify(data.b2bCompanySettings ?? null) : "",
+    data.isCompanyRegistration ? JSON.stringify(data.b2bCatalogAssignment ?? null) : "",
   ].join("\0");
 }
 
@@ -562,6 +585,32 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       ? readB2bCompanyAdminSettings(details.customData)
       : null;
 
+    let b2bCatalogAssignment: CatalogAssignmentRecord | null = null;
+    let b2bCatalogCapabilities: {
+      planDisplayName: string | null;
+      b2bCompaniesAccessible: boolean;
+      directCatalogsSupported: boolean;
+    } | null = null;
+    if (isCompanyRegistration) {
+      const { settings } = await getB2bAccessSettingsForShop(shop);
+      const shopDefault = parseShopCatalogAssignmentDefault(settings.catalogAssignmentDefault);
+      const stored = readCatalogAssignmentRecord(details.customData);
+      const selection = resolveCatalogAssignmentSelection(details.customData, shopDefault);
+      b2bCatalogAssignment = {
+        ...stored,
+        ...selection,
+      };
+      try {
+        b2bCatalogCapabilities = await inspectB2bCatalogCapabilities(admin, shop);
+      } catch {
+        b2bCatalogCapabilities = {
+          planDisplayName: null,
+          b2bCompaniesAccessible: false,
+          directCatalogsSupported: false,
+        };
+      }
+    }
+
     const workflowMeta = readWorkflowMeta(details.customData);
     const recentAuditLogs: AuditLogItem[] = [];
 
@@ -580,6 +629,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       isCompanyRegistration,
       paymentTermsOptions,
       b2bCompanySettings,
+      b2bCatalogAssignment,
+      b2bCatalogCapabilities,
       workflowMeta,
       recentAuditLogs,
     };
@@ -712,6 +763,52 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           errorKey: "grantSyncFailed" as const,
           error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
           workflowAction: "retryGrantSync",
+        };
+      }
+    }
+
+    if (intent === "retryCatalogSync") {
+      try {
+        if (!registrationIsCompanyForm(currentRegistration.customData)) {
+          return { success: false, error: "Catalog assignment is only available for company registrations." };
+        }
+        const customData = {
+          ...((currentRegistration.customData as Record<string, unknown>) || {}),
+        };
+        const locationId =
+          currentRegistration.shopifyCompanyLocationId ||
+          readB2bCompanyAdminSettings(customData).shopifyCompanyLocationId;
+        if (currentRegistration.status !== "approved" || !locationId) {
+          return {
+            success: false,
+            error: "Approve this company customer before retrying catalog synchronization.",
+          };
+        }
+        const result = await applyCatalogAssignment({
+          admin,
+          shop,
+          customData,
+          companyLocationId: locationId,
+          assignAddressFromRegistration: true,
+        });
+        await updateRegistrationDetails(id, shop, { customData });
+        return {
+          success: result.syncStatus === "synchronized" || result.syncStatus === "skipped",
+          notice:
+            result.syncStatus === "synchronized" || result.syncStatus === "skipped"
+              ? "Catalog synchronization completed."
+              : undefined,
+          error:
+            result.syncStatus === "synchronized" || result.syncStatus === "skipped"
+              ? undefined
+              : result.lastError || "Catalog synchronization failed.",
+          workflowAction: "retryCatalogSync",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: "retryCatalogSync",
         };
       }
     }
@@ -916,6 +1013,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const finalCustomDataToSave: Record<string, unknown> = freshAfterEngine?.customData
       ? { ...mergedCustomData, _approvefyV2Workflow: readWorkflowMeta(freshAfterEngine.customData) }
       : mergedCustomData;
+    if (freshAfterEngine?.customData) {
+      finalCustomDataToSave._approvefyCatalogAssignment = readCatalogAssignmentRecord(
+        freshAfterEngine.customData,
+      );
+    }
 
     const result = await updateRegistrationDetails(id, shop, {
       firstName: formData.get("firstName") as string,
@@ -932,6 +1034,38 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     });
 
     if (result.error) return { success: false, error: result.error };
+
+    if (isCompanyForm) {
+      if (formData.get("b2bCatalogUseAsDefault") === "true") {
+        const selection = resolveCatalogAssignmentSelection(finalCustomDataToSave, null);
+        await saveShopCatalogAssignmentDefault(shop, {
+          method: selection.method,
+          marketId: selection.marketId,
+          catalogId: selection.catalogId,
+        });
+      }
+      if (isAlreadyApproved) {
+        const locationId =
+          currentRegistration.shopifyCompanyLocationId ||
+          readB2bCompanyAdminSettings(finalCustomDataToSave).shopifyCompanyLocationId;
+        if (locationId) {
+          const catalogResult = await applyCatalogAssignment({
+            admin,
+            shop,
+            customData: finalCustomDataToSave,
+            companyLocationId: locationId,
+            assignAddressFromRegistration: true,
+          });
+          await updateRegistrationDetails(id, shop, { customData: finalCustomDataToSave });
+          if (catalogResult.syncStatus !== "synchronized" && catalogResult.syncStatus !== "skipped") {
+            return {
+              success: true,
+              notice: catalogResult.lastError || "Customer saved. Catalog synchronization needs attention.",
+            };
+          }
+        }
+      }
+    }
 
     // Legacy non-company emails only (company & engine-handled notifications are already dispatched post-commit!)
     if (newStatus === "denied" && !notificationHandledByEngine) {
@@ -1039,6 +1173,12 @@ export default function CustomerDetailPage() {
   const deleteFetcher = useFetcher();
   const activityFetcher = useFetcher<{ ok?: boolean; logs?: AuditLogItem[] }>();
   const paymentTermsFetcher = useFetcher<{ ok?: boolean; options?: { label: string; value: string }[] }>();
+  const catalogOptionsFetcher = useFetcher<{
+    ok?: boolean;
+    markets?: Array<{ id: string; name: string; catalogs?: Array<{ title: string }> }>;
+    catalogs?: Array<{ id: string; title: string }>;
+    error?: string | null;
+  }>();
   const isSaving = navigation.state === "submitting";
   const isWorkflowBusy = workflowFetcher.state !== "idle";
   const resendResult =
@@ -1252,6 +1392,14 @@ export default function CustomerDetailPage() {
     initialB2b?.taxSetting ?? "collect_unless_exemptions",
   );
   const [b2bTaxId, setB2bTaxId] = useState(initialB2b?.taxRegistrationId ?? "");
+  const initialCatalog =
+    !("errorKey" in data) && data.b2bCatalogAssignment ? data.b2bCatalogAssignment : null;
+  const [b2bCatalogMethod, setB2bCatalogMethod] = useState<CatalogAssignmentMethod>(
+    initialCatalog?.method ?? "none",
+  );
+  const [b2bCatalogMarketId, setB2bCatalogMarketId] = useState(initialCatalog?.marketId ?? "");
+  const [b2bCatalogId, setB2bCatalogId] = useState(initialCatalog?.catalogId ?? "");
+  const [b2bCatalogUseAsDefault, setB2bCatalogUseAsDefault] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const deleteModalRef = useRef<OverlayModalElement | null>(null);
   const [showRevokeConfirmModal, setShowRevokeConfirmModal] = useState(false);
@@ -1277,6 +1425,7 @@ export default function CustomerDetailPage() {
   useEffect(() => {
     if ("errorKey" in data || !data.isCompanyRegistration) return;
     paymentTermsFetcher.load("/app/api/payment-terms");
+    catalogOptionsFetcher.load("/app/api/b2b-catalog-options");
     // Payment terms templates are only required for company registrations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, ["errorKey" in data ? false : data.isCompanyRegistration]);
@@ -1348,6 +1497,11 @@ export default function CustomerDetailPage() {
       setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
       setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
     }
+    if (data.b2bCatalogAssignment) {
+      setB2bCatalogMethod(data.b2bCatalogAssignment.method);
+      setB2bCatalogMarketId(data.b2bCatalogAssignment.marketId);
+      setB2bCatalogId(data.b2bCatalogAssignment.catalogId);
+    }
   }, [data]);
 
   const hasUnsavedChanges = useMemo(() => {
@@ -1390,6 +1544,13 @@ export default function CustomerDetailPage() {
       if (b2bTaxSetting !== saved.taxSetting) return true;
       if (b2bTaxId !== saved.taxRegistrationId) return true;
     }
+    if (data.isCompanyRegistration && data.b2bCatalogAssignment) {
+      const savedCatalog = data.b2bCatalogAssignment;
+      if (b2bCatalogMethod !== savedCatalog.method) return true;
+      if (b2bCatalogMarketId !== savedCatalog.marketId) return true;
+      if (b2bCatalogId !== savedCatalog.catalogId) return true;
+      if (b2bCatalogUseAsDefault) return true;
+    }
 
     return false;
   }, [
@@ -1407,6 +1568,10 @@ export default function CustomerDetailPage() {
     b2bCheckoutToDraft,
     b2bTaxSetting,
     b2bTaxId,
+    b2bCatalogMethod,
+    b2bCatalogMarketId,
+    b2bCatalogId,
+    b2bCatalogUseAsDefault,
   ]);
 
   const handleDiscard = useCallback(() => {
@@ -1427,6 +1592,12 @@ export default function CustomerDetailPage() {
       setB2bCheckoutToDraft(data.b2bCompanySettings.checkoutToDraft);
       setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
       setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
+    }
+    if (data.b2bCatalogAssignment) {
+      setB2bCatalogMethod(data.b2bCatalogAssignment.method);
+      setB2bCatalogMarketId(data.b2bCatalogAssignment.marketId);
+      setB2bCatalogId(data.b2bCatalogAssignment.catalogId);
+      setB2bCatalogUseAsDefault(false);
     }
   }, [data]);
 
@@ -2807,6 +2978,55 @@ export default function CustomerDetailPage() {
                         <input type="hidden" name="b2bPaymentTermsTemplateId" value={b2bPaymentTerms} />
                       </s-stack>
                     </s-section>
+                    <B2bCatalogMarketSection
+                      language={adminUiLanguage}
+                      planDisplayName={data.b2bCatalogCapabilities?.planDisplayName ?? null}
+                      b2bAvailable={data.b2bCatalogCapabilities?.b2bCompaniesAccessible === true}
+                      directCatalogsSupported={
+                        data.b2bCatalogCapabilities?.directCatalogsSupported === true
+                      }
+                      method={b2bCatalogMethod}
+                      marketId={b2bCatalogMarketId}
+                      catalogId={b2bCatalogId}
+                      useAsDefault={b2bCatalogUseAsDefault}
+                      record={
+                        data.b2bCatalogAssignment ?? {
+                          method: b2bCatalogMethod,
+                          marketId: b2bCatalogMarketId,
+                          catalogId: b2bCatalogId,
+                          override: true,
+                          syncStatus: "not_configured",
+                          lastError: null,
+                          verifiedAt: null,
+                          inheritedCatalogTitles: [],
+                          addressWarning: null,
+                          volumePricingNote: null,
+                        }
+                      }
+                      markets={catalogOptionsFetcher.data?.markets ?? []}
+                      catalogs={catalogOptionsFetcher.data?.catalogs ?? []}
+                      optionsLoading={catalogOptionsFetcher.state !== "idle"}
+                      optionsError={
+                        catalogOptionsFetcher.data && catalogOptionsFetcher.data.ok === false
+                          ? catalogOptionsFetcher.data.error || null
+                          : null
+                      }
+                      canRetry={data.status === "approved"}
+                      retrying={
+                        isWorkflowBusy &&
+                        workflowFetcher.formData?.get("intent") === "retryCatalogSync"
+                      }
+                      onMethodChange={setB2bCatalogMethod}
+                      onMarketChange={setB2bCatalogMarketId}
+                      onCatalogChange={setB2bCatalogId}
+                      onUseAsDefaultChange={setB2bCatalogUseAsDefault}
+                      onRetry={() =>
+                        workflowFetcher.submit(
+                          { intent: "retryCatalogSync" },
+                          { method: "post" },
+                        )
+                      }
+                    />
                   </>
                 )}
               </s-stack>

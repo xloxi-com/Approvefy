@@ -36,6 +36,10 @@ import {
   type CheckoutProtectionMode,
   type CheckoutValidationRemoteSnapshot,
 } from "./checkout-validation-config";
+import {
+  parseShopCatalogAssignmentDefault,
+  type ShopCatalogAssignmentDefault,
+} from "./b2b-catalog-assignment";
 
 export type CustomerAccountsVersion = "classic" | "new" | "unknown";
 
@@ -55,6 +59,8 @@ export interface B2bAccessSettings {
   checkoutConfigRevision?: number;
   /** Separate verified remote Shopify Validation activation snapshot (never conflated with desired state). */
   checkoutValidationRemote?: CheckoutValidationRemoteSnapshot | null;
+  /** Shop-level default B2B catalog or market assignment for future company approvals. */
+  catalogAssignmentDefault?: ShopCatalogAssignmentDefault;
 }
 
 export const DEFAULT_B2B_ACCESS_SETTINGS: Readonly<B2bAccessSettings> = Object.freeze({
@@ -71,6 +77,7 @@ export const DEFAULT_B2B_ACCESS_SETTINGS: Readonly<B2bAccessSettings> = Object.f
   checkoutBlockedStrictB2bMessage: DEFAULT_CHECKOUT_MESSAGES.blockedStrictB2bMessage,
   checkoutConfigRevision: 0,
   checkoutValidationRemote: null,
+  catalogAssignmentDefault: { method: "none", marketId: "", catalogId: "" },
 });
 
 export interface StructuredCompanyIds {
@@ -233,6 +240,7 @@ export function parseB2bAccessSettings(raw: unknown): B2bAccessSettings {
         ? Math.max(0, Math.floor(obj.checkoutConfigRevision))
         : 0,
     checkoutValidationRemote: remoteRaw,
+    catalogAssignmentDefault: parseShopCatalogAssignmentDefault(obj.catalogAssignmentDefault),
   };
 }
 
@@ -331,6 +339,10 @@ export async function saveB2bAccessSettingsForShop(
       patch.checkoutValidationRemote !== undefined
         ? patch.checkoutValidationRemote
         : current.settings.checkoutValidationRemote ?? null,
+    catalogAssignmentDefault:
+      patch.catalogAssignmentDefault !== undefined
+        ? parseShopCatalogAssignmentDefault(patch.catalogAssignmentDefault)
+        : parseShopCatalogAssignmentDefault(current.settings.catalogAssignmentDefault),
   };
   const nextVersion: CustomerAccountsVersion =
     input.customerAccountsVersion ?? current.customerAccountsVersion;

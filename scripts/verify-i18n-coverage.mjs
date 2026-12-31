@@ -69,6 +69,7 @@ const ADMIN_GETTERS = [
   { file: "app/lib/home-admin-ui-i18n.ts", fn: "getHomeAdminUiStrings" },
   { file: "app/lib/customers-admin-ui-i18n.ts", fn: "getCustomersAdminUiStrings" },
   { file: "app/lib/customer-detail-admin-ui-i18n.ts", fn: "getCustomerDetailUiStrings" },
+  { file: "app/lib/b2b-catalog-ui-i18n.ts", fn: "getB2bCatalogUiStrings" },
   { file: "app/lib/customer-action-ui-i18n.ts", fn: "getCustomerActionUiStrings" },
   { file: "app/lib/form-config-ui-i18n.ts", fn: "getFormConfigUiStrings" },
   { file: "app/lib/email-customizer-ui-i18n.ts", fn: "getEmailCustomizerUiStrings" },

@@ -438,7 +438,10 @@ export async function inspectCheckoutValidationReadiness(
     missingScopes: scopes.missingScopes,
     activationStatus,
     lastVerifiedAt: nowFn().toISOString(),
-    lastError: remoteError,
+    lastError:
+      desiredMode === "off" && !unverifiedRemoteRule
+        ? null
+        : remoteError,
     ...(unverifiedRemoteRule ? { unverifiedRemoteRule: true } : {}),
   };
 

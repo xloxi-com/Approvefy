@@ -112,9 +112,12 @@ export async function loadPersistedCheckoutProtectionUi(
     scopes: {
       hasRequiredScopes: remote?.hasRequiredScopes === true,
       missingScopes:
-        remote?.hasRequiredScopes === true
+        normalizeCheckoutProtectionMode(settings.checkoutProtectionMode) === "off" &&
+        remote?.unverifiedRemoteRule !== true
           ? []
-          : remote?.missingScopes ?? ["read_validations", "write_validations"],
+          : remote?.hasRequiredScopes === true
+            ? []
+            : remote?.missingScopes ?? ["read_validations", "write_validations"],
     },
     verifiedLive: false,
     functionInfo: {

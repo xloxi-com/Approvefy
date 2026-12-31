@@ -74,6 +74,8 @@ import { sendRejectionEmail } from "./rejection-email.server";
 import { getShopNameAndEmail } from "./shop-meta.server";
 import { getRegistrationFormFieldsForRegistration } from "./form-config-labels.server";
 import { syncCompanyTaxInformationToShopify } from "./company-tax-information.server";
+import { applyCatalogAssignment } from "./b2b-catalog-assignment.server";
+import { writeCatalogAssignmentRecord } from "./b2b-catalog-assignment";
 import {
   publishVerifiedCheckoutApprovalGrant,
   revokeCheckoutApprovalGrantInShopify,
@@ -262,6 +264,14 @@ function isEmailTakenUserError(
 ): boolean {
   const text = (userErrors ?? []).map((e) => e.message ?? "").join(" ").toLowerCase();
   return text.includes("email") && (text.includes("already been taken") || text.includes("already in use"));
+}
+
+function writeCatalogFailure(customData: Record<string, unknown>, err: unknown): void {
+  writeCatalogAssignmentRecord(customData, {
+    syncStatus: "failed",
+    lastError: err instanceof Error ? err.message : "Catalog assignment failed.",
+    verifiedAt: null,
+  });
 }
 
 function cloneCustomData(raw: unknown): Record<string, unknown> {
@@ -2477,7 +2487,6 @@ export async function executeVerifiedCompanyApproval(
         try {
           if (typeof syncCompanyTaxInformationToShopify !== "function") return;
           const formFields = await loadApprovalFormFields();
-          if (formFields.length === 0) return;
           await syncCompanyTaxInformationToShopify(admin as never, {
             companyId: companySnapshot.id,
             companyLocationId: locationGid,
@@ -2523,6 +2532,22 @@ export async function executeVerifiedCompanyApproval(
       })(),
     ]);
     recordApprovalStep("location_settings_and_best_effort_sync");
+
+    // Catalog assignment runs after the company location exists and before checkout
+    // grant publish. Failure is recorded and retryable; it must never be reported as
+    // Synchronized, and it must not activate a still-pending customer by itself.
+    try {
+      await applyCatalogAssignment({
+        admin: admin as never,
+        shop,
+        customData,
+        companyLocationId: locationGid || "",
+        assignAddressFromRegistration: true,
+      });
+    } catch (catalogErr) {
+      writeCatalogFailure(customData, catalogErr);
+    }
+    await persistProgressFenced("catalog_assignment");
 
     // ─── Step 12 (Phase 07 COMMIT-BEFORE-GRANT): Durably commit approval prerequisites & grant outbox
     // in PostgreSQL FIRST — BEFORE publishing any active checkout grant to Shopify! ───
