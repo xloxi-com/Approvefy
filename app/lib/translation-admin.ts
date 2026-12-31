@@ -14,6 +14,10 @@ import {
   translationKeyAliases,
 } from "./translation-keys";
 import { resolveLanguagePack, type TranslationPacks } from "./translation-resolver";
+import {
+  applyDiscoveredSourcePresentation,
+  isCustomizedFieldSource,
+} from "./field-presentation";
 
 export type TranslationProgressStatus =
   | "translated"
@@ -79,14 +83,30 @@ export function inheritedTranslationValue(opts: {
   catalogEn: Record<string, string>;
   catalogByLang: Record<string, Record<string, string>>;
   sourceText?: string;
+  formId?: string | null;
 }): string {
-  const resolved = resolveLanguagePack({
-    formTranslations: opts.formTranslations,
-    lang: opts.lang,
-    sourceLang: opts.sourceLang,
-    catalogEn: opts.catalogEn,
-    catalogByLang: opts.catalogByLang,
-  });
+  const resolved = applyDiscoveredSourcePresentation(
+    resolveLanguagePack({
+      formTranslations: opts.formTranslations,
+      lang: opts.lang,
+      sourceLang: opts.sourceLang,
+      catalogEn: opts.catalogEn,
+      catalogByLang: opts.catalogByLang,
+      formId: opts.formId,
+    }),
+    opts.key ? { [opts.key]: opts.sourceText || "" } : {},
+    {
+      lang: opts.lang,
+      sourceLang: opts.sourceLang,
+      formId: opts.formId,
+      merchantPacks: opts.formTranslations,
+      catalogEn: opts.catalogEn,
+      catalogByLang: opts.catalogByLang,
+    },
+  );
+  if (Object.prototype.hasOwnProperty.call(resolved, opts.key) && typeof resolved[opts.key] === "string") {
+    return resolved[opts.key];
+  }
   return (
     readPackValue(resolved, opts.key) ||
     trimStr(opts.sourceText) ||
@@ -103,6 +123,8 @@ export function classifyTranslationKey(opts: {
   inheritedValue: string;
   sourceText: string;
   outdated?: boolean;
+  catalogEn?: Record<string, string>;
+  catalogByLang?: Record<string, Record<string, string>>;
 }): TranslationProgressStatus {
   const merchant =
     readPackValue(opts.merchantPack, opts.key) ||
@@ -126,6 +148,20 @@ export function classifyTranslationKey(opts: {
   if (!trimStr(opts.sourceText) && !trimStr(opts.inheritedValue)) {
     return "intentionally_empty";
   }
+  const identity = formScopedCatalogIdentity(opts.key) || opts.key;
+  if (
+    normalizeLangCode(opts.lang) !== normalizeLangCode(opts.sourceLang) &&
+    opts.catalogEn &&
+    isCustomizedFieldSource(
+      identity,
+      opts.sourceText,
+      opts.catalogEn,
+      opts.catalogByLang || {},
+      opts.sourceLang,
+    )
+  ) {
+    return "missing";
+  }
   if (trimStr(opts.inheritedValue)) return "inherited";
   return "missing";
 }
@@ -138,6 +174,8 @@ export function calculateTranslationProgress(opts: {
   inheritedPack: Record<string, string>;
   sourceByKey: Record<string, string>;
   outdatedKeys?: ReadonlySet<string> | readonly string[];
+  catalogEn?: Record<string, string>;
+  catalogByLang?: Record<string, Record<string, string>>;
 }): TranslationProgress {
   const outdated = opts.outdatedKeys
     ? opts.outdatedKeys instanceof Set
@@ -165,6 +203,8 @@ export function calculateTranslationProgress(opts: {
           : ""),
       sourceText: opts.sourceByKey[key] || "",
       outdated: outdated.has(key),
+      catalogEn: opts.catalogEn,
+      catalogByLang: opts.catalogByLang,
     });
     if (status === "translated") progress.translated += 1;
     else if (status === "needs_review") progress.needsReview += 1;

@@ -989,6 +989,8 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
   const dateParseDecl = jsSrc.match(/var DATE_PARSE_MAP = \{[\s\S]*?\n  \};/)[0];
   const renderFns = extractFunctions("extensions-src/registration-form/registration-form.js", [
     "escapeHtml",
+    "explicitTrans",
+    "normTransTypeKey",
     "lookupFieldTransSuffix",
     "translateLabel",
     "translateFieldHelpText",

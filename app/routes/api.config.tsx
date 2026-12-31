@@ -13,6 +13,7 @@ import {
     resolveEnabledStorefrontLocale,
 } from "../lib/locale-normalize";
 import { resolveLanguagePack } from "../lib/translation-resolver";
+import { applyFormFieldPresentationToPack } from "../lib/field-presentation";
 import { getGoogleFontName, normalizeThemeSettings } from "../lib/theme-settings";
 import { getAppearanceTemplateId } from "../lib/appearance-templates";
 import { resolveStorefrontAppearanceCss } from "../lib/storefront-appearance-css";
@@ -1034,6 +1035,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 catalogEn: DEFAULT_TRANSLATIONS_EN,
                 catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
                 formId: resolvedFormIdForTranslations,
+            });
+            translations = applyFormFieldPresentationToPack(translations, tierFilteredFields, {
+                lang: effectiveLocale,
+                sourceLang: shopDefaultForResolve,
+                formId: resolvedFormIdForTranslations,
+                merchantPacks: formTranslationsAll,
+                catalogEn: DEFAULT_TRANSLATIONS_EN,
+                catalogByLang: DEFAULT_TRANSLATIONS_BY_LANG,
             });
             translations = sanitizeStorefrontStatusTranslations(translations, effectiveLocale);
         }

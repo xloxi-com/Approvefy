@@ -1209,10 +1209,9 @@
     }
     return trimmed;
   }
-  function nonEmptyTrans(key) {
-    if (!backendTranslations || !key) return '';
-    var v = backendTranslations[key];
-    return v != null && String(v).trim() !== '' ? String(v).trim() : '';
+  function explicitTrans(key) {
+    if (!backendTranslations || !key || !Object.prototype.hasOwnProperty.call(backendTranslations, key)) return null;
+    return backendTranslations[key] == null ? '' : String(backendTranslations[key]);
   }
   function normTransTypeKey(ft) {
     var k = ft && String(ft).trim().toLowerCase().replace(/\s+/g, '_');
@@ -1223,14 +1222,14 @@
     var trimmed = String(label || '').trim();
     if (backendTranslations) {
       var typeKey = normTransTypeKey(fieldType);
-      var hit = nonEmptyTrans(translationKey && String(translationKey).trim()) ||
-        nonEmptyTrans(typeKey) ||
-        (typeKey === 'address2' ? nonEmptyTrans('address_line_2') : '') ||
-        nonEmptyTrans(LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label]);
-      if (hit) return hit;
+      var hit = explicitTrans(translationKey && String(translationKey).trim());
+      if (hit === null) hit = explicitTrans(typeKey);
+      if (hit === null && typeKey === 'address2') hit = explicitTrans('address_line_2');
+      if (hit === null && !fieldType) hit = explicitTrans(LABEL_TO_KEY[trimmed] || LABEL_TO_KEY[label]);
+      if (hit !== null) return hit;
     }
     var locLabels = FIELD_LABEL_BY_LOCALE[locale];
-    if (locLabels) {
+    if (locLabels && LABEL_TO_KEY[trimmed]) {
       var mapped = locLabels[trimmed] || locLabels[label];
       if (mapped) return mapped;
     }
@@ -1238,17 +1237,20 @@
   }
 
   function lookupFieldTransSuffix(field, suffix) {
-    if (!backendTranslations || !field) return '';
+    if (!backendTranslations || !field) return null;
     var tk = field.translationKey && String(field.translationKey).trim();
+    var keyed = tk ? explicitTrans(tk + suffix) : null;
+    if (keyed !== null) return keyed;
     var typeKey = normTransTypeKey(field.type);
-    return (tk && nonEmptyTrans(tk + suffix)) || (typeKey && nonEmptyTrans(typeKey + suffix)) || '';
+    return typeKey ? explicitTrans(typeKey + suffix) : null;
   }
 
   function translateFieldHelpText(field) {
     if (!field) return '';
     var help = field.helpText != null ? String(field.helpText).trim() : '';
     if (!help) return '';
-    return lookupFieldTransSuffix(field, '_help') || help;
+    var translatedHelp = lookupFieldTransSuffix(field, '_help');
+    return translatedHelp !== null ? translatedHelp : help;
   }
 
   function readOptionParts(opt, optionIndex) {
@@ -1265,14 +1267,18 @@
     var raw = parts.text;
     if (!backendTranslations) return raw;
     var tk = field && field.translationKey && String(field.translationKey).trim();
-    return (tk && parts.id && nonEmptyTrans(tk + '_opt_' + parts.id)) ||
-      (tk && parts.index != null && nonEmptyTrans(tk + '_option_' + parts.index)) ||
-      raw;
+    var byId = tk && parts.id ? explicitTrans(tk + '_opt_' + parts.id) : null;
+    if (byId !== null) return byId;
+    var byIndex = tk && parts.index != null ? explicitTrans(tk + '_option_' + parts.index) : null;
+    return byIndex !== null ? byIndex : raw;
   }
 
   function translateFieldPlaceholder(field, fallback) {
+    if (field && field.placeholderEmpty === true) return '';
+    var translatedPh = lookupFieldTransSuffix(field, '_placeholder');
+    if (translatedPh !== null) return translatedPh;
     var ph = field && field.placeholder != null ? String(field.placeholder).trim() : '';
-    return lookupFieldTransSuffix(field, '_placeholder') || ph || fallback || '';
+    return ph || fallback || '';
   }
   const shop = window.Shopify?.shop || (cfg.shop || '');
   var shopCountryCode = (cfg.shopCountryCode || 'US');
@@ -3041,7 +3047,7 @@
     var ctiCondAttr = ' data-field-key="' + escapeHtml(ctiKey) + '"' + (field.conditionalLogic && field.conditionalLogic.enabled === true && Array.isArray(field.conditionalLogic.rules) && field.conditionalLogic.rules.length > 0 ? ' data-approvefy-conditional="1"' : '');
     var html = '<div class="custom-form-field field-w-100 company-tax-information-block"' + ctiCondAttr + ' data-field-type="company_tax_information" data-field-index="' + index + '" data-cti-address-enabled="' + (cfg.address.enabled ? 'true' : 'false') + '" data-cti-country-source="' + escapeHtml(cfg.address.countrySource) + '" data-cti-show-company="' + (cfg.showCompany ? 'true' : 'false') + '">';
     if (field.helpText) {
-      html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field) || field.helpText) + '</p>';
+      html += '<p class="custom-help-text">' + escapeHtml(translateFieldHelpText(field)) + '</p>';
     }
 
     function ctiFieldBox(wCls, extraCls, lbl, name, fType, markerAttr, req, ph) {
@@ -3050,17 +3056,17 @@
         '<div class="custom-field-error" style="display:none;"></div></div>';
     }
     if (cfg.showCompany) {
-      var companyLabel = translateLabel('Company', null, 'company') || 'Company';
+      var companyLabel = translateLabel('Company', null, 'company') ?? 'Company';
       var companyPh = translateFieldPlaceholder({ type: 'company', placeholder: '' }, companyLabel) || companyLabel;
       html += ctiFieldBox('field-w-100', 'company-tax-company-field', companyLabel, 'company', 'company', 'data-cti-company', true, companyPh);
     }
 
     if (cfg.address.enabled) {
       html += '<div class="company-tax-address-fields form-fields-grid">' +
-        ctiFieldBox('field-w-100', '', translateLabel('Address', null, 'address') || 'Address Line 1', 'address', 'address', 'data-cti-address', true) +
-        ctiFieldBox('field-w-100', '', String((backendTranslations && backendTranslations.address_line_2) || 'Address Line 2'), 'address2', 'address2', 'data-cti-address', false) +
-        ctiFieldBox('field-w-50', '', translateLabel('City', null, 'city') || 'City', 'city', 'city', 'data-cti-address', true) +
-        ctiFieldBox('field-w-50', '', translateLabel('Zip / Postal Code', null, 'zip_code') || 'Postal Code', 'zipCode', 'zip_code', 'data-cti-address', true) +
+        ctiFieldBox('field-w-100', '', translateLabel('Address', null, 'address') ?? 'Address Line 1', 'address', 'address', 'data-cti-address', true) +
+        ctiFieldBox('field-w-100', '', explicitTrans('address_line_2') ?? 'Address Line 2', 'address2', 'address2', 'data-cti-address', false) +
+        ctiFieldBox('field-w-50', '', translateLabel('City', null, 'city') ?? 'City', 'city', 'city', 'data-cti-address', true) +
+        ctiFieldBox('field-w-50', '', translateLabel('Zip / Postal Code', null, 'zip_code') ?? 'Postal Code', 'zipCode', 'zip_code', 'data-cti-address', true) +
         '</div>';
     }
 
@@ -3119,6 +3125,9 @@
   }
 
   function resolveTextFieldPlaceholder(field, displayLabel) {
+    if (field && field.placeholderEmpty === true) return '';
+    var translatedPh = lookupFieldTransSuffix(field, '_placeholder');
+    if (translatedPh !== null) return translatedPh;
     return translateFieldPlaceholder(field, '') || getTextFormatPlaceholder(field.textFormat) || displayLabel;
   }
 
@@ -3664,7 +3673,7 @@
     if (String(field && field.type || '').toLowerCase() === 'company_tax_information') {
       return buildCompanyTaxInformationHTML(field, index);
     }
-    var displayLabel = translateLabel(field.label, field.translationKey, field.type) || field.label;
+    var displayLabel = translateLabel(field.label, field.translationKey, field.type) ?? (field.label || '');
     const inputType = getInputType(field.type);
     const name = getFieldName(field, index);
     const requiredAttr = field.required ? ' required' : '';
@@ -3686,7 +3695,7 @@
     function wrapField(bodyHtml, errHtml, starOverride) {
       var star = starOverride !== undefined ? starOverride : requiredStar;
       var err = errHtml !== undefined ? errHtml : '<div class="custom-field-error" style="display:none;"></div>';
-      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '><label>' + escapeHtml(displayLabel) + star + '</label>' + helpHtml + bodyHtml + err + '</div>';
+      return '<div class="custom-form-field ' + widthClass + '"' + condAttr + '><label>' + (displayLabel ? escapeHtml(displayLabel) : '<span class="ap-sr-only">' + escapeHtml(field.label || field.type || '') + '</span>') + star + '</label>' + helpHtml + bodyHtml + err + '</div>';
     }
 
     // File upload field (uses drag & drop zone + hidden JS data map)
@@ -7458,7 +7467,8 @@
         if (!tk && f.id) {
           tk = 'custom_field_cti' + String(f.id).replace(/[^a-z0-9]/gi, '').slice(0, 16);
         }
-        var label = translateLabel(rawLabel, tk, null) || rawLabel;
+        var label = translateLabel(rawLabel, tk, null);
+        if (label == null || (label === '' && explicitTrans(tk) === null)) label = rawLabel;
         var key = String(f.key || '').trim();
         var name = getCompanyTaxSubmitName(key, selected);
         var required = f.required === true;
@@ -7468,7 +7478,7 @@
         );
         var help = '';
         if (f.helpText) {
-          help = translateFieldHelpText({ translationKey: tk, type: f.type, helpText: f.helpText }) || String(f.helpText || '');
+          help = translateFieldHelpText({ translationKey: tk, type: f.type, helpText: f.helpText });
         }
         var inputType = f.type === 'number' ? 'number' : 'text';
         var textFormat = f.type === 'number' ? 'numbers' : String(f.textFormat || 'text');
@@ -8224,10 +8234,6 @@
     if (window.__APPROVEFY_REGISTRATION_FORM_ENABLED === false) return false;
     if (window.__approvefyRegistrationAssetsEnabled === false) return false;
     return hasApprovefyMountOrRegisterPage();
-  }
-
-  function approvefyIsAccountRegisterPath() {
-    return String(window.location.pathname || '').toLowerCase().indexOf('/account/register') !== -1;
   }
 
   function disposeApprovefyInstance(inst) {

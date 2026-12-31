@@ -113,6 +113,13 @@ export const PRIVATE_FORM_PROPS = [
   "__approvefyPendingLocaleFieldRestore",
   "__approvefyPreserveResolvedUi",
   "__approvefyRegistrationFormMounted",
+  "__approvefyPhoneCountryListGlobalsBound",
+  "__approvefySelectDropdownGlobalsBound",
+  "__approvefyCountryDropdownGlobalsBound",
+  "__approvefyShopifyFirstSignInContinueUrl",
+  "__registrationFormSteps",
+  "__registrationFormType",
+  "__approvefyRuntimeInstance",
 ];
 
 export async function buildAsset({ src, target }) {

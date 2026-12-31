@@ -8,6 +8,7 @@ import { sanitizeConditionalLogic, type ConditionalLogic } from "./conditional-l
 import { publicValidationForSnapshot, type FieldValidationConfig } from "./field-validation";
 import { isPasswordFieldVisible } from "./legacy-password-workflow";
 import { resolveLanguagePack } from "./translation-resolver";
+import { applyFormFieldPresentationToPack } from "./field-presentation";
 import { applyTranslationKeyAliases, formScopedTranslationKey } from "./translation-keys";
 import { readPersistedFormOptions } from "./translation-option-identity";
 
@@ -316,7 +317,7 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
   // Never publish password field values; markup may still indicate type for enhancement.
   const field: PublicStorefrontField = {
     type,
-    label: str(o.label, 200) || type,
+    label: typeof o.label === "string" ? str(o.label, 200) : type,
   };
   if (Object.prototype.hasOwnProperty.call(o, "placeholder") && typeof o.placeholder === "string") {
     const placeholder = str(o.placeholder, 200);
@@ -399,8 +400,12 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
             label: cf.label,
             type: cf.type,
             required: cf.required,
-            ...(cf.placeholder ? { placeholder: cf.placeholder } : {}),
-            ...(cf.helpText ? { helpText: cf.helpText } : {}),
+            ...(typeof cf.placeholder === "string"
+              ? cf.placeholder
+                ? { placeholder: cf.placeholder }
+                : { placeholderEmpty: true }
+              : {}),
+            ...(typeof cf.helpText === "string" ? { helpText: cf.helpText } : {}),
             ...(cf.textFormat ? { textFormat: cf.textFormat } : {}),
             ...(cf.translationKey && !SECRET_KEY_RE.test(cf.translationKey)
               ? { translationKey: cf.translationKey }
@@ -537,15 +542,26 @@ export function buildPublicStorefrontFormSnapshot(
 
   let translations: Record<string, Record<string, string>> = {};
   for (const lang of uniqLangs) {
-    translations[lang] = pickPublicTranslations(
-      lang,
-      formTranslations,
-      catalogEn,
-      catalogByLang,
-      defaultLanguage,
-      fieldKeys,
-      input.formId,
-      input.formType,
+    translations[lang] = applyFormFieldPresentationToPack(
+      pickPublicTranslations(
+        lang,
+        formTranslations,
+        catalogEn,
+        catalogByLang,
+        defaultLanguage,
+        fieldKeys,
+        input.formId,
+        input.formType,
+      ),
+      fields,
+      {
+        lang,
+        sourceLang: defaultLanguage,
+        formId: input.formId,
+        merchantPacks: formTranslations,
+        catalogEn,
+        catalogByLang,
+      },
     );
   }
 

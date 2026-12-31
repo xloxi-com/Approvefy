@@ -13,6 +13,7 @@ import {
   isTranslationOutdated,
 } from "../lib/translation-admin";
 import { resolveLanguagePack } from "../lib/translation-resolver";
+import { applyDiscoveredSourcePresentation } from "../lib/field-presentation";
 import { formScopedCatalogIdentity, readPackValue } from "../lib/translation-keys";
 import { normalizeLangCode } from "../lib/languages";
 import { getTranslationPanelUiStrings } from "../lib/translation-panel-i18n";
@@ -111,24 +112,43 @@ export function LanguageTranslationsPanel({
   const targetLang = normalizeLangCode(selectedLangTab) || "en";
   const merchantPack = translations[targetLang] || {};
 
-  const inheritedPack = useMemo(
-    () =>
-      resolveLanguagePack({
-        formTranslations: translations,
-        lang: targetLang,
-        sourceLang,
-        catalogEn: defaultTranslationsEn,
-        catalogByLang: defaultTranslationsByLang,
-        formId: selectedFormId,
-      }),
-    [translations, targetLang, sourceLang, defaultTranslationsEn, defaultTranslationsByLang, selectedFormId],
-  );
-
   const sourceByKey = useMemo(() => {
     const map: Record<string, string> = {};
     for (const e of entries) map[e.key] = e.sourceText;
     return map;
   }, [entries]);
+
+  const inheritedPack = useMemo(
+    () =>
+      applyDiscoveredSourcePresentation(
+        resolveLanguagePack({
+          formTranslations: translations,
+          lang: targetLang,
+          sourceLang,
+          catalogEn: defaultTranslationsEn,
+          catalogByLang: defaultTranslationsByLang,
+          formId: selectedFormId,
+        }),
+        sourceByKey,
+        {
+          lang: targetLang,
+          sourceLang,
+          formId: selectedFormId,
+          merchantPacks: translations,
+          catalogEn: defaultTranslationsEn,
+          catalogByLang: defaultTranslationsByLang,
+        },
+      ),
+    [
+      translations,
+      targetLang,
+      sourceLang,
+      defaultTranslationsEn,
+      defaultTranslationsByLang,
+      selectedFormId,
+      sourceByKey,
+    ],
+  );
 
   const outdatedKeys = useMemo(() => {
     const set = new Set<string>();
@@ -170,11 +190,13 @@ export function LanguageTranslationsPanel({
             "",
           sourceText: e.sourceText,
           outdated: outdatedKeys.has(e.key),
+          catalogEn: defaultTranslationsEn,
+          catalogByLang: defaultTranslationsByLang,
         }),
       );
     }
     return map;
-  }, [entries, targetLang, sourceLang, merchantPack, inheritedPack, outdatedKeys]);
+  }, [entries, targetLang, sourceLang, merchantPack, inheritedPack, outdatedKeys, defaultTranslationsEn, defaultTranslationsByLang]);
 
   const filteredEntries = useMemo(() => {
     const raw = translationSearch.trim().toLowerCase();
@@ -204,8 +226,10 @@ export function LanguageTranslationsPanel({
         inheritedPack,
         sourceByKey,
         outdatedKeys,
+        catalogEn: defaultTranslationsEn,
+        catalogByLang: defaultTranslationsByLang,
       }),
-    [entries, targetLang, sourceLang, merchantPack, inheritedPack, sourceByKey, outdatedKeys],
+    [entries, targetLang, sourceLang, merchantPack, inheritedPack, sourceByKey, outdatedKeys, defaultTranslationsEn, defaultTranslationsByLang],
   );
 
   const visibleSections = sections
@@ -260,6 +284,7 @@ export function LanguageTranslationsPanel({
       catalogEn: defaultTranslationsEn,
       catalogByLang: defaultTranslationsByLang,
       sourceText,
+      formId: selectedFormId,
     });
     const status = statusByKey.get(key) || "missing";
     return (

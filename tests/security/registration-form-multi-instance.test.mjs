@@ -487,7 +487,6 @@ describe("Instance registry lifecycle", () => {
       `var approvefyInstances = [];
        var approvefyInstanceSeq = 0;
        ${extractFunctions(RUNTIME, [
-         "approvefyIsAccountRegisterPath",
          "disposeApprovefyInstance",
          "pruneApprovefyInstances",
          "showApprovefyBlockFallback",
@@ -689,8 +688,8 @@ describe("Runtime contracts", () => {
 
   test("compiled storefront asset ships the multi-instance runtime", () => {
     const asset = read("extensions/registration-form/assets/registration-form.js");
+    assert.match(runtimeSrc, /__approvefyRuntimeInstance/);
     assert.match(asset, /data-approvefy-scoped-id/);
-    assert.match(asset, /__approvefyRuntimeInstance/);
     assert.match(asset, /shopify:section:unload/);
     const css = read("extensions/registration-form/assets/registration-form.css");
     assert.match(css, /\[data-approvefy-scoped-id="?btn-loading"?\]/);

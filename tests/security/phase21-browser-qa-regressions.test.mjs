@@ -1319,7 +1319,7 @@ describe("BUG 1 — Conditional Visibility & Required Checkbox Validation Pipeli
         "resolveCondOptionValue",
         "normalizeCondCompareValue",
         "evaluateCondRule",
-        "nonEmptyTrans",
+        "explicitTrans",
         "translateFieldOption",
       ],
     );

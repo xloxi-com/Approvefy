@@ -33,6 +33,7 @@ export type LivePreviewFormField = {
   required?: boolean;
   helpText?: string;
   placeholder?: string;
+  placeholderEmpty?: boolean;
   width?: "30" | "50" | "100";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
@@ -449,7 +450,10 @@ function PreviewCtiDynamicField({
   theme: LivePreviewTheme;
 }) {
   const label = field.label || "Field";
-  const ph = field.placeholder?.trim() || label;
+  const ph =
+    field.placeholder === ""
+      ? ""
+      : field.placeholder?.trim() || label;
   return (
     <div className="custom-form-field field-w-100" data-cti-field="true">
       <FieldLabel label={label} required={field.required} theme={theme} />
@@ -657,12 +661,13 @@ function getInputType(fieldType: string) {
 }
 
 function getPreviewTextPlaceholder(field: LivePreviewFormField) {
+  if (field.placeholderEmpty === true || field.placeholder === "") return "";
   if (field.placeholder?.trim()) return field.placeholder.trim();
   const formatPh = getTextFormatPlaceholder(field.textFormat ?? "text");
   const type = (field.type || "").toLowerCase();
   if (formatPh && (type === "text" || type === "textarea")) return formatPh;
   if (type === "address" || type === "address1") return "Enter Address";
-  return `Enter ${field.label}`;
+  return field.label ? `Enter ${field.label}` : "";
 }
 
 export function FormBuilderLivePreviewField({
@@ -758,7 +763,11 @@ export function FormBuilderLivePreviewField({
           shopCountryCode={shopCountryCode}
           phoneDialByCode={phoneDialByCode}
           phoneFlagCdn={phoneFlagCdn}
-          placeholder={field.placeholder || "Phone number"}
+          placeholder={
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder || "Phone number"
+          }
           phoneWrapperStyle={theme.phoneWrapperStyle}
           phoneInputStyle={theme.phoneInputStyle}
           countryOptions={countryOptions}
@@ -857,16 +866,22 @@ export function FormBuilderLivePreviewField({
         <input
           type="password"
           autoComplete="new-password"
-          placeholder={field.placeholder || `Enter ${field.label}`}
+          placeholder={
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder || `Enter ${field.label}`
+          }
           style={theme.inputStyle}
         />
       ) : type === "date" && field.dateFormat ? (
         <input
           type="text"
           placeholder={
-            field.placeholder ||
-            dateFormatPlaceholders[field.dateFormat] ||
-            "YYYY-MM-DD"
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder ||
+                dateFormatPlaceholders[field.dateFormat] ||
+                "YYYY-MM-DD"
           }
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
