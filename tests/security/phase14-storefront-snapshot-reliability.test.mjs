@@ -136,11 +136,12 @@ test("env example lists core companies/markets scopes and optional validation sc
   assert.equal(envRequestsCheckoutValidationScopes("read_customers,write_customers"), false);
 });
 
-test("production toml omits validation scopes; staging declares them", () => {
+test("production toml declares validation scopes as optional; staging requires them", () => {
   const prod = read("shopify.app.toml");
   const staging = read("shopify.app.staging-dev.toml");
-  assert.doesNotMatch(prod, /read_validations/);
-  assert.doesNotMatch(prod, /write_validations/);
+  // Validation scopes are on-demand only in production.
+  assert.doesNotMatch(prod.match(/^scopes = .*$/m)[0], /_validations/);
+  assert.match(prod, /^optional_scopes = \[.*"write_validations".*\]/m);
   assert.match(staging, /read_validations/);
   assert.match(staging, /write_validations/);
 });

@@ -43,6 +43,8 @@ api_version = "2026-10"
 # verification. Production shopify.app.toml stays unchanged until owner-authorized
 # expansion. Collection remains fail-closed until a shop actually grants this scope.
 scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations"
+# Requested only when managing the customer account menu link.
+optional_scopes = ["write_online_store_navigation"]
 
 [auth]
 redirect_urls = [

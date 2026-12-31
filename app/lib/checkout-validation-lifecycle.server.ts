@@ -24,13 +24,17 @@ import {
   CHECKOUT_VALIDATION_METAFIELD_NAMESPACE,
   REQUIRED_VALIDATION_SCOPES,
   buildCheckoutValidationConfigPayload,
+  evaluateNativeValidationCompatibility,
   normalizeApprovedTagsList,
   normalizeCheckoutProtectionMode,
   parseCheckoutValidationConfigPayload,
   type CheckoutProtectionMode,
   type CheckoutValidationActivationStatus,
   type CheckoutValidationRemoteSnapshot,
+  type NativeValidationCompatibility,
+  type ShopifyFunctionDistribution,
 } from "./checkout-validation-config";
+import { findMissingScopes, isScopeAccessDeniedError } from "./optional-feature-scopes";
 import {
   getB2bAccessSettingsForShop,
   normalizeTenantShop,
@@ -84,6 +88,8 @@ export interface CheckoutValidationReadinessReport {
     granted: string[];
     hasRequiredScopes: boolean;
     missingScopes: string[];
+    /** True when Shopify could not report the granted scopes. */
+    checkFailed?: boolean;
   };
   functionInfo: {
     installed: boolean;
@@ -99,8 +105,17 @@ export interface CheckoutValidationReadinessReport {
     legacyTagBlockers: string[];
     strictB2bBlockers: string[];
     functionAvailabilityNote: string;
+    /** Compatibility with the merchant's Shopify plan. */
+    nativeValidationCompatibility?: NativeValidationCompatibility;
+    /** Whether each mode would work once permissions are granted. */
+    legacyTagAvailableWithScopes?: boolean;
+    strictB2bAvailableWithScopes?: boolean;
+    strictB2bCapabilityBlockers?: string[];
   };
 }
+
+/** Matches AppDistribution.AppStore in app/shopify.server.ts. */
+const FUNCTION_DISTRIBUTION: ShopifyFunctionDistribution = "public";
 
 async function runGraphql<T>(
   admin: LifecycleAdminGraphQL,
@@ -144,8 +159,7 @@ async function fetchGrantedScopes(
     const granted = (json.data?.currentAppInstallation?.accessScopes ?? [])
       .map((s) => (s?.handle || "").trim().toLowerCase())
       .filter(Boolean);
-    const grantedSet = new Set(granted);
-    const missingScopes = REQUIRED_VALIDATION_SCOPES.filter((s) => !grantedSet.has(s));
+    const missingScopes = findMissingScopes(granted, REQUIRED_VALIDATION_SCOPES);
     return {
       granted,
       missingScopes: [...missingScopes],
@@ -285,21 +299,26 @@ function deriveActivationStatus(input: {
   remoteConfigRevision: number | null;
   duplicateCount: number;
   lastError: string | null;
+  scopeCheckFailed?: boolean;
+  unverifiedRemoteRule?: boolean;
 }): CheckoutValidationActivationStatus {
   if (!input.hasRequiredScopes) {
-    return "missing_permission";
+    // Permissions only matter once the merchant uses protection.
+    if (input.desiredMode === "off" && !input.unverifiedRemoteRule) return "not_configured";
+    return input.scopeCheckFailed ? "activation_failed" : "missing_permission";
+  }
+  if (input.desiredMode === "off") {
+    if (input.unverifiedRemoteRule) return "activation_failed";
+    if (!input.primaryValidation || !input.primaryValidation.enabled) {
+      return "not_configured";
+    }
+    return "configuration_mismatch";
   }
   if (input.desiredMode === "strict_b2b" && !input.strictB2bSupported) {
     return "unsupported_merchant_config";
   }
   if (!input.functionInstalled) {
-    return input.desiredMode === "off" ? "not_configured" : "unsupported_merchant_config";
-  }
-  if (input.desiredMode === "off") {
-    if (!input.primaryValidation || !input.primaryValidation.enabled) {
-      return "not_configured";
-    }
-    return "configuration_mismatch";
+    return input.lastError ? "activation_failed" : "unsupported_merchant_config";
   }
   if (input.lastError) {
     return "activation_failed";
@@ -349,9 +368,26 @@ export async function inspectCheckoutValidationReadiness(
   // when validation scopes are missing so Admin does not falsely report it undeployed.
   const fnRes = await findApprovefyValidationFunction(admin);
 
-  const validationsRes = scopes.hasRequiredScopes
+  let validationsRes: { nodes: ShopifyValidationNode[]; error?: string } = scopes.hasRequiredScopes
     ? await listApprovefyValidations(admin, fnRes.fn?.id ?? null)
     : { nodes: [], error: undefined };
+  // Permission revoked between the scope lookup and the validations query.
+  if (validationsRes.error && isScopeAccessDeniedError(validationsRes.error)) {
+    scopes.granted = scopes.granted.filter(
+      (s) => !(REQUIRED_VALIDATION_SCOPES as readonly string[]).includes(s),
+    );
+    scopes.missingScopes = [...REQUIRED_VALIDATION_SCOPES];
+    scopes.hasRequiredScopes = false;
+    validationsRes = { nodes: [] };
+  }
+
+  // Keep track of a rule that was on when Shopify can no longer be read.
+  const previous = settings.checkoutValidationRemote;
+  const remoteUnreadable = !scopes.hasRequiredScopes || Boolean(validationsRes.error);
+  const unverifiedRemoteRule =
+    remoteUnreadable &&
+    Boolean(previous?.shopifyValidationId) &&
+    (previous?.remoteEnabled === true || previous?.unverifiedRemoteRule === true);
 
   const primaryValidation =
     validationsRes.nodes.find((v) => v.enabled) ?? validationsRes.nodes[0] ?? null;
@@ -383,10 +419,13 @@ export async function inspectCheckoutValidationReadiness(
     remoteConfigRevision: parsedRemote.ok ? parsedRemote.payload.configRevision : null,
     duplicateCount: enabledDuplicateCount,
     lastError: remoteError,
+    scopeCheckFailed: Boolean(scopes.error),
+    unverifiedRemoteRule,
   });
 
   const remote: CheckoutValidationRemoteSnapshot = {
-    shopifyValidationId: primaryValidation?.id ?? null,
+    shopifyValidationId:
+      primaryValidation?.id ?? (unverifiedRemoteRule ? previous?.shopifyValidationId ?? null : null),
     functionId: fnRes.fn?.id ?? null,
     functionInstalled: Boolean(fnRes.fn?.id),
     duplicateValidationIds,
@@ -400,6 +439,7 @@ export async function inspectCheckoutValidationReadiness(
     activationStatus,
     lastVerifiedAt: nowFn().toISOString(),
     lastError: remoteError,
+    ...(unverifiedRemoteRule ? { unverifiedRemoteRule: true } : {}),
   };
 
   if (options.persistSnapshot) {
@@ -414,21 +454,37 @@ export async function inspectCheckoutValidationReadiness(
     );
   }
 
-  const legacyTagBlockers: string[] = [];
-  if (!scopes.hasRequiredScopes) {
-    legacyTagBlockers.push(
-      `Missing Shopify scopes: ${scopes.missingScopes.join(", ")}. Re-authorize the app to grant validation permissions.`,
+  const nativeValidationCompatibility = evaluateNativeValidationCompatibility({
+    distribution: FUNCTION_DISTRIBUTION,
+    shopifyPlus: capabilities.shopifyPlus,
+    planDisplayName: capabilities.planDisplayName,
+  });
+
+  const capabilityBlockers: string[] = [];
+  if (nativeValidationCompatibility === "requires_shopify_plus") {
+    capabilityBlockers.push(
+      "This app's checkout validation requires a Shopify Plus plan.",
     );
   }
   if (!fnRes.fn?.id) {
-    legacyTagBlockers.push(
-      "Approvefy Checkout Validation Function extension is not yet deployed/installed on this app version.",
+    capabilityBlockers.push(
+      fnRes.error
+        ? "Could not check the Approvefy Checkout Validation Function on Shopify. Refresh and try again."
+        : "Approvefy Checkout Validation Function extension is not yet deployed/installed on this app version.",
     );
   }
 
-  const strictB2bBlockers = [...legacyTagBlockers];
+  const scopeBlockers: string[] = [];
+  if (!scopes.hasRequiredScopes) {
+    scopeBlockers.push(
+      `Missing Shopify scopes: ${scopes.missingScopes.join(", ")}. Grant validation permissions to use checkout protection.`,
+    );
+  }
+  const legacyTagBlockers = [...scopeBlockers, ...capabilityBlockers];
+
+  const strictB2bBlockers = [...capabilityBlockers];
   if (!capabilities.shopifyPlus) {
-    strictB2bBlockers.push("Native Shopify B2B Companies requires a Shopify Plus plan.");
+    strictB2bBlockers.push("Strict B2B Mode requires a Shopify Plus plan.");
   }
   if (!capabilities.b2bCompaniesAccessible) {
     strictB2bBlockers.push("Shopify B2B Companies API access is unavailable on this store.");
@@ -447,6 +503,7 @@ export async function inspectCheckoutValidationReadiness(
       granted: scopes.granted,
       hasRequiredScopes: scopes.hasRequiredScopes,
       missingScopes: scopes.missingScopes,
+      checkFailed: Boolean(scopes.error),
     },
     functionInfo: {
       installed: Boolean(fnRes.fn?.id),
@@ -457,11 +514,15 @@ export async function inspectCheckoutValidationReadiness(
     remote,
     eligibility: {
       legacyTagSupported: legacyTagBlockers.length === 0,
-      strictB2bSupported: strictB2bBlockers.length === 0,
+      strictB2bSupported: scopeBlockers.length === 0 && strictB2bBlockers.length === 0,
       legacyTagBlockers,
-      strictB2bBlockers,
+      strictB2bBlockers: [...scopeBlockers, ...strictB2bBlockers],
       functionAvailabilityNote:
-        "Tag protection works on all plans. Strict B2B needs Shopify Plus and New Customer Accounts.",
+        "Tag protection works on all Shopify plans. Strict B2B needs a Shopify Plus plan and New Customer Accounts.",
+      nativeValidationCompatibility,
+      legacyTagAvailableWithScopes: capabilityBlockers.length === 0,
+      strictB2bAvailableWithScopes: strictB2bBlockers.length === 0,
+      strictB2bCapabilityBlockers: strictB2bBlockers,
     },
   };
 }
@@ -521,6 +582,33 @@ export async function syncCheckoutValidationConfiguration(
     };
   }
 
+  // A failed lookup is not a missing permission.
+  if (desiredMode !== "off" && readiness.scopes.checkFailed) {
+    return {
+      ok: false,
+      activationStatus: "activation_failed",
+      desiredSettings: readiness.desiredSettings,
+      remote: readiness.remote,
+      error: "Could not check Shopify permissions. Refresh and try again.",
+      errorCode: "SCOPE_CHECK_FAILED",
+    };
+  }
+
+  // Never report Off while a previously active rule may still run on Shopify.
+  if (desiredMode === "off" && readiness.remote.unverifiedRemoteRule) {
+    const needsPermission = !readiness.scopes.hasRequiredScopes && !readiness.scopes.checkFailed;
+    return {
+      ok: false,
+      activationStatus: readiness.remote.activationStatus,
+      desiredSettings: readiness.desiredSettings,
+      remote: readiness.remote,
+      error: needsPermission
+        ? `Grant Shopify permissions (${readiness.scopes.missingScopes.join(", ")}) to turn off the existing checkout rule.`
+        : "Could not reach the existing checkout rule on Shopify. Refresh and try again.",
+      errorCode: needsPermission ? "MISSING_VALIDATION_SCOPES" : "REMOTE_STATE_UNVERIFIED",
+    };
+  }
+
   // Permission check before mutating Shopify
   if (desiredMode !== "off" && !readiness.scopes.hasRequiredScopes) {
     const failedRemote: CheckoutValidationRemoteSnapshot = {
@@ -528,11 +616,15 @@ export async function syncCheckoutValidationConfiguration(
       activationStatus: "missing_permission",
       lastError: `Missing required Shopify scopes: ${readiness.scopes.missingScopes.join(", ")}.`,
     };
-    const saved = await saveB2bAccessSettingsForShop(
-      normalizedShop,
-      { b2bAccessSettings: { checkoutValidationRemote: failedRemote } },
-      db,
-    );
+    // A refused first attempt leaves a store with protection off untouched.
+    const saved =
+      normalizeCheckoutProtectionMode(readiness.desiredSettings.checkoutProtectionMode) === "off"
+        ? { settings: readiness.desiredSettings }
+        : await saveB2bAccessSettingsForShop(
+            normalizedShop,
+            { b2bAccessSettings: { checkoutValidationRemote: failedRemote } },
+            db,
+          );
     return {
       ok: false,
       activationStatus: "missing_permission",
@@ -740,7 +832,7 @@ export async function syncCheckoutValidationConfiguration(
       if (topErr) throw new Error(topErr);
       const userErrors = updateJson.data?.validationUpdate?.userErrors ?? [];
       if (userErrors.length > 0) {
-        throw new Error(userErrors.map((e) => e.message).filter(Boolean).join("; "));
+        throw validationUserError(userErrors);
       }
     } else if (enableRemote) {
       const createJson = await runGraphql<{
@@ -789,7 +881,7 @@ export async function syncCheckoutValidationConfiguration(
       if (topErr) throw new Error(topErr);
       const userErrors = createJson.data?.validationCreate?.userErrors ?? [];
       if (userErrors.length > 0) {
-        throw new Error(userErrors.map((e) => e.message).filter(Boolean).join("; "));
+        throw validationUserError(userErrors);
       }
     }
 
@@ -844,9 +936,15 @@ export async function syncCheckoutValidationConfiguration(
   } catch (err) {
     const safeErr = sanitizeDiagnosticMessage(err instanceof Error ? err.message : String(err));
     const isTimeout = /timeout|timed out|etimedout|network|503|429/i.test(safeErr);
+    const planIneligible = err instanceof Error && err.name === PLAN_INELIGIBLE_ERROR;
+    const accessDenied = !isTimeout && isScopeAccessDeniedError(safeErr);
     const failStatus: CheckoutValidationActivationStatus = isTimeout
       ? "pending_activation"
-      : "activation_failed";
+      : planIneligible
+        ? "unsupported_merchant_config"
+        : accessDenied
+          ? "missing_permission"
+          : "activation_failed";
 
     const failedRemote: CheckoutValidationRemoteSnapshot = {
       ...readiness.remote,
@@ -865,9 +963,26 @@ export async function syncCheckoutValidationConfiguration(
       desiredSettings: saved.settings,
       remote: failedRemote,
       error: safeErr,
-      errorCode: isTimeout ? "SHOPIFY_MUTATION_TIMEOUT" : "VALIDATION_SYNC_FAILED",
+      errorCode: isTimeout
+        ? "SHOPIFY_MUTATION_TIMEOUT"
+        : planIneligible
+          ? "SHOPIFY_PLAN_NOT_ELIGIBLE"
+          : accessDenied
+            ? "MISSING_VALIDATION_SCOPES"
+            : "VALIDATION_SYNC_FAILED",
     };
   }
+}
+
+const PLAN_INELIGIBLE_ERROR = "ShopifyPlanNotEligible";
+
+function validationUserError(userErrors: Array<{ message?: string; code?: string }>): Error {
+  const err = new Error(userErrors.map((e) => e.message).filter(Boolean).join("; "));
+  // https://shopify.dev/docs/api/admin-graphql/latest/enums/ValidationUserErrorCode
+  if (userErrors.some((e) => e.code === "CUSTOM_APP_FUNCTION_NOT_ELIGIBLE")) {
+    err.name = PLAN_INELIGIBLE_ERROR;
+  }
+  return err;
 }
 
 /**

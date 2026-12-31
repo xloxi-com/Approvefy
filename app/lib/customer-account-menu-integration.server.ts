@@ -1,20 +1,23 @@
 /**
  * Admin GraphQL helpers for native Shopify customer-account menu Register link.
- * Requires optional scopes read/write_online_store_navigation — never auto-added.
+ * Requires optional scopes read/write_online_store_navigation, granted on demand.
  */
 import {
   DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE,
   OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
   appendRegisterLinkIfMissing,
+  customerAccountsSupportMenu,
   isUsableCustomerAccountMenuHandle,
   menuItemsFingerprint,
   normalizeMenuHandle,
   normalizeStorefrontPath,
+  pathsMatchRegistration,
   removeRegisterLinksFromItems,
   type CustomerAccountMenuIntegrationStatusCode,
   type MenuItemSnapshot,
   type MenuItemUpdatePayload,
 } from "./customer-account-menu-integration";
+import { findMissingScopes, isScopeAccessDeniedError } from "./optional-feature-scopes";
 import { REGISTRATION_PAGE_PATH } from "./registration-page.constants";
 import { findRegistrationPage } from "./registration-page.server";
 
@@ -49,12 +52,16 @@ export type CustomerAccountMenuIntegrationInspection = {
   registrationPagePublished: boolean;
   message: string | null;
   manualSetupSteps: string[];
+  customerAccountsVersion?: string;
+  /** Live granted scopes; stays on the server. */
+  grantedScopes?: string[];
   error?: string;
 };
 
 export type AddRegisterToMenuResult = {
   ok: boolean;
   status:
+    | "unsupported_accounts"
     | "added"
     | "already_present"
     | "removed"
@@ -85,8 +92,14 @@ async function runGraphql<T>(
   query: string,
   variables?: Record<string, unknown>,
 ): Promise<GraphqlJson<T>> {
-  const res = await admin.graphql(query, variables ? { variables } : undefined);
-  return (await res.json()) as GraphqlJson<T>;
+  try {
+    const res = await admin.graphql(query, variables ? { variables } : undefined);
+    return (await res.json()) as GraphqlJson<T>;
+  } catch (err) {
+    // The Shopify client throws on GraphQL errors such as ACCESS_DENIED.
+    if (err instanceof Response) throw err;
+    return { errors: [{ message: (err instanceof Error && err.message) || "Shopify request failed." }] };
+  }
 }
 
 function sanitizeMessage(raw: unknown): string {
@@ -139,18 +152,29 @@ export async function fetchGrantedAccessScopeHandles(
 }
 
 function missingNavigationScopes(granted: string[]): string[] {
-  const set = new Set(granted);
-  return OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES.filter((s) => !set.has(s));
+  return findMissingScopes(granted, OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES);
 }
 
-function manualSetupSteps(registrationPath: string, menuHandle: string): string[] {
+function manualSetupSteps(
+  registrationPath: string,
+  menuHandle: string,
+  supported = true,
+): string[] {
   const path = normalizeStorefrontPath(registrationPath) || REGISTRATION_PAGE_PATH;
+  if (!supported) {
+    return [
+      `In Shopify admin open Content → Menus.`,
+      `Open your main menu or footer menu.`,
+      `Add a menu item titled Register (or your storefront language equivalent) pointing to ${path}.`,
+      `Save the menu.`,
+    ];
+  }
   return [
     `In Shopify admin open Content → Menus.`,
     `Open the menu used by your theme account component (usually “${menuHandle}”).`,
     `Add a menu item titled Register (or your storefront language equivalent) pointing to ${path}.`,
     `Save the menu. The native account sheet shows this link for guests (and may also show it when signed in — Shopify controls sheet layout).`,
-    `Optional later: grant ${OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES.join(" + ")} so Approvefy can add the link for you after explicit confirmation.`,
+    `Or grant Approvefy navigation permission here so it can add the link for you after you confirm.`,
   ];
 }
 
@@ -218,18 +242,21 @@ async function fetchMenus(
             type
             url
             resourceId
+            tags
             items {
               id
               title
               type
               url
               resourceId
+              tags
               items {
                 id
                 title
                 type
                 url
                 resourceId
+                tags
               }
             }
           }
@@ -263,6 +290,7 @@ export async function inspectCustomerAccountMenuIntegration(
     shop: string;
     preferredHandle?: string | null;
     registrationPath?: string | null;
+    customerAccountsVersion?: string | null;
   },
 ): Promise<CustomerAccountMenuIntegrationInspection> {
   const registrationPath =
@@ -276,10 +304,68 @@ export async function inspectCustomerAccountMenuIntegration(
   const hasNavigationScopes = missingScopes.length === 0;
 
   const page = await findRegistrationPage(admin, opts.shop);
-  const registrationPageId = page?.id || null;
+  // A custom destination must not be linked to the default registration page.
+  const registrationPageId = pathsMatchRegistration(registrationPath, REGISTRATION_PAGE_PATH)
+    ? page?.id || null
+    : null;
   const registrationPagePublished = page?.isPublished === true;
 
-  const baseManual = manualSetupSteps(registrationPath, preferredHandle);
+  const customerAccountsVersion = opts.customerAccountsVersion || "unknown";
+  const supported = customerAccountsSupportMenu(customerAccountsVersion);
+  const baseManual = manualSetupSteps(registrationPath, preferredHandle, supported);
+  const common = {
+    requiredScopes: OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
+    menuHandle: preferredHandle,
+    registrationPath,
+    registrationPageId,
+    registrationPagePublished,
+    manualSetupSteps: baseManual,
+    customerAccountsVersion,
+    grantedScopes: scopeProbe.granted,
+  };
+
+  const loadMenus = async () => {
+    const fetched = await fetchMenus(admin);
+    const menus = fetched.menus
+      .map((m) => summarizeMenu(m, registrationPath, registrationPageId))
+      .filter((m): m is CustomerAccountMenuSummary => Boolean(m));
+    const selected =
+      menus.find((m) => normalizeMenuHandle(m.handle) === preferredHandle) ||
+      menus.find((m) => normalizeMenuHandle(m.handle) === DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE) ||
+      null;
+    return { menus, selected, error: fetched.error };
+  };
+
+  if (!supported) {
+    // Still list menus when access exists so an old Register link can be removed.
+    const loaded = hasNavigationScopes ? await loadMenus() : { menus: [], selected: null };
+    return {
+      ...common,
+      ok: false,
+      status: "unsupported_accounts",
+      missingScopes: [],
+      hasNavigationScopes,
+      menuHandle: loaded.selected?.handle || preferredHandle,
+      menus: loaded.menus,
+      selectedMenu: loaded.selected,
+      message:
+        "Shopify's customer account menu is available with New Customer Accounts only. Use the Header Register app block or add the link to your main menu.",
+    };
+  }
+
+  if (scopeProbe.error) {
+    return {
+      ...common,
+      ok: false,
+      status: "error",
+      missingScopes: [],
+      hasNavigationScopes: false,
+      menus: [],
+      selectedMenu: null,
+      message: "Could not check navigation permissions with Shopify. Refresh the menu status to try again.",
+      error: scopeProbe.error,
+    };
+  }
 
   if (!hasNavigationScopes) {
     return {
@@ -295,11 +381,14 @@ export async function inspectCustomerAccountMenuIntegration(
       registrationPageId,
       registrationPagePublished,
       message:
-        "Approvefy does not have Online Store navigation permissions yet. Use the manual menu steps below, or grant the listed scopes in a future owner-authorized re-auth — scopes are not added automatically.",
+        "Grant Approvefy permission to manage your navigation menus, or add the link yourself with manual setup.",
       manualSetupSteps: baseManual,
-      error: scopeProbe.error,
+      customerAccountsVersion,
+      grantedScopes: scopeProbe.granted,
     };
   }
+
+  const { menus, selected, error: menusError } = await loadMenus();
 
   if (!page?.id) {
     return {
@@ -308,9 +397,11 @@ export async function inspectCustomerAccountMenuIntegration(
       requiredScopes: OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
       missingScopes: [],
       hasNavigationScopes: true,
-      menuHandle: preferredHandle,
-      menus: [],
-      selectedMenu: null,
+      menuHandle: selected?.handle || preferredHandle,
+      menus,
+      selectedMenu: selected,
+      customerAccountsVersion,
+      grantedScopes: scopeProbe.granted,
       registrationPath,
       registrationPageId: null,
       registrationPagePublished: false,
@@ -327,9 +418,11 @@ export async function inspectCustomerAccountMenuIntegration(
       requiredScopes: OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
       missingScopes: [],
       hasNavigationScopes: true,
-      menuHandle: preferredHandle,
-      menus: [],
-      selectedMenu: null,
+      menuHandle: selected?.handle || preferredHandle,
+      menus,
+      selectedMenu: selected,
+      customerAccountsVersion,
+      grantedScopes: scopeProbe.granted,
       registrationPath,
       registrationPageId,
       registrationPagePublished: false,
@@ -339,37 +432,23 @@ export async function inspectCustomerAccountMenuIntegration(
     };
   }
 
-  const fetched = await fetchMenus(admin);
-  if (fetched.error) {
-    const accessDenied = /access.?denied|permission|scope/i.test(fetched.error);
+  if (menusError) {
+    const accessDenied = isScopeAccessDeniedError(menusError);
     return {
+      ...common,
       ok: false,
       status: accessDenied ? "missing_scopes" : "error",
-      requiredScopes: OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
       missingScopes: accessDenied ? [...OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES] : [],
       hasNavigationScopes: !accessDenied,
-      menuHandle: preferredHandle,
+      grantedScopes: accessDenied ? [] : scopeProbe.granted,
       menus: [],
       selectedMenu: null,
-      registrationPath,
-      registrationPageId,
-      registrationPagePublished,
       message: accessDenied
-        ? "Navigation menu access was denied. Grant the required scopes or use manual setup."
+        ? "Navigation menu access was denied. Grant permission or use manual setup."
         : "Could not load Online Store menus.",
-      manualSetupSteps: baseManual,
-      error: fetched.error,
+      error: menusError,
     };
   }
-
-  const menus = fetched.menus
-    .map((m) => summarizeMenu(m, registrationPath, registrationPageId))
-    .filter((m): m is CustomerAccountMenuSummary => Boolean(m));
-
-  const selected =
-    menus.find((m) => normalizeMenuHandle(m.handle) === preferredHandle) ||
-    menus.find((m) => normalizeMenuHandle(m.handle) === DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE) ||
-    null;
 
   if (!selected) {
     return {
@@ -386,10 +465,14 @@ export async function inspectCustomerAccountMenuIntegration(
       registrationPagePublished,
       message: `No menu with handle “${preferredHandle}” was found. Choose another customer account menu or create the default menu in Shopify admin.`,
       manualSetupSteps: baseManual,
+      customerAccountsVersion,
+      grantedScopes: scopeProbe.granted,
     };
   }
 
   return {
+    customerAccountsVersion,
+    grantedScopes: scopeProbe.granted,
     ok: true,
     status: selected.hasRegisterLink ? "register_link_present" : "register_link_missing",
     requiredScopes: OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES,
@@ -418,6 +501,7 @@ export async function addRegisterLinkToCustomerAccountMenu(
     expectedFingerprint?: string | null;
     registrationPath?: string | null;
     registerLabel: string;
+    customerAccountsVersion?: string | null;
   },
 ): Promise<AddRegisterToMenuResult> {
   if (!opts.confirmed) {
@@ -436,7 +520,23 @@ export async function addRegisterLinkToCustomerAccountMenu(
     shop: opts.shop,
     preferredHandle: opts.menuHandle,
     registrationPath: opts.registrationPath,
+    customerAccountsVersion: opts.customerAccountsVersion,
   });
+
+  if (
+    inspection.status === "unsupported_accounts" ||
+    (inspection.status === "error" && !inspection.hasNavigationScopes)
+  ) {
+    return {
+      ok: false,
+      status: inspection.status,
+      missingScopes: [],
+      menuHandle: inspection.menuHandle,
+      menuId: null,
+      userErrors: [],
+      message: inspection.message,
+    };
+  }
 
   if (!inspection.hasNavigationScopes) {
     return {
@@ -570,6 +670,17 @@ export async function addRegisterLinkToCustomerAccountMenu(
   );
 
   const topErr = (json.errors ?? []).map((e) => e.message).filter(Boolean).join("; ");
+  if (topErr && isScopeAccessDeniedError(topErr)) {
+    return {
+      ok: false,
+      status: "missing_scopes",
+      missingScopes: [...OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES],
+      menuHandle: live.handle,
+      menuId: live.id,
+      userErrors: [],
+      message: "Navigation menu access was denied. Grant permission or use manual setup.",
+    };
+  }
   const userErrors = json.data?.menuUpdate?.userErrors ?? [];
   if (topErr || userErrors.length) {
     return {
@@ -627,6 +738,18 @@ export async function removeRegisterLinkFromCustomerAccountMenu(
     preferredHandle: opts.menuHandle,
     registrationPath: opts.registrationPath,
   });
+
+  if (inspection.status === "error" && !inspection.hasNavigationScopes) {
+    return {
+      ok: false,
+      status: "error",
+      missingScopes: [],
+      menuHandle: inspection.menuHandle,
+      menuId: null,
+      userErrors: [],
+      message: inspection.message,
+    };
+  }
 
   if (!inspection.hasNavigationScopes) {
     return {
@@ -739,6 +862,17 @@ export async function removeRegisterLinkFromCustomerAccountMenu(
   );
 
   const topErr = (json.errors ?? []).map((e) => e.message).filter(Boolean).join("; ");
+  if (topErr && isScopeAccessDeniedError(topErr)) {
+    return {
+      ok: false,
+      status: "missing_scopes",
+      missingScopes: [...OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES],
+      menuHandle: live.handle,
+      menuId: live.id,
+      userErrors: [],
+      message: "Navigation menu access was denied. Grant permission or use manual setup.",
+    };
+  }
   const userErrors = json.data?.menuUpdate?.userErrors ?? [];
   if (topErr || userErrors.length) {
     return {

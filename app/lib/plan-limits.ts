@@ -83,6 +83,19 @@ export function planAllowsGuestCheckoutGuard(_plan: MerchantPlanId): boolean {
   return true;
 }
 
+/**
+ * Native Checkout Protection follows the same entitlements as the guest
+ * checkout guard and the B2B company form: Basic, Standard, and Premium.
+ * Turning protection off is always allowed.
+ */
+export function planAllowsCheckoutProtection(
+  plan: MerchantPlanId,
+  mode: "off" | "legacy_tag" | "strict_b2b",
+): boolean {
+  if (mode === "off") return true;
+  return planIsAtLeast(plan, "basic") && planAllowsGuestCheckoutGuard(plan);
+}
+
 export function getUtcMonthRange(now = new Date()): { start: Date; end: Date } {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0, 0));

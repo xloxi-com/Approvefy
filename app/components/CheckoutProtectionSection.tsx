@@ -12,10 +12,17 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import {
   DEFAULT_CHECKOUT_MESSAGES,
   describeCheckoutProtectionStatusForAdmin,
+  resolveCheckoutProtectionView,
   type CheckoutProtectionMode,
   type CheckoutValidationActivationStatus,
   type CheckoutValidationRemoteSnapshot,
+  type NativeValidationCompatibility,
 } from "../lib/checkout-validation-config";
+import { getFeaturePermissionsUiStrings } from "../lib/feature-permissions-ui-i18n";
+import type { MerchantPlanId } from "../lib/merchant-plan";
+import { planAllowsCheckoutProtection } from "../lib/plan-limits";
+import { PRICING_TIERS } from "../lib/pricing-tiers";
+import { GrantFeaturePermissions } from "./GrantFeaturePermissions";
 import type { ExtendedCustomerAccountsVersion } from "../lib/storefront-auth";
 import { getSettingsStoreUiStrings } from "../lib/settings-ui-i18n";
 import { getSettingsCheckoutUiStrings } from "../lib/settings-checkout-ui-i18n";
@@ -57,7 +64,10 @@ export interface CheckoutProtectionUiData {
   scopes: {
     hasRequiredScopes: boolean;
     missingScopes: string[];
+    checkFailed?: boolean;
   };
+  /** False when this is a stored snapshot that Shopify has not confirmed. */
+  verifiedLive?: boolean;
   functionInfo: {
     installed: boolean;
     title: string | null;
@@ -70,6 +80,10 @@ export interface CheckoutProtectionUiData {
     legacyTagBlockers: string[];
     strictB2bBlockers: string[];
     functionAvailabilityNote: string;
+    nativeValidationCompatibility?: NativeValidationCompatibility;
+    legacyTagAvailableWithScopes?: boolean;
+    strictB2bAvailableWithScopes?: boolean;
+    strictB2bCapabilityBlockers?: string[];
   };
 }
 
@@ -89,6 +103,7 @@ interface ActionResponse {
   ok?: boolean;
   intent?: string;
   error?: string;
+  errorCode?: string;
   checkoutProtection?: CheckoutProtectionUiData;
   checkoutGuardSync?: CheckoutGuardSyncUi;
 }
@@ -132,12 +147,15 @@ export function CheckoutProtectionSection({
   settings,
   setSettings,
   adminUiLanguage = "en",
+  merchantPlan,
 }: {
   initialData: CheckoutProtectionUiData;
   settings: CustomerApprovalSettings;
   setSettings: Dispatch<SetStateAction<CustomerApprovalSettings>>;
   /** Merchant default language for Admin chrome (independent of storefront customer locale). */
   adminUiLanguage?: string;
+  /** Approvefy subscription tier. Unrelated to capabilities.planDisplayName. */
+  merchantPlan: MerchantPlanId;
 }) {
   const shopify = useAppBridge();
   const storeUi = useMemo(
@@ -148,7 +166,12 @@ export function CheckoutProtectionSection({
     () => getSettingsCheckoutUiStrings(adminUiLanguage || "en"),
     [adminUiLanguage],
   );
+  const permUi = useMemo(
+    () => getFeaturePermissionsUiStrings(adminUiLanguage || "en"),
+    [adminUiLanguage],
+  );
   const fetcher = useFetcher<ActionResponse>();
+  const keepDraftRef = useRef(false);
   const hydrated = useHydrated();
   const [data, setData] = useState<CheckoutProtectionUiData>(initialData);
 
@@ -189,6 +212,16 @@ export function CheckoutProtectionSection({
   useEffect(() => {
     const res = fetcher.data;
     if (!res) return;
+    const keepDraft = keepDraftRef.current || res.errorCode === "MISSING_VALIDATION_SCOPES";
+    keepDraftRef.current = false;
+    if (res.checkoutProtection && keepDraft) {
+      // Keep the merchant's unsaved selection while permissions are sorted out.
+      setData(res.checkoutProtection);
+      if (res.intent === "syncCheckoutValidation" && res.error && res.checkoutProtection.scopes.hasRequiredScopes) {
+        setFeedbackBanner({ tone: "critical", text: res.error });
+      }
+      return;
+    }
     if (res.checkoutProtection) {
       setData(res.checkoutProtection);
       setMode(res.checkoutProtection.desiredMode);
@@ -257,10 +290,21 @@ export function CheckoutProtectionSection({
     remoteEnabled: data.remote.remoteEnabled,
     lastError: data.remote.lastError,
   });
-  const merchantStatus = resolveMerchantProtectionStatus(
-    data.remote.activationStatus,
-    data.remote.remoteEnabled === true,
-  );
+  const verifiedLive = data.verifiedLive !== false;
+  const view = resolveCheckoutProtectionView({
+    desiredMode: data.desiredMode,
+    selectedMode: mode,
+    remote: data.remote,
+    hasRequiredScopes: data.scopes.hasRequiredScopes || data.scopes.checkFailed === true,
+    verifiedLive,
+  });
+  const merchantStatus =
+    view.status === "active"
+      ? resolveMerchantProtectionStatus(
+          data.remote.activationStatus,
+          data.remote.remoteEnabled === true,
+        )
+      : view.status;
   const statusBadgeTone =
     merchantStatus === "active"
       ? "success"
@@ -268,7 +312,9 @@ export function CheckoutProtectionSection({
         ? "info"
         : merchantStatus === "inactive"
           ? "neutral"
-          : "critical";
+          : merchantStatus === "permission" || merchantStatus === "unsupported"
+            ? "warning"
+            : "critical";
   const statusBadgeLabel =
     merchantStatus === "active"
       ? ui.statusActive
@@ -276,7 +322,11 @@ export function CheckoutProtectionSection({
         ? ui.statusPending
         : merchantStatus === "inactive"
           ? ui.statusInactive
-          : ui.statusError;
+          : merchantStatus === "permission"
+            ? ui.permissionNeededHeading
+            : merchantStatus === "unsupported"
+              ? permUi.statusUnsupported
+              : ui.statusError;
   const statusSummary =
     merchantStatus === "active"
       ? ui.statusSummaryActive
@@ -284,7 +334,11 @@ export function CheckoutProtectionSection({
         ? ui.statusSummaryPending
         : merchantStatus === "inactive"
           ? ui.statusSummaryInactive
-          : ui.statusSummaryError;
+          : merchantStatus === "permission"
+            ? permUi.statusNeedsPermission
+            : !verifiedLive
+              ? permUi.statusUnverified
+              : ui.statusSummaryError;
 
   const protectionForExperience = {
     desiredMode: mode,
@@ -331,6 +385,11 @@ export function CheckoutProtectionSection({
   };
 
   const handleSaveClick = () => {
+    if (mode !== "off" && !data.scopes.hasRequiredScopes) {
+      // The permission request is already visible; re-check in case it was granted elsewhere.
+      handlePermissionsGranted();
+      return;
+    }
     if (mode === "strict_b2b" && data.remote.remoteMode !== "strict_b2b") {
       setStrictModalOpen(true);
       return;
@@ -345,6 +404,14 @@ export function CheckoutProtectionSection({
 
   const handleRefresh = () => {
     setFeedbackBanner(null);
+    const fd = new FormData();
+    fd.set("intent", "refreshCheckoutValidation");
+    fetcher.submit(fd, { method: "POST" });
+  };
+
+  const handlePermissionsGranted = () => {
+    setFeedbackBanner(null);
+    keepDraftRef.current = true;
     const fd = new FormData();
     fd.set("intent", "refreshCheckoutValidation");
     fetcher.submit(fd, { method: "POST" });
@@ -368,6 +435,8 @@ export function CheckoutProtectionSection({
 
   const updateMode = (next: CheckoutProtectionMode) => {
     setMode(next);
+    setFeedbackBanner(null);
+    if (next !== "off" && !data.scopes.hasRequiredScopes) return;
     setSettings((prev) =>
       applyExperienceToSettingsSlice(
         prev,
@@ -398,20 +467,51 @@ export function CheckoutProtectionSection({
     ui.neverVerified;
 
   const planLabel = `${data.capabilities.planDisplayName || ui.unknownPlan}${
-    data.capabilities.isShopifyPlus ? " · Plus" : ""
+    data.capabilities.isShopifyPlus && !/plus/i.test(data.capabilities.planDisplayName || "")
+      ? " · Plus"
+      : ""
   }`;
-  const strictB2bOptionLabel = data.eligibility.strictB2bSupported
+  const approvefyPlanName =
+    PRICING_TIERS.find((tier) => tier.id === merchantPlan)?.name || merchantPlan;
+  const tagIncluded = planAllowsCheckoutProtection(merchantPlan, "legacy_tag");
+  const strictIncluded = planAllowsCheckoutProtection(merchantPlan, "strict_b2b");
+  const compatibility = data.eligibility.nativeValidationCompatibility ?? "unknown";
+  const compatibilityLabel =
+    compatibility === "supported"
+      ? permUi.compatibilitySupported
+      : compatibility === "requires_shopify_plus"
+        ? permUi.compatibilityRequiresPlus
+        : permUi.compatibilityUnknown;
+  const strictAvailable =
+    strictIncluded &&
+    (data.eligibility.strictB2bAvailableWithScopes ?? data.eligibility.strictB2bSupported);
+  const strictBlockers =
+    data.eligibility.strictB2bCapabilityBlockers ?? data.eligibility.strictB2bBlockers;
+  const strictB2bOptionLabel = strictAvailable
     ? ui.modeStrictB2b
     : `${ui.modeStrictB2b} — ${
-        data.eligibility.strictB2bBlockers.join(" ") || ui.strictUnavailableFallback
+        !strictIncluded
+          ? permUi.approvefyPlanLocked
+          : strictBlockers.join(" ") || ui.strictUnavailableFallback
       }`;
+  const tagAvailable =
+    data.eligibility.legacyTagAvailableWithScopes ?? data.eligibility.legacyTagSupported;
+  const modeUnavailable =
+    verifiedLive &&
+    ((mode === "legacy_tag" && !tagAvailable) || (mode === "strict_b2b" && !strictAvailable));
+  const modeUnavailableReason =
+    mode === "strict_b2b"
+      ? strictBlockers.join(" ") || ui.strictUnavailableFallback
+      : data.eligibility.legacyTagBlockers
+          .filter((blocker) => !data.scopes.missingScopes.some((s) => blocker.includes(s)))
+          .join(" ");
+  const modeLocked = !planAllowsCheckoutProtection(merchantPlan, mode);
+  const awaitingPermission =
+    mode !== "off" && (!data.scopes.hasRequiredScopes || !verifiedLive);
+  const showPermissionRequest = view.showPermissionRequest && !modeLocked && !modeUnavailable;
   const showStatusFailure =
-    merchantStatus === "error" ||
-    merchantStatus === "pending" ||
-    !data.scopes.hasRequiredScopes ||
-    Boolean(data.remote.lastError) ||
-    nativeConfiguredButNotActive ||
-    legacyStorefrontOnly;
+    merchantStatus !== "inactive" &&
+    (merchantStatus !== "active" || Boolean(data.remote.lastError) || nativeConfiguredButNotActive);
 
   return (
     <s-stack gap="base">
@@ -433,9 +533,24 @@ export function CheckoutProtectionSection({
           {showStatusFailure ? null : (
             <s-paragraph color="subdued">{statusSummary}</s-paragraph>
           )}
+          {merchantStatus === "inactive" && legacyStorefrontOnly ? (
+            <s-paragraph color="subdued">{storeUi.experienceLegacyBannerBody}</s-paragraph>
+          ) : null}
+          {!verifiedLive && merchantStatus === "inactive" ? (
+            <s-paragraph color="subdued">{permUi.statusUnverified}</s-paragraph>
+          ) : null}
           <s-stack direction="inline" gap="small" alignItems="center">
             <s-text color="subdued">
               {ui.shopifyPlanLabel}: {planLabel}
+            </s-text>
+            <s-text color="subdued">
+              {ui.nativeValidationLabel}: {compatibilityLabel}
+            </s-text>
+          </s-stack>
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-text color="subdued">
+              {permUi.approvefyPlanLabel}: {approvefyPlanName}
+              {tagIncluded ? ` · ${permUi.approvefyPlanIncluded}` : ""}
             </s-text>
             <s-text color="subdued">
               {ui.lastVerifiedLabel}: {lastVerifiedLabel}
@@ -444,25 +559,24 @@ export function CheckoutProtectionSection({
 
           {showStatusFailure ? (
             <s-banner
-              tone={merchantStatus === "pending" ? "info" : merchantStatus === "inactive" ? "warning" : "critical"}
+              tone={statusBadgeTone === "success" || statusBadgeTone === "neutral" ? "warning" : statusBadgeTone}
               heading={statusBadgeLabel}
             >
               <s-stack gap="small-200">
                 <s-paragraph>{statusSummary}</s-paragraph>
-                {!data.scopes.hasRequiredScopes ? (
+                {merchantStatus === "unsupported" && !data.remote.lastError ? (
                   <s-paragraph>
-                    {ui.permissionNeededBody}{" "}
-                    <s-text type="strong">{data.scopes.missingScopes.join(", ")}</s-text>
+                    {(data.desiredMode === "strict_b2b"
+                      ? strictBlockers
+                      : data.eligibility.legacyTagBlockers
+                    ).join(" ")}
                   </s-paragraph>
                 ) : null}
-                {data.remote.lastError ? (
+                {data.remote.lastError && merchantStatus !== "permission" ? (
                   <s-paragraph>{data.remote.lastError}</s-paragraph>
                 ) : null}
-                {nativeConfiguredButNotActive ? (
+                {nativeConfiguredButNotActive && merchantStatus !== "permission" ? (
                   <s-paragraph>{storeUi.experienceNativeInactiveBannerBody}</s-paragraph>
-                ) : null}
-                {legacyStorefrontOnly ? (
-                  <s-paragraph>{storeUi.experienceLegacyBannerBody}</s-paragraph>
                 ) : null}
               </s-stack>
             </s-banner>
@@ -501,11 +615,40 @@ export function CheckoutProtectionSection({
             onChange={(e) => updateMode(e.currentTarget.value as CheckoutProtectionMode)}
           >
             <s-option value="off">{ui.modeOff}</s-option>
-            <s-option value="legacy_tag">{ui.modeTag}</s-option>
-            <s-option value="strict_b2b" disabled={!data.eligibility.strictB2bSupported}>
+            <s-option value="legacy_tag" disabled={!tagIncluded && mode !== "legacy_tag"}>
+              {ui.modeTag}
+            </s-option>
+            <s-option value="strict_b2b" disabled={!strictAvailable && mode !== "strict_b2b"}>
               {strictB2bOptionLabel}
             </s-option>
           </s-select>
+
+          {!tagIncluded || modeLocked ? (
+            <s-banner tone="info">
+              <s-paragraph>{permUi.approvefyPlanLocked}</s-paragraph>
+            </s-banner>
+          ) : null}
+          {modeUnavailable && !modeLocked && modeUnavailableReason ? (
+            <s-banner tone="warning" heading={permUi.statusUnsupported}>
+              <s-paragraph>{modeUnavailableReason}</s-paragraph>
+            </s-banner>
+          ) : null}
+          {mode !== "off" && data.scopes.checkFailed ? (
+            <s-banner tone="warning">
+              <s-paragraph>{permUi.statusUnverified}</s-paragraph>
+            </s-banner>
+          ) : null}
+          {showPermissionRequest ? (
+            <GrantFeaturePermissions
+              feature="checkout_validation"
+              heading={ui.permissionNeededHeading}
+              body={permUi.checkoutPermissionBody}
+              missingScopes={data.scopes.missingScopes}
+              language={adminUiLanguage}
+              disabled={isSubmitting}
+              onGranted={handlePermissionsGranted}
+            />
+          ) : null}
 
           {mode === "legacy_tag" ? (
             <s-stack gap="small">
@@ -601,13 +744,9 @@ export function CheckoutProtectionSection({
 
       <CheckoutDisclosure heading={ui.advancedHeading}>
         <s-stack gap="small">
-          {!data.scopes.hasRequiredScopes ? (
-            <s-paragraph color="subdued">
-              {ui.permissionNeededHeading}: {data.scopes.missingScopes.join(", ")}
-            </s-paragraph>
-          ) : (
+          {data.scopes.hasRequiredScopes ? (
             <s-paragraph color="subdued">{ui.permissionNeededHeading}: {ui.availableLabel}</s-paragraph>
-          )}
+          ) : null}
           <s-paragraph color="subdued">
             {ui.failClosedLabel}:{" "}
             {data.remote.remoteBlockOnFailure ? ui.onLabel : ui.offUnknownLabel}
@@ -643,7 +782,7 @@ export function CheckoutProtectionSection({
         <s-button
           variant="primary"
           loading={isSubmitting}
-          disabled={isSubmitting}
+          disabled={isSubmitting || awaitingPermission || modeLocked || modeUnavailable}
           onClick={handleSaveClick}
         >
           {mode === "off" ? ui.saveTurnOffLabel : ui.saveLabel}

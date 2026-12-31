@@ -11,7 +11,13 @@ import {
   readPolarisCheckboxChecked,
   readPolarisFieldValue,
 } from "../lib/polaris-field-events";
-import { DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE } from "../lib/customer-account-menu-integration";
+import {
+  DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE,
+  customerAccountsSupportMenu,
+} from "../lib/customer-account-menu-integration";
+import { getFeaturePermissionsUiStrings } from "../lib/feature-permissions-ui-i18n";
+import { useAdminUiLanguage } from "../lib/use-admin-ui";
+import { GrantFeaturePermissions } from "./GrantFeaturePermissions";
 import type { CustomerAccountMenuIntegrationStatusCode } from "../lib/customer-account-menu-integration";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 
@@ -50,6 +56,7 @@ export type CustomerAccountMenuIntegrationUi = {
   registrationPagePublished: boolean;
   message: string | null;
   manualSetupSteps: string[];
+  customerAccountsVersion?: string;
 };
 
 type MenuActionData = {
@@ -120,6 +127,8 @@ export function StoreSettingsPanel({
   registerMenuLabel?: string;
   publishedThemeName?: string | null;
 }) {
+  const adminUiLanguage = useAdminUiLanguage();
+  const permUi = getFeaturePermissionsUiStrings(adminUiLanguage);
   const menuFetcher = useFetcher<MenuActionData>();
   const [selectedHandle, setSelectedHandle] = useState(
     customerAccountMenuIntegration?.menuHandle || DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE,
@@ -171,7 +180,15 @@ export function StoreSettingsPanel({
           ? storeUi.registrationPageStatusUnpublished
           : storeUi.registrationPageStatusMissing;
 
-  const authCompat = describeCustomerAccountsCompatibility(customerAccountsVersion);
+  const liveAccountsVersion = liveIntegration?.customerAccountsVersion;
+  const accountsVersion =
+    liveAccountsVersion && liveAccountsVersion !== "unknown"
+      ? (liveAccountsVersion as ExtendedCustomerAccountsVersion)
+      : customerAccountsVersion;
+  const authCompat = describeCustomerAccountsCompatibility(accountsVersion);
+  const menuSupported =
+    liveIntegration?.status !== "unsupported_accounts" &&
+    customerAccountsSupportMenu(accountsVersion);
 
   const selectedMenu =
     liveIntegration?.menus?.find((m) => m.handle === selectedHandle) ||
@@ -179,6 +196,8 @@ export function StoreSettingsPanel({
     null;
   const busy = menuFetcher.state !== "idle";
   const registerPresent = selectedMenu?.hasRegisterLink === true;
+  const menuAccessGranted = liveIntegration?.hasNavigationScopes === true;
+  const showMenuControls = menuSupported || (liveIntegration?.menus?.length || 0) > 0;
   const showMenuDestinationWarning =
     Boolean(destination && destination.targetsRegistrationPage && !destination.ok);
   const priceFieldsDisabled = settings.priceRestrictionEnabled !== true;
@@ -397,18 +416,23 @@ export function StoreSettingsPanel({
       <SettingsSectionCard heading={storeUi.customerAccountHeading}>
         <s-stack gap="small">
           <s-paragraph color="subdued">{storeUi.customerAccountSectionHelp}</s-paragraph>
-          {liveIntegration?.missingScopes?.length ? (
-            <s-banner tone="warning" heading={storeUi.nativeAccountMenuScopesHeading}>
-              <s-paragraph>
-                {liveIntegration.message || storeUi.nativeAccountMenuHelp}
-              </s-paragraph>
-              <s-paragraph>
-                <s-text type="strong">{liveIntegration.missingScopes.join(", ")}</s-text>
-              </s-paragraph>
+          {!menuSupported ? (
+            <s-banner tone="info" heading={storeUi.nativeAccountMenuHeading}>
+              <s-paragraph>{permUi.navigationUnsupported}</s-paragraph>
             </s-banner>
+          ) : liveIntegration?.missingScopes?.length ? (
+            <GrantFeaturePermissions
+              feature="online_store_navigation"
+              heading={storeUi.nativeAccountMenuScopesHeading}
+              body={permUi.navigationPermissionBody}
+              missingScopes={liveIntegration.missingScopes}
+              language={adminUiLanguage}
+              disabled={busy}
+              onGranted={refreshMenuStatus}
+            />
           ) : null}
 
-          {liveIntegration && !liveIntegration.missingScopes?.length && liveIntegration.message ? (
+          {menuSupported && liveIntegration && !liveIntegration.missingScopes?.length && liveIntegration.message ? (
             <s-banner
               tone={
                 liveIntegration.status === "register_link_present"
@@ -446,7 +470,7 @@ export function StoreSettingsPanel({
             </s-banner>
           ) : null}
 
-          {(liveIntegration?.menus?.length || 0) > 0 ? (
+          {!showMenuControls ? null : (liveIntegration?.menus?.length || 0) > 0 ? (
             <s-select
               label={storeUi.nativeAccountMenuSelectLabel}
               value={selectedHandle}
@@ -455,6 +479,9 @@ export function StoreSettingsPanel({
                 setSelectedHandle(next);
               }}
             >
+              {selectedMenu ? null : (
+                <s-option value={selectedHandle}>{selectedHandle}</s-option>
+              )}
               {liveIntegration!.menus.map((menu) => (
                 <s-option key={menu.id} value={menu.handle}>
                   {`${menu.title} (${menu.handle})`}
@@ -470,6 +497,7 @@ export function StoreSettingsPanel({
             />
           )}
 
+          {showMenuControls ? (
           <s-stack direction="inline" gap="small">
             <s-button variant="secondary" disabled={busy} onClick={refreshMenuStatus}>
               {storeUi.nativeAccountMenuRefreshLabel}
@@ -478,7 +506,9 @@ export function StoreSettingsPanel({
               variant="primary"
               disabled={
                 busy ||
-                Boolean(liveIntegration?.missingScopes?.length) ||
+                !menuSupported ||
+                !menuAccessGranted ||
+                !selectedMenu ||
                 liveIntegration?.registrationPagePublished === false ||
                 registerPresent
               }
@@ -491,7 +521,7 @@ export function StoreSettingsPanel({
               tone="critical"
               disabled={
                 busy ||
-                Boolean(liveIntegration?.missingScopes?.length) ||
+                !menuAccessGranted ||
                 !registerPresent
               }
               commandFor="approvefy-native-account-menu-remove-confirm"
@@ -499,6 +529,7 @@ export function StoreSettingsPanel({
               {storeUi.nativeAccountMenuRemoveRegisterLabel}
             </s-button>
           </s-stack>
+          ) : null}
 
           {(liveIntegration?.manualSetupSteps?.length || 0) > 0 ? (
             <StoreDisclosure heading={storeUi.nativeAccountMenuManualHeading}>

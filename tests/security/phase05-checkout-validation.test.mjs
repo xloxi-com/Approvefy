@@ -1089,7 +1089,8 @@ describe("Phase 05 Tier 2 — Real Local Staging PostgreSQL + Mocked Shopify Adm
     assert.deepEqual(readiness.scopes.missingScopes, ["read_validations", "write_validations"]);
     assert.equal(readiness.functionInfo.installed, true);
     assert.equal(readiness.remote.functionInstalled, true);
-    assert.equal(readiness.remote.activationStatus, "missing_permission");
+    // Protection is off, so missing optional scopes are not an error.
+    assert.equal(readiness.remote.activationStatus, "not_configured");
     assert.equal(
       readiness.eligibility.legacyTagBlockers.some((blocker) =>
         blocker.includes("not yet deployed/installed"),

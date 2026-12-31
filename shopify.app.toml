@@ -26,6 +26,10 @@ uri = "https://approvefy.vercel.app/api/webhooks"
 # unauthenticated_write_customers — Classic password activation after merchant reauthorization.
 # Password collection applies to every Classic shop that granted this scope.
 scopes = "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes"
+# Requested only when a merchant turns on Checkout Protection or manages the
+# customer account menu link. Each write scope includes its read scope.
+# Keep these out of Worker SCOPES.
+optional_scopes = ["write_validations", "write_online_store_navigation"]
 
 [auth]
 redirect_urls = [

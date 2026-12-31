@@ -19,6 +19,7 @@ import {
     type MerchantPlanId,
 } from "../lib/merchant-plan";
 import {
+    planAllowsCheckoutProtection,
     planAllowsCustomManualLanguages,
     planAllowsManualApproval,
     planAllowsMultipleStorefrontLanguages,
@@ -211,6 +212,7 @@ import {
     syncCheckoutValidationConfiguration,
     type CheckoutValidationReadinessReport,
 } from "../lib/checkout-validation-lifecycle.server";
+import { syncSessionFeatureScopes } from "../lib/session-scope-sync.server";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import {
     DEFAULT_APPROVE_BODY,
@@ -1218,7 +1220,9 @@ function mapCheckoutReadinessToUi(
         scopes: {
             hasRequiredScopes: readiness.scopes.hasRequiredScopes,
             missingScopes: readiness.scopes.missingScopes,
+            checkFailed: readiness.scopes.checkFailed === true,
         },
+        verifiedLive: true,
         functionInfo: {
             installed: readiness.functionInfo.installed,
             title: readiness.functionInfo.title,
@@ -1286,6 +1290,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const readiness = await inspectCheckoutValidationReadiness(admin, shop, {
             persistSnapshot: true,
         });
+        await syncSessionFeatureScopes(session, readiness.scopes.granted);
         invalidateCache(shopKey(shop, "appSettings"));
         return {
             ok: true,
@@ -1307,28 +1312,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             typeof cas.guestCheckoutRedirectUrl === "string"
                 ? cas.guestCheckoutRedirectUrl
                 : "/pages/customer-registration";
+        const { mapCustomerAccountMenuToUi, resolveMenuCustomerAccountsVersion } = await import(
+            "../lib/settings-section-diagnostics.server"
+        );
         const inspection = await inspectCustomerAccountMenuIntegration(admin, {
             shop,
             preferredHandle: menuHandle || undefined,
             registrationPath,
+            customerAccountsVersion: await resolveMenuCustomerAccountsVersion(admin, shop),
         });
+        await syncSessionFeatureScopes(session, inspection.grantedScopes);
         return {
             ok: inspection.ok,
             intent,
-            customerAccountMenuIntegration: {
-                ok: inspection.ok,
-                status: inspection.status,
-                requiredScopes: [...inspection.requiredScopes],
-                missingScopes: inspection.missingScopes,
-                hasNavigationScopes: inspection.hasNavigationScopes,
-                menuHandle: inspection.menuHandle,
-                menus: inspection.menus,
-                selectedMenu: inspection.selectedMenu,
-                registrationPath: inspection.registrationPath,
-                registrationPagePublished: inspection.registrationPagePublished,
-                message: inspection.message,
-                manualSetupSteps: inspection.manualSetupSteps,
-            },
+            customerAccountMenuIntegration: mapCustomerAccountMenuToUi(inspection),
         };
     }
 
@@ -1352,6 +1349,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             typeof cas.guestCheckoutRedirectUrl === "string"
                 ? cas.guestCheckoutRedirectUrl
                 : "/pages/customer-registration";
+        const { mapCustomerAccountMenuToUi, resolveMenuCustomerAccountsVersion } = await import(
+            "../lib/settings-section-diagnostics.server"
+        );
+        const customerAccountsVersion = await resolveMenuCustomerAccountsVersion(admin, shop);
         const result =
             intent === "removeRegisterFromCustomerAccountMenu"
                 ? await removeRegisterLinkFromCustomerAccountMenu(admin, {
@@ -1370,12 +1371,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                       expectedFingerprint: expectedFingerprint || undefined,
                       registrationPath,
                       registerLabel,
+                      customerAccountsVersion,
                   });
         const inspection = await inspectCustomerAccountMenuIntegration(admin, {
             shop,
             preferredHandle: result.menuHandle || menuHandle || undefined,
             registrationPath,
+            customerAccountsVersion,
         });
+        await syncSessionFeatureScopes(session, inspection.grantedScopes);
         return {
             ok: result.ok,
             intent,
@@ -1385,20 +1389,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 missingScopes: result.missingScopes,
                 removedCount: result.removedCount ?? null,
             },
-            customerAccountMenuIntegration: {
-                ok: inspection.ok,
-                status: inspection.status,
-                requiredScopes: [...inspection.requiredScopes],
-                missingScopes: inspection.missingScopes,
-                hasNavigationScopes: inspection.hasNavigationScopes,
-                menuHandle: inspection.menuHandle,
-                menus: inspection.menus,
-                selectedMenu: inspection.selectedMenu,
-                registrationPath: inspection.registrationPath,
-                registrationPagePublished: inspection.registrationPagePublished,
-                message: inspection.message,
-                manualSetupSteps: inspection.manualSetupSteps,
-            },
+            customerAccountMenuIntegration: mapCustomerAccountMenuToUi(inspection),
         };
     }
 
@@ -1469,28 +1460,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const res = await disableCheckoutValidation(admin, shop);
         // Preserve experience mode; re-derive intercept for protectionMode=off (legacy storefront-only stays on).
         try {
-            const row = await prisma.appSettings.findUnique({ where: { shop } });
-            const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
-            const nextCas = applyCheckoutExperienceToCas(cas, {
-                protectionMode: "off",
-                requireAuthentication: true,
-                experienceMode: normalizeCheckoutExperienceMode(cas.checkoutExperienceMode, cas),
-            });
-            await prisma.appSettings.upsert({
-                where: { shop },
-                create: { shop, customerApprovalSettings: toDbJson(nextCas) },
-                update: { customerApprovalSettings: toDbJson(nextCas) },
-            });
-            const guardSync = await syncCheckoutGuardMetafield(admin, nextCas, {
-                shop,
-                source: "disableCheckoutValidation",
-            });
-            if (!guardSync.ok) {
-                console.warn("[Settings] checkout guard sync after protection disable failed:", {
-                    correlationId: guardSync.correlationId,
-                    status: guardSync.status,
-                    detail: guardSync.detail,
+            if (normalizeCheckoutProtectionMode(res.desiredSettings.checkoutProtectionMode) === "off") {
+                const row = await prisma.appSettings.findUnique({ where: { shop } });
+                const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
+                const nextCas = applyCheckoutExperienceToCas(cas, {
+                    protectionMode: "off",
+                    requireAuthentication: true,
+                    experienceMode: normalizeCheckoutExperienceMode(cas.checkoutExperienceMode, cas),
                 });
+                await prisma.appSettings.upsert({
+                    where: { shop },
+                    create: { shop, customerApprovalSettings: toDbJson(nextCas) },
+                    update: { customerApprovalSettings: toDbJson(nextCas) },
+                });
+                const guardSync = await syncCheckoutGuardMetafield(admin, nextCas, {
+                    shop,
+                    source: "disableCheckoutValidation",
+                });
+                if (!guardSync.ok) {
+                    console.warn("[Settings] checkout guard sync after protection disable failed:", {
+                        correlationId: guardSync.correlationId,
+                        status: guardSync.status,
+                        detail: guardSync.detail,
+                    });
+                }
             }
         } catch (syncErr) {
             console.warn("[Settings] experience re-derive after protection disable failed:", syncErr);
@@ -1534,6 +1527,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (intent === "syncCheckoutValidation") {
         const mode = normalizeCheckoutProtectionMode(formData.get("checkoutProtectionMode"));
         const requireAuthentication = formData.get("checkoutRequireAuthentication") !== "false";
+        if (!planAllowsCheckoutProtection(merchantPlan, mode)) {
+            return {
+                ok: false,
+                intent,
+                error: "Checkout Protection is not included in your Approvefy plan.",
+                errorCode: "PLAN_NOT_ENTITLED",
+            };
+        }
         const res = await syncCheckoutValidationConfiguration(admin, shop, {
             mode,
             requireAuthentication,
@@ -1546,57 +1547,71 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
         // Persist checkout experience + popup copy from this tab, then derive intercept flags.
         let guardSyncResult: Awaited<ReturnType<typeof syncCheckoutGuardMetafield>> | undefined;
+        // Derive storefront flags from the mode that was actually saved.
+        const savedMode = normalizeCheckoutProtectionMode(
+            res.desiredSettings.checkoutProtectionMode,
+        );
+        const refused =
+            !res.ok &&
+            (res.errorCode === "MISSING_VALIDATION_SCOPES" ||
+                res.errorCode === "SCOPE_CHECK_FAILED" ||
+                res.errorCode === "REMOTE_STATE_UNVERIFIED");
         try {
-            const row = await prisma.appSettings.findUnique({ where: { shop } });
-            const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
-            const experienceMode = normalizeCheckoutExperienceMode(
-                formData.get("checkoutExperienceMode") ?? cas.checkoutExperienceMode,
-                cas,
-            );
-            const withExperienceFields: Record<string, unknown> = {
-                ...cas,
-                checkoutExperienceMode: experienceMode,
-            };
-            const popupTitle = String(formData.get("checkoutApprovalPopupTitle") ?? "").trim();
-            const popupMessage = String(formData.get("checkoutApprovalPopupMessage") ?? "").trim();
-            const popupPending = String(
-                formData.get("checkoutApprovalPopupPendingMessage") ?? "",
-            ).trim();
-            const popupRegister = String(
-                formData.get("checkoutApprovalPopupRegisterLabel") ?? "",
-            ).trim();
-            const popupSignIn = String(
-                formData.get("checkoutApprovalPopupSignInLabel") ?? "",
-            ).trim();
-            if (popupTitle) withExperienceFields.checkoutApprovalPopupTitle = popupTitle;
-            if (popupMessage) {
-                withExperienceFields.checkoutApprovalPopupMessage = popupMessage;
-                withExperienceFields.loggedInCheckoutBlockedMessage = popupMessage;
-            }
-            if (popupPending) withExperienceFields.checkoutApprovalPopupPendingMessage = popupPending;
-            if (popupRegister) withExperienceFields.checkoutApprovalPopupRegisterLabel = popupRegister;
-            if (popupSignIn) withExperienceFields.checkoutApprovalPopupSignInLabel = popupSignIn;
+            if (!refused) {
+                const row = await prisma.appSettings.findUnique({ where: { shop } });
+                const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
+                const experienceMode = normalizeCheckoutExperienceMode(
+                    formData.get("checkoutExperienceMode") ?? cas.checkoutExperienceMode,
+                    cas,
+                );
+                const withExperienceFields: Record<string, unknown> = {
+                    ...cas,
+                    checkoutExperienceMode: experienceMode,
+                };
+                const popupTitle = String(formData.get("checkoutApprovalPopupTitle") ?? "").trim();
+                const popupMessage = String(formData.get("checkoutApprovalPopupMessage") ?? "").trim();
+                const popupPending = String(
+                    formData.get("checkoutApprovalPopupPendingMessage") ?? "",
+                ).trim();
+                const popupRegister = String(
+                    formData.get("checkoutApprovalPopupRegisterLabel") ?? "",
+                ).trim();
+                const popupSignIn = String(
+                    formData.get("checkoutApprovalPopupSignInLabel") ?? "",
+                ).trim();
+                if (popupTitle) withExperienceFields.checkoutApprovalPopupTitle = popupTitle;
+                if (popupMessage) {
+                    withExperienceFields.checkoutApprovalPopupMessage = popupMessage;
+                    withExperienceFields.loggedInCheckoutBlockedMessage = popupMessage;
+                }
+                if (popupPending) withExperienceFields.checkoutApprovalPopupPendingMessage = popupPending;
+                if (popupRegister) withExperienceFields.checkoutApprovalPopupRegisterLabel = popupRegister;
+                if (popupSignIn) withExperienceFields.checkoutApprovalPopupSignInLabel = popupSignIn;
 
-            const nextCas = applyCheckoutExperienceToCas(withExperienceFields, {
-                protectionMode: mode,
-                requireAuthentication,
-                experienceMode,
-            });
-            await prisma.appSettings.upsert({
-                where: { shop },
-                create: { shop, customerApprovalSettings: toDbJson(nextCas) },
-                update: { customerApprovalSettings: toDbJson(nextCas) },
-            });
-            guardSyncResult = await syncCheckoutGuardMetafield(admin, nextCas, {
-                shop,
-                source: "syncCheckoutValidation",
-            });
-            if (!guardSyncResult.ok) {
-                console.warn("[Settings] checkout guard sync after protection save failed:", {
-                    correlationId: guardSyncResult.correlationId,
-                    status: guardSyncResult.status,
-                    detail: guardSyncResult.detail,
+                const nextCas = applyCheckoutExperienceToCas(withExperienceFields, {
+                    protectionMode: savedMode,
+                    requireAuthentication:
+                        savedMode === mode
+                            ? requireAuthentication
+                            : res.desiredSettings.checkoutRequireAuthentication !== false,
+                    experienceMode,
                 });
+                await prisma.appSettings.upsert({
+                    where: { shop },
+                    create: { shop, customerApprovalSettings: toDbJson(nextCas) },
+                    update: { customerApprovalSettings: toDbJson(nextCas) },
+                });
+                guardSyncResult = await syncCheckoutGuardMetafield(admin, nextCas, {
+                    shop,
+                    source: "syncCheckoutValidation",
+                });
+                if (!guardSyncResult.ok) {
+                    console.warn("[Settings] checkout guard sync after protection save failed:", {
+                        correlationId: guardSyncResult.correlationId,
+                        status: guardSyncResult.status,
+                        detail: guardSyncResult.detail,
+                    });
+                }
             }
         } catch (syncErr) {
             console.warn("[Settings] experience re-derive after protection save failed:", syncErr);
@@ -1614,6 +1629,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ok: res.ok,
             intent,
             error: res.error,
+            errorCode: res.errorCode,
             checkoutGuardSync: guardSummary,
             checkoutProtection: mapCheckoutReadinessToUi(readiness),
         };
@@ -3737,6 +3753,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 settings={customerApprovalSettings}
                                 setSettings={setCustomerApprovalSettings}
                                 adminUiLanguage={adminUiLanguage}
+                                merchantPlan={merchantPlan}
                             />
                             ) : (
                             <s-section>

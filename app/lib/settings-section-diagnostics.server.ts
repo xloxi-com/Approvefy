@@ -7,7 +7,11 @@ import type { CustomerAccountMenuIntegrationUi, RegistrationPageDestinationUi } 
 import { DEFAULT_CHECKOUT_MESSAGES, normalizeCheckoutProtectionMode } from "./checkout-validation-config";
 import { getB2bAccessSettingsForShop } from "./b2b-persistence.server";
 import { inspectCheckoutValidationReadiness } from "./checkout-validation-lifecycle.server";
-import { inspectCustomerAccountMenuIntegration } from "./customer-account-menu-integration.server";
+import {
+  inspectCustomerAccountMenuIntegration,
+  type CustomerAccountMenuIntegrationInspection,
+} from "./customer-account-menu-integration.server";
+import { detectShopifyCustomerAccountsVersion } from "./shopify-customer-accounts.server";
 import {
   ensureRegistrationStorefrontPage,
   inspectRegistrationPageDestination,
@@ -68,7 +72,9 @@ export function mapCheckoutReadinessToUi(
     scopes: {
       hasRequiredScopes: readiness.scopes.hasRequiredScopes,
       missingScopes: readiness.scopes.missingScopes,
+      checkFailed: readiness.scopes.checkFailed === true,
     },
+    verifiedLive: true,
     functionInfo: {
       installed: readiness.functionInfo.installed,
       title: readiness.functionInfo.title,
@@ -104,9 +110,13 @@ export async function loadPersistedCheckoutProtectionUi(
       planDisplayName: null,
     },
     scopes: {
-      hasRequiredScopes: false,
-      missingScopes: ["read_validations", "write_validations"],
+      hasRequiredScopes: remote?.hasRequiredScopes === true,
+      missingScopes:
+        remote?.hasRequiredScopes === true
+          ? []
+          : remote?.missingScopes ?? ["read_validations", "write_validations"],
     },
+    verifiedLive: false,
     functionInfo: {
       installed: false,
       title: null,
@@ -119,7 +129,8 @@ export async function loadPersistedCheckoutProtectionUi(
       legacyTagBlockers: ["Checkout diagnostics load when this section is opened."],
       strictB2bBlockers: ["Checkout diagnostics load when this section is opened."],
       functionAvailabilityNote:
-        "Public Shopify App Store apps with Cart & Checkout Validation Functions work on all Shopify plans (for Legacy Tag mode). Custom apps with Functions require Shopify Plus. Strict B2B Mode requires Shopify Plus + New Customer Accounts.",
+        "Tag protection works on all Shopify plans. Strict B2B needs a Shopify Plus plan and New Customer Accounts.",
+      nativeValidationCompatibility: "unknown",
     },
   };
 }
@@ -137,6 +148,38 @@ export async function inspectSettingsCheckoutSection(
     console.warn("[Settings] Checkout validation readiness check failed:", err);
     return loadPersistedCheckoutProtectionUi(shop);
   }
+}
+
+/** Live account version, so a recent migration is respected. Read-only. */
+export async function resolveMenuCustomerAccountsVersion(
+  admin: AdminGraphql,
+  shop: string,
+): Promise<ExtendedCustomerAccountsVersion> {
+  try {
+    return (await detectShopifyCustomerAccountsVersion(admin, shop, { persist: false })).version;
+  } catch {
+    return "unknown";
+  }
+}
+
+export function mapCustomerAccountMenuToUi(
+  inspection: CustomerAccountMenuIntegrationInspection,
+): CustomerAccountMenuIntegrationUi {
+  return {
+    ok: inspection.ok,
+    status: inspection.status,
+    requiredScopes: [...inspection.requiredScopes],
+    missingScopes: inspection.missingScopes,
+    hasNavigationScopes: inspection.hasNavigationScopes,
+    menuHandle: inspection.menuHandle,
+    menus: inspection.menus,
+    selectedMenu: inspection.selectedMenu,
+    registrationPath: inspection.registrationPath,
+    registrationPagePublished: inspection.registrationPagePublished,
+    message: inspection.message,
+    manualSetupSteps: inspection.manualSetupSteps,
+    customerAccountsVersion: inspection.customerAccountsVersion,
+  };
 }
 
 export async function inspectSettingsStoreSection(
@@ -222,21 +265,9 @@ export async function inspectSettingsStoreSection(
     const inspection = await inspectCustomerAccountMenuIntegration(admin, {
       shop,
       registrationPath: guestCheckoutRedirectUrl,
+      customerAccountsVersion: await resolveMenuCustomerAccountsVersion(admin, shop),
     });
-    customerAccountMenuIntegration = {
-      ok: inspection.ok,
-      status: inspection.status,
-      requiredScopes: [...inspection.requiredScopes],
-      missingScopes: inspection.missingScopes,
-      hasNavigationScopes: inspection.hasNavigationScopes,
-      menuHandle: inspection.menuHandle,
-      menus: inspection.menus,
-      selectedMenu: inspection.selectedMenu,
-      registrationPath: inspection.registrationPath,
-      registrationPagePublished: inspection.registrationPagePublished,
-      message: inspection.message,
-      manualSetupSteps: inspection.manualSetupSteps,
-    };
+    customerAccountMenuIntegration = mapCustomerAccountMenuToUi(inspection);
   } catch (menuErr) {
     console.warn("[Settings] customer account menu inspection failed:", menuErr);
   }
