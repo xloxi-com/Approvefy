@@ -229,7 +229,25 @@
 
   // Liquid-first forms keep their server HTML, so the Log in / Sign up tabs must be added around it.
   function mountLiquidAuthTabs(rootEl, tabsHtml, loginPanelHtml, startOnLogin) {
-    if (!rootEl || !tabsHtml || rootEl.querySelector('.approvefy-auth-tabs')) return;
+    if (!rootEl || !tabsHtml) return;
+    if (rootEl.querySelector('.approvefy-auth-tabs') && rootEl.querySelector('[id^="approvefy-panel-login"]')) {
+      var existingRegister = rootEl.querySelector('[id^="approvefy-panel-register"]');
+      if (existingRegister) existingRegister.hidden = !!startOnLogin;
+      var existingLogin = rootEl.querySelector('[id^="approvefy-panel-login"]');
+      if (existingLogin) existingLogin.hidden = !startOnLogin;
+      var loginTabBtn = rootEl.querySelector('[data-approvefy-tab="login"]');
+      var registerTabBtn = rootEl.querySelector('[data-approvefy-tab="register"]');
+      if (loginTabBtn) {
+        loginTabBtn.classList.toggle('approvefy-auth-tab--active', !!startOnLogin);
+        loginTabBtn.setAttribute('aria-selected', startOnLogin ? 'true' : 'false');
+      }
+      if (registerTabBtn) {
+        registerTabBtn.classList.toggle('approvefy-auth-tab--active', !startOnLogin);
+        registerTabBtn.setAttribute('aria-selected', startOnLogin ? 'false' : 'true');
+      }
+      try { document.documentElement.removeAttribute('data-afy-reg'); } catch (eAfyReg) { void eAfyReg; }
+      return;
+    }
     if (loginPanelHtml) {
       var registerPanel = document.createElement('div');
       registerPanel.id = 'approvefy-panel-register';

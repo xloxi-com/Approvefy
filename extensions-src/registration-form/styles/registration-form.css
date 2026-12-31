@@ -31,6 +31,9 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
   display: none !important;
 }
 
+html:has([data-approvefy-registration-block]),
+html:has(#custom-registration-container) { scrollbar-gutter: stable; }
+
 /* 2. Outer block shell — positioning only (never a second card) */
 [data-approvefy-registration-block] {
   width: 100%;
@@ -46,6 +49,12 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
   z-index: 0;
   isolation: isolate;
   color: inherit;
+}
+
+[data-approvefy-registration-block] .approvefy-registration-mount {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* Single visible form card — canonical id + Liquid/JS root marker (not duplicated on every rule). */
@@ -188,8 +197,15 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 }
 [data-approvefy-registration-root] .approvefy-login-panel[hidden],
 [data-approvefy-registration-root] #approvefy-panel-register[hidden],
+[data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden],
 [data-approvefy-registration-root] [data-approvefy-scoped-id="approvefy-panel-register"][hidden] {
   display: none !important;
+}
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-login"] {
+  display: none !important;
+}
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"] {
+  display: block !important;
 }
 [data-approvefy-registration-root] .approvefy-login-panel__title {
   margin: 0;

@@ -353,7 +353,7 @@ const SCENARIOS = [
     liquidSnap: true,
     authTabs: false,
   },
-  { name: "liquid-first registration retry / guest", customer: "guest", path: "/pages/customer-registration", liquidSnap: true, submitRetry: true },
+  { name: "liquid-first registration retry / guest", customer: "guest", path: "/pages/customer-registration?tab=register", liquidSnap: true, submitRetry: true },
   { name: "block on custom page / guest", customer: "guest", path: "/pages/wholesale" },
   { name: "block on custom page / approved", customer: "approved", path: "/pages/wholesale" },
   { name: "block on custom page / form disabled", customer: "guest", path: "/pages/wholesale", formOff: true },

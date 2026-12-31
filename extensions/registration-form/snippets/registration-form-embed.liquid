@@ -3,8 +3,6 @@ assign approvefy_load_form = load_registration_form
 if approvefy_load_form == nil
 assign approvefy_load_form = true
 endif
-# Form assets load in <head> only where the form can render without a Registration Form block.
-# Keep this page list in sync with blocks/registration-form.liquid, which loads them everywhere else.
 assign approvefy_form_assets_in_head = false
 if approvefy_load_form
 if request.design_mode or request.page_type == 'customers/register'
@@ -22,7 +20,6 @@ assign approvefy_preload_form_id = approvefy_preload_form_id | url_encode
 assign approvefy_preload_url = approvefy_preload_url | append: '&formId=' | append: approvefy_preload_form_id
 endif
 -%} {%- liquid
-# Phase 13I: when a Liquid-first snapshot exists, demote config preload — form HTML already paints.
 assign approvefy_has_snap = false
 if app and app.metafields and app.metafields['$app:approvefy'] != blank and app.metafields['$app:approvefy'].storefront_form != blank
 assign approvefy_has_snap = true

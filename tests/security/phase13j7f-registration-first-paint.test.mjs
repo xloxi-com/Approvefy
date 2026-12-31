@@ -124,6 +124,21 @@ test("multiple block IDs still uniquify field and honeypot ids", () => {
   assert.match(form, /field_id_prefix/);
 });
 
+test("guest Liquid first paint shows Login and hides the registration form", () => {
+  const liquid = read(
+    "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
+  );
+  assert.match(liquid, /data-approvefy-guest-auth/);
+  assert.match(liquid, /id="approvefy-panel-login"/);
+  assert.match(liquid, /id="approvefy-panel-register"[^>]*hidden/);
+  assert.match(liquid, /data-approvefy-tab="login"/);
+  assert.match(liquid, /Welcome back/);
+  assert.match(liquid, /approvefy-otp-login-form/);
+  const loginIdx = liquid.indexOf('id="approvefy-panel-login"');
+  const formIdx = liquid.indexOf("data-approvefy-liquid-form");
+  assert.ok(loginIdx >= 0 && formIdx > loginIdx, "Login panel must paint before the registration form");
+});
+
 test("Liquid TAE remains under 100 KB", () => {
   const dir = path.join(root, "extensions/registration-form");
   const files = walkLiquid(dir);

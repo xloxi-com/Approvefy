@@ -3,8 +3,6 @@ assign approvefy_load_form = true
 if block.settings.enable_custom_registration == false
 assign approvefy_load_form = false
 endif
-# Legacy theme checkboxes can only ADD enablement; Admin metafield remains authoritative
-# for values and is applied inside checkout-guard-early.
 assign approvefy_guest_flag = 'off'
 if block.settings.redirect_guests_from_checkout
 assign approvefy_guest_flag = 'on'

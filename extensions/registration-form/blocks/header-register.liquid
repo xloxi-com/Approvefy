@@ -35,7 +35,6 @@ else
 assign href = href | append: '?tab=register'
 endif
 endunless
-# Legacy Theme Editor label/style (schema removed) still win when saved in theme JSON.
 assign label = block.settings.label | default: '' | strip
 assign label_locked = false
 if label != blank

@@ -15,9 +15,6 @@ endif
 if guard_app_owned == false and shop and shop.metafields and shop.metafields.approvefy
 assign guard = shop.metafields.approvefy.checkout_guard.value
 endif
-# Admin checkout_guard metafield is authoritative when present (including explicit false).
-# Legacy theme embed flags apply only when no metafield snapshot exists yet.
-# Theme flags never disable Admin-enabled protection and never re-enable after Admin false.
 assign approvefy_guard_present = false
 if guard != blank
 assign approvefy_guard_present = true
@@ -45,7 +42,6 @@ if logged_in_flag == 'on'
 assign intercept_logged_in = true
 endif
 endif
-# Legacy theme URL/message/tag params fill gaps only when Admin left them blank.
 if redirect_url == blank
 assign redirect_url = '/pages/customer-registration'
 endif

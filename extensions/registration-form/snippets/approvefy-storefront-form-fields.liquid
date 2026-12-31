@@ -12,7 +12,6 @@ endif
 if field.enabled == false
 continue
 endif
-# Prefer translationKey, then field.type pack key, then stored label.
 assign flabel = field.label | default: ftype
 if pack != blank
 if field.translationKey != blank and pack[field.translationKey] != blank
@@ -83,7 +82,6 @@ if field.translationKey != blank
 assign fname = field.translationKey
 endif
 endcase
-# Match JS contract: field-w-100 / field-w-50 / field-w-30 (not width-*)
 assign width_class = 'field-w-100'
 if field.width == '50' or field.width == 50
 assign width_class = 'field-w-50'
@@ -96,12 +94,6 @@ if field.required == true
 assign required_star = ' <span class="required">*</span>'
 assign required_attr = ' required'
 endif
-# Placeholder resolution mirrors JS translateFieldPlaceholder + resolveTextFieldPlaceholder:
-# 1) intentional empty (placeholderEmpty) → keep blank
-# 2) pack translationKey_placeholder / type_placeholder
-# 3) merchant-configured field.placeholder
-# 4) type-specific pack keys (phone/address/state/zip)
-# 5) fall back to localized label (never hardcoded English)
 assign placeholder = ''
 assign placeholder_locked_empty = false
 if field.placeholderEmpty == true or field.placeholderEmpty == 'true'
