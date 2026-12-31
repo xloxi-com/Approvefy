@@ -16,6 +16,7 @@ import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import autoprefixer from "autoprefixer";
 import { generatePhoneCountryLiquid } from "./generate-phone-country-liquid.mjs";
+import { generateCountryFlagAssets } from "./generate-country-flag-assets.mjs";
 import {
   PRODUCTION_LIQUID_ROOT,
   assertLiquidBudget,
@@ -164,6 +165,14 @@ async function main() {
     console.log(
       `phone country liquid: ${phoneLiquid.count} options → snippets/approvefy-phone-country-options.liquid`,
     );
+  }
+
+  const flagAssets = await generateCountryFlagAssets({ check });
+  if (check && flagAssets.stale) {
+    stale += flagAssets.stale;
+    console.error(`out of date: ${flagAssets.stale} country flag assets (run npm run build:storefront)`);
+  } else if (!check) {
+    console.log(`country flags: ${flagAssets.count}`);
   }
 
   for (const asset of JS_ASSETS) {

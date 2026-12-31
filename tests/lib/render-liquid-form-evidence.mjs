@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Liquid } from "liquidjs";
+import { registerLiquidDocSkip } from "./liquid-doc.mjs";
 
 function registerShopifyLikeFilters(engine) {
   engine.registerFilter("escape", (v) =>
@@ -61,6 +62,8 @@ export async function renderLiquidFormEvidence(root, snapshot, appSnapshot) {
     ownPropertyOnly: false,
   });
   registerShopifyLikeFilters(engine);
+  registerLiquidDocSkip(engine);
+  engine.registerFilter("asset_url", (file) => file);
   const snippet = readFileSync(
     join(root, "extensions/registration-form/snippets/approvefy-storefront-form.liquid"),
     "utf8",

@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
@@ -49,7 +50,7 @@ test("saved B2B address1 forms publish addressAutocomplete without recreation", 
 });
 
 test("Liquid first paint and storefront JS keep native address aliases", () => {
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(repoRoot);
   const main = read("extensions-src/registration-form/registration-form.js");
   const ac = read("extensions-src/registration-form/address-autocomplete.js");
   const embed = read("extensions/registration-form/snippets/registration-form-embed.liquid");

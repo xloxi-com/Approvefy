@@ -1821,7 +1821,7 @@
         if (fImg) {
           fImg.setAttribute('data-iso', val);
           fImg.style.display = '';
-          fImg.src = FLAG_CDN + val.toLowerCase() + '.png';
+          fImg.src = approvefyFlagSrc(val);
           bindCountryFlagFallback(fImg, val);
         }
       } else if (flagWrap) {
@@ -2387,7 +2387,11 @@
     });
   }
 
-  var FLAG_CDN = 'https://flagcdn.com/24x18/';
+  function approvefyFlagSrc(code) {
+    var node = document.querySelector('[data-approvefy-flag-us]');
+    var tpl = node ? node.getAttribute('data-approvefy-flag-us') || '' : '';
+    return tpl.replace('approvefy-flag-us.svg', 'approvefy-flag-' + String(code || 'us').toLowerCase() + '.svg');
+  }
 
   /** ISO codes from Shopify Markets (`localization.available_countries` / config API). */
   var marketCountryCodes = null;
@@ -2667,7 +2671,7 @@
     return (
       '<div class="custom-phone-country-face" aria-hidden="true">' +
         '<span class="custom-phone-country-flag">' +
-          '<img src="' + FLAG_CDN + code.toLowerCase() + '.png" alt="" width="20" height="15" loading="eager" decoding="async" data-approvefy-phone-flag>' +
+          '<img src="' + approvefyFlagSrc(code) + '" alt="" width="20" height="15" loading="eager" decoding="async" data-approvefy-phone-flag>' +
           (flagEmoji
             ? '<span class="custom-phone-country-flag-fallback" data-approvefy-phone-flag-fallback>' + flagEmoji + '</span>'
             : '<span class="custom-phone-country-flag-fallback" data-approvefy-phone-flag-fallback>' + escapeHtml(code) + '</span>') +
@@ -3652,7 +3656,7 @@
       var isSel = cp.c === selIso;
       var locName = getLocalizedCountryName(cp.c, cp.c);
       listItemsHtml += '<div class="custom-country-select-item' + (isSel ? ' active' : '') + '" role="option" aria-selected="' + (isSel ? 'true' : 'false') + '" data-value="' + escapeHtml(cp.c) + '" data-name="' + escapeHtml(locName) + '" data-search="' + escapeHtml((cp.c + ' ' + locName).toLowerCase()) + '">' +
-        '<span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + cp.c.toLowerCase() + '.png" data-iso="' + escapeHtml(cp.c) + '" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
+        '<span class="custom-country-select-flag-wrap"><img src="' + approvefyFlagSrc(cp.c) + '" data-iso="' + escapeHtml(cp.c) + '" alt="" class="custom-country-select-flag" role="presentation" loading="lazy"></span>' +
         '<span class="custom-country-select-item-name">' + escapeHtml(locName) + '</span></div>';
     });
     return (countryOptions.length > 20
@@ -3903,7 +3907,7 @@
       var selIso = selectedCountry ? selectedCountry.c : '';
       var triggerText = selectedCountry ? getLocalizedCountryName(selIso, selIso) : t('selectCountry');
       var isSingleCountry = countryOptions.length <= 1;
-      var triggerFlagSrc = selIso ? FLAG_CDN + selIso.toLowerCase() + '.png' : '';
+      var triggerFlagSrc = selIso ? approvefyFlagSrc(selIso) : '';
       return wrapField(
         '<div class="custom-country-select-dropdown" data-field-name="' + escapeHtml(name) + '" data-field-type="country" data-field-label="' + escapeHtml(field.label) + '" data-step="' + (field.step || 1) + '" data-default-country="' + escapeHtml(field.phoneCountryCode || '') + '" data-show-all-countries="' + (field.showAllCountries === true ? 'true' : 'false') + '"' + (isSingleCountry ? ' data-single-option="true"' : '') + '>' +
           '<div class="custom-country-select-trigger"' + (isSingleCountry ? '' : ' tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox"') + '>' +
@@ -6759,7 +6763,7 @@
       var flagFallback = phoneField.querySelector('[data-approvefy-phone-flag-fallback]');
       var code = String(cp.c || '').toUpperCase();
       if (flagImg && code) {
-        flagImg.src = FLAG_CDN + code.toLowerCase() + '.png';
+        flagImg.src = approvefyFlagSrc(code);
         flagImg.hidden = false;
         if (flagFallback) {
           flagFallback.textContent = isoToFlagEmoji(code);
@@ -6831,7 +6835,7 @@
         for (i = 0; i < selectEl.options.length; i++) {
           var iso = String(selectEl.options[i].value || '').toUpperCase();
           var on = iso === selected;
-          html += '<div class="custom-country-select-item' + (on ? ' active' : '') + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '" data-value="' + iso + '"><span class="custom-country-select-flag-wrap"><img src="' + FLAG_CDN + iso.toLowerCase() + '.png" alt="" class="custom-country-select-flag" width="20" height="15" loading="lazy"></span><span class="custom-country-select-item-name"></span></div>';
+          html += '<div class="custom-country-select-item' + (on ? ' active' : '') + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '" data-value="' + iso + '"><span class="custom-country-select-flag-wrap"><img src="' + approvefyFlagSrc(iso) + '" alt="" class="custom-country-select-flag" width="20" height="15" loading="lazy"></span><span class="custom-country-select-item-name"></span></div>';
         }
         inner.innerHTML = html;
         var names = inner.querySelectorAll('.custom-country-select-item-name');

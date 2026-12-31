@@ -1,0 +1,218 @@
+{% doc %}
+Prepares one registration field and renders its type snippet.
+@param {object} field
+@param {number} field_index
+@param {object} [pack]
+@param {object} [snap]
+@param {string} [field_id_prefix]
+@param {string} [form_id_attr]
+@param {string} [id_sfx]
+@param {object} [shop]
+{% enddoc %} {%- liquid
+assign ftype = field.type | default: 'text' | downcase
+if ftype == 'address1' or ftype == 'address_1'
+assign ftype = 'address'
+endif
+assign skip_field = false
+if ftype == 'password'
+unless snap.customerAuth.collectRegistrationPassword == true
+assign skip_field = true
+endunless
+endif
+if field.enabled == false
+assign skip_field = true
+endif
+if skip_field == false
+assign flabel = field.label | default: ftype
+if pack != blank
+if field.translationKey != blank and pack[field.translationKey] != nil
+assign flabel = pack[field.translationKey]
+elsif ftype == 'address2' and pack.address_line_2 != nil
+assign flabel = pack.address_line_2
+elsif pack[ftype] != nil
+assign flabel = pack[ftype]
+endif
+endif
+assign aria_label = flabel
+if aria_label == blank
+assign aria_label = field.label | default: ftype
+endif
+assign fname = 'custom_' | append: field_index
+assign ac_attr = ''
+case ftype
+when 'first_name'
+assign fname = 'firstName'
+assign ac_attr = ' autocomplete="given-name"'
+when 'last_name'
+assign fname = 'lastName'
+assign ac_attr = ' autocomplete="family-name"'
+when 'email'
+assign fname = 'email'
+assign ac_attr = ' autocomplete="email"'
+when 'phone'
+assign fname = 'phone'
+when 'company'
+assign fname = 'company'
+assign ac_attr = ' autocomplete="organization"'
+when 'company_id'
+assign fname = 'companyId'
+when 'tax_id'
+assign fname = 'taxId'
+when 'password'
+assign fname = 'password'
+assign ac_attr = ' autocomplete="new-password"'
+when 'address'
+assign fname = 'address'
+assign ac_attr = ' autocomplete="street-address"'
+when 'address2'
+assign fname = 'address2'
+assign ac_attr = ' autocomplete="address-line2"'
+when 'zip_code'
+assign fname = 'zipCode'
+assign ac_attr = ' autocomplete="postal-code"'
+when 'city'
+assign fname = 'city'
+assign ac_attr = ' autocomplete="address-level2"'
+when 'state'
+assign fname = 'state'
+assign ac_attr = ' autocomplete="address-level1"'
+when 'country'
+assign tk_prefix = field.translationKey | default: '' | slice: 0, 13
+if tk_prefix == 'custom_field_'
+assign fname = field.translationKey
+else
+assign fname = 'country'
+endif
+when 'company_tax_information'
+assign fname = 'companyTaxInformation'
+when 'newsletter'
+if field.translationKey != blank
+assign fname = field.translationKey
+else
+assign nl_slug = field.label | default: 'newsletter' | strip | downcase | replace: ' ', '_'
+assign fname = 'custom_' | append: nl_slug | append: '_' | append: field_index
+endif
+else
+if field.translationKey != blank
+assign fname = field.translationKey
+endif
+endcase
+assign width_class = 'field-w-100'
+if field.width == '50' or field.width == 50
+assign width_class = 'field-w-50'
+elsif field.width == '30' or field.width == 30 or field.width == '33' or field.width == 33
+assign width_class = 'field-w-30'
+endif
+assign required_star = ''
+assign required_attr = ''
+if field.required == true
+assign required_star = ' <span class="required">*</span>'
+assign required_attr = ' required'
+endif
+assign placeholder = ''
+assign placeholder_locked_empty = false
+if field.placeholderEmpty == true or field.placeholderEmpty == 'true'
+assign placeholder_locked_empty = true
+endif
+unless placeholder_locked_empty
+if pack != blank
+if field.translationKey != blank
+assign ph_tk = field.translationKey | append: '_placeholder'
+if pack[ph_tk] != nil
+assign placeholder = pack[ph_tk]
+if placeholder == blank
+assign placeholder_locked_empty = true
+endif
+endif
+endif
+if placeholder == blank and placeholder_locked_empty == false
+assign ph_type = ftype | append: '_placeholder'
+if pack[ph_type] != nil
+assign placeholder = pack[ph_type]
+if placeholder == blank
+assign placeholder_locked_empty = true
+endif
+endif
+endif
+endif
+if placeholder == blank and placeholder_locked_empty == false and field.placeholder != blank
+assign placeholder = field.placeholder
+endif
+if placeholder == blank and pack != blank
+if ftype == 'phone'
+if pack.phone_placeholder != blank
+assign placeholder = pack.phone_placeholder
+elsif pack.phonePlaceholder != blank
+assign placeholder = pack.phonePlaceholder
+elsif pack.enter_phone != blank
+assign placeholder = pack.enter_phone
+endif
+elsif ftype == 'address'
+if pack.address_placeholder != blank
+assign placeholder = pack.address_placeholder
+elsif pack.addressPlaceholder != blank
+assign placeholder = pack.addressPlaceholder
+endif
+elsif ftype == 'state'
+if pack.state_placeholder != blank
+assign placeholder = pack.state_placeholder
+endif
+elsif ftype == 'zip_code'
+if pack.zip_placeholder != blank
+assign placeholder = pack.zip_placeholder
+endif
+endif
+endif
+if placeholder == blank
+assign placeholder = flabel
+endif
+endunless
+assign help_html = ''
+assign help_locked_empty = false
+if field.helpText != blank
+assign help_html = field.helpText
+endif
+if pack != blank
+if field.translationKey != blank
+assign help_tk = field.translationKey | append: '_help'
+if pack[help_tk] != nil
+assign help_html = pack[help_tk]
+if help_html == blank
+assign help_locked_empty = true
+endif
+endif
+endif
+if help_locked_empty == false
+if help_html == field.helpText or help_html == blank
+assign help_type = ftype | append: '_help'
+if ftype == 'address2'
+assign help_type = 'address_line_2_help'
+endif
+if pack[help_type] != nil
+assign help_html = pack[help_type]
+endif
+endif
+endif
+endif
+assign field_key = field.sortKey | default: field.translationKey | default: ftype
+assign cond_attr = ''
+if field.conditionalLogic != blank and field.conditionalLogic.enabled == true
+assign cond_attr = ' data-approvefy-conditional="1"'
+endif
+if field.validation != blank and field.validation.rules != blank
+assign cond_attr = cond_attr | append: ' data-approvefy-merchant-val="1"'
+endif
+assign input_type = 'text'
+if ftype == 'email'
+assign input_type = 'email'
+elsif ftype == 'password'
+assign input_type = 'password'
+elsif ftype == 'phone'
+assign input_type = 'tel'
+elsif ftype == 'url'
+assign input_type = 'url'
+elsif ftype == 'number'
+assign input_type = 'number'
+endif
+endif
+-%} {%- unless skip_field -%} {%- if ftype == 'heading' or ftype == 'textarea' -%} {% render 'approvefy-form-field-basic', field: field, ftype: ftype, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, field_id_prefix: field_id_prefix, field_index: field_index, fname: fname, aria_label: aria_label, placeholder: placeholder, required_attr: required_attr, required_star: required_star, input_type: input_type, ac_attr: ac_attr %} {%- elsif ftype == 'dropdown' or ftype == 'radio' or ftype == 'checkbox' or ftype == 'newsletter' -%} {% render 'approvefy-form-field-choice', field: field, pack: pack, ftype: ftype, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, field_id_prefix: field_id_prefix, field_index: field_index, fname: fname, required_star: required_star, required_attr: required_attr %} {%- elsif ftype == 'file' or ftype == 'file_upload' -%} {% render 'approvefy-form-field-file', field: field, pack: pack, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, field_index: field_index, fname: fname, required_star: required_star, id_sfx: id_sfx %} {%- elsif ftype == 'phone' -%} {% render 'approvefy-form-field-phone', field: field, pack: pack, shop: shop, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, field_index: field_index, form_id_attr: form_id_attr, aria_label: aria_label, placeholder: placeholder, required_attr: required_attr, required_star: required_star, id_sfx: id_sfx %} {%- elsif ftype == 'country' -%} {% render 'approvefy-form-field-country', field: field, pack: pack, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, fname: fname, required_star: required_star, required_attr: required_attr %} {%- elsif ftype == 'company_tax_information' -%} {% render 'approvefy-form-field-cti', field: field, pack: pack, shop: shop, help_html: help_html, field_key: field_key, cond_attr: cond_attr %} {%- else -%} {% render 'approvefy-form-field-basic', field: field, ftype: ftype, flabel: flabel, help_html: help_html, width_class: width_class, field_key: field_key, cond_attr: cond_attr, field_id_prefix: field_id_prefix, field_index: field_index, fname: fname, aria_label: aria_label, placeholder: placeholder, required_attr: required_attr, required_star: required_star, input_type: input_type, ac_attr: ac_attr %} {%- endif -%} {%- endunless -%}

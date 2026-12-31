@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -76,9 +77,7 @@ test("JS submit/message lookup works with block-suffixed ids", () => {
 });
 
 test("phone Liquid reserves flag geometry without lazy-loading the selected flag", () => {
-  const fields = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fields = readFormFieldsLiquid(root);
   assert.match(fields, /data-approvefy-phone-flag/);
   assert.match(fields, /loading="eager"/);
   assert.doesNotMatch(

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -195,7 +196,7 @@ test("duplicate init, submit, section reload, and abort guards exist", () => {
 
 test("phone country hydrate preserves an existing selected country", () => {
   assert.match(jsSrc, /\(existing && existing\.value\)/);
-  const fieldsSrc = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const fieldsSrc = readFormFieldsLiquid(root);
   assert.match(fieldsSrc, /assign phone_cc = field\.phoneCountryCode \| default: shop\.address\.country_code/);
 });
 

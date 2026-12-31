@@ -8,6 +8,8 @@ import path from "node:path";
 import test from "node:test";
 import { Liquid } from "liquidjs";
 import { loadTsModule, extractFunctions } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -177,7 +179,7 @@ test("guest Liquid-first init waits for live customerAuth when snapshot omitted 
 });
 
 test("Liquid first paint renders Classic password only when collection is enabled", () => {
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(root);
   assert.match(liquid, /if ftype == 'password'/);
   assert.match(liquid, /snap.customerAuth.collectRegistrationPassword == true/);
   assert.match(liquid, /when 'password'/);
@@ -189,6 +191,7 @@ test("Liquid parent form passes the collection gate into the isolated fields sni
     root: path.join(root, "extensions/registration-form/snippets"),
     extname: ".liquid",
   });
+  registerLiquidDocSkip(engine);
   engine.registerFilter("asset_url", (v) => v);
   const render = (value) =>
     engine.renderFile("approvefy-storefront-form", {

@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
@@ -149,7 +150,7 @@ test("Cloudflare and local preview CSS both include flattened CTI field rules", 
 
 test("storefront JS and Liquid render CTI fields without duplicate headings", () => {
   const js = read("extensions-src/registration-form/registration-form.js");
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(repoRoot);
   const ctiFn = js.slice(js.indexOf("function buildCompanyTaxInformationHTML"), js.indexOf("var MONTH_NAMES_FULL"));
   assert.doesNotMatch(ctiFn, /custom-heading-h3/);
   const syncFn = js.slice(js.indexOf("function syncCompanyTaxBlock"), js.indexOf("function syncAllCompanyTaxBlocks"));

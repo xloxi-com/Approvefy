@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -179,7 +180,7 @@ test("resolver aliases address2 and camelCase storefront keys", () => {
 });
 
 test("Liquid first paint uses snake_case catalog keys and translated help/options", () => {
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(root);
   assert.match(liquid, /pack\.select_placeholder/);
   assert.match(liquid, /pack\.upload_click_or_drag/);
   assert.match(liquid, /pack\.newsletter_option_email/);
@@ -210,7 +211,7 @@ test("heading fields persist translation identities", () => {
 });
 
 test("price visibility first paint can use locale i18n for builtin copy", () => {
-  const liquid = read("extensions/registration-form/snippets/price-visibility-early.liquid");
+  const liquid = read("extensions/registration-form/snippets/price-visibility-messages.liquid");
   assert.match(liquid, /pv\.i18n\[pv_loc\]/);
   assert.match(liquid, /loginBuiltin/);
 });

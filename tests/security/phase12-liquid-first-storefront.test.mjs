@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadTsModule } from "../lib/load-ts.mjs";
 import { renderLiquidFormEvidence } from "../lib/render-liquid-form-evidence.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = process.cwd();
 
@@ -175,9 +176,7 @@ test("Liquid block renders snapshot form and removes normal Loading form spinner
   const liquidSnippet = read(
     "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
   );
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(liquidBlock, /approvefy-storefront-form/);
   assert.doesNotMatch(liquidBlock, /Loading form/);
   assert.doesNotMatch(liquidSnippet, /Preparing registration form/);
@@ -327,9 +326,7 @@ test("invalid snapshot payloads are rejected by validator", () => {
 });
 
 test("Liquid fields use field-w-* wrappers and default full-width single column CSS", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   const cssSrc = read("extensions-src/registration-form/styles/registration-form.css");
   const cssBuilt = read("extensions/registration-form/assets/registration-form.css");
   const twConfig = read("tailwind.storefront.config.cjs");
@@ -355,9 +352,7 @@ test("Liquid fields use field-w-* wrappers and default full-width single column 
 });
 
 test("Liquid phone field shell matches native select enhance contract", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   const jsSrc = read("extensions-src/registration-form/registration-form.js");
 
   assert.match(fieldsSnippet, /custom-phone-wrapper/);
@@ -434,9 +429,7 @@ test("snapshot headingKey/descriptionKey/submitBuiltin enable locale-consistent 
   const liquidSnippet = read(
     "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
   );
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(liquidSnippet, /snap\.headingKey/);
   assert.match(liquidSnippet, /pack\[snap\.headingKey\]/);
   assert.match(liquidSnippet, /snap\.submitBuiltin/);
@@ -481,9 +474,7 @@ test("Liquid evidence EN/FR translations and layout classes without loader", asy
 });
 
 test("Liquid placeholders resolve merchant config, translations, empty lock, and label fallback", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(fieldsSnippet, /placeholderEmpty/);
   assert.match(fieldsSnippet, /_placeholder/);
   assert.match(fieldsSnippet, /assign placeholder = flabel/);

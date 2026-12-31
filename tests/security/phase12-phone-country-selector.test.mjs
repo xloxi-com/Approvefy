@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = process.cwd();
 
@@ -73,9 +74,7 @@ test("native select remains the value source under compact face chrome", () => {
 });
 
 test("Liquid-first unified phone shell includes face + native select", () => {
-  const liquid = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const liquid = readFormFieldsLiquid(root);
   assert.match(liquid, /custom-phone-wrapper/);
   assert.match(liquid, /custom-phone-country-face/);
   assert.match(liquid, /data-approvefy-phone-dial-display/);
@@ -111,9 +110,7 @@ function escapeHtml(s) {
 }
 
 test("Liquid dial capture strips Shopify app snippet boundary comments before escape", () => {
-  const liquid = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const liquid = readFormFieldsLiquid(root);
   const phoneBlock = liquid.slice(
     liquid.indexOf("ftype == 'phone'"),
     liquid.indexOf("custom-phone-error"),
@@ -160,9 +157,7 @@ test("Liquid dial capture strips Shopify app snippet boundary comments before es
 });
 
 test("pre-JS Liquid phone face renders dial/flag/chevron without snippet comment leakage", () => {
-  const liquid = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const liquid = readFormFieldsLiquid(root);
   const dialSnippet = read(
     "extensions/registration-form/snippets/approvefy-phone-dial.liquid",
   );

@@ -225,6 +225,9 @@ test("Preview packaging includes Price Visibility without the production proxy p
   assert.match(packager, /price-visibility\.css/);
   assert.match(packager, /price-visibility-early\.liquid/);
   assert.match(packager, /price-visibility-css-selector\.liquid/);
+  assert.match(packager, /price-visibility-join-selectors\.liquid/);
+  assert.match(packager, /price-visibility-hide-buy\.liquid/);
+  assert.match(packager, /price-visibility-messages\.liquid/);
   assert.match(packager, /approvefy-customer-status\.liquid/);
 });
 
@@ -369,9 +372,11 @@ test("Liquid uses locale packs, fails closed, and skips hiding in the theme edit
   assert.match(css, /cart-item__details > \.product-option/);
   assert.match(css, /cart-items__unit-price-wrapper/);
   assert.match(liquid, /customPriceSelectors/);
-  assert.match(liquid, /pv_custom_price_parts/);
+  const joinLiquid = read("extensions/registration-form/snippets/price-visibility-join-selectors.liquid");
+  assert.match(joinLiquid, /split: ','/);
   assert.match(liquid, /customPriceSelectors/);
-  assert.match(liquid, /price-visibility-css-selector/);
+  assert.match(liquid, /price-visibility-join-selectors/);
+  assert.match(joinLiquid, /price-visibility-css-selector/);
   assert.match(liquid, /price-visibility\.css/);
   assert.match(css, /display: none !important/);
   assert.match(css, /::after/);

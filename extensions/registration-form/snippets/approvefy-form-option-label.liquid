@@ -1,0 +1,26 @@
+{% doc %}
+Resolves a translated option label.
+@param {object} field
+@param {object} [pack]
+@param {string} opt
+@param {number} opt_index
+{% enddoc %} {%- liquid
+assign opt_label = opt
+if pack != blank and field.translationKey != blank
+if field.optionIds != blank
+assign oid = field.optionIds[opt_index]
+if oid != blank
+assign okey = field.translationKey | append: '_opt_' | append: oid
+if pack[okey] != nil
+assign opt_label = pack[okey]
+endif
+endif
+endif
+if opt_label == opt
+assign okey_legacy = field.translationKey | append: '_option_' | append: opt_index
+if pack[okey_legacy] != nil
+assign opt_label = pack[okey_legacy]
+endif
+endif
+endif
+-%}{{ opt_label }}

@@ -41,6 +41,7 @@ import * as esbuild from "esbuild";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Liquid } from "liquidjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 import pg from "pg";
 import { loadTsModule, extractFunctions } from "../lib/load-ts.mjs";
 
@@ -175,6 +176,7 @@ function createShopifyAppSnippetLiquidEngine({ rootDir, preview = false } = {}) 
     root: [wrappedDir],
     extname: ".liquid",
   });
+  registerLiquidDocSkip(engine);
   engine.registerFilter("asset_url", (v) => `https://cdn.shopify.com/extensions/test/assets/${v}`);
   engine.registerFilter("stylesheet_tag", (url) => `<link rel="stylesheet" href="${url}">`);
   engine.registerFilter("preload_tag", (url, ...args) => {
@@ -1126,6 +1128,7 @@ describe("BUG 1 — Conditional Visibility & Required Checkbox Validation Pipeli
       root: path.join(repoRoot, "extensions/registration-form/snippets"),
       extname: ".liquid",
     });
+    registerLiquidDocSkip(engine);
     engine.registerFilter("asset_url", (v) => v);
     const liquidHtml = await engine.renderFile("approvefy-storefront-form", {
       block_id: "qa_blk",

@@ -457,7 +457,11 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith("/ext-assets/")) {
       const file = path.join(extDir, "assets", path.basename(p));
       if (!fs.existsSync(file)) return send(req, res, 404, { "Content-Type": "text/plain" }, "missing asset");
-      const type = file.endsWith(".css") ? "text/css" : "application/javascript";
+      const type = file.endsWith(".css")
+        ? "text/css"
+        : file.endsWith(".svg")
+          ? "image/svg+xml"
+          : "application/javascript";
       return send(req, res, 200, { "Content-Type": type, "Cache-Control": "no-store" }, fs.readFileSync(file));
     }
     if (p === "/apps/customer-approval/config" || p === "/apps/customer-approval-preview/config") {

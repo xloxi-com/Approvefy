@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -251,7 +252,7 @@ test("discovery and storefront resolver use form-scoped keys with first-paint ov
   const discovery = read("app/lib/translation-content-discovery.server.ts");
   const snapshot = read("app/lib/storefront-form-snapshot.ts");
   const api = read("app/routes/api.config.tsx");
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(root);
   assert.match(discovery, /formScopedTranslationKey/);
   assert.match(snapshot, /formId/);
   assert.match(api, /formId: resolvedFormIdForTranslations/);

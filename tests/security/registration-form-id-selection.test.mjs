@@ -13,6 +13,7 @@ import test, { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
 import { Liquid } from "liquidjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 import { extractFunctions } from "../lib/load-ts.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -38,6 +39,7 @@ async function renderStorefrontForm(selectedFormId) {
     root: path.join(repoRoot, "extensions/registration-form/snippets"),
     extname: ".liquid",
   });
+  registerLiquidDocSkip(engine);
   engine.registerFilter("asset_url", (v) => v);
   return engine.renderFile("approvefy-storefront-form", {
     block_id: "b1",

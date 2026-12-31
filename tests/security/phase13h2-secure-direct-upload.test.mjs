@@ -145,7 +145,7 @@ test("eight-language upload UX keys present in translations.server", () => {
 
 test("staging-dev network_access preserves existing origins and does not add wildcards", () => {
   const toml = read("shopify.app.staging-dev.toml");
-  assert.match(toml, /https:\/\/flagcdn\.com/);
+  assert.doesNotMatch(toml, /https:\/\/flagcdn\.com/);
   assert.match(toml, /https:\/\/fonts\.googleapis\.com/);
   assert.doesNotMatch(toml, /https:\/\/\*\.supabase/);
   // Isolated local Storage uses app-proxy — no production supabase origin activated.

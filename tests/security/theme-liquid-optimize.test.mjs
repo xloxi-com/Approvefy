@@ -96,6 +96,32 @@ test("CSS minify keeps descendant combinators and quoted string spaces", () => {
   assert.match(css, /content: "a {2}b"/);
 });
 
+test("optimizer preserves multiline LiquidDoc @param annotations", () => {
+  const src = [
+    "{% doc %}",
+    "  Parser-blocking checkout intercept.",
+    '  @param {string} [guest_flag] - "on" or "off"',
+    '  @param {string} [logged_in_flag] - "on" or "off"',
+    "  @param {string} [redirect_url] - Registration page URL",
+    "  @param {string} [popup_message] - Popup text",
+    "  @param {string} [approved_tag] - Approved customer tag",
+    "{% enddoc %}",
+    "<p> {{ redirect_url }} </p>",
+  ].join("\n");
+  const optimized = optimizeLiquidSource(src);
+  assert.match(optimized, /@param \{string\} \[guest_flag\]/);
+  assert.match(optimized, /@param \{string\} \[logged_in_flag\]/);
+  assert.match(optimized, /@param \{string\} \[redirect_url\]/);
+  assert.match(optimized, /@param \{string\} \[popup_message\]/);
+  assert.match(optimized, /@param \{string\} \[approved_tag\]/);
+  assert.equal(
+    [...optimized.matchAll(/@param /g)].length,
+    5,
+    "each LiquidDoc parameter must remain on its own annotation",
+  );
+  assert.match(optimized, /@param \{string\} \[logged_in_flag\][^\n]*\n/);
+});
+
 test("delivered production Liquid is already a fixed point of the optimizer", async () => {
   const dir = path.join(root, PRODUCTION_LIQUID_ROOT);
   const files = [];
@@ -107,7 +133,7 @@ test("delivered production Liquid is already a fixed point of the optimizer", as
     }
   };
   await walk(dir);
-  assert.equal(files.length, 13);
+  assert.equal(files.length, 25);
   for (const file of files) {
     const current = await readFile(file, "utf8");
     assert.equal(optimizeLiquidSource(current), current, path.relative(root, file));

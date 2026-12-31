@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -115,7 +116,7 @@ test("URL is registered in Form Builder palette + category", () => {
 
 test("URL wired in Liquid, JS, live preview, templates", () => {
   assert.match(
-    read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
+    readFormFieldsLiquid(root),
     /ftype == 'url'/,
   );
   assert.match(read("extensions-src/registration-form/registration-form.js"), /url:\s*'url'/);

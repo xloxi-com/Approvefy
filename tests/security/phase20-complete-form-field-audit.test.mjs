@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Liquid } from "liquidjs";
 import pg from "pg";
 import { loadTsModule, extractFunctions } from "../lib/load-ts.mjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
@@ -557,6 +558,8 @@ test("6. Liquid-first rendering + storefront JS Country/Dropdown/Address/Keyboar
     ],
     extname: ".liquid",
   });
+  registerLiquidDocSkip(engine);
+  engine.registerFilter("asset_url", (file) => `/ext-assets/${file}`);
 
   const snapFields = [
     { label: "Company Details", type: "heading", headingLevel: "h2", enabled: true, step: 1, width: "100" },
@@ -722,7 +725,7 @@ test("6. Liquid-first rendering + storefront JS Country/Dropdown/Address/Keyboar
         setAttribute: () => {},
       }),
     },
-    FLAG_CDN: "https://flagcdn.com/24x18/",
+    approvefyFlagSrc: (code) => `/ext-assets/approvefy-flag-${String(code || "us").toLowerCase()}.svg`,
     t: (k) => k,
     getLocalizedCountryName: (c) => c,
     bindCountryFlagFallback: () => {},
@@ -1053,7 +1056,7 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
     marketCountryCodes: null,
     backendTranslations: null,
     collectRegistrationPasswordFlag: true,
-    FLAG_CDN: "https://flagcdn.com/24x18/",
+    approvefyFlagSrc: (code) => `/ext-assets/approvefy-flag-${String(code || "us").toLowerCase()}.svg`,
     CHEVRON_SVG_HTML: "<svg></svg>",
     LABEL_TO_KEY: {},
     FIELD_LABEL_BY_LOCALE: {},

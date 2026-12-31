@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
@@ -167,7 +168,7 @@ test("storefront autocomplete is lazy, uses the existing Address input, and neve
   assert.match(main, /address-autocomplete\.js/);
   assert.match(main, /addrType === 'address1'/);
   assert.match(main, /address1: 'address'/);
-  const liquid = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const liquid = readFormFieldsLiquid(repoRoot);
   assert.match(liquid, /ftype == 'address1'/);
   assert.match(ac, /350/);
   assert.match(ac, /q\.length < 3/);

@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Liquid } from "liquidjs";
 import { loadTsModule, extractFunctions } from "../lib/load-ts.mjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const presentation = await loadTsModule("app/lib/field-presentation.ts");
@@ -119,12 +120,13 @@ test("French company_id Form Builder label Numéro de TVA is not replaced by ID 
   assert.notEqual(built.snapshot.translations.fr.company_id, catalogByLang.fr.company_id);
   assert.equal(built.snapshot.translations.fr.company_id_placeholder, "Saisissez votre numéro de TVA");
 
-  const liquidSrc = fs.readFileSync(
-    path.join(root, "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
-    "utf8",
-  );
-  const liquid = new Liquid();
-  const rendered = await liquid.parseAndRender(liquidSrc, {
+  const liquid = new Liquid({
+    root: path.join(root, "extensions/registration-form/snippets"),
+    extname: ".liquid",
+  });
+  registerLiquidDocSkip(liquid);
+  liquid.registerFilter("asset_url", (file) => file);
+  const rendered = await liquid.renderFile("approvefy-storefront-form-fields", {
     snap_fields: built.snapshot.fields,
     pack: built.snapshot.translations.fr,
     field_id_prefix: "approvefy-field",
@@ -275,11 +277,13 @@ test("stored French legacy company_id catalog copy cannot override a customized 
   assert.equal(built.snapshot.translations.fr.tax_id, catalogByLang.fr.tax_id);
   assert.equal(built.snapshot.fields[0].type, "company_id");
 
-  const liquidSrc = fs.readFileSync(
-    path.join(root, "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
-    "utf8",
-  );
-  const rendered = await new Liquid().parseAndRender(liquidSrc, {
+  const liquid = new Liquid({
+    root: path.join(root, "extensions/registration-form/snippets"),
+    extname: ".liquid",
+  });
+  registerLiquidDocSkip(liquid);
+  liquid.registerFilter("asset_url", (file) => file);
+  const rendered = await liquid.renderFile("approvefy-storefront-form-fields", {
     snap_fields: built.snapshot.fields,
     pack: built.snapshot.translations.fr,
     field_id_prefix: "approvefy-field",
@@ -499,11 +503,13 @@ test("blank placeholders stay empty and do not fall back to the field label", as
     ),
   );
   assert.equal(built.snapshot.fields[0].placeholderEmpty, true);
-  const liquidSrc = fs.readFileSync(
-    path.join(root, "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
-    "utf8",
-  );
-  const rendered = await new Liquid().parseAndRender(liquidSrc, {
+  const liquid = new Liquid({
+    root: path.join(root, "extensions/registration-form/snippets"),
+    extname: ".liquid",
+  });
+  registerLiquidDocSkip(liquid);
+  liquid.registerFilter("asset_url", (file) => file);
+  const rendered = await liquid.renderFile("approvefy-storefront-form-fields", {
     snap_fields: built.snapshot.fields,
     pack: built.snapshot.translations.fr,
     field_id_prefix: "approvefy-field",
@@ -543,11 +549,13 @@ test("intentionally empty locale labels stay empty and keep an accessible name",
     snapshotInput([{ type: "company_id", label: "Numéro de TVA", enabled: true }], packs, formId),
   );
   assert.equal(built.snapshot.translations.fr.company_id, "");
-  const liquidSrc = fs.readFileSync(
-    path.join(root, "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid"),
-    "utf8",
-  );
-  const rendered = await new Liquid().parseAndRender(liquidSrc, {
+  const liquid = new Liquid({
+    root: path.join(root, "extensions/registration-form/snippets"),
+    extname: ".liquid",
+  });
+  registerLiquidDocSkip(liquid);
+  liquid.registerFilter("asset_url", (file) => file);
+  const rendered = await liquid.renderFile("approvefy-storefront-form-fields", {
     snap_fields: built.snapshot.fields,
     pack: built.snapshot.translations.fr,
     field_id_prefix: "approvefy-field",

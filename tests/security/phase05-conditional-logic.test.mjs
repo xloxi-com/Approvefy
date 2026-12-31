@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -278,9 +279,7 @@ test("source contracts: admin UI, snapshot, storefront, server, no migration", (
   assert.match(js, /approvefy-cond-hidden/);
   assert.match(js, /evaluateCondRule/);
 
-  const liquid = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const liquid = readFormFieldsLiquid(root);
   assert.match(liquid, /data-field-key/);
   assert.match(liquid, /data-approvefy-conditional/);
 

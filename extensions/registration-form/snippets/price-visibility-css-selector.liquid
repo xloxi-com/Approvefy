@@ -1,4 +1,6 @@
-{% doc %} @param {string} selector - Merchant CSS selector to sanitize {% enddoc %} {% liquid
+{% doc %}
+  @param {string} selector - Merchant CSS selector to sanitize
+{% enddoc %} {% liquid
 assign s = selector | default: '' | strip
 assign ok = true
 if s == blank or s == '*' or s == 'html' or s == 'body'

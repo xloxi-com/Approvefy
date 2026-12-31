@@ -435,7 +435,7 @@ test("network_access allowed_sources have no wildcards; Supabase origin not acti
     const allowedBlock = toml.match(/allowed_sources\s*=\s*\[([\s\S]*?)\]/);
     assert.ok(allowedBlock, `${file} missing allowed_sources`);
     const sources = allowedBlock[1];
-    assert.match(sources, /https:\/\/flagcdn\.com/);
+    assert.doesNotMatch(sources, /https:\/\/flagcdn\.com/);
     assert.match(sources, /https:\/\/fonts\.googleapis\.com/);
     assert.match(sources, /https:\/\/fonts\.gstatic\.com/);
     assert.match(sources, /https:\/\/nominatim\.openstreetmap\.org/);

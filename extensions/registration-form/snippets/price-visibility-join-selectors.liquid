@@ -1,0 +1,4 @@
+{% doc %}
+Sanitizes and joins a comma-separated merchant selector list.
+@param {string} [raw]
+{% enddoc %} {%- assign joined = '' -%} {%- if raw != blank -%} {%- assign parts = raw | split: ',' -%} {%- for sel in parts -%} {%- capture sel_trim -%}{% render 'price-visibility-css-selector', selector: sel %}{%- endcapture -%} {%- assign sel_trim = sel_trim | strip_html | strip -%} {%- if sel_trim != blank -%} {%- if joined != blank -%}{%- assign joined = joined | append: ',' -%}{%- endif -%} {%- assign joined = joined | append: sel_trim -%} {%- endif -%} {%- endfor -%} {%- endif -%} {{- joined -}}

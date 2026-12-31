@@ -36,64 +36,14 @@ if pv.hidePurchaseButtons == true or pv.hidePurchaseButtons == 'true'
 assign pv_hide_buy = true
 endif
 endif
-assign pv_login_text = 'Log in to see price'
-if pv != blank and pv.loginText != blank
-assign pv_login_text = pv.loginText
-endif
-assign pv_register_text = 'Register to see price'
-if pv != blank and pv.registerText != blank
-assign pv_register_text = pv.registerText
-endif
-assign pv_pending_text = 'Pending account approval'
-if pv != blank and pv.pendingMessage != blank
-assign pv_pending_text = pv.pendingMessage
-endif
-assign pv_rejected_text = 'Account not approved'
-if pv != blank and pv.rejectedMessage != blank
-assign pv_rejected_text = pv.rejectedMessage
-endif
-assign pv_b2b_text = 'B2B access required'
-if pv != blank and pv.b2bMessage != blank
-assign pv_b2b_text = pv.b2bMessage
-endif
-assign pv_unavailable_text = 'Price unavailable'
-if pv != blank and pv.unavailableMessage != blank
-assign pv_unavailable_text = pv.unavailableMessage
-endif
 assign pv_loc = request.locale.iso_code | default: 'en' | downcase | split: '-' | first
-if pv != blank and pv.i18n != blank and pv.i18n[pv_loc] != blank
-assign pv_i18n = pv.i18n[pv_loc]
-if pv.loginBuiltin == true or pv.loginBuiltin == 'true'
-if pv_i18n.login != blank
-assign pv_login_text = pv_i18n.login
-endif
-endif
-if pv.registerBuiltin == true or pv.registerBuiltin == 'true'
-if pv_i18n.register != blank
-assign pv_register_text = pv_i18n.register
-endif
-endif
-if pv.pendingBuiltin == true or pv.pendingBuiltin == 'true'
-if pv_i18n.pending != blank
-assign pv_pending_text = pv_i18n.pending
-endif
-endif
-if pv.rejectedBuiltin == true or pv.rejectedBuiltin == 'true'
-if pv_i18n.rejected != blank
-assign pv_rejected_text = pv_i18n.rejected
-endif
-endif
-if pv.b2bBuiltin == true or pv.b2bBuiltin == 'true'
-if pv_i18n.b2b != blank
-assign pv_b2b_text = pv_i18n.b2b
-endif
-endif
-if pv.unavailableBuiltin == true or pv.unavailableBuiltin == 'true'
-if pv_i18n.unavailable != blank
-assign pv_unavailable_text = pv_i18n.unavailable
-endif
-endif
-endif
+%}{% capture pv_messages %}{% render 'price-visibility-messages', pv: pv, pv_loc: pv_loc %}{% endcapture %}{% assign pv_messages = pv_messages | strip_html | strip | split: '__PV__' %}{% liquid
+assign pv_login_text = pv_messages[0]
+assign pv_register_text = pv_messages[1]
+assign pv_pending_text = pv_messages[2]
+assign pv_rejected_text = pv_messages[3]
+assign pv_b2b_text = pv_messages[4]
+assign pv_unavailable_text = pv_messages[5]
 assign pv_register_url = '/pages/customer-registration'
 if pv != blank and pv.registrationUrl != blank
 assign pv_register_url = pv.registrationUrl | strip
@@ -207,4 +157,4 @@ if pv_cta == 'register' or pv_cta == 'pending' or pv_cta == 'rejected' or pv_cta
 assign pv_copy_token = pv_cta
 endif
 assign pv_h = '.price,product-price,.product-price,.price-list,.cart-item__price-wrapper,.cart-item__price,.cart-items__price,[data-price],[data-product-price],.predictive-search__item-price,.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value,.ProductItem__Price,.ProductMeta__Price,.grid-product__price,.product__price,.product-item__price,.xfc-price,.xcg-price,.xfc-unit-price,.xcp-unit-price'
-%} {% assign pv_custom_is = '' %}{% if pv_custom_price != blank %}{% assign pv_custom_price_parts = pv_custom_price | split: ',' %}{% for pv_sel in pv_custom_price_parts %}{% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %}{% assign pv_sel_trim = pv_sel_trim | strip_html | strip %}{% if pv_sel_trim != blank %}{% if pv_custom_is != blank %}{% assign pv_custom_is = pv_custom_is | append: ',' %}{% endif %}{% assign pv_custom_is = pv_custom_is | append: pv_sel_trim %}{% endif %}{% endfor %}{% endif %}{% if pv_custom_is != blank %}{% assign pv_h = pv_h | append: ',' | append: pv_custom_is %}{% endif %} {% if pv_enabled and pv_design_mode == false and pv_show == false %}<script>document.documentElement.classList.add('approvefy-pv-restrict','approvefy-pv-cta-{{ pv_cta }}'{% if pv_hide_buy %},'approvefy-pv-hide-buy'{% endif %});</script><style id="approvefy-price-visibility-css">html.approvefy-pv-restrict{--approvefy-pv-login:"Log in to see price";--approvefy-pv-register:"Register to see price";--approvefy-pv-pending:"Pending account approval";--approvefy-pv-rejected:"Account not approved";--approvefy-pv-b2b:"B2B access required";--approvefy-pv-unavailable:"Price unavailable";--approvefy-pv-summary-login:"View price";--approvefy-pv-copy:{% if pv_lock_copy %}{{ pv_copy | json }} !important{% else %}var(--approvefy-pv-{{ pv_copy_token }}){% endif %};--approvefy-pv-summary:var(--approvefy-pv-summary-login);--approvefy-pv-link:var(--color-link,#2B3791);--approvefy-pv-size:.875rem;--approvefy-pv-weight:600;--approvefy-pv-lh:1.4}html.approvefy-pv-restrict :is({{ pv_h }}):not(:has(button,input,select,textarea)){font-size:0!important;line-height:var(--approvefy-pv-lh)!important;color:transparent!important;min-height:1.225rem;align-items:center!important}html.approvefy-pv-restrict :is({{ pv_h }}):not(:has(button,input,select,textarea))>:not(.approvefy-price-cta){display:none!important}html.approvefy-pv-restrict :is({{ pv_h }})::after,html.approvefy-pv-restrict .approvefy-price-cta{box-sizing:border-box;display:inline-flex;align-items:center;align-self:center;margin:0;padding:0;border:0;font:inherit;font-size:var(--approvefy-pv-size);font-weight:var(--approvefy-pv-weight);line-height:var(--approvefy-pv-lh);text-underline-offset:.15em}html.approvefy-pv-restrict :is({{ pv_h }})::after{content:var(--approvefy-pv-copy);color:var(--approvefy-pv-link)!important;text-decoration:underline!important}html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after{content:var(--approvefy-pv-summary);white-space:nowrap}html.approvefy-pv-restrict :is({{ pv_h }}) :is({{ pv_h }})::after,html.approvefy-pv-restrict .approvefy-pv-replaced::after{content:none!important;display:none!important}html.approvefy-pv-cta-pending :is({{ pv_h }})::after{color:#A66B08!important;text-decoration:none!important}html.approvefy-pv-cta-rejected :is({{ pv_h }})::after{color:#B42318!important;text-decoration:none!important}html.approvefy-pv-cta-b2b :is({{ pv_h }})::after,html.approvefy-pv-cta-unavailable :is({{ pv_h }})::after{color:var(--color-foreground,#4b5563)!important;text-decoration:none!important}{% if pv_hide_buy and pv_custom_buy != blank %}{% assign pv_custom_buy_parts = pv_custom_buy | split: ',' %}{% for pv_sel in pv_custom_buy_parts %}{% capture pv_sel_trim %}{% render 'price-visibility-css-selector', selector: pv_sel %}{% endcapture %}{% assign pv_sel_trim = pv_sel_trim | strip_html | strip %}{% if pv_sel_trim != blank %}html.approvefy-pv-restrict {{ pv_sel_trim }}{display:none!important}{% endif %}{% endfor %}{% endif %}</style>{{ 'price-visibility.css' | asset_url | stylesheet_tag }}<script>window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:false,hidePurchaseButtons:{% if pv_hide_buy %}true{% else %}false{% endif %},cta:{{ pv_cta | json }},loginText:{{ pv_login_text | json }},registerText:{{ pv_register_text | json }},pendingMessage:{{ pv_pending_text | json }},rejectedMessage:{{ pv_rejected_text | json }},b2bMessage:{{ pv_b2b_text | json }},unavailableMessage:{{ pv_unavailable_text | json }},registerUrl:{{ pv_register_url | json }},returnPath:{{ pv_return | json }},customPriceSelectors:{{ pv_custom_price | json }},customCardSelectors:{{ pv_custom_card | json }}};</script><script src="{{ 'price-visibility.js' | asset_url }}"></script>{% endif %} {% if pv_enabled and pv_show %}<script>document.documentElement.className=document.documentElement.className.replace(/\bapprovefy-pv-[\w-]+\b/g,'').replace(/\s+/g,' ').trim();window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:true};</script>{% endif %}
+%} {% capture pv_custom_is %}{% render 'price-visibility-join-selectors', raw: pv_custom_price %}{% endcapture %}{% assign pv_custom_is = pv_custom_is | strip_html | strip %}{% if pv_custom_is != blank %}{% assign pv_h = pv_h | append: ',' | append: pv_custom_is %}{% endif %} {% if pv_enabled and pv_design_mode == false and pv_show == false %}<script>document.documentElement.classList.add('approvefy-pv-restrict','approvefy-pv-cta-{{ pv_cta }}'{% if pv_hide_buy %},'approvefy-pv-hide-buy'{% endif %});</script><style id="approvefy-price-visibility-css">html.approvefy-pv-restrict{--approvefy-pv-login:"Log in to see price";--approvefy-pv-register:"Register to see price";--approvefy-pv-pending:"Pending account approval";--approvefy-pv-rejected:"Account not approved";--approvefy-pv-b2b:"B2B access required";--approvefy-pv-unavailable:"Price unavailable";--approvefy-pv-summary-login:"View price";--approvefy-pv-copy:{% if pv_lock_copy %}{{ pv_copy | json }} !important{% else %}var(--approvefy-pv-{{ pv_copy_token }}){% endif %};--approvefy-pv-summary:var(--approvefy-pv-summary-login);--approvefy-pv-link:var(--color-link,#2B3791);--approvefy-pv-size:.875rem;--approvefy-pv-weight:600;--approvefy-pv-lh:1.4}html.approvefy-pv-restrict :is({{ pv_h }}):not(:has(button,input,select,textarea)){font-size:0!important;line-height:var(--approvefy-pv-lh)!important;color:transparent!important;min-height:1.225rem;align-items:center!important}html.approvefy-pv-restrict :is({{ pv_h }}):not(:has(button,input,select,textarea))>:not(.approvefy-price-cta){display:none!important}html.approvefy-pv-restrict :is({{ pv_h }})::after,html.approvefy-pv-restrict .approvefy-price-cta{box-sizing:border-box;display:inline-flex;align-items:center;align-self:center;margin:0;padding:0;border:0;font:inherit;font-size:var(--approvefy-pv-size);font-weight:var(--approvefy-pv-weight);line-height:var(--approvefy-pv-lh);text-underline-offset:.15em}html.approvefy-pv-restrict :is({{ pv_h }})::after{content:var(--approvefy-pv-copy);color:var(--approvefy-pv-link)!important;text-decoration:underline!important}html.approvefy-pv-restrict :is(.totals__total-value,.totals__subtotal-value,.cart__total-value,.cart-totals__total-value)::after{content:var(--approvefy-pv-summary);white-space:nowrap}html.approvefy-pv-restrict :is({{ pv_h }}) :is({{ pv_h }})::after,html.approvefy-pv-restrict .approvefy-pv-replaced::after{content:none!important;display:none!important}html.approvefy-pv-cta-pending :is({{ pv_h }})::after{color:#A66B08!important;text-decoration:none!important}html.approvefy-pv-cta-rejected :is({{ pv_h }})::after{color:#B42318!important;text-decoration:none!important}html.approvefy-pv-cta-b2b :is({{ pv_h }})::after,html.approvefy-pv-cta-unavailable :is({{ pv_h }})::after{color:var(--color-foreground,#4b5563)!important;text-decoration:none!important}{% if pv_hide_buy %}{% render 'price-visibility-hide-buy', raw: pv_custom_buy %}{% endif %}</style>{{ 'price-visibility.css' | asset_url | stylesheet_tag }}<script>window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:false,hidePurchaseButtons:{% if pv_hide_buy %}true{% else %}false{% endif %},cta:{{ pv_cta | json }},loginText:{{ pv_login_text | json }},registerText:{{ pv_register_text | json }},pendingMessage:{{ pv_pending_text | json }},rejectedMessage:{{ pv_rejected_text | json }},b2bMessage:{{ pv_b2b_text | json }},unavailableMessage:{{ pv_unavailable_text | json }},registerUrl:{{ pv_register_url | json }},returnPath:{{ pv_return | json }},customPriceSelectors:{{ pv_custom_price | json }},customCardSelectors:{{ pv_custom_card | json }}};</script><script src="{{ 'price-visibility.js' | asset_url }}"></script>{% endif %} {% if pv_enabled and pv_show %}<script>document.documentElement.className=document.documentElement.className.replace(/\bapprovefy-pv-[\w-]+\b/g,'').replace(/\s+/g,' ').trim();window.__APPROVEFY_PRICE_VISIBILITY__={enabled:true,showPrice:true};</script>{% endif %}

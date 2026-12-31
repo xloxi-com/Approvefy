@@ -3,7 +3,7 @@
  * Builds the isolated Preview storefront package from production sources.
  * Preview JS never falls back to /apps/customer-approval.
  */
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transform } from "esbuild";
@@ -67,10 +67,21 @@ const SHARED_LIQUID_FILES = [
   "snippets/approvefy-phone-country-options.liquid",
   "snippets/approvefy-phone-dial.liquid",
   "snippets/approvefy-storefront-form-fields.liquid",
+  "snippets/approvefy-form-field.liquid",
+  "snippets/approvefy-form-field-basic.liquid",
+  "snippets/approvefy-form-field-choice.liquid",
+  "snippets/approvefy-form-field-file.liquid",
+  "snippets/approvefy-form-field-phone.liquid",
+  "snippets/approvefy-form-field-country.liquid",
+  "snippets/approvefy-form-field-cti.liquid",
+  "snippets/approvefy-form-option-label.liquid",
   "snippets/approvefy-storefront-form.liquid",
   "snippets/approvefy-customer-status.liquid",
   "snippets/checkout-guard-early.liquid",
   "snippets/price-visibility-css-selector.liquid",
+  "snippets/price-visibility-join-selectors.liquid",
+  "snippets/price-visibility-hide-buy.liquid",
+  "snippets/price-visibility-messages.liquid",
   "snippets/price-visibility-early.liquid",
 ];
 
@@ -152,6 +163,12 @@ async function main() {
       path.join(root, "extensions/registration-form", rel),
       path.join(previewExt, rel),
     );
+  }
+
+  const productionAssets = path.join(root, "extensions/registration-form/assets");
+  for (const name of await readdir(productionAssets)) {
+    if (!/^approvefy-flag-[a-z]{2}\.svg$/.test(name)) continue;
+    await copyFile(path.join(productionAssets, name), path.join(previewExt, "assets", name));
   }
 
   for (const rel of SHARED_LIQUID_FILES) {

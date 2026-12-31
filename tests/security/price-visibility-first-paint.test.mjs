@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { Liquid } from "liquidjs";
 import { extractFunctions, loadTsModule } from "../lib/load-ts.mjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -21,7 +22,12 @@ const css = read("extensions/registration-form/assets/price-visibility.css");
 const js = read("extensions-src/registration-form/price-visibility.js");
 const guard = read("extensions-src/registration-form/guest-checkout-guard.js");
 
-const engine = new Liquid({ strictFilters: false });
+const engine = new Liquid({
+  root: path.join(root, "extensions/registration-form/snippets"),
+  extname: ".liquid",
+  strictFilters: false,
+});
+registerLiquidDocSkip(engine);
 engine.registerFilter("asset_url", (file) => `/ext-assets/${file}`);
 engine.registerFilter("stylesheet_tag", (url) => `<link href="${url}" rel="stylesheet">`);
 engine.registerFilter("json", (value) => JSON.stringify(value));

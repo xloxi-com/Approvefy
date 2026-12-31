@@ -12,6 +12,7 @@ import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Liquid } from "liquidjs";
 import { extractFunctions } from "../lib/load-ts.mjs";
+import { registerLiquidDocSkip } from "../lib/liquid-doc.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
@@ -207,6 +208,7 @@ describe("Liquid output for two blocks with the same Form ID", () => {
       root: path.join(repoRoot, "extensions/registration-form/snippets"),
       extname: ".liquid",
     });
+    registerLiquidDocSkip(engine);
     engine.registerFilter("asset_url", (v) => v);
     return engine.renderFile("approvefy-storefront-form", {
       block_id: blockId,

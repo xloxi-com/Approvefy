@@ -402,7 +402,7 @@ const EXPECT = {
   "home / approved": (s) => s.state.accountHref === "/account" && s.state.guardRan,
   "registration page / guest": (s, e) =>
     s.state.formRendered && s.state.formInputs > 0 && s.state.unlabeledInputs.length === 0 && e.flagRequests <= 2,
-  // Flag images in closed dropdown lists are lazy; opening a list must still show its flags (needs internet: flagcdn.com).
+  // Flag images in closed dropdown lists are lazy; opening a list must still show bundled local flags.
   "registration page phone dropdown / guest": (s) =>
     !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,
   // The list opens on the selected country; scrolling inside it keeps it open, moves the list (not the
@@ -480,7 +480,7 @@ function summarizeRequests(perf) {
     configRequests: config.length,
     configUrls: config.map((c) => c.path.replace(/^\/apps\/customer-approval\/config\?shop=[^&]+/, "")),
     cartRequests: cart.length,
-    flagRequests: perf.res.filter((r) => r.host === "flagcdn.com").length,
+    flagRequests: perf.res.filter((r) => /approvefy-flag-[a-z]{2}\.svg/.test(r.path || "")).length,
     serverLog: perf.serverLog,
     dcl: perf.dcl,
     load: perf.load,

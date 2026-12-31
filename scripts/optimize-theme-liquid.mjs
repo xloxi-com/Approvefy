@@ -314,11 +314,15 @@ function htmlTagName(source, start) {
 
 function minifyHtmlChunk(html) {
   const tokens = [];
-  const protectedHtml = html.replace(/\{%-?[\s\S]*?-?%\}|\{\{-?[\s\S]*?-?\}\}/g, (match) => {
-    const id = tokens.length;
-    tokens.push(match);
-    return `__AFYHTML${id}__`;
-  });
+  // Keep {% doc %} bodies intact so LiquidDoc @param lines stay parseable.
+  const protectedHtml = html.replace(
+    /\{%-?\s*doc\s*-?%\}[\s\S]*?\{%-?\s*enddoc\s*-?%\}|\{%-?[\s\S]*?-?%\}|\{\{-?[\s\S]*?-?\}\}/g,
+    (match) => {
+      const id = tokens.length;
+      tokens.push(match);
+      return `__AFYHTML${id}__`;
+    },
+  );
 
   let out = "";
   let i = 0;
