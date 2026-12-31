@@ -327,6 +327,8 @@ const COUNTRY_NAME_ALIASES: Record<string, string> = {
     palestine: "PS",
     "state of palestine": "PS",
     reunion: "RE",
+    "la reunion": "RE",
+    "ile de la reunion": "RE",
     russia: "RU",
     "russian federation": "RU",
     "saint barthelemy": "BL",

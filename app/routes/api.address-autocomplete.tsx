@@ -43,19 +43,26 @@ async function authorize(request: Request): Promise<{ shop: string } | Response>
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const contentType = request.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    const parsed = await request.json().catch(() => ({}));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+  const raw = await request.text().catch(() => "");
+  if (!raw.trim()) {
+    const url = new URL(request.url);
+    return {
+      input: url.searchParams.get("input") || "",
+      country: url.searchParams.get("country") || "",
+      language: url.searchParams.get("language") || "",
+    };
   }
-  const form = await request.formData().catch(() => null);
-  if (!form) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* Fall through to form-encoded App Proxy bodies. */
+  }
+  const params = new URLSearchParams(raw);
   const out: Record<string, unknown> = {};
-  for (const [key, value] of form.entries()) {
-    if (typeof value === "string") out[key] = value;
-  }
+  for (const [key, value] of params.entries()) out[key] = value;
   return out;
 }
 

@@ -1,16 +1,23 @@
 /**
  * Server-side Géoplateforme address autocomplete client.
- * Uses the official BAN-backed completion API. No API key and no paid fallback.
+ * Uses the official BAN-backed completion API, then official search when
+ * completion returns no territory hits. No API key and no paid fallback.
  * Customer queries are not logged.
  */
 
 import {
+  ADDRESS_AUTOCOMPLETE_COMPLETION_TIMEOUT_MS,
   ADDRESS_AUTOCOMPLETE_MAX_SUGGESTIONS,
+  ADDRESS_AUTOCOMPLETE_SEARCH_LIMIT,
+  ADDRESS_AUTOCOMPLETE_SEARCH_TIMEOUT_MS,
   ADDRESS_AUTOCOMPLETE_TIMEOUT_MS,
   GEOPF_COMPLETION_URL,
+  GEOPF_SEARCH_URL,
+  geopfSearchDepcodeForCountry,
   geopfTerrForCountry,
   isBanCoveredCountry,
   parseGeopfCompletionSuggestions,
+  parseGeopfSearchSuggestions,
   resolveAutocompleteCountry,
   sanitizeAutocompleteInput,
   type AddressSuggestion,
@@ -74,11 +81,12 @@ function allowOutboundRequest(now = Date.now()): boolean {
   return true;
 }
 
-async function completionRequest(
+async function geopfGet(
   url: string,
+  timeoutMs: number,
 ): Promise<{ ok: true; json: unknown } | { ok: false; status: number }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ADDRESS_AUTOCOMPLETE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await autocompleteFetch(url, {
       method: "GET",
@@ -95,6 +103,31 @@ async function completionRequest(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function searchFallback(
+  input: string,
+  iso: string | null,
+): Promise<AutocompleteClientResult<AddressSuggestion[]>> {
+  if (!allowOutboundRequest()) {
+    return { ok: false, unavailable: true, status: 429 };
+  }
+  const params = new URLSearchParams({
+    q: input,
+    index: "address",
+    autocomplete: "true",
+    limit: String(ADDRESS_AUTOCOMPLETE_SEARCH_LIMIT),
+  });
+  const depcode = geopfSearchDepcodeForCountry(iso);
+  if (depcode) params.set("depcode", depcode);
+  const result = await geopfGet(
+    `${GEOPF_SEARCH_URL}?${params.toString()}`,
+    ADDRESS_AUTOCOMPLETE_SEARCH_TIMEOUT_MS,
+  );
+  if (!result.ok) {
+    return { ok: false, unavailable: true, status: result.status };
+  }
+  return { ok: true, data: parseGeopfSearchSuggestions(result.json, iso) };
 }
 
 export async function fetchAddressSuggestions(opts: {
@@ -125,9 +158,24 @@ export async function fetchAddressSuggestions(opts: {
   const terr = geopfTerrForCountry(iso);
   if (terr) params.set("terr", terr);
 
-  const result = await completionRequest(`${GEOPF_COMPLETION_URL}?${params.toString()}`);
-  if (!result.ok) {
-    return { ok: false, unavailable: true, status: result.status };
+  const completion = await geopfGet(
+    `${GEOPF_COMPLETION_URL}?${params.toString()}`,
+    iso ? ADDRESS_AUTOCOMPLETE_COMPLETION_TIMEOUT_MS : ADDRESS_AUTOCOMPLETE_TIMEOUT_MS,
+  );
+  if (completion.ok) {
+    const suggestions = parseGeopfCompletionSuggestions(completion.json, iso);
+    if (suggestions.length) return { ok: true, data: suggestions };
   }
-  return { ok: true, data: parseGeopfCompletionSuggestions(result.json, iso) };
+
+  if (!iso) {
+    if (!completion.ok) {
+      return { ok: false, unavailable: true, status: completion.status };
+    }
+    return { ok: true, data: [] };
+  }
+
+  const searched = await searchFallback(input, iso);
+  if (searched.ok) return searched;
+  if (completion.ok) return { ok: true, data: [] };
+  return searched;
 }

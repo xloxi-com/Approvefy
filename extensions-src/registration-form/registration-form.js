@@ -4562,6 +4562,7 @@
               if (fresh.translations && typeof fresh.translations === 'object') {
                 backendTranslations = fresh.translations;
               }
+              if (fresh.fields && fresh.fields.length) { config.fields = fresh.fields; maybeInitAddressAutocomplete(getRegistrationFormElement(), config); }
               if (liquidFirstMode) enableLiquidSubmitWhenReady(getRegistrationFormElement());
               // The published snapshot can lag behind a change in password eligibility.
               if (!isShopifyDesignMode() && passwordPolicyChanged(config, fresh)) {

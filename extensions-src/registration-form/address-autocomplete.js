@@ -22,7 +22,7 @@
     if (document.getElementById(STYLE_ID)) return;
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.textContent = '.approvefy-ac{position:relative;width:100%;min-width:0}.approvefy-ac-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 20px -12px rgba(15,23,42,.35);max-height:220px;overflow:auto}.approvefy-ac-item{display:block;width:100%;margin:0;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#0f172a;font:inherit;font-size:13.5px;line-height:1.35;text-align:left;cursor:pointer}.approvefy-ac-item[aria-selected="true"],.approvefy-ac-item:hover{background:#f1f5f9}.approvefy-ac-sec{display:block;color:#64748b;font-size:12px}.approvefy-ac-attr{padding:6px 10px 4px;color:#64748b;font-size:11px;text-align:right}';
+    style.textContent = '.approvefy-ac{position:relative;width:100%;min-width:0;overflow:visible;z-index:5}.approvefy-ac-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:60;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 20px -12px rgba(15,23,42,.35);max-height:220px;overflow:auto}.approvefy-ac-item{display:block;width:100%;margin:0;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#0f172a;font:inherit;font-size:13.5px;line-height:1.35;text-align:left;cursor:pointer}.approvefy-ac-item[aria-selected="true"],.approvefy-ac-item:hover{background:#f1f5f9}.approvefy-ac-sec{display:block;color:#64748b;font-size:12px}.approvefy-ac-attr{padding:6px 10px 4px;color:#64748b;font-size:11px;text-align:right}';
     document.head.appendChild(style);
   }
 
@@ -82,7 +82,14 @@
   }
 
   function selectedCountry(form) {
-    return fieldValue(form, ['input[name="country"]', 'select[name="country"]', '[data-field-type="country"] input[type="hidden"]']);
+    var hidden =
+      form.querySelector('.custom-country-select-dropdown input[name="country"]') ||
+      form.querySelector('input[name="country"]') ||
+      form.querySelector('select[name="country"]');
+    if (hidden && typeof hidden.value === 'string' && hidden.value.trim()) {
+      return hidden.value.trim();
+    }
+    return fieldValue(form, ['[data-field-type="country"] input[type="hidden"]']);
   }
 
   function hasAddress2(form) {
@@ -177,7 +184,7 @@
       abort = typeof AbortController === 'function' ? new AbortController() : null;
       var timerId = 0;
       if (abort) {
-        timerId = setTimeout(function () { abort.abort(); }, 4000);
+        timerId = setTimeout(function () { abort.abort(); }, 4500);
       }
       return fetch(autocompleteUrl(opts), {
         method: 'POST',
@@ -230,9 +237,10 @@
       }).then(function (data) {
         if (my !== seq) return;
         render(data && Array.isArray(data.suggestions) ? data.suggestions.slice(0, 5) : []);
-      }).catch(function () {
+      }).catch(function (err) {
         if (my !== seq) return;
         close();
+        if (err && err.name !== 'AbortError') console.warn(err);
       });
     }
 
@@ -268,7 +276,7 @@
     }
     if (!enabled) return;
     ensureStyle();
-    var inputs = scope.querySelectorAll('input[name="address"], input[data-field-type="address"]');
+    var inputs = scope.querySelectorAll('input[name="address"], input[name="address1"], input[data-field-type="address"], input[data-field-type="address1"]');
     for (var j = 0; j < inputs.length; j++) bindInput(inputs[j], opts || {});
   }
 

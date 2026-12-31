@@ -37,6 +37,8 @@ test("autocomplete stays off unless the Address field explicitly enables it", ()
 test("BAN completion mapping is country-aware and caps suggestions at five", () => {
   assert.equal(autocomplete.geopfTerrForCountry("FR"), "METROPOLE");
   assert.equal(autocomplete.geopfTerrForCountry("RE"), "974");
+  assert.equal(autocomplete.geopfSearchDepcodeForCountry("RE"), "97");
+  assert.equal(autocomplete.geopfSearchDepcodeForCountry("FR"), null);
   assert.equal(autocomplete.isBanCoveredCountry("US"), false);
   assert.equal(autocomplete.isBanCoveredCountry("RE"), true);
   assert.equal(autocomplete.ADDRESS_AUTOCOMPLETE_MIN_CHARS, 3);
@@ -188,7 +190,11 @@ test("storefront autocomplete is lazy, uses the existing Address input, and neve
   assert.match(packager, /address-autocomplete\.js/);
   assert.match(packager, /customer-approval-preview/);
   assert.match(helpers, /data\.geopf\.fr\/geocodage\/completion/);
+  assert.match(helpers, /data\.geopf\.fr\/geocodage\/search/);
   assert.match(client, /GEOPF_COMPLETION_URL/);
+  assert.match(client, /GEOPF_SEARCH_URL/);
+  assert.match(main, /maybeInitAddressAutocomplete\(getRegistrationFormElement\(\)/);
+  assert.match(main, /if \(fresh\.fields && fresh\.fields\.length\)/);
   assert.doesNotMatch(client, /api-adresse\.data\.gouv\.fr/);
   assert.doesNotMatch(client, /googleapis\.com/);
   assert.doesNotMatch(helpers, /api-adresse\.data\.gouv\.fr/);
@@ -263,6 +269,7 @@ test("mocked Géoplateforme requests use the official completion endpoint and co
   assert.match(String(calls[0].url), /maximumResponses=5/);
   assert.match(String(calls[0].url), /terr=974/);
   assert.equal(calls[0].init.method, "GET");
+  assert.equal(calls.length, 1);
   assert.doesNotMatch(String(calls[0].url), /api-adresse\.data\.gouv\.fr/);
   assert.doesNotMatch(String(calls[0].url), /googleapis/);
 
@@ -274,6 +281,68 @@ test("mocked Géoplateforme requests use the official completion endpoint and co
   assert.equal(limited.ok, false);
   assert.equal(limited.unavailable, true);
 
+  geopf.setAutocompleteFetchForTests(null);
+  if (previousMock == null) delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  else process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK = previousMock;
+});
+
+test("Réunion completion misses fall back to official Géoplateforme search", async () => {
+  const previousMock = process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
+  geopf.resetAutocompleteOutboundLimitForTests();
+  const calls = [];
+  geopf.setAutocompleteFetchForTests(async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("/completion/")) {
+      return { ok: true, json: async () => ({ status: "OK", results: [] }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: {
+              label: "16 Rue Henri Leveneur 97400 Saint-Denis",
+              name: "16 Rue Henri Leveneur",
+              postcode: "97400",
+              city: "Saint-Denis",
+              street: "Rue Henri Leveneur",
+              type: "housenumber",
+              housenumber: "16",
+            },
+          },
+          {
+            type: "Feature",
+            properties: {
+              label: "16 Rue Henri Becquerel 97122 Baie-Mahault",
+              name: "16 Rue Henri Becquerel",
+              postcode: "97122",
+              city: "Baie-Mahault",
+              street: "Rue Henri Becquerel",
+              type: "housenumber",
+            },
+          },
+        ],
+      }),
+    };
+  });
+  const suggestions = await geopf.fetchAddressSuggestions({
+    input: "16 rue henr",
+    country: "La Réunion",
+  });
+  assert.equal(suggestions.ok, true);
+  assert.equal(suggestions.data.length, 1);
+  assert.equal(suggestions.data[0].address.address1, "16 Rue Henri Leveneur");
+  assert.equal(suggestions.data[0].address.city, "Saint-Denis");
+  assert.equal(suggestions.data[0].address.zip, "97400");
+  assert.equal(suggestions.data[0].address.countryCode, "RE");
+  assert.match(calls[0], /\/completion\/\?/);
+  assert.match(calls[0], /terr=974/);
+  assert.match(calls[1], /\/search\?/);
+  assert.match(calls[1], /depcode=97/);
+  assert.doesNotMatch(calls[1], /depcode=974/);
   geopf.setAutocompleteFetchForTests(null);
   if (previousMock == null) delete process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK;
   else process.env.APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK = previousMock;
@@ -308,6 +377,8 @@ test("unsupported-country and provider-failure paths keep empty suggestions", as
   const reunion = autocomplete.geopfTerrForCountry(autocomplete.resolveAutocompleteCountry("Réunion"));
   assert.equal(france, "METROPOLE");
   assert.equal(reunion, "974");
+  assert.equal(autocomplete.resolveAutocompleteCountry("La Réunion"), "RE");
+  assert.equal(autocomplete.resolveAutocompleteCountry("la reunion"), "RE");
   assert.equal(autocomplete.isBanCoveredCountry(autocomplete.resolveAutocompleteCountry("US")), false);
 
   geopf.setAutocompleteFetchForTests(null);
