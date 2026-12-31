@@ -23,3 +23,6 @@ APPROVEFY_DURABLE_RATE_LIMIT=1
 # Use a Hosted Preview key that is distinct from Local Preview and production.
 # APPROVEFY_LEGACY_PASSWORD_WORKFLOW=1
 # APPROVEFY_REGISTRATION_PASSWORD_KEY=
+# Server-only Google Places API (New) key. Do not put this in storefront config.
+# GOOGLE_PLACES_API_KEY=
+# APPROVEFY_PLACES_MOCK=0

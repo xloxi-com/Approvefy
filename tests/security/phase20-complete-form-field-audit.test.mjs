@@ -587,11 +587,14 @@ test("6. Liquid-first rendering + storefront JS Country/Dropdown/Address/Keyboar
   assert.match(html, /name="custom_field_shipcountry1"/);
   assert.match(html, /data-show-all-countries="true"/);
 
-  // Verify prohibited client-side Nominatim autocomplete is completely absent from source & built assets
+  // Nominatim remains prohibited. Google Places autocomplete is optional and lazy-loaded.
   const jsSrc = read("extensions-src/registration-form/registration-form.js");
   const jsBuilt = read("extensions/registration-form/assets/registration-form.js");
-  assert.doesNotMatch(jsSrc, /nominatim\.openstreetmap\.org|initAddressAutocomplete|address-autocomplete-wrap/i);
-  assert.doesNotMatch(jsBuilt, /nominatim\.openstreetmap\.org|initAddressAutocomplete|address-autocomplete-wrap/i);
+  assert.doesNotMatch(jsSrc, /nominatim\.openstreetmap\.org|\binitAddressAutocomplete\b|address-autocomplete-wrap/i);
+  assert.doesNotMatch(jsBuilt, /nominatim\.openstreetmap\.org|\binitAddressAutocomplete\b|address-autocomplete-wrap/i);
+  assert.match(jsSrc, /maybeInitAddressAutocomplete/);
+  assert.match(jsSrc, /address-autocomplete\.js/);
+  assert.doesNotMatch(jsSrc, /GOOGLE_PLACES_API_KEY/);
 
   // Verify portaled dropdown CSS stacking & keyboard focus highlight
   const css = read("extensions/registration-form/assets/registration-form.css");

@@ -117,6 +117,7 @@ export type PortableField = {
   headingLevel?: "h2" | "h3" | "h4";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
+  addressAutocomplete?: boolean;
   newsletterChannels?: Record<string, boolean>;
   newsletterChannelOrder?: string[];
   companyTaxInformation?: CompanyTaxInformationConfig;
@@ -367,6 +368,7 @@ function toPortableField(raw: Record<string, unknown>): PortableField | null {
     field.phoneCountryCode = cleanStr(raw.phoneCountryCode, 8);
   }
   if (typeof raw.showAllCountries === "boolean") field.showAllCountries = raw.showAllCountries;
+  if (type === "address" && raw.addressAutocomplete === true) field.addressAutocomplete = true;
   if (raw.newsletterChannels && typeof raw.newsletterChannels === "object" && !Array.isArray(raw.newsletterChannels)) {
     const ch: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(raw.newsletterChannels as Record<string, unknown>)) {
@@ -734,6 +736,7 @@ export function normalizeImportedFormConfig(
       field.phoneCountryCode = cleanStr(o.phoneCountryCode, 8);
     }
     if (typeof o.showAllCountries === "boolean") field.showAllCountries = o.showAllCountries;
+    if (type === "address" && o.addressAutocomplete === true) field.addressAutocomplete = true;
     if (o.newsletterChannels && typeof o.newsletterChannels === "object" && !Array.isArray(o.newsletterChannels)) {
       const ch: Record<string, boolean> = {};
       for (const [k, v] of Object.entries(o.newsletterChannels as Record<string, unknown>)) {
@@ -854,6 +857,7 @@ export function normalizeImportedFormConfig(
     if (def.headingLevel) row.headingLevel = def.headingLevel;
     if (def.phoneCountryCode) row.phoneCountryCode = def.phoneCountryCode;
     if (def.showAllCountries != null) row.showAllCountries = def.showAllCountries;
+    if (def.type === "address" && def.addressAutocomplete === true) row.addressAutocomplete = true;
     if (def.newsletterChannels) row.newsletterChannels = { ...def.newsletterChannels };
     if (def.newsletterChannelOrder) row.newsletterChannelOrder = [...def.newsletterChannelOrder];
     if (def.type === "company_tax_information" && def.companyTaxInformation) {

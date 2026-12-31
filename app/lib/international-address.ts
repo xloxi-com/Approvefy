@@ -360,35 +360,145 @@ export function shouldRelaxAddressFieldRequired(
 /** Official Irish Eircode format: 3-char routing key (`A65`, `D02`, `D6W`) + optional space/hyphen + 4-char unique ID. */
 const IE_EIRCODE_RE = /^(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ -]?[0-9AC-FHKNPRTV-Y]{4}$/i;
 
+const FIVE_DIGIT_POSTAL_COUNTRIES = new Set([
+    "FR", "RE", "GP", "MQ", "GF", "YT", "PM", "BL", "MF", "DE", "IT", "ES", "FI", "EE",
+    "LT", "MX", "KR", "TR", "MY", "TH", "UA", "HR", "RS", "BA", "ME", "MK", "AL", "XK",
+    "DZ", "MA", "TN", "SN", "CI", "CM", "KE", "NG",
+]);
+const FOUR_DIGIT_POSTAL_COUNTRIES = new Set([
+    "AU", "NZ", "AT", "BE", "CH", "DK", "NO", "HU", "LU", "SI", "BG", "ZA", "CY", "LI",
+]);
+const SIX_DIGIT_POSTAL_COUNTRIES = new Set(["IN", "SG", "CN", "RU", "RO", "KZ", "BY"]);
+
+const POSTAL_FORMAT_MESSAGES: Record<string, Record<string, string>> = {
+    en: {
+        generic: "Enter a valid postal or ZIP code.",
+        country: "Enter a valid postal code for the selected country.",
+        us: "Enter a valid US ZIP code (e.g. 10001 or 10001-1234).",
+        ca: "Enter a valid Canadian postal code (e.g. K1A 0B1).",
+        ie: "Enter a valid Irish Eircode (e.g. D02 X285).",
+        lk: "Enter a valid 5-digit Sri Lanka postal code.",
+    },
+    fr: {
+        generic: "Saisissez un code postal valide.",
+        country: "Saisissez un code postal valide pour le pays sélectionné.",
+        us: "Saisissez un code ZIP américain valide (ex. 10001).",
+        ca: "Saisissez un code postal canadien valide (ex. K1A 0B1).",
+        ie: "Saisissez un Eircode irlandais valide (ex. D02 X285).",
+        lk: "Saisissez un code postal sri-lankais à 5 chiffres.",
+    },
+    de: {
+        generic: "Geben Sie eine gültige Postleitzahl ein.",
+        country: "Geben Sie eine gültige Postleitzahl für das ausgewählte Land ein.",
+        us: "Geben Sie eine gültige US-ZIP-Nummer ein (z. B. 10001).",
+        ca: "Geben Sie eine gültige kanadische Postleitzahl ein (z. B. K1A 0B1).",
+        ie: "Geben Sie einen gültigen irischen Eircode ein (z. B. D02 X285).",
+        lk: "Geben Sie eine 5-stellige sri-lankische Postleitzahl ein.",
+    },
+    es: {
+        generic: "Introduce un código postal válido.",
+        country: "Introduce un código postal válido para el país seleccionado.",
+        us: "Introduce un código ZIP de EE. UU. válido (p. ej. 10001).",
+        ca: "Introduce un código postal canadiense válido (p. ej. K1A 0B1).",
+        ie: "Introduce un Eircode irlandés válido (p. ej. D02 X285).",
+        lk: "Introduce un código postal de Sri Lanka de 5 dígitos.",
+    },
+    it: {
+        generic: "Inserisci un CAP valido.",
+        country: "Inserisci un CAP valido per il paese selezionato.",
+        us: "Inserisci un codice ZIP USA valido (es. 10001).",
+        ca: "Inserisci un codice postale canadese valido (es. K1A 0B1).",
+        ie: "Inserisci un Eircode irlandese valido (es. D02 X285).",
+        lk: "Inserisci un codice postale dello Sri Lanka a 5 cifre.",
+    },
+    nl: {
+        generic: "Voer een geldige postcode in.",
+        country: "Voer een geldige postcode in voor het geselecteerde land.",
+        us: "Voer een geldige Amerikaanse ZIP-code in (bijv. 10001).",
+        ca: "Voer een geldige Canadese postcode in (bijv. K1A 0B1).",
+        ie: "Voer een geldige Ierse Eircode in (bijv. D02 X285).",
+        lk: "Voer een 5-cijferige Sri Lankaanse postcode in.",
+    },
+    pl: {
+        generic: "Wpisz prawidłowy kod pocztowy.",
+        country: "Wpisz prawidłowy kod pocztowy dla wybranego kraju.",
+        us: "Wpisz prawidłowy kod ZIP USA (np. 10001).",
+        ca: "Wpisz prawidłowy kanadyjski kod pocztowy (np. K1A 0B1).",
+        ie: "Wpisz prawidłowy irlandzki Eircode (np. D02 X285).",
+        lk: "Wpisz 5-cyfrowy kod pocztowy Sri Lanki.",
+    },
+    pt: {
+        generic: "Insira um código postal válido.",
+        country: "Insira um código postal válido para o país selecionado.",
+        us: "Insira um código ZIP dos EUA válido (ex.: 10001).",
+        ca: "Insira um código postal canadense válido (ex.: K1A 0B1).",
+        ie: "Insira um Eircode irlandês válido (ex.: D02 X285).",
+        lk: "Insira um código postal do Sri Lanka com 5 dígitos.",
+    },
+};
+
+function postalMessage(locale: unknown, key: string): string {
+    const lang = String(locale || "en").trim().toLowerCase().slice(0, 2);
+    return POSTAL_FORMAT_MESSAGES[lang]?.[key] || POSTAL_FORMAT_MESSAGES.en[key] || POSTAL_FORMAT_MESSAGES.en.generic;
+}
+
 /**
  * Validate an international postal/ZIP code without imposing US-only 5-digit rules.
- * Rejects control characters, HTML/XSS angle brackets, and implausible lengths (> 16 chars)
- * while enforcing exact country formats for `US`, `CA`, `IE` (Eircode), and `LK`.
+ * Format checks do not prove that an address exists.
  */
 export function validateInternationalPostalCode(
     rawZip: unknown,
     countryRaw?: unknown,
+    locale?: unknown,
 ): { ok: true } | { ok: false; message: string } {
     const zip = typeof rawZip === "string" ? rawZip.trim() : String(rawZip ?? "").trim();
     if (!zip) return { ok: true };
     if (zip.length < 2 || zip.length > 16) {
-        return { ok: false, message: "Enter a valid postal or ZIP code." };
+        return { ok: false, message: postalMessage(locale, "generic") };
     }
     if (!/^[\p{L}\p{N}][\p{L}\p{N}\s-]{0,14}[\p{L}\p{N}]$/u.test(zip)) {
-        return { ok: false, message: "Enter a valid postal or ZIP code." };
+        return { ok: false, message: postalMessage(locale, "generic") };
     }
     const cc = resolveCountryCode(countryRaw);
+    if (cc && NO_POSTAL_CODE_COUNTRIES.has(cc)) return { ok: true };
     if (cc === "US" && !/^\d{5}(?:-\d{4})?$/.test(zip)) {
-        return { ok: false, message: "Enter a valid US ZIP code (e.g. 10001 or 10001-1234)." };
+        return { ok: false, message: postalMessage(locale, "us") };
     }
     if (cc === "CA" && !/^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d$/i.test(zip)) {
-        return { ok: false, message: "Enter a valid Canadian postal code (e.g. K1A 0B1)." };
+        return { ok: false, message: postalMessage(locale, "ca") };
     }
     if (cc === "IE" && !IE_EIRCODE_RE.test(zip)) {
-        return { ok: false, message: "Enter a valid Irish Eircode (e.g. D02 X285)." };
+        return { ok: false, message: postalMessage(locale, "ie") };
     }
     if (cc === "LK" && !/^\d{5}$/.test(zip)) {
-        return { ok: false, message: "Enter a valid 5-digit Sri Lanka postal code." };
+        return { ok: false, message: postalMessage(locale, "lk") };
+    }
+    if (cc === "GB" && !/^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc === "NL" && !/^\d{4}\s?[A-Z]{2}$/i.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc === "JP" && !/^\d{3}-?\d{4}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc === "BR" && !/^\d{5}-?\d{3}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc === "PT" && !/^\d{4}-?\d{3}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc === "PL" && !/^\d{2}-?\d{3}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc && FIVE_DIGIT_POSTAL_COUNTRIES.has(cc) && !/^\d{5}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc && FOUR_DIGIT_POSTAL_COUNTRIES.has(cc) && !/^\d{4}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
+    }
+    if (cc && SIX_DIGIT_POSTAL_COUNTRIES.has(cc) && !/^\d{6}$/.test(zip)) {
+        return { ok: false, message: postalMessage(locale, "country") };
     }
     return { ok: true };
 }

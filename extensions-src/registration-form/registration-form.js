@@ -557,6 +557,19 @@
     }
   }
 
+  var approvefyAddressAutocompletePromise = null;
+  function maybeInitAddressAutocomplete(form, config) {
+    var fields = config && config.fields;
+    if (!form || !fields || !fields.some(function (f) { return f && f.enabled !== false && String(f.type || '').toLowerCase() === 'address' && f.addressAutocomplete === true; })) return;
+    var start = function () { if (window.ApprovefyAddressAutocomplete) window.ApprovefyAddressAutocomplete.init(form, { fields: fields, language: config.locale || config.language || 'en', shop: config.shop || '' }); };
+    if (window.ApprovefyAddressAutocomplete) return start();
+    var scripts = document.querySelectorAll('script[src*="registration-form.js"]');
+    var src = scripts.length ? String(scripts[scripts.length - 1].getAttribute('src') || '') : '';
+    if (!src) return;
+    if (!approvefyAddressAutocompletePromise) approvefyAddressAutocompletePromise = approvefyLoadScriptOnce(src.replace(/registration-form\.js(\?.*)?$/, 'address-autocomplete.js$1'));
+    approvefyAddressAutocompletePromise.then(function (ok) { if (ok) start(); });
+  }
+
   var approvefyScriptLoads = {};
   function approvefyLoadScriptOnce(url) {
     if (!approvefyScriptLoads[url]) {
@@ -1061,6 +1074,7 @@
       uploadHintMax: 'JPG, PNG, PDF — Max {max} MB',
       fieldRequired: 'This field is required.',
       invalidEmailFormat: 'Please enter a valid email address.',
+      invalidPostalCode: 'Enter a valid postal code for the selected country.',
       approvedAccountHeading: 'Your account is approved',
       approvedAccountMessage: 'Your registration has been approved. You can now access your customer account.',
       registrationPendingHeading: APP_UNDER_REVIEW_HEADING,
@@ -7719,6 +7733,7 @@
       initCountrySelectDropdowns();
       initDatePickers();
       initCompanyTaxInformation(form);
+      maybeInitAddressAutocomplete(form, config);
       var initCountry = readSelectedCountryCode(form);
       if (initCountry) syncAddressFieldsForCountry(form, initCountry, false);
       try {
@@ -7857,6 +7872,10 @@
           else if (countryCode === 'US' && !/^\d{5}(-\d{4})?$/.test(rawZip)) zipErrMsg = 'Enter a valid US ZIP code (e.g. 90210).';
           else if (countryCode === 'CA' && !/^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d$/i.test(rawZip)) zipErrMsg = 'Enter a valid Canadian postal code.';
           else if (countryCode === 'IE' && !/^(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ -]?[0-9AC-FHKNPRTV-Y]{4}$/i.test(rawZip)) zipErrMsg = 'Enter a valid Irish Eircode (e.g. D02 X285).';
+          else if (/^(FR|RE|DE|IT|ES)$/.test(countryCode) && !/^\d{5}$/.test(rawZip)) zipErrMsg = t('invalidPostalCode');
+          else if (/^(AU|NZ|AT|BE|CH)$/.test(countryCode) && !/^\d{4}$/.test(rawZip)) zipErrMsg = t('invalidPostalCode');
+          else if (countryCode === 'NL' && !/^\d{4}\s?[A-Z]{2}$/i.test(rawZip)) zipErrMsg = t('invalidPostalCode');
+          else if (countryCode === 'GB' && !/^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i.test(rawZip)) zipErrMsg = t('invalidPostalCode');
           else if (!advMatchFormat(rawZip, 'postal_code')) zipErrMsg = 'Enter a valid postal code.';
           if (zipErrMsg) {
             if (!displayInlineFieldError(zipInput, zipErrMsg)) showMessage(zipErrMsg, 'error');

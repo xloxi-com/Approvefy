@@ -22,6 +22,7 @@ fr: {
       selectCountry: 'Choisir un pays',
       phonePlaceholder: 'Num\u00e9ro de t\u00e9l\u00e9phone',
       addressPlaceholder: 'Saisissez votre adresse',
+      invalidPostalCode: 'Saisissez un code postal valide pour le pays sélectionné.',
       registrationSuccess: 'Inscription r\u00e9ussie ! Redirection...',
       success_message: 'Merci pour votre inscription. Nous examinons votre demande et vous informerons une fois qu\'une d\u00e9cision aura \u00e9t\u00e9 prise.',
       registrationFailed: "L'inscription a \u00e9chou\u00e9. Veuillez r\u00e9essayer.",

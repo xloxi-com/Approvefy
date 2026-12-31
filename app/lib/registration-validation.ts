@@ -284,7 +284,7 @@ export type PureRegistrationValidationResult = {
 export function validateRegistrationSubmissionPure(
   fields: unknown[],
   values: RegistrationSubmissionValues,
-  opts?: { allowPassword?: boolean },
+  opts?: { allowPassword?: boolean; locale?: string },
 ): PureRegistrationValidationResult {
   const issues: RegistrationFieldIssue[] = [];
   const checks = { required: 0, advanced: 0, advancedBlocked: 0 };
@@ -646,7 +646,7 @@ export function validateRegistrationSubmissionPure(
     if (trimmedScalar && hasBuiltinTypeCheck) checks.advanced++;
 
     if (trimmedScalar && type === "zip_code") {
-      const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
+      const zipCheck = validateInternationalPostalCode(trimmedScalar, country, opts?.locale);
       if (!zipCheck.ok) {
         issues.push({
           field: submitName,
@@ -802,7 +802,7 @@ export function validateRegistrationSubmissionPure(
     if (ctiConfig) {
       if (ctiConfig.address.enabled && zipCode) {
         checks.advanced++;
-        const zipCheck = validateInternationalPostalCode(zipCode, country);
+        const zipCheck = validateInternationalPostalCode(zipCode, country, opts?.locale);
         if (!zipCheck.ok && !issues.some((i) => i.field === "zipCode")) {
           issues.push({
             field: "zipCode",

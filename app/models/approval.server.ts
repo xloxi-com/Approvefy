@@ -276,7 +276,7 @@ export function extractRegistrationAddressFields(reg: {
   const city = readRegistrationCustomDataString(cd, ["city"]);
   const province = readRegistrationCustomDataString(cd, ["state", "province", "region"]);
   const zip = readRegistrationCustomDataString(cd, ["zipCode", "zip_code", "zip", "postalCode", "postal_code"]);
-  const country = readRegistrationCustomDataString(cd, ["country"]);
+  const country = readRegistrationCustomDataString(cd, ["country", "countryCode"]);
   const company = (reg.company?.trim() || readRegistrationCustomDataString(cd, ["company"])) || "";
   const phone = reg.phone?.trim() || readRegistrationCustomDataString(cd, ["phone"]) || "";
   const hasStreetOrLocation = Boolean(address1 || address2 || city || province || zip || country);

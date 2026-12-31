@@ -624,7 +624,7 @@ function createMockShopifyAdmin(initial = {}) {
       if (q.includes("companyLocationAssignAddress")) {
         return respond({
           companyLocationAssignAddress: {
-            addresses: [],
+            addresses: [{ id: "gid://shopify/CompanyAddress/1", countryCode: "US" }],
             userErrors: [],
           },
         });

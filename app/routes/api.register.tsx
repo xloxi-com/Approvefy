@@ -1114,7 +1114,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                           ? String(rawVal)
                           : "";
                 if (trimmedScalar && type === "zip_code") {
-                    const zipCheck = validateInternationalPostalCode(trimmedScalar, country);
+                    const zipCheck = validateInternationalPostalCode(trimmedScalar, country, language);
                     if (!zipCheck.ok) {
                         return new Response(
                             JSON.stringify({ error: zipCheck.message, field: submitName }),
@@ -1489,7 +1489,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const ctiConfig = findCompanyTaxConfigInFields(applicableCtiFields);
         if (ctiConfig) {
             if (ctiConfig.address.enabled && zipCode) {
-                const zipCheck = validateInternationalPostalCode(zipCode, country);
+                const zipCheck = validateInternationalPostalCode(zipCode, country, language);
                 if (!zipCheck.ok) {
                     return new Response(
                         JSON.stringify({ error: zipCheck.message, field: "zipCode" }),

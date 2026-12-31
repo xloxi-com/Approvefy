@@ -40,6 +40,7 @@ export const RATE_LIMIT_SCOPES = [
   "upload_put_shop",
   /** Serializes Shopify appSubscriptionCreate per shop across Worker isolates. */
   "billing_create_shop",
+  "address_autocomplete_shop",
 ] as const;
 
 export type RateLimitScope = (typeof RATE_LIMIT_SCOPES)[number];
@@ -418,6 +419,48 @@ export async function checkRegisterEmailRateLimit(opts: {
         keyHash,
         limit: REGISTER_RATE_EMAIL_LIMIT,
         windowSeconds: Math.floor(REGISTER_RATE_EMAIL_WINDOW_MS / 1000),
+      },
+    ],
+    { shop, db: opts.db },
+  );
+  if (!inc.ok) {
+    return { allowed: false, remaining: 0, retryAfterSeconds: 30, mode: "unavailable", count: 0, reason: "unavailable" };
+  }
+  return evaluateResults(inc.results, "durable");
+}
+
+export async function checkAddressAutocompleteRateLimit(opts: {
+  shop: string;
+  db?: DbClient;
+}): Promise<DurableRateResult> {
+  const shop = opts.shop.trim().toLowerCase();
+  const LIMIT = 120;
+  const WINDOW_MS = 60_000;
+  if (!isDurableRateLimitEnabled()) {
+    const local = checkRateLimit(`address-autocomplete:shop:${shop}`, LIMIT, WINDOW_MS);
+    return local.allowed
+      ? { allowed: true, remaining: local.remaining, retryAfterSeconds: 0, mode: "emergency_local", count: 0 }
+      : { allowed: false, remaining: 0, retryAfterSeconds: local.retryAfterSeconds, mode: "emergency_local", count: LIMIT, reason: "limited" };
+  }
+  const pepper = resolveRateLimitPepper();
+  if (!pepper.ok) {
+    const local = checkRateLimit(`address-autocomplete:emergency:${shop}`, 20, WINDOW_MS);
+    return local.allowed
+      ? { allowed: true, remaining: local.remaining, retryAfterSeconds: 0, mode: "emergency_local", count: 0 }
+      : { allowed: false, remaining: 0, retryAfterSeconds: local.retryAfterSeconds, mode: "emergency_local", count: 20, reason: "limited" };
+  }
+  const inc = await incrementDurableRateLimits(
+    [
+      {
+        scope: "address_autocomplete_shop",
+        keyHash: hmacRateLimitKey({
+          pepper: pepper.pepper,
+          shop,
+          scope: "address_autocomplete_shop",
+          material: "shop",
+        }),
+        limit: LIMIT,
+        windowSeconds: 60,
       },
     ],
     { shop, db: opts.db },

@@ -80,6 +80,7 @@ const FIELD_ALLOW_KEYS = new Set([
   "companyTaxInformation",
   "phoneCountryCode",
   "showAllCountries",
+  "addressAutocomplete",
   "maxFileCount",
   "minRequired",
   "headingLevel",

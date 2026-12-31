@@ -32,7 +32,11 @@ import {
 } from "./b2b-catalog-assignment";
 import { getB2bAccessSettingsForShop, saveB2bAccessSettingsForShop } from "./b2b-persistence.server";
 import { inspectShopB2bCapabilities } from "./shopify-b2b-capabilities.server";
-import { assignCompanyLocationAddressFromRegistration } from "./company-tax-information.server";
+import {
+  assignCompanyLocationAddressFromRegistration,
+  readRegistrationCountryRaw,
+} from "./company-tax-information.server";
+import { resolveCountryCode } from "./country-code";
 
 export type CatalogAdminGraphQL = {
   graphql: (
@@ -624,20 +628,33 @@ export async function applyCatalogAssignment(input: {
     return fail("failed", "A Shopify company location is required before catalog assignment.");
   }
 
+  let addressAssignError: string | null = null;
   if (input.assignAddressFromRegistration !== false) {
     try {
-      await assignCompanyLocationAddressFromRegistration(
+      const assigned = await assignCompanyLocationAddressFromRegistration(
         input.admin,
         locationId,
         input.customData,
       );
-    } catch {
-      // Address assignment is best-effort; membership checks report missing country.
+      if (!assigned.ok) addressAssignError = assigned.error;
+    } catch (err) {
+      addressAssignError =
+        err instanceof Error && err.message
+          ? err.message
+          : "Shopify address assignment failed.";
     }
   }
 
   const location = await loadLocationContext(input.admin, locationId);
   if ("error" in location) return fail("failed", location.error);
+
+  const registrationCountry = resolveCountryCode(readRegistrationCountryRaw(input.customData));
+  if (registrationCountry && !location.shippingCountryCode) {
+    const warning =
+      addressAssignError ||
+      "Shopify did not save the registration country on the company location. Correct the address, then retry synchronization.";
+    return fail("failed", warning, { addressWarning: warning });
+  }
 
   if (selection.method === "none") {
     if (needsPreviousCatalogRemoval) {
@@ -742,7 +759,10 @@ export async function applyCatalogAssignment(input: {
       !location.shippingCountryCode);
 
   if (shopifyCountryMissing) {
-    const warning = missingShopifyLocationCountryWarning();
+    const warning = registrationCountry
+      ? addressAssignError ||
+        "Shopify did not save the registration country on the company location. Correct the address, then retry synchronization."
+      : missingShopifyLocationCountryWarning();
     return fail("failed", warning, {
       inheritedCatalogTitles: inherited,
       addressWarning: warning,

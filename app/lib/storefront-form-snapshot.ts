@@ -106,6 +106,8 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
   "required",
   "invalidEmail",
   "invalidPhone",
+  "invalidPostalCode",
+  "invalid_postal_code",
   "phoneRequired",
   "phoneTooLong",
   ...PUBLIC_STOREFRONT_FIELD_TYPE_KEYS,
@@ -131,6 +133,7 @@ export type PublicStorefrontField = {
   dateFormat?: string;
   phoneCountryCode?: string;
   showAllCountries?: boolean;
+  addressAutocomplete?: boolean;
   options?: string[];
   maxFileCount?: number;
   maxFileSizeMb?: number;
@@ -311,6 +314,9 @@ function sanitizePublicField(raw: unknown): PublicStorefrontField | null {
   if (phoneCountryCode) field.phoneCountryCode = phoneCountryCode;
   const showAllCountries = bool(o.showAllCountries);
   if (showAllCountries != null) field.showAllCountries = showAllCountries;
+  if (String(o.type || "").trim().toLowerCase() === "address" && bool(o.addressAutocomplete) === true) {
+    field.addressAutocomplete = true;
+  }
   const options = sanitizeOptions(o.options);
   if (options) field.options = options;
   const maxFileCount = num(o.maxFileCount);

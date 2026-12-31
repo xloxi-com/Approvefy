@@ -9,7 +9,10 @@ import {
   type CompanyTaxInformationConfig,
   type CompanyTaxCustomField,
 } from "../lib/company-tax-information";
-import { isPostalCodeOptionalForCountry } from "../lib/international-address";
+import {
+  isPostalCodeOptionalForCountry,
+  validateInternationalPostalCode,
+} from "../lib/international-address";
 import { getTextFormatPlaceholder } from "../lib/text-format";
 import {
   normalizeNewsletterChannelEnabled,
@@ -33,6 +36,7 @@ export type LivePreviewFormField = {
   width?: "30" | "50" | "100";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
+  addressAutocomplete?: boolean;
   options?: LivePreviewOption[];
   headingLevel?: "h2" | "h3" | "h4";
   dateFormat?: string;
@@ -871,8 +875,21 @@ export function FormBuilderLivePreviewField({
           placeholder={getPreviewTextPlaceholder(field)}
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
+          onBlur={(e) => {
+            if (type !== "zip_code") return;
+            const zipCheck = validateInternationalPostalCode(
+              e.currentTarget.value,
+              shopCountryCode,
+            );
+            e.currentTarget.setCustomValidity(zipCheck.ok ? "" : zipCheck.message);
+          }}
         />
       )}
+      {type === "address" && field.addressAutocomplete === true ? (
+        <p className="custom-help-text">
+          Address suggestions appear on the storefront. Manual entry stays available.
+        </p>
+      ) : null}
     </div>
   );
 }

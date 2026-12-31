@@ -559,6 +559,8 @@ interface FormField {
     phoneCountryCode?: string;
     /** Country field only: when true, list every country; when false/omitted, limit to Shopify Markets. */
     showAllCountries?: boolean;
+    /** Address field only. Off unless the merchant enables Google Places suggestions. */
+    addressAutocomplete?: boolean;
     /** Plain strings (legacy) or `{ id, text|label }` for stable translation keys. */
     options?: Array<string | { id?: string; text?: string; label?: string; value?: string }>;
     headingLevel?: "h2" | "h3" | "h4";
@@ -1449,6 +1451,26 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                                                   Markets. On: full worldwide list.
                                                               </s-paragraph>
                                                           </FieldSettingsInfo>
+                                                      </s-stack>
+                                                  )}
+
+                                                  {(field.type || "").toLowerCase() === "address" && (
+                                                      <s-stack gap="small-200">
+                                                          <s-paragraph>{fbUi.addressAutocomplete}</s-paragraph>
+                                                          <s-checkbox
+                                                              label={fbUi.addressAutocompleteEnable}
+                                                              checked={field.addressAutocomplete === true}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "addressAutocomplete",
+                                                                      readCheckboxChecked(e),
+                                                                  )
+                                                              }
+                                                          />
+                                                          <s-paragraph>{fbUi.addressAutocompleteProvider}</s-paragraph>
+                                                          <s-paragraph>{fbUi.addressAutocompleteManual}</s-paragraph>
+                                                          <s-paragraph>{fbUi.addressAutocompleteHint}</s-paragraph>
                                                       </s-stack>
                                                   )}
 
@@ -2444,6 +2466,8 @@ function validateField(raw: unknown): FormField | null {
     const phoneCountryCode = typeof o.phoneCountryCode === "string" ? o.phoneCountryCode : undefined;
     const showAllCountries =
         normalizedType === "country" ? o.showAllCountries === true : undefined;
+    const addressAutocomplete =
+        normalizedType === "address" ? o.addressAutocomplete === true : undefined;
     const ALLOWED_FILE_SIZE_MB = [2, 5, 10, 15, 20, 25] as const;
     let maxFileCount: number | undefined;
     let maxFileSizeMb: number | undefined;
@@ -2514,6 +2538,7 @@ function validateField(raw: unknown): FormField | null {
         options: options?.length ? options : undefined,
         phoneCountryCode: phoneCountryCode || undefined,
         showAllCountries: showAllCountries || undefined,
+        addressAutocomplete: addressAutocomplete || undefined,
         dateFormat: dateFormat ?? undefined,
         textFormat: textFormat ?? undefined,
         companyTaxInformation: companyTaxInformation ?? undefined,

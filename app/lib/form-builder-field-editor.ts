@@ -38,6 +38,7 @@ export type FieldEditorField = {
   dateFormat?: unknown;
   phoneCountryCode?: unknown;
   showAllCountries?: unknown;
+  addressAutocomplete?: unknown;
   minRequired?: unknown;
   maxFileCount?: unknown;
   maxFileSizeMb?: unknown;
@@ -76,6 +77,7 @@ export function fieldHasDisplayConfiguration(
   if (typeof field.textFormat === "string" && field.textFormat && field.textFormat !== "text") return true;
   if (typeof field.dateFormat === "string" && field.dateFormat && field.dateFormat !== "dd_slash_mm_yyyy") return true;
   if (field.showAllCountries === true) return true;
+  if (field.addressAutocomplete === true) return true;
   if (typeof field.minRequired === "number" && field.minRequired > 0) return true;
   if (typeof field.maxFileCount === "number" && field.maxFileCount !== 1) return true;
   if (typeof field.maxFileSizeMb === "number" && field.maxFileSizeMb !== 5) return true;

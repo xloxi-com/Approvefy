@@ -31,8 +31,9 @@ const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 /** Raised for register-page visibility reconcile so a form stays on screen until a replacement exists. */
 /** Raised so leftover Classic registration password fields can be stripped after first paint. */
 /** Raised for the padded phone country list that replaces the native select popup. */
+/** Raised for the optional lazy address-autocomplete loader. Autocomplete UI stays in a separate asset. */
 const JS_RAW_CEILING = 195_000;
-const JS_GZIP_CEILING = 56_400;
+const JS_GZIP_CEILING = 56_900;
 /** Raised for appearance accent/focus/border-width token wiring in base CSS. */
 const CSS_RAW_CEILING = 51_000;
 
