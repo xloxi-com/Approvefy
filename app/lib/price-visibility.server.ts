@@ -9,6 +9,7 @@
 import prisma from "../db.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
 import { normalizeShopifyCustomerIdentifiers } from "./b2b-persistence.server";
+import { resolveCustomerRegistration } from "./customer-registration-lookup.server";
 import {
   PRICE_ACCESS_KEY,
   PRICE_VISIBILITY_KEY,
@@ -338,6 +339,14 @@ export async function syncCustomerPriceAccessFromRegistration(
         approvalVersion: true,
       },
     });
+    if (!registration) {
+      // Same identity/legacy lookup as config. Failure must not publish unregistered.
+      try {
+        registration = await resolveCustomerRegistration(shop, customerGid, admin);
+      } catch {
+        return { ok: false, error: "customer_registration_unverified" };
+      }
+    }
   }
 
   if (!customerGid) return { ok: false, error: "customer_missing" };
@@ -445,3 +454,4 @@ export function schedulePriceVisibilityStorefrontSync(
     },
   );
 }
+

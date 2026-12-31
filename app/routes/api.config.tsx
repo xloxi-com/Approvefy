@@ -69,6 +69,7 @@ import { fetchActiveMarketCountryCodes } from "../lib/shopify-market-countries.s
 import { checkConfigShopRateLimit } from "../lib/rate-limit-durable.server";
 import { scheduleStorefrontFormSnapshotEnsure } from "../lib/storefront-form-snapshot.server";
 import { syncCustomerPriceAccessBestEffort } from "../lib/price-visibility.server";
+import { resolveCustomerRegistration } from "../lib/customer-registration-lookup.server";
 import { isDirectUploadEnabled } from "../lib/upload-intent.server";
 import { parseB2bAccessSettings } from "../lib/b2b-persistence.server";
 import {
@@ -317,25 +318,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             doPendingRegistrationLookup
                 ? (async () => {
                       try {
+                          // Verified identity only; never infer unregistered after a failed lookup.
                           const gid = `gid://shopify/Customer/${pendingCheckDigits}`;
-                          // Await here so rejected Prisma reads reach this fail-closed catch.
-                          return await prisma.registration.findFirst({
-                              where: {
-                                  shop: verifiedShop,
-                                  OR: [{ customerId: gid }, { customerId: pendingCheckDigits }],
-                              },
-                              orderBy: { createdAt: "desc" },
-                              select: {
-                                  id: true,
-                                  status: true,
-                                  approvalState: true,
-                                  registrationType: true,
-                                  shopifyCompanyId: true,
-                                  shopifyCompanyLocationId: true,
-                                  shopifyCompanyContactId: true,
-                                  customData: true,
-                              },
-                          });
+                          return await resolveCustomerRegistration(verifiedShop, gid || pendingCheckDigits, admin ?? null);
                       } catch {
                           registrationLookupFailed = true;
                           return null;
@@ -1232,3 +1217,4 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         );
     }
 };
+

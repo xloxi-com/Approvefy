@@ -337,13 +337,30 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
         return {
           session: { shop },
           admin: {
-            graphql: async () =>
-              new Response(
+            graphql: async (query, options) => {
+              const source = String(query || "");
+              if (source.includes("ApprovefyRegistrationIdentity") || source.includes("defaultEmailAddress")) {
+                const id = String(options?.variables?.id || "");
+                const digits = id.replace(/^gid:\/\/shopify\/Customer\//, "");
+                return new Response(
+                  JSON.stringify({
+                    data: {
+                      customer: {
+                        id: `gid://shopify/Customer/${digits}`,
+                        defaultEmailAddress: { emailAddress: `customer-${digits}@example.test` },
+                      },
+                    },
+                  }),
+                  { status: 200, headers: { "Content-Type": "application/json" } },
+                );
+              }
+              return new Response(
                 JSON.stringify({
                   data: { shop: { billingAddress: { countryCodeV2: "US" } } },
                 }),
                 { status: 200, headers: { "Content-Type": "application/json" } },
-              ),
+              );
+            },
           },
         };
       },
@@ -383,7 +400,12 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       isQuotaExceeded: (shop) => Boolean(state.quotaExceededByShop[shop]),
       getCustomerTags: (shop, digits) => state.tagsByCustomerDigits[`${shop}::${digits}`] ?? [],
       findRegistration: (where) => {
-        const candidateIds = (where?.OR || []).map((c) => c.customerId);
+        const candidateIds = [
+          ...(where?.OR || []).map((c) => c.customerId),
+          ...((where?.customerId && typeof where.customerId === "object" && Array.isArray(where.customerId.in))
+            ? where.customerId.in
+            : []),
+        ];
         return (
           state.registrations.find(
             (r) => r.shop === where.shop && candidateIds.includes(r.customerId),
