@@ -160,14 +160,19 @@ test("storefront assets unchanged", () => {
   // Classic password rollout guard and stale-policy reconcile, offset by packing the country table (184128 B; 56475 B gzip).
   // Translation first-paint label/option alias lookups (185842 B; 56953 B default gzip).
   // Local country flag assets replace flagcdn URLs (185989 B; 57030 B default gzip).
-  // Unused catch bindings stripped after login/register multi-instance ID scoping (185985 B; 57024 B default gzip).
-  assert.equal(js.length, 185985);
+  // Status card renderer moved to a lazy module; unused English fallbacks removed (183646 B; 56382 B default gzip).
+  // Refresh restores the registration form for authenticated unregistered customers (183678 B; 56385 B default gzip).
+  // Pending flag still paints the status card when customerAuth.experienceState is missing (183749 B; 56399 B default gzip).
+  // JS-only country/phone selects resolve local flag assets from the registration-form.js URL (183956 B; 56454 B default gzip).
+  // Processing customers keep the processing card; return-to-store no longer falls back to continue shopping (184251 B; 56498 B default gzip).
+  assert.equal(js.length, 184251);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
   // Phone country list padding.
   // Mobile auth full-width selector matches suffixed login email ids (49705 B).
-  // Layout rules moved out of Liquid to keep first-paint snippets under 100 KiB (50036 B).
-  assert.equal(css.length, 50036);
-  assert.equal(zlib.gzipSync(js).length, 57024);
+  // Status card CSS compacted to stay under the 51,000 B ceiling (50404 B).
+  // Verifying status cards keep the reference left-aligned layout instead of the old loading flex center (50613 B).
+  assert.equal(css.length, 50613);
+  assert.equal(zlib.gzipSync(js).length, 56498);
 });

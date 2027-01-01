@@ -16,8 +16,14 @@ import {
   applyTranslationKeyAliases,
   formScopedCatalogIdentity,
   formScopedTranslationKey,
+  STOREFRONT_UI_KEY_ALIASES,
 } from "./translation-keys";
 import { readPersistedFormOptions } from "./translation-option-identity";
+import {
+  DEFAULT_STATUS_COPY_EN,
+  isObsoleteStatusStockEn,
+  OBSOLETE_STATUS_STOCK_EN,
+} from "./customer-status-presentation";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = 60_000;
@@ -96,9 +102,26 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
   "application_processing_heading",
   "application_processing_message",
   "application_rejected_heading",
+  "email_registration_rejected",
   "status_refresh_checking",
   "status_refresh_error",
   "status_refresh_unchanged",
+  "status_badge_pending",
+  "status_badge_processing",
+  "status_badge_approved",
+  "status_badge_rejected",
+  "status_badge_verifying",
+  "status_step_signed_in",
+  "status_step_submitted",
+  "status_step_validation",
+  "status_account_label",
+  "status_b2b_restricted",
+  "status_b2b_authorized",
+  "return_to_store",
+  "refresh_status",
+  "account_logout",
+  "status_verification_heading",
+  "status_verification_message",
   "price_login_to_see",
   "price_register_to_see",
   "price_pending_approval",
@@ -496,7 +519,58 @@ function pickPublicTranslations(
       }
     }
   }
-  return applyTranslationKeyAliases(out);
+  return applyTranslationKeyAliases(sanitizeSnapshotStatusPack(out, locale));
+}
+
+const SNAPSHOT_STATUS_COPY_KEYS: Array<
+  [keyof typeof DEFAULT_STATUS_COPY_EN, keyof typeof OBSOLETE_STATUS_STOCK_EN]
+> = [
+  ["approved_account_heading", "approved_account_heading"],
+  ["approved_account_message", "approved_account_message"],
+  ["my_account", "my_account"],
+  ["success_message", "success_message"],
+  ["registration_pending_heading", "registration_pending_heading"],
+  ["registration_pending_message", "registration_pending_message"],
+  ["pending_submitted_account_message", "pending_submitted_account_message"],
+  ["application_processing_heading", "application_processing_heading"],
+  ["application_processing_message", "application_processing_message"],
+];
+
+function sanitizeSnapshotStatusPack(
+  pack: Record<string, string>,
+  locale: string,
+): Record<string, string> {
+  const lang = String(locale || "en").split("-")[0] || "en";
+  const out = { ...pack };
+  for (const [copyKey, obsoleteKey] of SNAPSHOT_STATUS_COPY_KEYS) {
+    const current = (out[copyKey] || "").trim();
+    if (
+      isObsoleteStatusStockEn(obsoleteKey, current) ||
+      /you will receive an email/i.test(current) ||
+      (!current && lang === "en")
+    ) {
+      const next = String(DEFAULT_STATUS_COPY_EN[copyKey] || "").trim();
+      if (next) out[copyKey] = next;
+    }
+  }
+  return out;
+}
+
+function sanitizeSnapshotStatusMessage(
+  value: string,
+  locale: string,
+  copyKey: "registration_pending_heading" | "registration_pending_message" | "success_message",
+): string {
+  const current = value.trim();
+  if (!current) return "";
+  if (
+    isObsoleteStatusStockEn(copyKey, current) ||
+    /you will receive an email/i.test(current)
+  ) {
+    return String(DEFAULT_STATUS_COPY_EN[copyKey] || "").trim();
+  }
+  void locale;
+  return current;
 }
 
 function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
@@ -645,9 +719,21 @@ export function buildPublicStorefrontFormSnapshot(
     languages: uniqLangs,
     translations,
     messages: {
-      pendingTitle: str(input.messages?.pendingTitle, 300),
-      pendingMessage: str(input.messages?.pendingMessage, 2000),
-      successMessage: str(input.messages?.successMessage, 2000),
+      pendingTitle: sanitizeSnapshotStatusMessage(
+        str(input.messages?.pendingTitle, 300),
+        str(input.defaultLanguage, 16) || "en",
+        "registration_pending_heading",
+      ),
+      pendingMessage: sanitizeSnapshotStatusMessage(
+        str(input.messages?.pendingMessage, 2000),
+        str(input.defaultLanguage, 16) || "en",
+        "registration_pending_message",
+      ),
+      successMessage: sanitizeSnapshotStatusMessage(
+        str(input.messages?.successMessage, 2000),
+        str(input.defaultLanguage, 16) || "en",
+        "success_message",
+      ),
     },
     showAuthTabs: input.showAuthTabs === true,
     customerAuth: {
@@ -667,16 +753,8 @@ export function buildPublicStorefrontFormSnapshot(
     snapshot.shopCountryCode = str(input.shopCountryCode, 8).toUpperCase();
   }
 
-  // Bound size: drop non-default locale packs, then help texts, then CSS.
+  // Bound size: drop help texts, CSS, then duplicate camelCase aliases before locale packs.
   let bytes = snapshotByteLength(snapshot);
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
-    const keep = new Set([snapshot.defaultLanguage, "en"]);
-    translations = Object.fromEntries(
-      Object.entries(snapshot.translations).filter(([lang]) => keep.has(lang)),
-    );
-    snapshot = { ...snapshot, translations };
-    bytes = snapshotByteLength(snapshot);
-  }
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
     snapshot = {
       ...snapshot,
@@ -686,6 +764,31 @@ export function buildPublicStorefrontFormSnapshot(
   }
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
     snapshot = { ...snapshot, appearanceCss: "" };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    const camelKeys = new Set(Object.keys(STOREFRONT_UI_KEY_ALIASES));
+    translations = Object.fromEntries(
+      Object.entries(snapshot.translations).map(([lang, pack]) => [
+        lang,
+        Object.fromEntries(
+          Object.entries(pack).filter(([key]) => {
+            if (!camelKeys.has(key)) return true;
+            const snake = STOREFRONT_UI_KEY_ALIASES[key];
+            return !(snake && typeof pack[snake] === "string" && pack[snake]);
+          }),
+        ),
+      ]),
+    );
+    snapshot = { ...snapshot, translations };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    const keep = new Set([snapshot.defaultLanguage, "en"]);
+    translations = Object.fromEntries(
+      Object.entries(snapshot.translations).filter(([lang]) => keep.has(lang)),
+    );
+    snapshot = { ...snapshot, translations };
     bytes = snapshotByteLength(snapshot);
   }
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {

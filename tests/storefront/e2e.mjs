@@ -128,7 +128,9 @@ async function exerciseAccountEntry(cdp, sc) {
   const servedWhileOnEntry = log.slice(entryIdx + 1, nextDocIdx === -1 ? log.length : nextDocIdx);
   const finalPath = await evaluate(cdp, "location.pathname");
   const history = await cdp.send("Page.getNavigationHistory");
-  const inHistory = history.entries.some((e) => new URL(e.url).pathname === sc.path);
+  const pathnames = history.entries.map((e) => new URL(e.url).pathname);
+  const homeIdx = pathnames.lastIndexOf(home);
+  const inHistory = pathnames.slice(homeIdx + 1).some((pathname) => pathname === sc.path);
   let backPath = null;
   if (history.currentIndex > 0) {
     loaded = cdp.once("Page.loadEventFired");
@@ -329,7 +331,7 @@ const SCENARIOS = [
   {
     name: "registration page country dropdown / guest",
     customer: "guest",
-    path: "/pages/customer-registration",
+    path: "/pages/customer-registration?tab=register",
     countryField: true,
     country: true,
   },
@@ -398,10 +400,15 @@ const EXPECT = {
   "cart checkout / guest": (s) => s.after.modal && s.after.path === "/cart",
   "cart checkout / pending": (s) => s.after.modal && s.after.path === "/cart",
   "cart checkout / approved": (s) => !s.after.modal && s.after.path === "/checkout",
-  "home / guest": (s) => s.state.accountHref === "/pages/customer-registration" && s.state.guardRan,
+  "home / guest": (s) =>
+    (s.state.accountHref === "/pages/customer-registration" ||
+      s.state.accountHref === "/pages/customer-registration?tab=login") &&
+    s.state.guardRan,
   "home / approved": (s) => s.state.accountHref === "/account" && s.state.guardRan,
   "registration page / guest": (s, e) =>
     s.state.formRendered && s.state.formInputs > 0 && s.state.unlabeledInputs.length === 0 && e.flagRequests <= 2,
+  "registration page / pending": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent,
   // Flag images in closed dropdown lists are lazy; opening a list must still show bundled local flags.
   "registration page phone dropdown / guest": (s) =>
     !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,

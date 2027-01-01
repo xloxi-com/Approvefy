@@ -23,20 +23,23 @@ export const OBSOLETE_STATUS_STOCK_EN = {
     "Welcome! Your application has been approved.",
   ],
   my_account: ["My Account", "Go to my account"],
-  success_message: [
-    "Registration successful! Your account is pending approval. You will receive an email once approved.",
-  ],
   registration_pending_heading: [
     "Your registration has been submitted successfully.",
   ],
   registration_pending_message: [
     "Your account is currently pending approval. Please check your email for updates and further instructions.",
     "Thank you for registering. We're reviewing your application and will update you once a decision has been made.",
+    "Thank you for registering. Your application is currently under review.",
   ],
   pending_submitted_account_message: [
     "Your account is currently pending approval. Please check your email for updates and further instructions.",
     "You have already submitted your account for approval. Please wait and check your emails.",
     "Thank you for registering. We're reviewing your application and will update you once a decision has been made.",
+    "Thank you for registering. Your application is currently under review.",
+  ],
+  success_message: [
+    "Registration successful! Your account is pending approval. You will receive an email once approved.",
+    "Thank you for registering. Your application is currently under review.",
   ],
   application_processing_heading: ["Application processing"],
   application_processing_message: [
@@ -51,11 +54,11 @@ export const DEFAULT_STATUS_COPY_EN = {
   my_account: "My account",
   registration_pending_heading: "Application under review",
   registration_pending_message:
-    "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   pending_submitted_account_message:
-    "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   success_message:
-    "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   application_processing_heading: "Application under review",
   application_processing_message:
     "Your application is still being processed. Please check back later.",
@@ -65,6 +68,9 @@ export const DEFAULT_STATUS_COPY_EN = {
   continue_shopping: "Continue shopping",
   check_application_status: "Check application status",
   contact_us: "Contact us",
+  return_to_store: "Return to store",
+  refresh_status: "Refresh status",
+  account_logout: "Log out",
 } as const;
 
 /** True when text matches a known obsolete stock EN string for the given key. */
@@ -112,6 +118,7 @@ export function isPendingLifecycleMessage(value: string | null | undefined): boo
   if (/pending approval/i.test(trimmed)) return true;
   if (/under review/i.test(trimmed) && /thank you for registering/i.test(trimmed)) return true;
   if (/you will receive an email/i.test(trimmed)) return true;
+  if (/has been recorded/i.test(trimmed) && /reviewing your information/i.test(trimmed)) return true;
   if (isObsoleteStatusStockEn("success_message", trimmed)) return true;
   if (isObsoleteStatusStockEn("registration_pending_message", trimmed)) return true;
   if (isObsoleteStatusStockEn("pending_submitted_account_message", trimmed)) return true;
@@ -161,10 +168,11 @@ export function resolveCustomerStatusPresentation(
   input: CustomerStatusPresentationInput,
 ): CustomerStatusPresentation {
   const tmap = input.translations || null;
-  const continueShopping = resolveStatusCopyLine("continue_shopping", [
-    tr(tmap, "continue_shopping"),
+  const continueShopping = resolveStatusCopyLine("return_to_store", [
+    tr(tmap, "return_to_store"),
   ]);
-  const checkStatus = resolveStatusCopyLine("check_application_status", [
+  const checkStatus = resolveStatusCopyLine("refresh_status", [
+    tr(tmap, "refresh_status"),
     tr(tmap, "check_application_status"),
   ]);
   const myAccount = resolveStatusCopyLine("my_account", [tr(tmap, "my_account")]);
@@ -204,15 +212,16 @@ export function resolveCustomerStatusPresentation(
         tr(tmap, "email_registration_rejected"),
         tr(tmap, "email_approval_removed_contact_support"),
       ]);
-      const hasContact = input.hasContactDestination === true;
+      void input.hasContactDestination;
+      void contactUs;
       return {
         state: "rejected",
         heading,
         body,
-        primaryAction: hasContact ? "contact" : "none",
-        primaryLabel: hasContact ? contactUs : "",
-        secondaryAction: null,
-        secondaryLabel: null,
+        primaryAction: "home",
+        primaryLabel: continueShopping,
+        secondaryAction: "refresh",
+        secondaryLabel: checkStatus,
       };
     }
     case "processing": {
@@ -272,7 +281,7 @@ export function presentationStateFromExperience(
 ): CustomerStatusPresentationState {
   const state = String(experienceState || "").trim().toLowerCase();
   if (state === "approved_wholesale" || state === "approved_b2b_verified") return "approved";
-  if (state === "rejected") return "rejected";
+  if (state === "rejected" || state === "revoked") return "rejected";
   if (state === "approval_processing" || state === "revocation_incomplete") return "processing";
   if (state === "manual_review_required" || state === "registration_pending") return "pending";
   if (options.hasApprovedTag) return "approved";

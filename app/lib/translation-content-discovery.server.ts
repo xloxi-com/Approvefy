@@ -132,6 +132,15 @@ const APPROVAL_KEYS = [
   "approved_account_heading",
   "approved_account_message",
   "my_account",
+  "return_to_store",
+  "refresh_status",
+  "account_logout",
+  "status_badge_pending",
+  "status_step_signed_in",
+  "status_step_submitted",
+  "status_step_validation",
+  "status_account_label",
+  "status_b2b_restricted",
 ] as const;
 
 const AUTH_KEYS = [

@@ -1010,7 +1010,7 @@
     'Subscribe to newsletter': 'newsletter_label'
   };
 
-  var UNDER_REVIEW_DEFAULT_MSG = 'Thank you for registering. Your application is currently under review.';
+  var UNDER_REVIEW_DEFAULT_MSG = 'Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.';
   var CLASSIC_PENDING_DEFAULT_MSG =
     'Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.';
   var CLASSIC_APPROVED_DEFAULT_MSG =
@@ -1065,7 +1065,6 @@
       openCalendar: 'Choose date',
       chooseDate: 'Choose date',
       invalidDateFormat: 'Please enter the date in the correct format.',
-      invalidTextFormat: 'Please enter a value in the correct format.',
       checkboxMinRequired: 'Please select at least {min} option(s) for "{label}".',
       fileRequired: 'This file is required.',
       fileTypeError: 'Only JPG, PNG, and PDF files are allowed.',
@@ -1084,6 +1083,22 @@
       myAccount: 'My account',
       continueShopping: 'Continue shopping',
       checkApplicationStatus: 'Check application status',
+      returnToStore: 'Return to store',
+      refreshStatus: 'Refresh status',
+      accountLogout: 'Log out',
+      statusBadgePending: 'Pending',
+      statusBadgeProcessing: 'Processing',
+      statusBadgeApproved: 'Approved',
+      statusBadgeRejected: 'Rejected',
+      statusBadgeVerifying: 'Verifying',
+      statusStepSignedIn: 'Account signed in',
+      statusStepSubmitted: 'Application sent',
+      statusStepValidation: 'Validation',
+      statusAccountLabel: 'Account',
+      statusB2bRestricted: 'B2B access not authorized',
+      statusB2bAuthorized: 'B2B access authorized',
+      statusVerificationHeading: 'Verifying your account',
+      statusVerificationMessage: 'We are verifying your account status. Please wait or try again.',
       applicationProcessingHeading: APP_UNDER_REVIEW_HEADING,
       applicationProcessingMessage:
         'Your application is still being processed. Please check back later.',
@@ -1100,9 +1115,6 @@
       loginOtpDescription: 'Enter your email address to receive a secure one-time verification code.',
       emailAddress: 'Email address',
       email: 'Email',
-      loginSecureNote: 'Secure sign-in powered by Shopify',
-      emailPendingApproval:
-        'Your application is currently under review. Please check back for updates.',
       emailAlreadyPendingRegistration: 'This customer is already registered. Approval is pending.',
       emailRegistrationRejected: 'We have rejected this email. Please contact us.',
       emailRegistrationRejectedLead: 'We have rejected this email. Please',
@@ -1111,8 +1123,7 @@
       emailApprovalRemovedLead:
         'Your account no longer shows as approved in our records. Please',
       contactSupport: 'Contact support',
-      contactUs: 'Contact us',
-      emailAlreadyRegistered: 'This email is already registered. Please log in with your existing account.'
+      contactUs: 'Contact us'
     }
   };
   Object.keys(TRANSLATIONS.en).forEach(function (k) {
@@ -1144,6 +1155,43 @@
       else approvefyI18nModulePromise = null;
     });
     return approvefyI18nModulePromise;
+  }
+
+  function approvefyStatusModuleUrl() {
+    var src = '';
+    try {
+      var nodes = document.querySelectorAll('script[src]');
+      for (var i = nodes.length - 1; i >= 0; i--) {
+        var href = String(nodes[i].src || '');
+        if (
+          /registration-form\.js(?:\?|$)/.test(href) &&
+          href.indexOf('registration-form-i18n') === -1 &&
+          href.indexOf('registration-form-upload') === -1 &&
+          href.indexOf('registration-form-status') === -1
+        ) {
+          src = href;
+          break;
+        }
+      }
+    } catch (eStatusUrl) {
+      void eStatusUrl;
+    }
+    return src ? src.replace(/registration-form\.js/, 'registration-form-status.js') : '';
+  }
+  var approvefyStatusModulePromise = null;
+  function approvefyLoadStatusModule() {
+    if (typeof window.__approvefyStatusFactory === 'function') return Promise.resolve(true);
+    if (approvefyStatusModulePromise) return approvefyStatusModulePromise;
+    var url = approvefyStatusModuleUrl();
+    if (!url) return Promise.resolve(false);
+    approvefyStatusModulePromise = approvefyLoadScriptOnce(url).then(function (loaded) {
+      if (!loaded || typeof window.__approvefyStatusFactory !== 'function') {
+        approvefyStatusModulePromise = null;
+        return false;
+      }
+      return true;
+    });
+    return approvefyStatusModulePromise;
   }
 
   approvefyLoadI18nModule();
@@ -2114,7 +2162,11 @@
     mount.removeAttribute('data-approvefy-awaiting-eligibility');
     var root = liquidRegistrationRoot(mount);
     if (root) root.removeAttribute('data-approvefy-awaiting-eligibility');
-    hideCustomerStateChrome(mount, state === 'loading_error');
+    hideCustomerStateChrome(mount, state === 'loading_error' || state === 'verifying');
+    if (state === 'verifying') {
+      var verifyHold = mount.querySelector('[data-approvefy-eligibility-loading]');
+      if (verifyHold) setRegHidden(verifyHold, false);
+    }
     setFormHoldHidden(mount, state !== 'eligible' && state !== 'unauthenticated');
     if (state === 'eligible' || state === 'unauthenticated' || state === 'loading_error') {
       clearLiquidStatusMode(root);
@@ -2390,6 +2442,11 @@
   function approvefyFlagSrc(code) {
     var node = document.querySelector('[data-approvefy-flag-us]');
     var tpl = node ? node.getAttribute('data-approvefy-flag-us') || '' : '';
+    if (!tpl) {
+      var scripts = document.querySelectorAll('script[src*="registration-form.js"]');
+      var src = scripts.length ? String(scripts[scripts.length - 1].getAttribute('src') || '') : '';
+      tpl = src ? src.replace(/registration-form\.js(\?.*)?$/, 'approvefy-flag-us.svg$1') : '';
+    }
     return tpl.replace('approvefy-flag-us.svg', 'approvefy-flag-' + String(code || 'us').toLowerCase() + '.svg');
   }
 
@@ -4250,17 +4307,18 @@
     if (!configObj || typeof configObj !== 'object') return 'loading_error';
     var auth = configObj.customerAuth;
     var experience = auth && typeof auth.experienceState === 'string' ? String(auth.experienceState).trim() : '';
-    if (!experience) return 'loading_error';
+    if (!experience) {
+      if (configObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
+      return 'loading_error';
+    }
     if (experience === 'guest') return 'loading_error';
     if (experience === 'approved_b2b_verified' || experience === 'approved_wholesale') return 'approved';
-    if (experience === 'rejected') return 'rejected';
-    if (
-      experience === 'registration_pending' ||
-      experience === 'manual_review_required' ||
-      experience === 'approval_processing' ||
-      experience === 'revocation_incomplete'
-    ) {
+    if (experience === 'rejected' || experience === 'revoked') return 'rejected';
+    if (experience === 'registration_pending' || experience === 'manual_review_required') {
       return 'pending';
+    }
+    if (experience === 'approval_processing' || experience === 'revocation_incomplete') {
+      return 'processing';
     }
     if (experience === 'authenticated_unregistered') {
       if (configObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
@@ -4328,6 +4386,17 @@
 
   function paintStatusIntoMount(mount, htmlStr) {
     var liquidRoot = liquidRegistrationRoot(mount);
+    var nextStatus = '';
+    var statusMatch = String(htmlStr || '').match(/data-approvefy-status="([^"]+)"/);
+    if (statusMatch) nextStatus = statusMatch[1];
+    if (
+      liquidRoot &&
+      nextStatus &&
+      liquidRoot.getAttribute('data-approvefy-status') === nextStatus &&
+      liquidRoot.querySelector('.approvefy-status-panel__steps')
+    ) {
+      return;
+    }
     if (!liquidRoot || !liquidRoot.querySelector('[data-approvefy-eligibility-form]')) {
       mount.innerHTML = htmlStr;
       return;
@@ -4365,6 +4434,31 @@
   function paintRegistrationLoadError(inlineRootEl) {
     var mount = registrationMountEl(inlineRootEl);
     if (!mount) return;
+    if (cfg.customerLoggedIn) {
+      var verifyRoot = liquidRegistrationRoot(mount) || mount;
+      var loading = mount.querySelector('[data-approvefy-eligibility-loading]');
+      hideCustomerStateChrome(mount, true);
+      setFormHoldHidden(mount, true);
+      hideStatusSlot(verifyRoot);
+      var existingCard = mount.querySelector('.approvefy-status-panel__steps');
+      if (loading && loading.querySelector('.approvefy-status-panel__steps')) {
+        setRegHidden(loading, false);
+        loading.removeAttribute('aria-busy');
+      }
+      var retryBox = mount.querySelector('[data-approvefy-eligibility-fallback]');
+      if (retryBox) {
+        setRegHidden(retryBox, false);
+        var retryEl = retryBox.querySelector('a,button');
+        if (retryEl) retryEl.onclick = function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          refreshConfigAndForm();
+        };
+      }
+      var refreshBtn = mount.querySelector('[data-approvefy-status-refresh="1"]');
+      if (refreshBtn) refreshBtn.onclick = function () { refreshConfigAndForm(); };
+      stampResolvedRegistrationUi(existingCard && !(loading && loading.contains(existingCard)) ? (mount.getAttribute('data-approvefy-resolved-state') || 'verifying') : 'verifying');
+      return;
+    }
     var liquidRoot = liquidRegistrationRoot(mount);
     if (liquidRoot) {
       hideCustomerStateChrome(mount, true);
@@ -4408,6 +4502,7 @@
   async function init(shopDomain) {
     var initSeq = ++approvefyInitSeq;
     await approvefyLoadI18nModule();
+    await approvefyLoadStatusModule();
     if (initSeq !== approvefyInitSeq) return;
     var inlineRoot = document.querySelector('[data-approvefy-registration-block]');
     var isRegisterPage = isAccountRegisterPagePath();
@@ -4433,7 +4528,16 @@
       liquidSnapshot &&
       (!selectedFormId || String(liquidSnapshot.formId || '') === selectedFormId)
     );
-    if (cfg.customerLoggedIn && !approvefyInstanceGlobals.__approvefyPreserveResolvedUi) {
+    var trustedStatusPaint = !!(
+      liquidContainer &&
+      liquidContainer.getAttribute('data-approvefy-status-mode') === '1' &&
+      liquidContainer.querySelector('.approvefy-status-panel__steps')
+    );
+    if (
+      cfg.customerLoggedIn &&
+      !approvefyInstanceGlobals.__approvefyPreserveResolvedUi &&
+      !trustedStatusPaint
+    ) {
       paintRegistrationInitializing(inlineRoot);
     }
     if (liquidFirstMode && inlineRoot && isInline) {
@@ -5053,315 +5157,81 @@
       return '/';
     }
 
-    function statusIconSvg(kind) {
-      var p = kind === 'approved'
-        ? '<path d="m8.25 12.25 2.25 2.25L15.75 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
-        : kind === 'rejected'
-          ? '<path d="m9 9 6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'
-          : '<path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
-      return '<svg class="approvefy-status-panel__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-        '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" stroke="currentColor" stroke-width="1.5"/>' + p + '</svg>';
+    function storefrontLogoutHref() {
+      return storefrontAccountPath('logout');
     }
 
-    /**
-     * Unified customer registration status panel (Liquid-first + JS hydrate share markup).
-     * opts: {
-     *   status: 'pending'|'processing'|'approved'|'rejected'|'guest_submitted'|'guest_auto_approved',
-     *   heading, body, bodyHtml,
-     *   primaryHref, primaryLabel, primaryLoginAttr,
-     *   secondaryMode: 'refresh'|'login'|null,
-     *   secondaryLabel, secondaryHref
-     * }
-     */
-    function buildCustomerStatusPanelHtml(opts) {
-      opts = opts || {};
-      var status = String(opts.status || 'pending');
-      var iconKind =
-        status === 'approved' || status === 'guest_auto_approved'
-          ? 'approved'
-          : status === 'rejected'
-            ? 'rejected'
-            : status === 'processing'
-              ? 'processing'
-              : 'pending';
-      var heading = String(opts.heading || '').trim();
-      var body = String(opts.body || '').trim();
-      var bodyHtml = typeof opts.bodyHtml === 'string' ? opts.bodyHtml : '';
-      var bodyBlock = bodyHtml
-        ? '<div class="approvefy-status-panel__body approvefy-status-panel__body--html">' + bodyHtml + '</div>'
-        : '<p class="approvefy-status-panel__body">' + escapeHtml(body) + '</p>';
-
-      var actions = '';
-      if (opts.primaryHref && opts.primaryLabel) {
-        var loginAttr = opts.primaryLoginAttr
-          ? ' data-approvefy-intentional-login="1"'
-          : '';
-        actions +=
-          '<a href="' +
-          escapeHtml(opts.primaryHref) +
-          '" class="custom-submit-btn approvefy-status-panel__btn"' +
-          loginAttr +
-          '>' +
-          escapeHtml(opts.primaryLabel) +
-          '</a>';
-      }
-      if (opts.secondaryMode === 'refresh') {
-        actions +=
-          '<button type="button" class="approvefy-status-panel__secondary" data-approvefy-status-refresh="1">' +
-          escapeHtml(opts.secondaryLabel || tOr('checkApplicationStatus', 'Check application status')) +
-          '</button>';
-      } else if (opts.secondaryMode === 'login' && opts.secondaryHref) {
-        actions +=
-          '<a href="' +
-          escapeHtml(opts.secondaryHref) +
-          '" class="approvefy-status-panel__secondary" data-approvefy-intentional-login="1">' +
-          escapeHtml(opts.secondaryLabel || tOr('checkApplicationStatus', 'Check application status')) +
-          '</a>';
-      }
-
-      return (
-        '<div id="custom-registration-container" class="approvefy-registration ap-w-full approvefy-status-mode approvefy-status-panel approvefy-status-panel--' +
-        escapeHtml(status) +
-        '" data-approvefy-registration-root="" data-approvefy-status="' +
-        escapeHtml(status) +
-        '" data-approvefy-status-mode="1" role="status">' +
-        '<div class="approvefy-status-panel__inner ap-mx-auto ap-w-full ap-text-center">' +
-        '<div class="approvefy-status-panel__icon" aria-hidden="true">' +
-        statusIconSvg(iconKind) +
-        '</div>' +
-        '<h2 class="approvefy-status-panel__title">' +
-        escapeHtml(heading) +
-        '</h2>' +
-        bodyBlock +
-        (actions
-          ? '<div class="approvefy-status-panel__actions">' + actions + '</div>'
-          : '') +
-        '<p class="approvefy-status-panel__refresh-msg" data-approvefy-status-refresh-msg hidden></p>' +
-        '</div></div>'
-      );
-    }
-
-    /**
-     * Authoritative status presentation — heading/body/actions share one lifecycle state.
-     * Never reuse pending/successMessage copy for approved, rejected, or processing.
-     */
-    var OBSOLETE_PENDING_MSGS = [
-      'Your account is currently pending approval. Please check your email for updates and further instructions.',
-      "Thank you for registering. We're reviewing your application and will update you once a decision has been made."
-    ];
-    var OBSOLETE_STATUS_STOCK_EN = {
-      approvedAccountHeading: ['Account already approved'],
-      approvedAccountMessage: [
-        'Your account creation was successful and already approved. You can now check your orders in My Account.',
-        'Welcome! Your application has been approved.'
-      ],
-      myAccount: ['My Account', 'Go to my account'],
-      success_message: [
-        'Registration successful! Your account is pending approval. You will receive an email once approved.'
-      ],
-      registrationPendingHeading: ['Your registration has been submitted successfully.'],
-      registrationPendingMessage: OBSOLETE_PENDING_MSGS,
-      pendingSubmittedAccountMessage: OBSOLETE_PENDING_MSGS,
-      applicationProcessingHeading: ['Application processing'],
-      applicationProcessingMessage: [
-        'Your application is being processed. Please check back shortly.'
-      ]
-    };
-
-    function isObsoleteStatusStock(key, value) {
-      var trimmed = typeof value === 'string' ? value.trim() : '';
-      if (!trimmed) return false;
-      var list = OBSOLETE_STATUS_STOCK_EN[key];
-      if (!list) return false;
-      for (var i = 0; i < list.length; i++) {
-        if (list[i] === trimmed) return true;
-      }
-      return false;
-    }
-
-    function isPendingLifecycleMessage(value) {
-      var trimmed = typeof value === 'string' ? value.trim() : '';
-      if (!trimmed) return false;
-      if (/pending approval/i.test(trimmed)) return true;
-      if (/you will receive an email/i.test(trimmed)) return true;
-      if (/under review/i.test(trimmed) && /thank you for registering/i.test(trimmed)) return true;
-      if (isObsoleteStatusStock('success_message', trimmed)) return true;
-      if (isObsoleteStatusStock('registrationPendingMessage', trimmed)) return true;
-      if (isObsoleteStatusStock('pendingSubmittedAccountMessage', trimmed)) return true;
-      return false;
-    }
-
-    function resolveStatusLine(uiKey, fallback, candidates) {
-      var list = candidates || [];
-      for (var i = 0; i < list.length; i++) {
-        var raw = list[i];
-        if (typeof raw !== 'string') continue;
-        var trimmed = raw.trim();
-        if (!trimmed) continue;
-        if (isObsoleteStatusStock(uiKey, trimmed)) continue;
-        if (/you will receive an email/i.test(trimmed)) continue;
-        return trimmed;
-      }
-      var fromT = t(uiKey);
-      if (
-        fromT &&
-        fromT !== uiKey &&
-        !isObsoleteStatusStock(uiKey, fromT) &&
-        !/you will receive an email/i.test(fromT)
-      ) {
-        return fromT;
+    function storefrontReturnHref() {
+      var fallback = storefrontHomeHref();
+      try {
+        var raw = String(new URLSearchParams(window.location.search || '').get('return_to') || '').trim();
+        if (raw) return sanitizeApprovefyReturnTo(raw, fallback);
+      } catch (eRet) {
+        void eRet;
       }
       return fallback;
     }
 
     /**
-     * One resolver for Liquid-hydrate + JS mounts + status refresh.
-     * opts.successMessage — ONLY consumed for pending/guest_submitted
+     * Unified customer registration status panel (Liquid-first + JS hydrate share markup).
+     * Never reuse pending/successMessage copy for approved, rejected, or processing.
      */
-    function mkStatusPres(status, heading, body, primaryHref, primaryLabel, primaryLoginAttr, secondaryMode, secondaryHref, secondaryLabel) {
-      return {
-        status: status,
-        heading: heading,
-        body: body,
-        bodyHtml: '',
-        primaryHref: primaryHref,
-        primaryLabel: primaryLabel,
-        primaryLoginAttr: !!primaryLoginAttr,
-        secondaryMode: secondaryMode || null,
-        secondaryHref: secondaryHref || '',
-        secondaryLabel: secondaryLabel || null,
-      };
-    }
-
-    function resolveStatusPresentation(status, opts) {
-      opts = opts || {};
-      var cas = (config && config.customerApprovalSettings) || {};
-      var pendingTitle = typeof cas.pendingRegistrationScreenTitle === 'string' ? cas.pendingRegistrationScreenTitle.trim() : '';
-      var pendingMsg = typeof cas.pendingRegistrationScreenMessage === 'string' ? cas.pendingRegistrationScreenMessage.trim() : '';
-      var successOverride = opts.successMessage && String(opts.successMessage).trim() ? String(opts.successMessage).trim() : '';
-
-      if (status === 'approved' || status === 'guest_auto_approved') {
-        if (successOverride && isPendingLifecycleMessage(successOverride)) successOverride = '';
-        var isGuestAuto = status === 'guest_auto_approved';
-        var classicActivation = isClassicCustomerAccountsConfig(config);
-        return mkStatusPres(
-          status,
-          resolveStatusLine('approvedAccountHeading', 'Your account is approved', []),
-          resolveStatusLine(
-            'approvedAccountMessage',
-            classicActivation
-              ? collectRegistrationPasswordFlag
-                ? CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG
-                : CLASSIC_APPROVED_DEFAULT_MSG
-              : 'Your registration has been approved. You can now access your customer account.',
-            [],
-          ),
-          isGuestAuto ? shopifyLoginHref : storefrontCustomerAccountHref(),
-          isGuestAuto ? resolveStatusLine('logInTab', 'Log in', []) : resolveStatusLine('myAccount', 'My account', []),
-          true
-        );
-      }
-
-      if (status === 'rejected') {
-        var contactHref = '';
-        try { contactHref = resolveStorefrontContactHref(); } catch (eContact) { contactHref = ''; }
-        var hasContact = typeof contactHref === 'string' && contactHref.trim() !== '' && contactHref !== '#' && contactHref.toLowerCase() !== 'javascript:void(0)';
-        return mkStatusPres(
-          'rejected',
-          resolveStatusLine('applicationRejectedHeading', 'Application not approved', []),
-          resolveStatusLine('emailRegistrationRejected', 'We have rejected this email. Please contact us.', [tOr('emailApprovalRemovedContactSupport', '')]),
-          hasContact ? contactHref : '',
-          hasContact ? resolveStatusLine('contactUs', 'Contact us', []) : '',
-          false
-        );
-      }
-
-      var chkLbl = resolveStatusLine('checkApplicationStatus', 'Check application status', []);
-      var contLbl = resolveStatusLine('continueShopping', 'Continue shopping', []);
-      if (status === 'processing') {
-        return mkStatusPres(
-          'processing',
-          resolveStatusLine('applicationProcessingHeading', APP_UNDER_REVIEW_HEADING, [tOr('registrationPendingHeading', '')]),
-          resolveStatusLine('applicationProcessingMessage', 'Your application is still being processed. Please check back later.', []),
-          storefrontHomeHref(),
-          contLbl,
-          false,
-          'refresh',
-          '',
-          chkLbl
-        );
-      }
-
-      var isGuestSub = status === 'guest_submitted';
-      var classicPending = isClassicCustomerAccountsConfig(config);
-      return mkStatusPres(
-        isGuestSub ? 'guest_submitted' : 'pending',
-        resolveStatusLine('registrationPendingHeading', APP_UNDER_REVIEW_HEADING, [pendingTitle]),
-        resolveStatusLine(
-          'registrationPendingMessage',
-          classicPending
-            ? collectRegistrationPasswordFlag
-              ? CLASSIC_PASSWORD_PENDING_DEFAULT_MSG
-              : CLASSIC_PENDING_DEFAULT_MSG
-            : UNDER_REVIEW_DEFAULT_MSG,
-          [
-            successOverride,
-            pendingMsg,
-            tOr('pendingSubmittedAccountMessage', ''),
-            tOr('registrationPendingMessage', ''),
-            tOr('success_message', ''),
-          ],
-        ),
-        storefrontHomeHref(),
-        contLbl,
-        false,
-        isGuestSub && !classicPending ? 'login' : 'refresh',
-        isGuestSub && !classicPending ? shopifyLoginHref : '',
-        chkLbl
-      );
-    }
-
-    function buildStatusHtmlFromPresentation(pres) {
-      return buildCustomerStatusPanelHtml({
-        status: pres.status,
-        heading: pres.heading,
-        body: pres.body,
-        bodyHtml: pres.bodyHtml || '',
-        primaryHref: pres.primaryHref,
-        primaryLabel: pres.primaryLabel,
-        primaryLoginAttr: !!pres.primaryLoginAttr,
-        secondaryMode: pres.secondaryMode,
-        secondaryHref: pres.secondaryHref,
-        secondaryLabel: pres.secondaryLabel,
+    var approvefyStatusApiCache = null;
+    function approvefyStatusApi() {
+      if (approvefyStatusApiCache) return approvefyStatusApiCache;
+      if (typeof window.__approvefyStatusFactory !== 'function') return null;
+      approvefyStatusApiCache = window.__approvefyStatusFactory({
+        t: t,
+        tOr: tOr,
+        escapeHtml: escapeHtml,
+        getConfig: function () { return config; },
+        getCfg: function () { return cfg; },
+        storefrontReturnHref: storefrontReturnHref,
+        storefrontLogoutHref: storefrontLogoutHref,
+        storefrontCustomerAccountHref: storefrontCustomerAccountHref,
+        getShopifyLoginHref: function () { return shopifyLoginHref; },
+        isClassicCustomerAccountsConfig: isClassicCustomerAccountsConfig,
+        getCollectPassword: function () { return collectRegistrationPasswordFlag; },
+        classicPending: CLASSIC_PENDING_DEFAULT_MSG,
+        classicApproved: CLASSIC_APPROVED_DEFAULT_MSG,
+        classicPasswordPending: CLASSIC_PASSWORD_PENDING_DEFAULT_MSG,
+        classicPasswordApproved: CLASSIC_PASSWORD_APPROVED_DEFAULT_MSG,
+        underReviewMsg: UNDER_REVIEW_DEFAULT_MSG,
+        underReviewHeading: APP_UNDER_REVIEW_HEADING
       });
+      return approvefyStatusApiCache;
     }
-
+    function buildCustomerStatusPanelHtml(opts) {
+      var api = approvefyStatusApi();
+      return api ? api.buildCustomerStatusPanelHtml(opts) : '';
+    }
+    function resolveStatusPresentation(status, opts) {
+      var api = approvefyStatusApi();
+      return api ? api.resolveStatusPresentation(status, opts) : { status: status || 'pending', heading: '', body: '', bodyHtml: '', primaryHref: '', primaryLabel: '', primaryLoginAttr: false, secondaryMode: null, secondaryHref: '', secondaryLabel: null };
+    }
     function buildGuestRegistrationSuccessHtml(successMsg, opts) {
-      var showLogin = !!(opts && opts.showLogin);
-      if (showLogin) {
-        return buildStatusHtmlFromPresentation(
-          resolveStatusPresentation('guest_auto_approved', {}),
-        );
-      }
-      return buildStatusHtmlFromPresentation(
-        resolveStatusPresentation('guest_submitted', { successMessage: successMsg }),
-      );
+      var api = approvefyStatusApi();
+      return api ? api.buildGuestRegistrationSuccessHtml(successMsg, opts) : '';
     }
-
     function buildLoggedInPendingSubmittedHtml() {
-      return buildStatusHtmlFromPresentation(resolveStatusPresentation('pending', {}));
+      var api = approvefyStatusApi();
+      return api ? api.buildLoggedInPendingSubmittedHtml() : '';
     }
-
     function buildApprovedStatusHtml() {
-      return buildStatusHtmlFromPresentation(resolveStatusPresentation('approved', {}));
+      var api = approvefyStatusApi();
+      return api ? api.buildApprovedStatusHtml() : '';
     }
-
     function buildRejectedStatusHtml() {
-      return buildStatusHtmlFromPresentation(resolveStatusPresentation('rejected', {}));
+      var api = approvefyStatusApi();
+      return api ? api.buildRejectedStatusHtml() : '';
     }
-
     function buildProcessingStatusHtml() {
-      return buildStatusHtmlFromPresentation(resolveStatusPresentation('processing', {}));
+      var api = approvefyStatusApi();
+      return api ? api.buildProcessingStatusHtml() : '';
+    }
+    function buildVerifyingStatusHtml() {
+      var api = approvefyStatusApi();
+      return api ? api.buildVerifyingStatusHtml() : '';
     }
 
     function classifyStatusFromConfig(cfgObj) {
@@ -5373,7 +5243,7 @@
       ) {
         return 'approved';
       }
-      if (state === 'rejected') return 'rejected';
+      if (state === 'rejected' || state === 'revoked') return 'rejected';
       if (state === 'approval_processing' || state === 'revocation_incomplete') {
         return 'processing';
       }
@@ -5381,7 +5251,8 @@
         return 'pending';
       }
       if (cfgObj && cfgObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
-      return state || 'pending';
+      if (state === 'authenticated_unregistered') return 'eligible';
+      return 'verifying';
     }
 
     function wireStatusRefreshHandlers(rootEl) {
@@ -5390,7 +5261,7 @@
       if (!btn || btn.__approvefyStatusRefreshBound) return;
       btn.__approvefyStatusRefreshBound = true;
       btn.addEventListener('click', function () {
-        if (approvefyStatusRefreshInFlight) return;
+        if (approvefyStatusRefreshInFlight || btn.disabled) return;
         if (!cfg.customerLoggedIn) {
           window.location.assign(shopifyLoginHref);
           return;
@@ -5408,9 +5279,11 @@
         approvefyStatusRefreshInFlight = true;
         var seq = ++approvefyStatusRefreshSeq;
         btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        btn.setAttribute('aria-label', t('statusRefreshChecking'));
         if (msgEl) {
-          msgEl.hidden = false;
-          msgEl.textContent = tOr('statusRefreshChecking', 'Checking status…');
+          msgEl.hidden = true;
+          msgEl.textContent = '';
         }
         fetchLatestConfigFromNetwork()
           .then(function (latest) {
@@ -5423,10 +5296,24 @@
             }
             config = latest;
             var next = classifyStatusFromConfig(latest);
+            try {
+              var expNow = latest.customerAuth && latest.customerAuth.experienceState;
+              if (expNow) {
+                document.dispatchEvent(new CustomEvent('approvefy:customer-experience', { detail: { state: String(expNow) } }));
+              }
+            } catch (eExp) { void eExp; }
             if (next === 'approved') {
               clearLoggedInPendingSubmittedSession();
-              var approvedHtml = buildApprovedStatusHtml();
-              mountLoggedInPendingHtml(approvedHtml);
+              try {
+                window.__APPROVEFY_CUSTOMER_STATUS__ = {
+                  loggedIn: true,
+                  b2b: !!(latest.customerAuth && latest.customerAuth.b2b),
+                  src: 'approvefy',
+                  st: 'approved',
+                  ok: true,
+                };
+              } catch (eSt) { void eSt; }
+              mountLoggedInPendingHtml(buildApprovedStatusHtml());
               return;
             }
             if (next === 'rejected') {
@@ -5438,26 +5325,29 @@
               mountLoggedInPendingHtml(buildProcessingStatusHtml());
               return;
             }
+            if (next === 'eligible') {
+              revealEligibleRegistrationForm(inlineRoot);
+              stampResolvedRegistrationUi('eligible');
+              return;
+            }
+            if (next === 'verifying' || next === 'unknown') {
+              mountLoggedInPendingHtml(buildVerifyingStatusHtml());
+              return;
+            }
             if (next === 'pending') {
               mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
               if (msgEl && previousStatus === 'pending') {
                 var unchanged = document.querySelector('[data-approvefy-status-refresh-msg]');
                 if (unchanged) {
                   unchanged.hidden = false;
-                  unchanged.textContent = tOr(
-                    'statusRefreshUnchanged',
-                    'Your application is still under review.',
-                  );
+                  unchanged.textContent = t('statusRefreshUnchanged');
                 }
               }
               return;
             }
             if (msgEl) {
               msgEl.hidden = false;
-              msgEl.textContent = tOr(
-                'statusRefreshUnchanged',
-                'Your application is still under review.',
-              );
+              msgEl.textContent = t('statusRefreshUnchanged');
             }
           })
           .catch(function () {
@@ -5465,17 +5355,18 @@
             var errEl = document.querySelector('[data-approvefy-status-refresh-msg]');
             if (errEl) {
               errEl.hidden = false;
-              errEl.textContent = tOr(
-                'statusRefreshError',
-                'We could not refresh your status. Please try again.',
-              );
+              errEl.textContent = t('statusRefreshError');
             }
           })
           .then(function () {
             if (seq !== approvefyStatusRefreshSeq) return;
             approvefyStatusRefreshInFlight = false;
             var liveBtn = document.querySelector('[data-approvefy-status-refresh="1"]');
-            if (liveBtn) liveBtn.disabled = false;
+            if (liveBtn) {
+              liveBtn.disabled = false;
+              liveBtn.removeAttribute('aria-busy');
+              liveBtn.removeAttribute('aria-label');
+            }
             wireStatusRefreshHandlers(document);
           });
       });
@@ -5524,11 +5415,27 @@
     }
 
     function mountLoggedInPendingHtml(htmlStr) {
+      if (!htmlStr) {
+        approvefyLoadStatusModule().then(function (ok) {
+          if (!ok || !approvefyStatusApi()) return;
+          var next = classifyStatusFromConfig(config);
+          if (next === 'approved') mountLoggedInPendingHtml(buildApprovedStatusHtml());
+          else if (next === 'rejected') mountLoggedInPendingHtml(buildRejectedStatusHtml());
+          else if (next === 'processing') mountLoggedInPendingHtml(buildProcessingStatusHtml());
+          else if (next === 'pending') mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
+          else mountLoggedInPendingHtml(buildVerifyingStatusHtml());
+        });
+        return;
+      }
       var uiKind = htmlStr.indexOf('approvefy-status-panel--approved') !== -1
         ? 'approved'
         : htmlStr.indexOf('approvefy-status-panel--rejected') !== -1
           ? 'rejected'
-          : 'pending';
+          : htmlStr.indexOf('approvefy-status-panel--processing') !== -1
+            ? 'processing'
+            : htmlStr.indexOf('approvefy-status-panel--verifying') !== -1
+              ? 'verifying'
+              : 'pending';
       if (isInline && inlineRoot) {
         var pm = inlineRoot.querySelector('.approvefy-registration-mount');
         if (!pm) return;
@@ -5552,6 +5459,19 @@
       syncRegisterPageVisibility(existingRegisterForm);
       hideThemePageIntroForPostSubmit();
       try { wireStatusRefreshHandlers(document); } catch (eWire) { void eWire; }
+      try { wireStatusLogoutHandlers(document); } catch (eOut) { void eOut; }
+    }
+
+    function wireStatusLogoutHandlers(rootEl) {
+      var scope = rootEl && rootEl.querySelector ? rootEl : document;
+      var link = scope.querySelector('[data-approvefy-status-logout="1"]');
+      if (!link || link.__approvefyStatusLogoutBound) return;
+      link.__approvefyStatusLogoutBound = true;
+      link.addEventListener('click', function () {
+        try { clearStoredApprovalConfigCache(); } catch (eCache) { void eCache; }
+        try { clearLoggedInPendingSubmittedSession(); } catch (ePend) { void ePend; }
+        try { clearApprovefyPendingPostLogin(); } catch (ePost) { void ePost; }
+      });
     }
 
     var preferLoginTab =
@@ -5574,6 +5494,8 @@
         stampResolvedRegistrationUi('approved');
         syncRegisterPageVisibility(existingRegisterForm);
         hideThemePageIntroForPostSubmit();
+        try { wireStatusRefreshHandlers(document); } catch (eApprWire) { void eApprWire; }
+        try { wireStatusLogoutHandlers(document); } catch (eApprOut) { void eApprOut; }
         return;
       }
       mountLoggedInPendingHtml(approvedHTML);
@@ -5597,6 +5519,7 @@
       cfg.customerLoggedIn &&
       registrationUiState !== 'approved' &&
       registrationUiState !== 'rejected' &&
+      registrationUiState !== 'processing' &&
       (registrationUiState === 'pending' || pendingFromServer === true);
     if (showLoggedInPendingSubmittedView) {
       mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
@@ -5609,7 +5532,7 @@
       customerAuthMeta.experienceState || (cfg.customerLoggedIn ? '' : 'guest')
     );
     if (cfg.customerLoggedIn && !experienceState) {
-      paintRegistrationLoadError(inlineRoot);
+      mountLoggedInPendingHtml(buildVerifyingStatusHtml());
       return;
     }
     var shopifyFirstSignInContinueUrl = readShopifyFirstSignInContinueUrl();
@@ -5642,6 +5565,7 @@
       (experienceState === 'approval_processing' ||
         experienceState === 'manual_review_required' ||
         experienceState === 'rejected' ||
+        experienceState === 'revoked' ||
         experienceState === 'revocation_incomplete' ||
         experienceState === 'approved_b2b_verified' ||
         experienceState === 'approved_wholesale' ||
@@ -5653,7 +5577,7 @@
         experienceState === 'approved_wholesale'
       ) {
         statusHtml = buildApprovedStatusHtml();
-      } else if (experienceState === 'rejected') {
+      } else if (experienceState === 'rejected' || experienceState === 'revoked') {
         statusHtml = buildRejectedStatusHtml();
       } else if (
         experienceState === 'approval_processing' ||

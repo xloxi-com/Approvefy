@@ -1,0 +1,49 @@
+{% doc %}
+@param {string} [status_paint]
+@param {object} [pack]
+@param {object} [snap]
+{% enddoc %}{% liquid
+assign st = status_paint | default: 'pending' | strip
+assign email = customer.email | default: '' | strip
+assign home = routes.root_url | default: '/'
+assign logout = routes.account_logout_url | default: '/account/logout'
+assign account = routes.account_url | default: '/account'
+assign badge = pack.status_badge_pending | default: 'Pending'
+assign heading = pack.registration_pending_heading | default: 'Application under review'
+assign body = pack.registration_pending_message | default: heading
+assign step2c = 'is-done'
+assign step3c = 'is-wait'
+assign b2b = pack.status_b2b_restricted | default: 'B2B access not authorized'
+assign href = home
+assign pl = pack.return_to_store | default: 'Return to store'
+if st == 'pending'
+if snap.messages.pendingTitle != blank
+assign heading = snap.messages.pendingTitle
+endif
+if snap.messages.pendingMessage != blank
+assign body = snap.messages.pendingMessage
+endif
+elsif st == 'processing'
+assign badge = pack.status_badge_processing | default: 'Processing'
+assign heading = pack.application_processing_heading | default: heading
+assign body = pack.application_processing_message | default: body
+elsif st == 'rejected' or st == 'revoked'
+assign badge = pack.status_badge_rejected | default: 'Rejected'
+assign heading = pack.application_rejected_heading | default: 'Application not approved'
+assign body = pack.email_registration_rejected | default: 'We have rejected this email. Please contact us.'
+assign step3c = 'is-bad'
+elsif st == 'approved'
+assign badge = pack.status_badge_approved | default: 'Approved'
+assign heading = pack.approved_account_heading | default: 'Your account is approved'
+assign body = pack.approved_account_message | default: 'Your registration has been approved. You can now access your customer account.'
+assign step3c = 'is-done'
+assign b2b = pack.status_b2b_authorized | default: 'B2B access authorized'
+assign href = account
+assign pl = pack.my_account | default: 'My account'
+elsif st == 'verifying'
+assign badge = pack.status_badge_verifying | default: 'Verifying'
+assign heading = pack.status_verification_heading | default: 'Verifying your account'
+assign body = pack.status_verification_message | default: 'We are verifying your account status. Please wait or try again.'
+assign step2c = 'is-wait'
+endif
+%} <div class="approvefy-status-panel__inner" data-approvefy-liquid-status="{{ st | escape }}"><div class="approvefy-status-panel__top"><span class="approvefy-status-panel__icon" aria-hidden="true"></span><span class="approvefy-status-panel__badge">{{ badge | escape }}</span></div><h2 class="approvefy-status-panel__title">{{ heading | escape }}</h2><p class="approvefy-status-panel__body">{{ body | escape }}</p><ol class="approvefy-status-panel__steps"><li class="is-done">{{ pack.status_step_signed_in | default: 'Account signed in' | escape }}</li><li class="{{ step2c }}">{{ pack.status_step_submitted | default: 'Application sent' | escape }}</li><li class="{{ step3c }}">{{ pack.status_step_validation | default: 'Validation' | escape }}</li></ol>{% if email != blank %}<p class="approvefy-status-panel__meta">{{ pack.status_account_label | default: 'Account' | escape }}: {{ email | escape }}</p>{% endif %}<p class="approvefy-status-panel__meta">{{ b2b | escape }}</p><div class="approvefy-status-panel__actions"><a class="custom-submit-btn approvefy-status-panel__btn" href="{{ href | escape }}">{{ pl | escape }}</a><button type="button" class="approvefy-status-panel__refresh" data-approvefy-status-refresh="1">{{ pack.refresh_status | default: 'Refresh status' | escape }}</button><a class="approvefy-status-panel__logout" href="{{ logout | escape }}" data-approvefy-status-logout="1">{{ pack.account_logout | default: 'Log out' | escape }}</a></div><p class="approvefy-status-panel__refresh-msg" data-approvefy-status-refresh-msg hidden></p></div>

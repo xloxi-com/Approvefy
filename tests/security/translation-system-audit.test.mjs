@@ -217,7 +217,9 @@ test("price visibility first paint can use locale i18n for builtin copy", () => 
 });
 
 test("checkout early redirect preserves locale root", () => {
-  const liquid = read("extensions/registration-form/snippets/checkout-guard-early.liquid");
+  const liquid =
+    read("extensions/registration-form/snippets/checkout-guard-early.liquid") +
+    read("extensions-src/registration-form/checkout-guard-early.js");
   assert.match(liquid, /Shopify\.routes\.root/);
 });
 

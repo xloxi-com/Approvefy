@@ -35,6 +35,11 @@ const JS_ASSETS = [
     target: "es5",
   },
   {
+    src: "extensions-src/registration-form/checkout-guard-early.js",
+    out: "assets/checkout-guard-early.js",
+    target: "es5",
+  },
+  {
     src: "extensions-src/registration-form/registration-form-upload.js",
     out: "assets/registration-form-upload.js",
     target: "es2020",
@@ -42,6 +47,11 @@ const JS_ASSETS = [
   {
     src: "extensions-src/registration-form/registration-form-i18n.js",
     out: "assets/registration-form-i18n.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/registration-form-status.js",
+    out: "assets/registration-form-status.js",
     target: "es2020",
   },
   {
@@ -76,6 +86,7 @@ const SHARED_LIQUID_FILES = [
   "snippets/approvefy-form-field-cti.liquid",
   "snippets/approvefy-form-option-label.liquid",
   "snippets/approvefy-storefront-form.liquid",
+  "snippets/approvefy-status-card.liquid",
   "snippets/approvefy-customer-status.liquid",
   "snippets/checkout-guard-early.liquid",
   "snippets/price-visibility-css-selector.liquid",

@@ -74,6 +74,22 @@ export const STOREFRONT_UI_KEY_ALIASES: Record<string, string> = {
   invalidPostalCode: "invalid_postal_code",
   phoneRequired: "phone_required",
   phoneTooLong: "phone_too_long",
+  statusBadgePending: "status_badge_pending",
+  statusBadgeProcessing: "status_badge_processing",
+  statusBadgeApproved: "status_badge_approved",
+  statusBadgeRejected: "status_badge_rejected",
+  statusBadgeVerifying: "status_badge_verifying",
+  statusStepSignedIn: "status_step_signed_in",
+  statusStepSubmitted: "status_step_submitted",
+  statusStepValidation: "status_step_validation",
+  statusAccountLabel: "status_account_label",
+  statusB2bRestricted: "status_b2b_restricted",
+  statusB2bAuthorized: "status_b2b_authorized",
+  returnToStore: "return_to_store",
+  refreshStatus: "refresh_status",
+  accountLogout: "account_logout",
+  statusVerificationHeading: "status_verification_heading",
+  statusVerificationMessage: "status_verification_message",
 };
 
 const CUSTOM_LOCALE_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/;

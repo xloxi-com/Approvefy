@@ -88,14 +88,18 @@ test("4. metafield contract namespaces match Liquid consumers", () => {
   assert.equal(CHECKOUT_GUARD_NAMESPACE, "$app:approvefy");
   assert.equal(CHECKOUT_GUARD_SHOP_NAMESPACE, "approvefy");
   assert.equal(CHECKOUT_GUARD_KEY, "checkout_guard");
-  const early = read("extensions/registration-form/snippets/checkout-guard-early.liquid");
+  const early =
+    read("extensions/registration-form/snippets/checkout-guard-early.liquid") +
+    read("extensions-src/registration-form/checkout-guard-early.js");
   assert.match(early, /shop\.metafields\.approvefy\.checkout_guard/);
   assert.match(early, /app\.metafields\["\$app:approvefy"\]\.checkout_guard/);
   assert.match(early, /Shopify\.designMode/);
 });
 
 test("5. Theme Editor exclusion present in early Liquid and deferred guest guard", () => {
-  const early = read("extensions/registration-form/snippets/checkout-guard-early.liquid");
+  const early =
+    read("extensions/registration-form/snippets/checkout-guard-early.liquid") +
+    read("extensions-src/registration-form/checkout-guard-early.js");
   const deferred = read("extensions-src/registration-form/guest-checkout-guard.js");
   const themeSnippet = read("app/lib/checkout-guard-theme.server.ts");
   assert.match(early, /Shopify\.designMode/);
@@ -139,7 +143,9 @@ test("8. legacy_tag evaluates tags — grants only matter for Strict B2B", () =>
 });
 
 test("9. Storefront bypass audit covers cart/BIN hosts but JS is not authoritative", () => {
-  const early = read("extensions/registration-form/snippets/checkout-guard-early.liquid");
+  const early =
+    read("extensions/registration-form/snippets/checkout-guard-early.liquid") +
+    read("extensions-src/registration-form/checkout-guard-early.js");
   assert.match(early, /shopify-payment-button/);
   assert.match(early, /shopify-buy-it-now-button/);
   assert.match(early, /shopify-accelerated-checkout/);

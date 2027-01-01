@@ -87,6 +87,13 @@ test("approved customer never treats missing customerAuth as eligible", () => {
     ),
     "loading_error",
   );
+  assert.equal(
+    resolveAuthoritativeRegistrationState(
+      { loggedInCustomerHasPendingRegistration: true },
+      true,
+    ),
+    "pending",
+  );
 });
 
 test("authoritative states map to existing business experience states", () => {
@@ -124,7 +131,7 @@ test("authoritative states map to existing business experience states", () => {
       { customerAuth: { experienceState: "approval_processing" } },
       true,
     ),
-    "pending",
+    "processing",
   );
   assert.equal(
     resolveAuthoritativeRegistrationState(

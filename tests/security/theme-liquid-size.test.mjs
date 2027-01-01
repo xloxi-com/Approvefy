@@ -37,6 +37,7 @@ const REQUIRED_LIQUID_FILES = [
   "snippets/approvefy-form-field-country.liquid",
   "snippets/approvefy-form-field-cti.liquid",
   "snippets/approvefy-form-option-label.liquid",
+  "snippets/approvefy-status-card.liquid",
   "snippets/approvefy-storefront-form.liquid",
   "snippets/checkout-guard-early.liquid",
   "snippets/price-visibility-css-selector.liquid",

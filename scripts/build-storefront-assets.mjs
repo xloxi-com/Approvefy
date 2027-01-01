@@ -44,6 +44,11 @@ export const JS_ASSETS = [
     target: "es5",
   },
   {
+    src: "extensions-src/registration-form/checkout-guard-early.js",
+    out: "extensions/registration-form/assets/checkout-guard-early.js",
+    target: "es5",
+  },
+  {
     src: "extensions-src/registration-form/price-visibility.js",
     out: "extensions/registration-form/assets/price-visibility.js",
     target: "es5",
@@ -61,6 +66,11 @@ export const JS_ASSETS = [
   {
     src: "extensions-src/registration-form/registration-form-i18n.js",
     out: "extensions/registration-form/assets/registration-form-i18n.js",
+    target: "es2020",
+  },
+  {
+    src: "extensions-src/registration-form/registration-form-status.js",
+    out: "extensions/registration-form/assets/registration-form-status.js",
     target: "es2020",
   },
   {
@@ -135,6 +145,7 @@ export const PRIVATE_FORM_PROPS = [
   "_approvefyPhoneCleanup",
   "_approvefyPhoneList",
   "__approvefyStatusRefreshBound",
+  "__approvefyStatusLogoutBound",
   "_approvefySubmitInFlight",
   "_approvefyTrigger",
   "_approvefyUserTouched",
@@ -183,7 +194,9 @@ export async function buildStorefrontCss() {
     autoprefixer,
   ]).process(source, { from: srcPath });
   const banner = `/* Generated from ${CSS_ASSET.src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n`;
-  return banner + result.css;
+  // Collapse leftover pretty-print newlines so the shipped CSS stays under the 51,000 B ceiling.
+  const compactCss = result.css.replace(/\n+/g, "").replace(/[ \t]{2,}/g, " ");
+  return banner + compactCss;
 }
 
 async function main() {

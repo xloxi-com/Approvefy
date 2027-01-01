@@ -48,9 +48,9 @@ test("3. Theme guard excludes localization forms from checkout intercept", () =>
 });
 
 test("4. Early liquid guard excludes localization before treating forms as checkout", () => {
-  const early = read(
-    "extensions/registration-form/snippets/checkout-guard-early.liquid",
-  );
+  const early =
+    read("extensions/registration-form/snippets/checkout-guard-early.liquid") +
+    read("extensions-src/registration-form/checkout-guard-early.js");
   assert.match(early, /isLocalizationForm/);
   assert.match(early, /\/localization/);
   assert.match(early, /looksCheckout\(href\)[\s\S]*localization/);

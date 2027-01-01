@@ -148,6 +148,35 @@ function customerFor(state, scenario) {
   };
 }
 
+function customerAuthFor(scenario, customerId) {
+  const state = customerId ? scenario.customer : "guest";
+  const experienceState =
+    state === "approved"
+      ? "approved_wholesale"
+      : state === "b2b"
+        ? "approved_b2b_verified"
+        : state === "pending"
+          ? "registration_pending"
+          : state === "processing"
+            ? "approval_processing"
+            : state === "rejected"
+              ? "rejected"
+              : state === "revoked"
+                ? "revoked"
+                : customerId
+                  ? "authenticated_unregistered"
+                  : "guest";
+  return {
+    accountVersion: "classic",
+    collectRegistrationPassword: false,
+    checkoutProtectionMode: "off",
+    strictB2bMode: false,
+    experienceState,
+    postLoginRedirectPath: "/",
+    ...(customerId ? { hasApprovedTag: state === "approved" || state === "b2b" } : {}),
+  };
+}
+
 function parseScenario(req, url) {
   const cookie = Object.fromEntries(
     (req.headers.cookie || "")
@@ -482,9 +511,15 @@ const server = http.createServer(async (req, res) => {
       if (configScenario.keepNativeRegister) {
         payload.registrationDestinationAvailable = false;
       }
+      payload.customerAuth = customerAuthFor(configScenario, customerId);
       if (customerId) {
-        payload.loggedInCustomerHasPendingRegistration = customerId === "9001002";
-        payload.storefrontCustomerTags = customerId === "9001001" ? ["status:approved"] : ["status:pending"];
+        payload.loggedInCustomerHasPendingRegistration = configScenario.customer === "pending";
+        payload.storefrontCustomerTags =
+          configScenario.customer === "approved" || configScenario.customer === "b2b"
+            ? ["status:approved"]
+            : configScenario.customer === "pending"
+              ? ["status:pending"]
+              : [];
       }
       return send(
         req,
