@@ -6,8 +6,8 @@
 @param {string} [form_id_attr]
 @param {string} [id_sfx]
 @param {object} [shop]
-{% enddoc %} {% liquid
+{% enddoc %}{% liquid
 if field_id_prefix == blank
 assign field_id_prefix = 'approvefy-field'
 endif
-%} <div class="form-fields-grid" data-approvefy-flag-us="{{ 'approvefy-flag-us.svg' | asset_url | escape }}">{%- for field in snap_fields -%}{% render 'approvefy-form-field', field: field, pack: pack, snap: snap, field_index: forloop.index0, field_id_prefix: field_id_prefix, form_id_attr: form_id_attr, id_sfx: id_sfx, shop: shop %}{%- endfor -%}</div>
+%}<div class="form-fields-grid" data-approvefy-flag-us="{{ 'approvefy-flag-us.svg' | asset_url | escape }}">{%- for field in snap_fields -%}{% render 'approvefy-form-field', field: field, pack: pack, snap: snap, field_index: forloop.index0, field_id_prefix: field_id_prefix, form_id_attr: form_id_attr, id_sfx: id_sfx, shop: shop %}{%- endfor -%}</div>

@@ -81,6 +81,14 @@ test("inline JS minifier keeps quoted Liquid strings and tag delimiters intact",
   assert.match(min, /\{% assign x = '\}\}' %\}/);
 });
 
+test("HTML minify drops inert spaces around Liquid tags and keeps output spaces", () => {
+  const html = optimizeLiquidSource(
+    "{% if ready %} <div>{{ label }} {{ star }}</div> {% endif %}{% if other %}<span>Hi</span>{% endif %}",
+  );
+  assert.match(html, /\{% if ready %\}<div>\{\{ label \}\} \{\{ star \}\}<\/div>\{% endif %\}/);
+  assert.doesNotMatch(html, /\{% if ready %\} </);
+});
+
 test("HTML minify keeps text-node spaces and pre/textarea whitespace", () => {
   const html = optimizeLiquidSource("<p> Hello world </p><pre>  keep\n  spaces</pre><textarea>  keep  </textarea>");
   assert.match(html, /<p> Hello world <\/p>/);

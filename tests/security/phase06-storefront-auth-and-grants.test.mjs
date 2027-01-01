@@ -777,7 +777,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       path.join(repoRoot, "extensions", "registration-form", "assets", "registration-form.css"),
       "utf8",
     );
-    assert.ok(css.includes("@media (max-width: 640px)"));
+    assert.match(css, /@media \(max-width:\s*640px\)/);
     assert.ok(css.includes(".approvefy-login-panel"));
     assert.ok(css.includes(".approvefy-status-panel"));
   });

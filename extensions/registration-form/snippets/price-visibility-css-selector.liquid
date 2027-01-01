@@ -1,6 +1,6 @@
 {% doc %}
   @param {string} selector
-{% enddoc %} {% liquid
+{% enddoc %}{% liquid
 assign s = selector | default: '' | strip
 assign ok = true
 if s == blank or s == '*' or s == 'html' or s == 'body'

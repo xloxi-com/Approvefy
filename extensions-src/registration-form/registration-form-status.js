@@ -49,16 +49,6 @@
       return 'clock';
     }
 
-    function stepCaption(status, step) {
-      var cls = statusStepClass(status, step);
-      if (cls === 'is-done') return d.tOr('statusStepComplete', 'Complete');
-      if (cls === 'is-bad') return statusBadgeLabel(status);
-      if (cls === 'is-wait' && (status === 'verifying' ? step === 2 : step === 3)) {
-        return d.tOr('statusStepCurrent', 'In progress');
-      }
-      return d.tOr('statusStepUpcoming', 'Upcoming');
-    }
-
     function b2bHint(status) {
       if (status === 'approved' || status === 'guest_auto_approved') return d.t('statusB2bAuthorized');
       if (status === 'pending' || status === 'processing' || status === 'guest_submitted') {

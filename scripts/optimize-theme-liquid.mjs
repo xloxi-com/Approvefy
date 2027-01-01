@@ -364,7 +364,19 @@ function minifyHtmlChunk(html) {
       while (j < protectedHtml.length && /\s/.test(protectedHtml[j])) j += 1;
       const prev = out[out.length - 1] || "";
       const next = protectedHtml[j] || "";
-      if (!prev || !next || (prev === ">" && next === "<")) {
+      const prevTok = /__AFYHTML(\d+)__$/.exec(out);
+      const nextTok = /^__AFYHTML(\d+)__/.exec(protectedHtml.slice(j));
+      const prevTag = prevTok && tokens[Number(prevTok[1])].startsWith("{%");
+      const nextTag = nextTok && tokens[Number(nextTok[1])].startsWith("{%");
+      // Drop spaces that Liquid whitespace-control or markup already make inert:
+      // tag↔tag, tag↔HTML delimiter. Keep spaces next to {{ }} outputs so labels stay intact.
+      if (
+        !prev ||
+        !next ||
+        (prev === ">" && next === "<") ||
+        (prevTag && (next === "<" || next === ">" || nextTag)) ||
+        (nextTag && (prev === ">" || prev === "<"))
+      ) {
         i = j;
         continue;
       }

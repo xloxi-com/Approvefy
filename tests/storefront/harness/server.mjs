@@ -38,9 +38,13 @@ const themeCssKb = Number(arg("--theme-css-kb", "0"));
 const SHOP = "approvefy-harness.myshopify.com";
 const mockConfig = JSON.parse(fs.readFileSync(path.join(here, "mock-config.json"), "utf8"));
 const { buildPublicStorefrontFormSnapshot } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
+const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+  keepServerModules: ["translations.server"],
+});
 
 /** The `storefront_form` metafield the app publishes, built from the mock form by the app's own builder. */
-function storefrontFormSnapshot(showAuthTabs) {
+function storefrontFormSnapshot(showAuthTabs, locale = "en") {
+  const languages = locale === "fr" ? ["en", "fr"] : ["en"];
   const built = buildPublicStorefrontFormSnapshot({
     revision: "1700000000000",
     formId: mockConfig.id,
@@ -52,10 +56,10 @@ function storefrontFormSnapshot(showAuthTabs) {
     appearanceMode: "default",
     appearanceCss: "",
     defaultLanguage: "en",
-    languages: ["en"],
-    formTranslations: { en: {} },
+    languages,
+    formTranslations: Object.fromEntries(languages.map((lang) => [lang, {}])),
     catalogEn: mockConfig.translations,
-    catalogByLang: {},
+    catalogByLang: locale === "fr" ? { fr: catalogs.DEFAULT_TRANSLATIONS_FR } : {},
     messages: { pendingTitle: "", pendingMessage: "", successMessage: "" },
     showAuthTabs,
     shopCountryCode: "US",
@@ -327,7 +331,7 @@ async function renderPage(pathname, scenario) {
               approvefy: {
                 ...(priceVisibility ? { price_visibility: { value: priceVisibility } } : {}),
                 ...(scenario.liquidSnap
-                  ? { storefront_form: { value: storefrontFormSnapshot(scenario.authTabs) } }
+                  ? { storefront_form: { value: storefrontFormSnapshot(scenario.authTabs, scenario.locale) } }
                   : {}),
                 ...(scenario.guard ? { checkout_guard: { value: checkoutGuardSnapshot(scenario) } } : {}),
               },
@@ -344,6 +348,7 @@ async function renderPage(pathname, scenario) {
       root_url: scenario.root || "/",
       account_url: "/account",
       account_login_url: "/account/login",
+      account_logout_url: "/account/logout",
       storefront_login_url: "/account/login",
     },
     pages: {
@@ -566,7 +571,7 @@ const server = http.createServer(async (req, res) => {
     // Markets locale prefix (`/fr/...`): Shopify serves the same template with routes.root_url "/fr".
     const localized = p.match(/^\/(fr|de)(\/.*)?$/);
     if (localized && PAGES[localized[2] || "/"]) {
-      const scenario = { ...parseScenario(req, url), root: `/${localized[1]}` };
+      const scenario = { ...parseScenario(req, url), root: `/${localized[1]}`, locale: localized[1] };
       const html = await renderPage(localized[2] || "/", scenario);
       return send(req, res, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, html);
     }

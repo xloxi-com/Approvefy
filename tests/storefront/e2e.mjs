@@ -55,6 +55,7 @@ async function setScenario(cdp, scenario) {
     embedOff: scenario.embedOff ? "1" : "0",
     countryField: scenario.countryField ? "1" : "0",
     liquidSnap: scenario.liquidSnap ? "1" : "0",
+    locale: scenario.locale || "en",
     registerBlock: scenario.registerBlock ? "1" : "0",
     configFail: scenario.configFail ? "1" : "0",
     keepNativeRegister: scenario.keepNativeRegister ? "1" : "0",
@@ -89,8 +90,14 @@ async function load(cdp, pagePath, settleMs) {
         transfer: e.transferSize, encoded: e.encodedBodySize, decoded: e.decodedBodySize,
         start: Math.round(e.startTime), end: Math.round(e.responseEnd)
       }));
+      const panel = document.querySelector('.approvefy-status-panel, [data-approvefy-status-mode="1"]');
+      const heading = document.querySelector('.approvefy-status-panel__title');
       return { dcl: Math.round(nav.domContentLoadedEventEnd || 0), load: Math.round(nav.loadEventEnd || 0),
-        fcp: fcp ? Math.round(fcp.startTime) : null, marks: (window.__harness && window.__harness.marks) || {}, res };
+        fcp: fcp ? Math.round(fcp.startTime) : null, marks: (window.__harness && window.__harness.marks) || {}, res,
+        cls: Number((window.__approvefyCls || 0).toFixed(4)),
+        layoutShifts: window.__approvefyClsEntries || [],
+        statusPaintMs: panel ? Math.round(panel.getBoundingClientRect().height > 0 ? (window.__approvefyStatusPaintMs || 0) : 0) : null,
+        statusHeading: heading ? heading.textContent : null };
     })()`,
   );
   const log = await (await fetch(`${origin}/__log`)).json();
@@ -210,7 +217,20 @@ const STATE_JS = `(() => ({
   accountHref: (document.getElementById('header-account-link') || {}).getAttribute ? document.getElementById('header-account-link').getAttribute('href') : null,
   formRendered: !!document.querySelector('#custom-registration-form, [id^="custom-registration-form-"]'),
   formPresent: !!document.querySelector('.custom-registration-form-el'),
+  formVisible: (() => {
+    const form = document.querySelector('.custom-registration-form-el');
+    return !!(form && form.getBoundingClientRect().height > 0 && getComputedStyle(form).display !== 'none' && !form.closest('[hidden]'));
+  })(),
   statusPanels: document.querySelectorAll('.approvefy-status-panel').length,
+  statusName: (document.querySelector('[data-approvefy-status]') || {}).getAttribute ? document.querySelector('[data-approvefy-status]').getAttribute('data-approvefy-status') : null,
+  statusHeading: (document.querySelector('.approvefy-status-panel__title') || {}).textContent || '',
+  statusBadge: (document.querySelector('.approvefy-status-panel__badge') || {}).textContent || '',
+  statusSteps: document.querySelectorAll('.approvefy-status-panel__steps li').length,
+  refreshBtn: !!document.querySelector('[data-approvefy-status-refresh]'),
+  logoutLink: (document.querySelector('[data-approvefy-status-logout]') || {}).getAttribute ? document.querySelector('[data-approvefy-status-logout]').getAttribute('href') : null,
+  refreshLabel: (document.querySelector('[data-approvefy-status-refresh]') || {}).textContent || '',
+  panelHeight: Math.round((document.querySelector('.approvefy-status-mode, .approvefy-status-panel') || { getBoundingClientRect: () => ({ height: 0 }) }).getBoundingClientRect().height),
+  eligibilityError: !!document.querySelector('[data-approvefy-eligibility-error], [data-approvefy-eligibility-fallback]:not([hidden])'),
   formInputs: document.querySelectorAll('#custom-registration-form input:not([type=hidden]), #custom-registration-form select, #custom-registration-form textarea, [id^="custom-registration-form-"] input:not([type=hidden]), [id^="custom-registration-form-"] select, [id^="custom-registration-form-"] textarea').length,
   unlabeledInputs: [...document.querySelectorAll('#custom-registration-form .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), #custom-registration-form .custom-form-field textarea, [id^="custom-registration-form-"] .custom-form-field input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), [id^="custom-registration-form-"] .custom-form-field textarea')]
     .filter((el) => el.getBoundingClientRect().width > 0 && !el.closest('label') && !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby'))
@@ -320,6 +340,16 @@ const SCENARIOS = [
   { name: "cart checkout / approved", customer: "approved", path: "/cart", click: "#checkout-button" },
   { name: "registration page / guest", customer: "guest", path: "/pages/customer-registration" },
   { name: "registration page / pending", customer: "pending", path: "/pages/customer-registration" },
+  { name: "liquid-first status / guest", customer: "guest", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / unregistered", customer: "unregistered", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / pending", customer: "pending", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / processing", customer: "processing", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / approved", customer: "approved", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / rejected", customer: "rejected", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / revoked", customer: "revoked", path: "/pages/customer-registration", liquidSnap: true },
+  { name: "liquid-first status / verification error", customer: "unregistered", path: "/pages/customer-registration", liquidSnap: true, configFail: true },
+  { name: "liquid-first status / pending FR", customer: "pending", path: "/fr/pages/customer-registration", liquidSnap: true, locale: "fr" },
+  { name: "liquid-first status refresh / pending", customer: "pending", path: "/pages/customer-registration", liquidSnap: true, click: "[data-approvefy-status-refresh]" },
   { name: "registration page reload / guest", customer: "guest", path: "/pages/customer-registration", reload: true },
   {
     name: "registration page phone country select / guest",
@@ -409,6 +439,28 @@ const EXPECT = {
     s.state.formRendered && s.state.formInputs > 0 && s.state.unlabeledInputs.length === 0 && e.flagRequests <= 2,
   "registration page / pending": (s) =>
     s.state.statusPanels === 1 && !s.state.formPresent,
+  "liquid-first status / guest": (s) =>
+    s.state.formPresent && s.state.statusPanels === 0 && !s.state.statusHeading,
+  "liquid-first status / unregistered": (s) =>
+    s.state.formVisible && s.state.statusName !== "pending" && s.state.statusName !== "approved" && s.state.statusName !== "rejected",
+  "liquid-first status / pending": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "pending" &&
+    /under review/i.test(s.state.statusBadge) && s.state.statusSteps === 3 && s.state.refreshBtn &&
+    s.state.logoutLink === "/account/logout" && s.state.panelHeight > 80,
+  "liquid-first status / processing": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "processing" && s.state.statusSteps === 3,
+  "liquid-first status / approved": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "approved" && /approved/i.test(s.state.statusBadge),
+  "liquid-first status / rejected": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "rejected" && /rejected/i.test(s.state.statusBadge),
+  "liquid-first status / revoked": (s) =>
+    s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "revoked" && /revoked/i.test(s.state.statusBadge),
+  "liquid-first status / verification error": (s) =>
+    !s.state.formVisible && (s.state.eligibilityError || /verif/i.test(s.state.statusHeading)) && s.state.statusPanels <= 1,
+  "liquid-first status / pending FR": (s) =>
+    s.state.statusPanels === 1 && /examen/i.test(s.state.statusBadge) && /Actualiser|statut/i.test(s.state.refreshLabel),
+  "liquid-first status refresh / pending": (s) =>
+    s.state.statusPanels === 1 && s.after && s.after.statusPanels === 1 && s.after.statusName === "pending",
   // Flag images in closed dropdown lists are lazy; opening a list must still show bundled local flags.
   "registration page phone dropdown / guest": (s) =>
     !!s.dropdown && s.dropdown.visible > 0 && s.dropdown.loaded === s.dropdown.visible,
@@ -492,6 +544,9 @@ function summarizeRequests(perf) {
     dcl: perf.dcl,
     load: perf.load,
     fcp: perf.fcp,
+    cls: perf.cls ?? 0,
+    layoutShifts: perf.layoutShifts || [],
+    statusPaintMs: perf.statusPaintMs ?? null,
     formRendered: perf.marks.formRendered ?? null,
     scriptMs: perf.scriptMs,
     taskMs: perf.taskMs,
@@ -513,6 +568,29 @@ async function main() {
   await cdp.send("Network.enable");
   await cdp.send("Performance.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__approvefyCls = 0;
+      window.__approvefyClsEntries = [];
+      window.__approvefyStatusPaintMs = null;
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.hadRecentInput) continue;
+            window.__approvefyCls += entry.value;
+            window.__approvefyClsEntries.push({ value: Number(entry.value.toFixed(4)), start: Math.round(entry.startTime) });
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch {}
+      const mark = () => {
+        if (window.__approvefyStatusPaintMs != null) return;
+        const panel = document.querySelector('.approvefy-status-panel__steps, .approvefy-status-panel__title');
+        if (panel) window.__approvefyStatusPaintMs = Math.round(performance.now());
+      };
+      document.addEventListener('DOMContentLoaded', mark);
+      new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true });
+    })();`,
+  });
   await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
   cdp.on("Page.lifecycleEvent", (p) => docEvents.push({ k: "life", name: p.name, loaderId: p.loaderId }));
   cdp.on("Network.requestWillBeSent", (p) =>
@@ -591,6 +669,8 @@ async function main() {
         fcp: median(samples.map((s) => s.fcp)),
         dcl: median(samples.map((s) => s.dcl)),
         load: median(samples.map((s) => s.load)),
+        cls: median(samples.map((s) => s.cls)),
+        statusPaintMs: median(samples.map((s) => s.statusPaintMs)),
         formRendered: median(samples.map((s) => s.formRendered)),
         scriptMs: median(samples.map((s) => s.scriptMs)),
       };
@@ -601,7 +681,7 @@ async function main() {
       console.log(
         `${entry.pass === false ? "FAIL" : entry.pass ? "PASS" : "    "}  ${sc.name.padEnd(40)} ` +
           `req=${entry.requests} config=${entry.configRequests} cart=${entry.cartRequests} flags=${entry.flagRequests} ` +
-          `extJS=${entry.extJsTransfer}B fcp=${entry.fcp} dcl=${entry.dcl} load=${entry.load}` +
+          `extJS=${entry.extJsTransfer}B fcp=${entry.fcp} dcl=${entry.dcl} load=${entry.load} cls=${entry.cls}` +
           (entry.formRendered != null ? ` form=${entry.formRendered}` : "") +
           ` script=${entry.scriptMs}ms`,
       );

@@ -291,8 +291,8 @@ test("unresolved signed-in state shows localized text without exposing the held 
     "extensions/registration-form/assets/registration-form.css",
   ]) {
     const css = read(rel);
-    assert.match(css, /\[data-approvefy-eligibility-loading\]:not\(\[hidden\]\) > \.ap-sr-only\s*\{[^}]*position: static;[^}]*clip: auto;[^}]*white-space: normal;/);
-    assert.match(css, /\[data-approvefy-awaiting-eligibility="1"\] \[data-approvefy-eligibility-form\][\s\S]*?display: none !important;/);
+    assert.match(css, /\[data-approvefy-eligibility-loading\]:not\(\[hidden\]\) > \.ap-sr-only\s*\{[^}]*position:\s*static;[^}]*clip:\s*auto;[^}]*white-space:\s*normal;/);
+    assert.match(css, /\[data-approvefy-awaiting-eligibility="1"\] \[data-approvefy-eligibility-form\][\s\S]*?display:\s*none\s*!important;/);
   }
 });
 

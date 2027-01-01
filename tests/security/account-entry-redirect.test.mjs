@@ -164,7 +164,7 @@ test("app embed renders the redirect first and drops only the config preload hin
   assert.ok(redirectAt < embed.indexOf("__APPROVEFY_APP_EMBED_ENABLED"), "runs before any other embed script");
   assert.match(embed, /render 'registration-form-embed',[^%]*entry_redirect: approvefy_entry_redirect/);
   const formEmbed = read("extensions/registration-form/snippets/registration-form-embed.liquid");
-  assert.match(formEmbed, /\{% unless request\.design_mode or customer or entry_redirect != blank %\} \{%- liquid\nassign approvefy_preload_locale/);
+  assert.match(formEmbed, /\{% unless request\.design_mode or customer or entry_redirect != blank %\}\s*\{%- liquid\nassign approvefy_preload_locale/);
   // The inline config fetch and guard script stay unconditional, so a skipped redirect still boots normally.
   assert.match(formEmbed, /storefront-boot\.js/);
   assert.match(read("extensions-src/registration-form/storefront-boot.js"), /window\.__approvefyConfigPromise/);

@@ -263,7 +263,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // Status card CSS compacted to stay under the 51,000 B ceiling (50404 B).
   // Verifying status cards keep the reference left-aligned layout instead of the old loading flex center (50613 B).
   // Premium status card layout stays under the 51,000 B CSS ceiling (50988 B).
-  assert.equal(css.length, 50988);
+  // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
+  assert.equal(css.length, 48413);
   assert.equal(zlib.gzipSync(js).length, 56636);
   assert.ok(zlib.gzipSync(css).length >= 8200);
 });

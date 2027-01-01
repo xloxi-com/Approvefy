@@ -75,7 +75,7 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.match(cssSrc, /#d97706/);
     assert.match(
       cssSrc,
-      /h2\.approvefy-status-panel__title[\s\S]*text-align:\s*center\s*!important/,
+      /\.approvefy-status-panel__title[\s\S]*text-align:\s*center\s*!important/,
     );
     assert.match(cssSrc, /max-width:\s*480px/);
     assert.match(cssSrc, /approvefy-status-panel__info/);

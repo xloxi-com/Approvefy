@@ -186,6 +186,52 @@ export async function buildAsset({ src, target }) {
   return `/* Generated from ${src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n${result.code}`;
 }
 
+/**
+ * Drop pretty-print spaces around CSS punctuation without changing values.
+ * Spaces after ')' stay so color-mix(... ) 16% remains valid; spaces before '('
+ * stay so media keywords such as "and (" stay valid.
+ */
+export function minifyStorefrontCss(css) {
+  let out = "";
+  let i = 0;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < css.length) {
+        if (css[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (css[j] === ch) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += css.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      let j = i;
+      while (j < css.length && /\s/.test(css[j])) j += 1;
+      const prev = out[out.length - 1] || "";
+      const next = css[j] || "";
+      const dropAfter = /[{}:;,[]/.test(prev);
+      // Keep spaces before ':' so descendant selectors such as ".field :is(input)"
+      // and ".field :hover" stay distinct from compound selectors.
+      const dropBefore = /[};,)\]{]/.test(next);
+      if (!(dropAfter || dropBefore) && prev && next) out += " ";
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 export async function buildStorefrontCss() {
   const srcPath = path.join(root, CSS_ASSET.src);
   const source = await readFile(srcPath, "utf8");
@@ -194,8 +240,8 @@ export async function buildStorefrontCss() {
     autoprefixer,
   ]).process(source, { from: srcPath });
   const banner = `/* Generated from ${CSS_ASSET.src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n`;
-  // Collapse leftover pretty-print newlines so the shipped CSS stays under the 51,000 B ceiling.
-  const compactCss = result.css.replace(/\n+/g, "").replace(/[ \t]{2,}/g, " ");
+  // Collapse leftover pretty-print whitespace so the shipped CSS stays under the 51,000 B ceiling.
+  const compactCss = minifyStorefrontCss(result.css.replace(/\n+/g, "").replace(/[ \t]{2,}/g, " "));
   return banner + compactCss;
 }
 

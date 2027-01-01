@@ -73,7 +73,7 @@ test("5. Storefront CSS still owns the real viewport media queries (unchanged co
   assert.match(css, /@media \(max-width:\s*280px\)/);
   assert.match(
     css,
-    /\.custom-form-field:is\(\.field-w-30, \.field-w-50\) \{ grid-column: span 12; \}/,
+    /\.custom-form-field:is\(\.field-w-30,\s*\.field-w-50\)\s*\{\s*grid-column:\s*span 12;?\s*\}/,
   );
 });
 
