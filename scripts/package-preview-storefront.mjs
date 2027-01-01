@@ -74,6 +74,7 @@ const JS_ASSETS = [
 const SHARED_LIQUID_FILES = [
   "blocks/header-register.liquid",
   "snippets/account-entry-redirect.liquid",
+  "snippets/approvefy-chevron.liquid",
   "snippets/approvefy-phone-country-options.liquid",
   "snippets/approvefy-phone-dial.liquid",
   "snippets/approvefy-storefront-form-fields.liquid",

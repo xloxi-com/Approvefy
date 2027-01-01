@@ -24,6 +24,7 @@ const REQUIRED_LIQUID_FILES = [
   "blocks/header-register.liquid",
   "blocks/registration-form.liquid",
   "snippets/account-entry-redirect.liquid",
+  "snippets/approvefy-chevron.liquid",
   "snippets/approvefy-customer-status.liquid",
   "snippets/approvefy-phone-country-options.liquid",
   "snippets/approvefy-phone-dial.liquid",
