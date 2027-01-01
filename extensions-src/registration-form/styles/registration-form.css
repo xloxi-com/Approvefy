@@ -20,7 +20,8 @@ body.template-customers-register #MainContent:has(.shopify-section:not([data-app
 .shopify-section[data-approvefy-hidden-for-success="1"],
 [data-approvefy-hidden-for-success="1"],
 :is(#MainContent, main):has([data-approvefy-registration-block] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-block])),
-:is(#MainContent, main):has([data-approvefy-registration-root] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-root])) {
+:is(#MainContent, main):has([data-approvefy-registration-root] :is(.approvefy-status-panel, .approvefy-success-screen)) > .shopify-section:not(:has([data-approvefy-registration-root])),
+:is(#MainContent, main):has([data-approvefy-registration-block][data-approvefy-logged-in="1"] [data-approvefy-snapshot-missing]) > .shopify-section:not(:has([data-approvefy-registration-block])) {
 display: none !important;
 }
 html:has([data-approvefy-registration-block]),
@@ -51,6 +52,9 @@ align-self: stretch;
 width: 100%;
 max-width: 100%;
 box-sizing: border-box;
+}
+[data-approvefy-registration-block][data-approvefy-logged-in="1"] {
+min-height: 527px;
 }
 #custom-registration-container,
 [data-approvefy-registration-root],

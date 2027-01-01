@@ -286,6 +286,14 @@ test("existing stores auto-reconcile snapshot without Form Builder save (root-ca
   assert.match(liquidSnippet, /temporarily unavailable/);
 });
 
+test("JS-first logged-in registration reserves status-card height before hydration", () => {
+  const block = read("extensions/registration-form/blocks/registration-form.liquid");
+  const css = read("extensions-src/registration-form/styles/registration-form.css");
+  assert.match(block, /\{% if customer %\} data-approvefy-logged-in="1"\{% endif %\}/);
+  assert.match(css, /\[data-approvefy-registration-block\]\[data-approvefy-logged-in="1"\] \{\s*min-height: 527px;/);
+  assert.match(css, /data-approvefy-logged-in="1"\] \[data-approvefy-snapshot-missing\]/);
+});
+
 async function loadLiquidEvidence() {
   const evidencePath = path.join(root, "tmp/liquid-form-html-evidence.html");
   const evidenceJsonPath = path.join(root, "tmp/liquid-form-html-evidence.json");
