@@ -232,6 +232,128 @@ export function minifyStorefrontCss(css) {
   return out;
 }
 
+/**
+ * Merge consecutive rules that share an identical declaration body.
+ * Cascade order stays the same because nothing sits between the merged rules.
+ */
+export function mergeConsecutiveCssRules(css) {
+  function skipString(source, i) {
+    const quote = source[i];
+    let j = i + 1;
+    while (j < source.length) {
+      if (source[j] === "\\") {
+        j += 2;
+        continue;
+      }
+      if (source[j] === quote) return j + 1;
+      j += 1;
+    }
+    return source.length;
+  }
+
+  function parseBlock(source, start, end) {
+    const rules = [];
+    let i = start;
+    while (i < end) {
+      while (i < end && /\s/.test(source[i])) i += 1;
+      if (i >= end) break;
+      let selStart = i;
+      while (i < end) {
+        const ch = source[i];
+        if (ch === '"' || ch === "'") {
+          i = skipString(source, i);
+          continue;
+        }
+        if (ch === "{") break;
+        i += 1;
+      }
+      if (i >= end) break;
+      const selector = source.slice(selStart, i).trim();
+      const bodyStart = i + 1;
+      let depth = 1;
+      i += 1;
+      while (i < end && depth) {
+        const ch = source[i];
+        if (ch === '"' || ch === "'") {
+          i = skipString(source, i);
+          continue;
+        }
+        if (ch === "{") depth += 1;
+        else if (ch === "}") depth -= 1;
+        i += 1;
+      }
+      const body = source.slice(bodyStart, i - 1);
+      const nested = selector.startsWith("@") && /\{/.test(body);
+      rules.push({
+        selector,
+        body: nested ? parseBlock(body, 0, body.length) : body,
+        nested,
+      });
+    }
+    return rules;
+  }
+
+  function emit(rules) {
+    const merged = [];
+    for (const rule of rules) {
+      if (rule.nested) {
+        merged.push({ ...rule, body: emit(rule.body) });
+        continue;
+      }
+      const prev = merged[merged.length - 1];
+      if (prev && !prev.nested && prev.body === rule.body) {
+        prev.selector = `${prev.selector},${rule.selector}`;
+        continue;
+      }
+      merged.push({ ...rule });
+    }
+    return merged
+      .map((rule) => (rule.nested ? `${rule.selector}{${rule.body}}` : `${rule.selector}{${rule.body}}`))
+      .join("");
+  }
+
+  return emit(parseBlock(css, 0, css.length));
+}
+
+/** Collapse pretty-printed CSS while keeping quoted strings and `property: value` spaces. */
+export function compactPrettyCss(css) {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let out = "";
+  let i = 0;
+  while (i < withoutComments.length) {
+    const ch = withoutComments[i];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < withoutComments.length) {
+        if (withoutComments[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (withoutComments[j] === ch) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += withoutComments.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      let j = i;
+      while (j < withoutComments.length && /\s/.test(withoutComments[j])) j += 1;
+      const prev = out[out.length - 1] || "";
+      const next = withoutComments[j] || "";
+      if (prev && next && !/[{};,]/.test(prev) && !/[{};,]/.test(next)) out += " ";
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.trim();
+}
+
 export async function buildStorefrontCss() {
   const srcPath = path.join(root, CSS_ASSET.src);
   const source = await readFile(srcPath, "utf8");
@@ -241,7 +363,9 @@ export async function buildStorefrontCss() {
   ]).process(source, { from: srcPath });
   const banner = `/* Generated from ${CSS_ASSET.src} by scripts/build-storefront-assets.mjs. Edit the source, not this file. */\n`;
   // Collapse leftover pretty-print whitespace so the shipped CSS stays under the 51,000 B ceiling.
-  const compactCss = minifyStorefrontCss(result.css.replace(/\n+/g, "").replace(/[ \t]{2,}/g, " "));
+  const compactCss = mergeConsecutiveCssRules(
+    minifyStorefrontCss(result.css.replace(/\n+/g, "").replace(/[ \t]{2,}/g, " ")),
+  );
   return banner + compactCss;
 }
 
@@ -282,7 +406,8 @@ async function main() {
 
   const pvCssSrc = path.join(root, "extensions-src/registration-form/styles/price-visibility.css");
   const pvCssOut = path.join(root, "extensions/registration-form/assets/price-visibility.css");
-  const pvCss = await readFile(pvCssSrc, "utf8");
+  const pvCssSrcText = await readFile(pvCssSrc, "utf8");
+  const pvCss = compactPrettyCss(pvCssSrcText);
   if (check) {
     const currentPvCss = await readFile(pvCssOut, "utf8").catch(() => "");
     if (currentPvCss !== pvCss) {
@@ -291,7 +416,9 @@ async function main() {
     }
   } else {
     await writeFile(pvCssOut, pvCss);
-    console.log(`extensions/registration-form/assets/price-visibility.css: ${Buffer.byteLength(pvCss)} bytes`);
+    console.log(
+      `extensions/registration-form/assets/price-visibility.css: ${Buffer.byteLength(pvCssSrcText)} -> ${Buffer.byteLength(pvCss)} bytes`,
+    );
   }
 
   const cssOutput = await buildStorefrontCss();
