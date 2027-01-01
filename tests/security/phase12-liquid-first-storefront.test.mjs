@@ -17,6 +17,7 @@ const {
   assertSnapshotHasNoSecrets,
   STOREFRONT_FORM_SNAPSHOT_MAX_CHARS,
   PUBLIC_STOREFRONT_UI_KEYS,
+  snapshotHasEnabledLocalePacks,
 } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
 
 function read(rel) {
@@ -111,6 +112,45 @@ test("public snapshot serializes allowlisted form fields and UI copy", () => {
   assert.ok(built.snapshot.translations.en);
   assert.ok(built.snapshot.translations.fr);
   assert.equal(built.snapshot.translations.fr.submit, "Envoyer");
+});
+
+test("over-budget snapshots keep enabled locale packs until CSS is dropped", () => {
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: "x".repeat(45000),
+      languages: ["en", "fr"],
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+  assert.ok(built.snapshot.translations.fr);
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+});
+
+test("public snapshots minify appearance CSS", () => {
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: "/* comment */\n.approvefy-registration {   color: #111111;   }\n",
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.equal(built.snapshot.appearanceCss, ".approvefy-registration{color:#111111;}");
+});
+
+test("published snapshots missing enabled locale packs are treated as incomplete", () => {
+  const built = buildPublicStorefrontFormSnapshot(baseInput({ languages: ["en", "fr"] }));
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  assert.equal(
+    snapshotHasEnabledLocalePacks({
+      ...built.snapshot,
+      translations: { en: built.snapshot.translations.en },
+    }),
+    false,
+  );
+  const publisher = read("app/lib/storefront-form-snapshot.server.ts");
+  assert.match(publisher, /snapshotHasEnabledLocalePacks/);
+  assert.match(publisher, /remoteLocalesComplete/);
 });
 
 test("public snapshot excludes secrets and sensitive keys", () => {
@@ -586,10 +626,10 @@ test("current installation appearance wins over a newer shared snapshot in both 
   for (const html of [actual.html, actual.htmlFr]) {
     assert.match(html, /data-approvefy-card-layout="borderless"/);
     assert.match(html, /data-approvefy-appearance-mode="custom"/);
-    assert.match(html, /--approvefy-input-border: #d1d5db/);
-    assert.doesNotMatch(html, /--approvefy-input-border: #000000/);
+    assert.match(html, /--approvefy-input-border:\s*#d1d5db/);
+    assert.doesNotMatch(html, /--approvefy-input-border:\s*#000000/);
   }
   const fallback = await renderLiquidFormEvidence(root, shared.snapshot);
   assert.match(fallback.html, /data-approvefy-card-layout="card"/);
-  assert.match(fallback.html, /--approvefy-input-border: #000000/);
+  assert.match(fallback.html, /--approvefy-input-border:\s*#000000/);
 });

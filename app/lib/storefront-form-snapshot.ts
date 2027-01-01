@@ -594,6 +594,14 @@ function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
   return JSON.stringify(snapshot).length;
 }
 
+function minifySnapshotAppearanceCss(css: string): string {
+  return String(css || "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([{}:;,])\s*/g, "$1")
+    .trim();
+}
+
 /**
  * Build an allowlisted public snapshot for Liquid + progressive JS.
  * Returns null if the payload cannot be bounded under the metafield budget.
@@ -732,7 +740,7 @@ export function buildPublicStorefrontFormSnapshot(
     fields,
     appearanceMode: input.appearanceMode === "theme_inherit" ? "theme_inherit" : "custom",
     cardLayout: input.cardLayout === "borderless" ? "borderless" : "card",
-    appearanceCss: String(input.appearanceCss || "").slice(0, 50_000),
+    appearanceCss: minifySnapshotAppearanceCss(String(input.appearanceCss || "").slice(0, 50_000)),
     defaultLanguage: str(input.defaultLanguage, 16) || "en",
     languages: uniqLangs,
     translations,
@@ -771,17 +779,13 @@ export function buildPublicStorefrontFormSnapshot(
     snapshot.shopCountryCode = str(input.shopCountryCode, 8).toUpperCase();
   }
 
-  // Bound size: drop help texts, CSS, then duplicate camelCase aliases before locale packs.
+  // Bound size: drop help texts and duplicate aliases before CSS, and keep locale packs until last.
   let bytes = snapshotByteLength(snapshot);
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
     snapshot = {
       ...snapshot,
       fields: snapshot.fields.map(({ helpText: _h, ...rest }) => rest),
     };
-    bytes = snapshotByteLength(snapshot);
-  }
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
-    snapshot = { ...snapshot, appearanceCss: "" };
     bytes = snapshotByteLength(snapshot);
   }
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
@@ -802,6 +806,10 @@ export function buildPublicStorefrontFormSnapshot(
     bytes = snapshotByteLength(snapshot);
   }
   if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+    snapshot = { ...snapshot, appearanceCss: "" };
+    bytes = snapshotByteLength(snapshot);
+  }
+  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
     const keep = new Set([snapshot.defaultLanguage, "en"]);
     translations = Object.fromEntries(
       Object.entries(snapshot.translations).filter(([lang]) => keep.has(lang)),
@@ -814,6 +822,16 @@ export function buildPublicStorefrontFormSnapshot(
   }
 
   return { snapshot, bytes };
+}
+
+export function snapshotHasEnabledLocalePacks(raw: unknown): boolean {
+  if (!isValidPublicStorefrontFormSnapshot(raw)) return false;
+  const translations = raw.translations || {};
+  for (const lang of raw.languages || []) {
+    const pack = translations[String(lang || "").toLowerCase()];
+    if (!pack || typeof pack !== "object" || Object.keys(pack).length === 0) return false;
+  }
+  return (raw.languages || []).length > 0;
 }
 
 export function isValidPublicStorefrontFormSnapshot(raw: unknown): raw is PublicStorefrontFormSnapshot {

@@ -22,6 +22,7 @@ import { resolveStorefrontAppearanceCss } from "./storefront-appearance-css";
 import {
   buildPublicStorefrontFormSnapshot,
   isValidPublicStorefrontFormSnapshot,
+  snapshotHasEnabledLocalePacks,
   type PublicStorefrontFormSnapshot,
 } from "./storefront-form-snapshot";
 import { normalizeThemeSettings, type ThemeSettings } from "./theme-settings";
@@ -535,7 +536,8 @@ export async function publishStorefrontFormSnapshot(
   if (!opts?.force) {
     // Only the current app installation can fence its own publication.
     const remoteRev = revisionFromJsonValue(slots.app?.jsonValue);
-    if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
+    const remoteLocalesComplete = snapshotHasEnabledLocalePacks(slots.app?.jsonValue);
+    if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev) && remoteLocalesComplete) {
       return {
         ok: true,
         revision: remoteRev,
@@ -574,7 +576,7 @@ export async function publishStorefrontFormSnapshot(
     if (appWrite.conflict) {
       const fresh = await readRemoteSnapshotSlots(admin, shopOwnerId);
       const remoteRev = revisionFromJsonValue(fresh.app?.jsonValue);
-      if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev)) {
+      if (remoteRev && !isRevisionNewerOrEqual(revision, remoteRev) && snapshotHasEnabledLocalePacks(fresh.app?.jsonValue)) {
         return {
           ok: true,
           revision: remoteRev,
