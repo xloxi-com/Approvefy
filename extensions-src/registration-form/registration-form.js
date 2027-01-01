@@ -5385,43 +5385,12 @@
       });
     }
 
-    /** Hide theme page title/description (e.g. main-page "Customer Registration") after submit. */
+    /** Keep merchant sections visible. Status cards stay inside the registration block. */
     function hideThemePageIntroForPostSubmit() {
       try {
         var regBlock = document.querySelector('[data-approvefy-registration-block]');
         if (regBlock) regBlock.classList.add('approvefy-post-submit-success');
         else document.body.classList.add('approvefy-post-submit-success');
-        var regSection = regBlock && regBlock.closest ? regBlock.closest('.shopify-section') : null;
-        if (regSection) {
-          var prev = regSection.previousElementSibling;
-          while (prev) {
-            if (prev.classList && prev.classList.contains('shopify-section')) {
-              prev.setAttribute('data-approvefy-hidden-for-success', '1');
-              prev.style.setProperty('display', 'none', 'important');
-              break;
-            }
-            prev = prev.previousElementSibling;
-          }
-        }
-        var mainEl =
-          document.getElementById('MainContent') ||
-          document.querySelector('main') ||
-          document.querySelector('[role="main"]');
-        var scope = mainEl || document;
-        scope.querySelectorAll('.main-page-title, h1.main-page-title, .page-title, .main-page-content').forEach(function(el) {
-          var section = el.closest ? el.closest('.shopify-section') : null;
-          if (section && isApprovefyHeaderSection(section)) return;
-          if (section && section.querySelector('[data-approvefy-registration-block], #custom-registration-container')) {
-            return;
-          }
-          if (section) {
-            section.setAttribute('data-approvefy-hidden-for-success', '1');
-            section.style.setProperty('display', 'none', 'important');
-          } else {
-            el.setAttribute('data-approvefy-hidden-for-success', '1');
-            el.style.setProperty('display', 'none', 'important');
-          }
-        });
       } catch (eHideIntro) {
         void eHideIntro;
       }

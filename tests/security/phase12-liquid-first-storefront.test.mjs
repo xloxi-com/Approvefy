@@ -114,7 +114,7 @@ test("public snapshot serializes allowlisted form fields and UI copy", () => {
   assert.equal(built.snapshot.translations.fr.submit, "Envoyer");
 });
 
-test("over-budget snapshots keep enabled locale packs until CSS is dropped", () => {
+test("snapshots keep merchant CSS and enabled locale packs together", () => {
   const built = buildPublicStorefrontFormSnapshot(
     baseInput({
       appearanceCss: "x".repeat(45000),
@@ -124,7 +124,85 @@ test("over-budget snapshots keep enabled locale packs until CSS is dropped", () 
   assert.ok(!("error" in built), built.error || "build failed");
   assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
   assert.ok(built.snapshot.translations.fr);
+  assert.equal(built.snapshot.appearanceCss.length, 45000);
   assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+});
+
+test("large custom CSS and all eight locale packs stay in the public snapshot", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const css = `[data-approvefy-registration-root]{--approvefy-card-radius:18px;}${".merchant-keep{color:#123456;}".repeat(400)}`;
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: css,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.snapshot.appearanceCss.includes("--approvefy-card-radius:18px"));
+  assert.ok(built.snapshot.appearanceCss.includes(".merchant-keep{color:#123456;}"));
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+});
+
+test("merchant CSS longer than 50,000 characters is kept when the snapshot still fits", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const css = `[data-approvefy-registration-root]{--approvefy-card-radius:18px;}${".merchant-keep{color:#123456;}".repeat(1700)}`;
+  assert.ok(css.length > 50_000, `expected oversized merchant CSS, got ${css.length}`);
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: css,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.snapshot.appearanceCss.includes("--approvefy-card-radius:18px"));
+  assert.ok(built.snapshot.appearanceCss.includes(".merchant-keep{color:#123456;}"));
+  assert.ok(built.snapshot.appearanceCss.length > 50_000);
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+});
+
+test("snapshots that still exceed the Shopify json limit fail instead of dropping CSS or locales", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const fatPack = Object.fromEntries(
+    Object.keys(catalogs.DEFAULT_TRANSLATIONS_EN).map((key) => [key, `${key}-${"Q".repeat(480)}`]),
+  );
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: `.keep{content:"${"z".repeat(49000)}"}`,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+      formTranslations: Object.fromEntries(languages.CORE_LANGUAGE_CODES.map((lang) => [lang, fatPack])),
+    }),
+  );
+  if ("error" in built) {
+    assert.match(built.error, /Shopify json metafield limit/);
+    return;
+  }
+  assert.ok(built.snapshot.appearanceCss.includes(".keep{content:"));
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
 });
 
 test("public snapshots minify appearance CSS", () => {
@@ -290,8 +368,22 @@ test("JS-first logged-in registration reserves status-card height before hydrati
   const block = read("extensions/registration-form/blocks/registration-form.liquid");
   const css = read("extensions-src/registration-form/styles/registration-form.css");
   assert.match(block, /\{% if customer %\} data-approvefy-logged-in="1"\{% endif %\}/);
-  assert.match(css, /\[data-approvefy-registration-block\]\[data-approvefy-logged-in="1"\] \{\s*min-height: 527px;/);
-  assert.match(css, /data-approvefy-logged-in="1"\] \[data-approvefy-snapshot-missing\]/);
+  assert.match(
+    css,
+    /\[data-approvefy-registration-block\]\[data-approvefy-logged-in="1"\]:has\(\[data-approvefy-snapshot-missing\]\)/,
+  );
+  assert.match(css, /min-height: 527px;/);
+  assert.match(css, /min-height: 761px;/);
+  assert.doesNotMatch(
+    css,
+    /data-approvefy-logged-in="1"\] \[data-approvefy-snapshot-missing\]\) > \.shopify-section:not\(:has\(\[data-approvefy-registration-block\]\)\)/,
+  );
+  assert.doesNotMatch(
+    css,
+    /:has\(\[data-approvefy-registration-block\] :is\(\.approvefy-status-panel, \.approvefy-success-screen\)\) > \.shopify-section:not\(:has\(\[data-approvefy-registration-block\]\)\)/,
+  );
+  const js = read("extensions-src/registration-form/registration-form.js");
+  assert.doesNotMatch(js, /prev\.setAttribute\('data-approvefy-hidden-for-success'/);
 });
 
 async function loadLiquidEvidence() {
