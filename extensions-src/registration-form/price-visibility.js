@@ -356,6 +356,12 @@
   }
 
   function matchesAny(el, selectors) {
+    if (!el || !selectors || !selectors.length) return false;
+    try {
+      if (el.matches) return el.matches(selectors.join(','));
+    } catch (eJoin) {
+      /* Fall back to per-selector matching when a joined list is invalid. */
+    }
     for (var i = 0; i < selectors.length; i++) {
       if (matchesOne(el, selectors[i])) return true;
     }
@@ -364,19 +370,40 @@
 
   function queryAny(scope, selectors) {
     var out = [];
+    var i;
+    var j;
+    var found;
     if (!scope || !scope.querySelectorAll) return out;
-    for (var i = 0; i < selectors.length; i++) {
-      var found;
+    if (selectors && selectors.length) {
+      try {
+        found = scope.querySelectorAll(selectors.join(','));
+        for (j = 0; j < found.length; j++) out.push(found[j]);
+        return out;
+      } catch (eJoin) {
+        /* Fall back to per-selector queries when a joined list is invalid. */
+      }
+    }
+    for (i = 0; i < selectors.length; i++) {
       try {
         found = scope.querySelectorAll(selectors[i]);
       } catch (eQuery) {
         continue;
       }
-      for (var j = 0; j < found.length; j++) {
+      for (j = 0; j < found.length; j++) {
         if (out.indexOf(found[j]) === -1) out.push(found[j]);
       }
     }
     return out;
+  }
+
+  function isOwnMutationNode(node) {
+    if (!node) return false;
+    if (node.nodeType === 3) return true;
+    if (node.nodeType !== 1) return true;
+    if (isCta(node)) return true;
+    if (classHas(node, 'approvefy-bin-guard-cover')) return true;
+    if (node.id === 'approvefy-pv-summary-css' || node.id === 'approvefy-bin-guard-style') return true;
+    return false;
   }
 
   function isCta(el) {
@@ -646,8 +673,19 @@
     }
   }
 
+  function scopeAlreadyProtected(scope) {
+    if (!scope || scope === document || !scope.querySelectorAll) return false;
+    var hosts = collectHosts(scope);
+    if (!hosts.length) return false;
+    for (var i = 0; i < hosts.length; i++) {
+      if (!classHas(hosts[i], 'approvefy-pv-replaced') && !hostHasCta(hosts[i])) return false;
+    }
+    return true;
+  }
+
   function decorate(root) {
     var scope = root && root.querySelectorAll ? root : document;
+    if (scopeAlreadyProtected(scope)) return;
     ensureSummaryLayout();
     var hosts = collectHosts(scope);
     var handled = [];
@@ -672,8 +710,10 @@
       if (card) {
         if (already(card)) continue;
         handled.push(card);
+        if (hostHasCta(card) && classHas(host, 'approvefy-pv-replaced')) continue;
         decorateCard(card, host);
       } else {
+        if (nearbyCtas(host).length && classHas(host, 'approvefy-pv-replaced')) continue;
         var summary = isSummaryHost(host);
         var placed = ensureCta(nearbyCtas(host), host, summary);
         if (placed) addClass(host, 'approvefy-pv-replaced');
@@ -696,9 +736,19 @@
     if (!node) return false;
     if (node.nodeType === 3) node = node.parentNode;
     if (!node || node.nodeType !== 1) return false;
-    if (isCta(node)) return false;
-    if (matchesAny(node, PRICE_SELS) || matchesAny(node, CARD_SELS)) return true;
-    if (queryAny(node, PRICE_SELS).length || queryAny(node, CARD_SELS).length) return true;
+    if (isOwnMutationNode(node) || isCta(node)) return false;
+    try {
+      if (node.matches && (node.matches(PRICE_SEL) || node.matches(CARD_SEL))) return true;
+    } catch (eMatch) {
+      if (matchesAny(node, PRICE_SELS) || matchesAny(node, CARD_SELS)) return true;
+    }
+    if (node.childNodes && node.childNodes.length) {
+      try {
+        if (node.querySelector && (node.querySelector(PRICE_SEL) || node.querySelector(CARD_SEL))) return true;
+      } catch (eQuery) {
+        if (queryAny(node, PRICE_SELS).length || queryAny(node, CARD_SELS).length) return true;
+      }
+    }
     try {
       if (node.closest && (node.closest(PRICE_SEL) || node.closest(CARD_SEL))) return true;
     } catch (eClosest) {
@@ -718,14 +768,23 @@
       if (!rec || rec.type !== 'childList') continue;
       var added = rec.addedNodes || [];
       for (var a = 0; a < added.length; a++) {
+        if (isOwnMutationNode(added[a])) continue;
         if (nodeTouchesPrices(added[a])) return true;
       }
       var removed = rec.removedNodes || [];
       for (var r = 0; r < removed.length; r++) {
         var gone = removed[r];
-        if (!gone || gone.nodeType !== 1 || isCta(gone)) continue;
-        if (matchesAny(gone, PRICE_SELS) || matchesAny(gone, CARD_SELS)) return true;
-        if (queryAny(gone, PRICE_SELS).length || queryAny(gone, CARD_SELS).length) return true;
+        if (!gone || gone.nodeType !== 1 || isOwnMutationNode(gone) || isCta(gone)) continue;
+        try {
+          if (gone.matches && (gone.matches(PRICE_SEL) || gone.matches(CARD_SEL))) return true;
+        } catch (eGoneMatch) {
+          if (matchesAny(gone, PRICE_SELS) || matchesAny(gone, CARD_SELS)) return true;
+        }
+        try {
+          if (gone.querySelector && (gone.querySelector(PRICE_SEL) || gone.querySelector(CARD_SEL))) return true;
+        } catch (eGone) {
+          if (queryAny(gone, PRICE_SELS).length || queryAny(gone, CARD_SELS).length) return true;
+        }
       }
     }
     return false;
@@ -742,9 +801,21 @@
   document.addEventListener('shopify:section:load', function (event) {
     decorate(event.target || document);
   });
-  document.addEventListener('cart:updated', run);
-  document.addEventListener('cart:refresh', run);
-  document.addEventListener('cart:update', run);
+  function decorateCartOrDocument() {
+    var cartRoot = null;
+    try {
+      cartRoot = document.querySelector(
+        'cart-drawer, #CartDrawer, #cart-drawer, .cart-drawer, cart-items, form[action="/cart"], form[action$="/cart"]'
+      );
+    } catch (eCart) {
+      cartRoot = null;
+    }
+    if (cartRoot) decorate(cartRoot);
+    else run();
+  }
+  document.addEventListener('cart:updated', decorateCartOrDocument);
+  document.addEventListener('cart:refresh', decorateCartOrDocument);
+  document.addEventListener('cart:update', decorateCartOrDocument);
 
   var observer = null;
   var scheduled = false;
@@ -756,11 +827,17 @@
     pendingRecords = [];
     if (!mutationsNeedDecorate(records)) return;
     var scoped = false;
+    var handledScopes = [];
+    function alreadyScoped(scope) {
+      for (var s = 0; s < handledScopes.length; s++) if (handledScopes[s] === scope) return true;
+      return false;
+    }
     for (var i = 0; i < records.length; i++) {
       var added = (records[i] && records[i].addedNodes) || [];
       for (var a = 0; a < added.length; a++) {
         var node = added[a];
-        if (!node || node.nodeType !== 1 || isCta(node)) continue;
+        if (!node || node.nodeType !== 1 || isOwnMutationNode(node) || isCta(node)) continue;
+        if (!nodeTouchesPrices(node)) continue;
         var scope = node;
         try {
           if (!isPriceHost(node) && node.closest) {
@@ -769,6 +846,8 @@
         } catch (eScope) {
           scope = node;
         }
+        if (alreadyScoped(scope)) continue;
+        handledScopes.push(scope);
         decorate(scope);
         scoped = true;
       }
@@ -784,7 +863,8 @@
       }
       if (scheduled) return;
       scheduled = true;
-      if (window.queueMicrotask) window.queueMicrotask(flushMutations);
+      if (window.requestAnimationFrame) window.requestAnimationFrame(flushMutations);
+      else if (window.queueMicrotask) window.queueMicrotask(flushMutations);
       else flushMutations();
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
@@ -815,6 +895,17 @@
     root.classList.add('approvefy-pv-cta-' + next);
     root.style.setProperty('--approvefy-pv-copy', JSON.stringify(messageFor(next, false)), 'important');
     root.style.setProperty('--approvefy-pv-summary', JSON.stringify(messageFor(next, true)), 'important');
+    var existing = [];
+    try {
+      if (document.querySelectorAll) existing = document.querySelectorAll('.approvefy-price-cta');
+    } catch (eExisting) {
+      existing = [];
+    }
+    for (var c = 0; c < existing.length; c++) {
+      var keep = existing[c];
+      var desired = ctaNode(classHas(keep, 'approvefy-price-cta--summary'));
+      if (desired) syncCta(keep, desired);
+    }
     run();
   }
   document.addEventListener('approvefy:customer-experience', reconcileCustomerMessage);

@@ -207,6 +207,7 @@ function parseScenario(req, url) {
     authTabs: pick("authTabs", "1") === "1",
     submitRetry: pick("submitRetry", "0") === "1",
     guard: pick("guard", "0") === "1",
+    guardOn: pick("guardOn", "0") === "1",
     guardExp: pick("guardExp", "direct_registration"),
     guardDest: pick("guardDest", "/pages/customer-registration"),
     // Dawn order: content_for_header (app embeds) precedes the theme stylesheets.
@@ -217,8 +218,8 @@ function parseScenario(req, url) {
 /** Admin-synced `checkout_guard` metafield snapshot (checkoutGuardPayloadFromSettings shape). */
 function checkoutGuardSnapshot(scenario) {
   return {
-    redirectGuestsFromCheckout: false,
-    blockLoggedInWithoutApprovedTag: false,
+    redirectGuestsFromCheckout: scenario.guardOn === true,
+    blockLoggedInWithoutApprovedTag: scenario.guardOn === true,
     guestCheckoutRedirectUrl: scenario.guardDest,
     loggedInCheckoutBlockedMessage: "",
     approvedTag: "status:approved",
@@ -231,26 +232,74 @@ function checkoutGuardSnapshot(scenario) {
 /** Country select listing every country (scrollable dropdown), appended when `countryField=1`. */
 const COUNTRY_FIELD = { label: "Country", type: "country", required: true, enabled: true, step: 1, showAllCountries: true };
 
+function productCards(count, prefix) {
+  return Array.from({ length: count }, (_, i) => {
+    const n = i + 1;
+    return `<article class="product-card" data-product-id="${n}">
+      <a href="/products/widget"><h3>${prefix} ${n}</h3></a>
+      <div class="price" data-price>$19.99</div>
+      <form action="/cart/add" method="post">
+        <input type="hidden" name="id" value="1">
+        <button type="submit" name="add">Add to cart</button>
+      </form>
+    </article>`;
+  }).join("");
+}
+
 const PAGES = {
-  "/": { pageType: "index", title: "Home", body: () => `<h1>Home</h1><p>Welcome.</p>` },
+  "/": {
+    pageType: "index",
+    title: "Home",
+    body: () => `
+      <h1>Home</h1>
+      <p>Welcome.</p>
+      <section class="featured-collection">${productCards(8, "Featured")}</section>
+      <button type="button" id="cart-drawer-open">Open cart</button>
+      <dialog id="cart-drawer">
+        <div class="cart-item">
+          <div class="cart-item__price">$19.99</div>
+        </div>
+        <div class="totals__total-value">$19.99</div>
+        <button type="submit" name="checkout" id="drawer-checkout">Check out</button>
+      </dialog>`,
+  },
+  "/collections/all": {
+    pageType: "collection",
+    title: "Products",
+    body: () => `
+      <h1>Products</h1>
+      <div id="collection-grid" class="collection-grid">${productCards(48, "Product")}</div>
+      <div id="infinite-sentinel">Load more</div>`,
+  },
+  "/collections/vendors": {
+    pageType: "collection",
+    title: "Brands",
+    body: () => `
+      <h1>Brands</h1>
+      <div class="collection-grid">${productCards(24, "Brand item")}</div>`,
+  },
   "/products/widget": {
     pageType: "product",
     title: "Widget",
     body: () => `
       <h1>Widget</h1>
+      <div class="price product__price">$19.99</div>
       <form action="/cart/add" method="post" id="product-form">
         <input type="hidden" name="id" value="1">
         <button type="submit" name="add" id="add-to-cart">Add to cart</button>
         <div data-shopify="payment-button" class="shopify-payment-button">
           <button type="button" class="shopify-payment-button__button" id="buy-it-now">Buy it now</button>
         </div>
-      </form>`,
+      </form>
+      <section class="product-recommendations">${productCards(4, "Recommended")}</section>`,
   },
   "/cart": {
     pageType: "cart",
     title: "Cart",
     body: () => `
       <h1>Cart</h1>
+      <div class="cart-item"><div class="cart-item__price">$19.99</div></div>
+      <div class="totals__total-value">$19.99</div>
       <form action="/cart" method="post" id="cart-form">
         <button type="submit" name="checkout" id="checkout-button">Check out</button>
       </form>`,

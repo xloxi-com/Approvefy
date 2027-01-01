@@ -121,7 +121,7 @@ test('price messages follow signed config status without releasing price restric
   const properties = {};
   const context = {
     cfg: {cta: 'register', showPrice: false},
-    document: {documentElement: {classList: {remove: v => classes.delete(v), add: v => classes.add(v)}, style: {setProperty: (name, value) => properties[name] = value}}},
+    document: {documentElement: {classList: {remove: v => classes.delete(v), add: v => classes.add(v)}, style: {setProperty: (name, value) => properties[name] = value}}, querySelectorAll: () => []},
     messageFor: (state, summary) => summary ? 'summary:'+state : state,
     run: () => calls++,
   };

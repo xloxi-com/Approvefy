@@ -1504,18 +1504,151 @@
 
   var guardDomObserver = null;
   var guardDomRaf = 0;
+  var guardNeedHeaderSync = false;
+  var guardNeedBinCover = false;
+  function isOwnGuardMutationNode(node) {
+    if (!node) return true;
+    if (node.nodeType !== 1) return true;
+    if (node.classList && node.classList.contains('approvefy-bin-guard-cover')) return true;
+    if (node.classList && String(node.className || '').indexOf('approvefy-price-cta') !== -1) return true;
+    if (node.id === 'approvefy-bin-guard-style' || node.id === 'approvefy-pv-summary-css') return true;
+    if (node.id === 'approvefy-checkout-block-modal') return true;
+    return false;
+  }
+  function isRegistrationOwnedNode(node) {
+    try {
+      return !!(
+        node.closest &&
+        node.closest(
+          '[data-approvefy-registration-block], .approvefy-registration, [data-approvefy-liquid-rendered], [data-approvefy-registration-root]',
+        )
+      );
+    } catch (eReg) {
+      return false;
+    }
+  }
+  function subtreeHasPaymentHost(node) {
+    if (!node) return false;
+    try {
+      if (node.getElementsByTagName) {
+        if (node.getElementsByTagName('shopify-accelerated-checkout').length) return true;
+        if (node.getElementsByTagName('shopify-accelerated-checkout-button').length) return true;
+        if (node.getElementsByTagName('shopify-buy-it-now-button').length) return true;
+        if (node.getElementsByTagName('shopify-accelerated-checkout-cart').length) return true;
+      }
+      if (node.getElementsByClassName && node.getElementsByClassName('shopify-payment-button').length) {
+        return true;
+      }
+    } catch (eTags) {
+      return true;
+    }
+    var name = node.nodeName || '';
+    var scan =
+      name === 'FORM' ||
+      name === 'PRODUCT-FORM' ||
+      name === 'SECTION' ||
+      name.indexOf('CART') !== -1;
+    if (!scan && node.classList) {
+      scan =
+        node.classList.contains('shopify-section') ||
+        node.classList.contains('product-form') ||
+        node.classList.contains('shopify-payment-button');
+    }
+    try {
+      if (!scan && node.getElementsByTagName && node.getElementsByTagName('form').length) scan = true;
+    } catch (eForm) {
+      return true;
+    }
+    if (!scan) return false;
+    if (!node.querySelector) return true;
+    try {
+      return !!node.querySelector(PAYMENT_BUTTON_HOSTS);
+    } catch (eQuery) {
+      return true;
+    }
+  }
+  function nodeTouchesPaymentHost(node) {
+    if (!node || node.nodeType !== 1) return false;
+    var name = node.nodeName || '';
+    if (
+      name === 'SHOPIFY-ACCELERATED-CHECKOUT' ||
+      name === 'SHOPIFY-ACCELERATED-CHECKOUT-BUTTON' ||
+      name === 'SHOPIFY-BUY-IT-NOW-BUTTON' ||
+      name === 'SHOPIFY-ACCELERATED-CHECKOUT-CART'
+    ) {
+      return true;
+    }
+    if (node.getAttribute && node.getAttribute('data-shopify') === 'payment-button') return true;
+    if (node.classList && node.classList.contains('shopify-payment-button')) return true;
+    if (isRegistrationOwnedNode(node)) return false;
+    if (node.childNodes && node.childNodes.length) return subtreeHasPaymentHost(node);
+    return false;
+  }
+  function nodeTouchesHeaderAccount(node) {
+    if (!node || node.nodeType !== 1) return false;
+    try {
+      if (
+        node.closest &&
+        node.closest(
+          'header, .header, #shopify-section-header, .shopify-section-group-header-group, shopify-account, [data-approvefy-header-register-block]',
+        )
+      ) {
+        return true;
+      }
+    } catch (eHeader) {
+      return true;
+    }
+    return false;
+  }
+  function collectGuardMutationNeeds(records) {
+    var i;
+    var a;
+    var r;
+    var added;
+    var removed;
+    var node;
+    if (!records || !records.length) {
+      guardNeedHeaderSync = true;
+      guardNeedBinCover = true;
+      return;
+    }
+    for (i = 0; i < records.length; i++) {
+      added = (records[i] && records[i].addedNodes) || [];
+      for (a = 0; a < added.length; a++) {
+        node = added[a];
+        if (isOwnGuardMutationNode(node)) continue;
+        if (nodeTouchesHeaderAccount(node)) guardNeedHeaderSync = true;
+        if (nodeTouchesPaymentHost(node)) guardNeedBinCover = true;
+      }
+      removed = (records[i] && records[i].removedNodes) || [];
+      for (r = 0; r < removed.length; r++) {
+        node = removed[r];
+        if (isOwnGuardMutationNode(node)) continue;
+        if (nodeTouchesHeaderAccount(node)) guardNeedHeaderSync = true;
+        if (nodeTouchesPaymentHost(node)) guardNeedBinCover = true;
+      }
+    }
+  }
   function ensureGuardDomObserver() {
     if (guardDomObserver || typeof MutationObserver !== 'function') {
       return;
     }
     var flush = function () {
+      var needHeader = guardNeedHeaderSync;
+      var needCover = guardNeedBinCover;
       guardDomRaf = 0;
-      syncHeaderAccountIconRedirectState();
-      if (shouldInterceptCheckout()) {
+      guardNeedHeaderSync = false;
+      guardNeedBinCover = false;
+      if (needHeader) {
+        syncHeaderAccountIconRedirectState();
+      }
+      if (needCover && shouldInterceptCheckout()) {
         coverBuyItNowButtons();
       }
     };
-    guardDomObserver = new MutationObserver(function () {
+    guardDomObserver = new MutationObserver(function (records) {
+      collectGuardMutationNeeds(records);
+      if (!guardNeedHeaderSync && !guardNeedBinCover) return;
       if (guardDomRaf) return;
       if (typeof window.requestAnimationFrame === 'function') {
         guardDomRaf = window.requestAnimationFrame(flush);
