@@ -265,7 +265,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // Premium status card layout stays under the 51,000 B CSS ceiling (50988 B).
   // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
   // Consecutive identical CSS bodies merged without changing cascade order (48799 B).
-  assert.equal(css.length, 48799);
+  // Status-card details use a responsive two-line layout and clearer status hierarchy.
+  assert.equal(css.length, 50055);
   assert.equal(zlib.gzipSync(js).length, 56351);
   assert.ok(zlib.gzipSync(css).length >= 8200);
 });

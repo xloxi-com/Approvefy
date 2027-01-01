@@ -118,6 +118,23 @@ describe("Premium status card UI", () => {
     assert.match(verifying, /<li class=""><span class="approvefy-status-panel__dot"/);
   });
 
+  test("status details use separate label/value tracks and responsive chips", () => {
+    assert.match(css, /\.approvefy-status-panel__copy\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/);
+    assert.match(css, /\.approvefy-status-panel__row\s*\{[^}]*grid-template-columns:\s*34px minmax\(0, 1fr\) minmax\(0, auto\)/);
+    assert.match(css, /\.approvefy-status-panel__kicker\s*\{[^}]*display:\s*block/);
+    assert.match(css, /\.approvefy-status-panel__meta\s*\{[^}]*display:\s*block/);
+    assert.match(css, /\.approvefy-status-panel__chip\s*\{[^}]*grid-column:\s*2/);
+    const signedIn = factory("customer@example.test").buildLoggedInPendingSubmittedHtml();
+    assert.match(signedIn, /Registered account<\/span><span class="approvefy-status-panel__meta">customer@example\.test<\/span>/);
+    assert.match(liquid, /status_account_label[^]*approvefy-status-panel__meta/);
+    const builtCss = read("extensions/registration-form/assets/registration-form.css");
+    const bundle = read("app/lib/workers-bundled-assets.generated.ts");
+    const encoded = bundle.match(/^export const WORKERS_STOREFRONT_REGISTRATION_CSS = (.*);$/m);
+    assert.ok(encoded, "Worker CSS bundle declaration missing");
+    assert.equal(JSON.parse(encoded[1]), builtCss);
+    assert.ok(Buffer.byteLength(builtCss) <= 51000);
+  });
+
   test("CSS keeps merchant tokens, 44px targets, and stacked mobile actions", () => {
     assert.match(css, /--approvefy-primary-button-bg/);
     assert.match(css, /min-height: 46px/);
