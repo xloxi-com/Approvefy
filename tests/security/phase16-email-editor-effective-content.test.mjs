@@ -165,7 +165,8 @@ test("storefront assets unchanged", () => {
   // Pending flag still paints the status card when customerAuth.experienceState is missing (183749 B; 56399 B default gzip).
   // JS-only country/phone selects resolve local flag assets from the registration-form.js URL (183956 B; 56454 B default gzip).
   // Processing customers keep the processing card; return-to-store no longer falls back to continue shopping (184251 B; 56498 B default gzip).
-  assert.equal(js.length, 184251);
+  // Status card revoked handling and updated EN fallbacks (184780 B; 56636 B default gzip).
+  assert.equal(js.length, 184780);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
@@ -173,6 +174,7 @@ test("storefront assets unchanged", () => {
   // Mobile auth full-width selector matches suffixed login email ids (49705 B).
   // Status card CSS compacted to stay under the 51,000 B ceiling (50404 B).
   // Verifying status cards keep the reference left-aligned layout instead of the old loading flex center (50613 B).
-  assert.equal(css.length, 50613);
-  assert.equal(zlib.gzipSync(js).length, 56498);
+  // Premium status card layout stays under the 51,000 B CSS ceiling (50988 B).
+  assert.equal(css.length, 50988);
+  assert.equal(zlib.gzipSync(js).length, 56636);
 });

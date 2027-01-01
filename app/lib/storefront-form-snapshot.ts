@@ -110,13 +110,18 @@ export const PUBLIC_STOREFRONT_UI_KEYS = [
   "status_badge_processing",
   "status_badge_approved",
   "status_badge_rejected",
+  "status_badge_revoked",
   "status_badge_verifying",
   "status_step_signed_in",
   "status_step_submitted",
   "status_step_validation",
   "status_account_label",
+  "status_signed_in",
+  "status_b2b_label",
+  "status_b2b_after_approval",
   "status_b2b_restricted",
   "status_b2b_authorized",
+  "email_approval_removed_contact_support",
   "return_to_store",
   "refresh_status",
   "account_logout",
@@ -522,6 +527,18 @@ function pickPublicTranslations(
   return applyTranslationKeyAliases(sanitizeSnapshotStatusPack(out, locale));
 }
 
+/** Drop duplicate pending-submitted copy when it matches the canonical pending message. */
+function omitRedundantPendingCopy(pack: Record<string, string>): Record<string, string> {
+  const pending = String(pack.registration_pending_message || "").trim();
+  if (!pending) return pack;
+  const out = { ...pack };
+  if (String(out.pending_submitted_account_message || "").trim() === pending) {
+    delete out.pending_submitted_account_message;
+    delete out.pendingSubmittedAccountMessage;
+  }
+  return out;
+}
+
 const SNAPSHOT_STATUS_COPY_KEYS: Array<
   [keyof typeof DEFAULT_STATUS_COPY_EN, keyof typeof OBSOLETE_STATUS_STOCK_EN]
 > = [
@@ -698,6 +715,7 @@ export function buildPublicStorefrontFormSnapshot(
       catalogEn,
       catalogByLang,
     });
+    translations[lang] = omitRedundantPendingCopy(translations[lang] || {});
   }
 
   let snapshot: PublicStorefrontFormSnapshot = {

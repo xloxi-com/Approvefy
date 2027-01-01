@@ -32,6 +32,9 @@ describe("Customer approval status card contract", () => {
     assert.match(liquidCard, /approvefy-status-panel__badge/);
     assert.match(liquidCard, /approvefy-status-panel__steps/);
     assert.match(liquidCard, /approvefy-status-panel__meta/);
+    assert.match(liquidCard, /approvefy-status-panel__info/);
+    assert.match(liquidCard, /approvefy-status-panel__svg/);
+    assert.match(liquidCard, /status_b2b_label/);
     assert.match(liquidCard, /data-approvefy-status-refresh/);
     assert.match(liquidCard, /data-approvefy-status-logout/);
     assert.match(jsSrc, /approvefy-status-panel__/);
@@ -63,22 +66,25 @@ describe("Customer approval status card contract", () => {
 
   test("French pending copy matches the approved reference", () => {
     const fr = translations.DEFAULT_TRANSLATIONS_BY_LANG.fr;
-    assert.equal(fr.status_badge_pending, "En attente");
+    assert.equal(fr.status_badge_pending, "En cours d'examen");
     assert.equal(fr.registration_pending_heading, "Demande en cours d'examen");
     assert.equal(
       fr.registration_pending_message,
-      "Votre inscription a bien été enregistrée. Notre équipe vérifie vos informations. Vous serez informé lorsque votre compte sera approuvé.",
+      "Merci pour votre inscription. Notre équipe examine les informations de votre entreprise. Actualisez cette page pour suivre l'avancement.",
     );
     assert.equal(fr.status_step_signed_in, "Compte connecté");
     assert.equal(fr.status_step_submitted, "Demande envoyée");
-    assert.equal(fr.status_step_validation, "Validation");
-    assert.equal(fr.status_account_label, "Compte");
+    assert.equal(fr.status_step_validation, "Examen de la demande");
+    assert.equal(fr.status_account_label, "Compte enregistré");
+    assert.equal(fr.status_b2b_label, "Accès B2B");
+    assert.equal(fr.status_b2b_after_approval, "Disponible après approbation");
     assert.equal(fr.status_b2b_restricted, "Accès B2B non autorisé");
     assert.equal(fr.return_to_store, "Retour à la boutique");
     assert.equal(fr.refresh_status, "Actualiser le statut");
     assert.equal(fr.account_logout, "Se déconnecter");
-    assert.match(i18nSrc, /statusBadgePending: 'En attente'/);
+    assert.match(i18nSrc, /statusBadgePending: 'En cours d\\'examen'/);
     assert.match(i18nSrc, /returnToStore: 'Retour \\u00e0 la boutique'/);
+    assert.doesNotMatch(fr.registration_pending_message, /informé lorsque votre compte sera approuvé/);
   });
 
   test("all supported packs expose the new status keys", () => {
@@ -88,10 +94,16 @@ describe("Customer approval status card contract", () => {
       "status_badge_approved",
       "status_badge_rejected",
       "status_badge_verifying",
+      "status_badge_revoked",
       "status_step_signed_in",
       "status_step_submitted",
       "status_step_validation",
+      "status_step_complete",
+      "status_step_current",
       "status_account_label",
+      "status_signed_in",
+      "status_b2b_label",
+      "status_b2b_after_approval",
       "status_b2b_restricted",
       "status_b2b_authorized",
       "return_to_store",
@@ -182,11 +194,14 @@ describe("Customer approval lifecycle presentation", () => {
   });
 
   test("responsive card CSS stacks actions and respects reduced motion", () => {
-    assert.match(cssSrc, /@media \(max-width: 440px\)/);
+    assert.match(cssSrc, /@media \(max-width: 480px\)/);
     assert.match(cssSrc, /flex-direction: column/);
     assert.match(cssSrc, /prefers-reduced-motion: reduce/);
     assert.match(cssSrc, /overflow-wrap: anywhere/);
     assert.match(cssSrc, /focus-visible/);
+    assert.match(cssSrc, /min-height: 46px/);
+    assert.match(cssSrc, /width: 60px/);
+    assert.match(cssSrc, /max-width: min\(100%, 560px/);
   });
 
   test("status factory paints verified email from config only and never hardcoded addresses", () => {
@@ -195,15 +210,22 @@ describe("Customer approval lifecycle presentation", () => {
     const api = sandbox.window.__approvefyStatusFactory({
       t: (key) =>
         ({
-          statusBadgePending: "Pending",
+          statusBadgePending: "Under review",
           statusBadgeApproved: "Approved",
           statusBadgeRejected: "Rejected",
+          statusBadgeRevoked: "Revoked",
           statusBadgeProcessing: "Processing",
           statusBadgeVerifying: "Verifying",
           statusStepSignedIn: "Account signed in",
-          statusStepSubmitted: "Application sent",
-          statusStepValidation: "Validation",
-          statusAccountLabel: "Account",
+          statusStepSubmitted: "Application submitted",
+          statusStepValidation: "Application review",
+          statusStepComplete: "Complete",
+          statusStepCurrent: "In progress",
+          statusStepUpcoming: "Upcoming",
+          statusAccountLabel: "Registered account",
+          statusSignedIn: "Signed in",
+          statusB2bLabel: "B2B access",
+          statusB2bAfterApproval: "Available after approval",
           statusB2bRestricted: "B2B access not authorized",
           statusB2bAuthorized: "B2B access authorized",
           statusVerificationHeading: "Verifying your account",
@@ -216,11 +238,24 @@ describe("Customer approval lifecycle presentation", () => {
           myAccount: "My account",
           registrationPendingHeading: "Application under review",
           registrationPendingMessage:
-            "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
+            "Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.",
           applicationRejectedHeading: "Application not approved",
           emailRegistrationRejected: "We have rejected this email. Please contact us.",
         })[key] || key,
-      tOr: (key, fallback) => fallback || "",
+      tOr: (key, fallback) =>
+        ({
+          statusBadgeRevoked: "Revoked",
+          statusStepComplete: "Complete",
+          statusStepCurrent: "In progress",
+          statusStepUpcoming: "Upcoming",
+          statusSignedIn: "Signed in",
+          statusB2bLabel: "B2B access",
+          statusB2bAfterApproval: "Available after approval",
+          emailApprovalRemovedContactSupport:
+            "Your account no longer shows as approved. Please contact support.",
+        })[key] ||
+        fallback ||
+        "",
       escapeHtml: (value) =>
         String(value)
           .replace(/&/g, "&amp;")
@@ -240,15 +275,26 @@ describe("Customer approval lifecycle presentation", () => {
       classicPasswordPending: "classic password pending",
       classicPasswordApproved: "classic password approved",
       underReviewMsg:
-        "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
+        "Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.",
       underReviewHeading: "Application under review",
     });
     const pending = api.buildLoggedInPendingSubmittedHtml();
     assert.match(pending, /verified\.buyer@merchant\.test/);
-    assert.match(pending, /B2B access not authorized/);
+    assert.match(pending, /Available after approval/);
+    assert.match(pending, /Registered account/);
+    assert.match(pending, /approvefy-status-panel__info/);
+    assert.match(pending, /approvefy-status-panel__svg/);
     assert.match(pending, /data-approvefy-status-refresh="1"/);
     assert.match(pending, /data-approvefy-status-logout="1"/);
     assert.doesNotMatch(pending, /admin@|example@|customer@shop/);
+    const longEmail = api.buildCustomerStatusPanelHtml({
+      status: "pending",
+      heading: "Application under review",
+      body: "Long email wrap check",
+      primaryHref: "/",
+      primaryLabel: "Return to store",
+    });
+    void longEmail;
     const approved = api.buildApprovedStatusHtml();
     assert.match(approved, /approvefy-status-panel--approved/);
     assert.match(approved, /B2B access authorized/);
@@ -256,6 +302,9 @@ describe("Customer approval lifecycle presentation", () => {
     const verifying = api.buildVerifyingStatusHtml();
     assert.match(verifying, /approvefy-status-panel--verifying/);
     assert.match(verifying, /Verifying your account/);
+    const revoked = api.buildRevokedStatusHtml();
+    assert.match(revoked, /approvefy-status-panel--revoked/);
+    assert.match(revoked, /no longer shows as approved/);
   });
 
   test("refresh classification never treats unknown or unregistered as pending or approved", () => {
@@ -265,7 +314,7 @@ describe("Customer approval lifecycle presentation", () => {
     const sandbox = {};
     vm.runInNewContext(`${code}\nthis.classify = classifyStatusFromConfig;`, sandbox);
     assert.equal(sandbox.classify({ customerAuth: { experienceState: "approved_wholesale" } }), "approved");
-    assert.equal(sandbox.classify({ customerAuth: { experienceState: "revoked" } }), "rejected");
+    assert.equal(sandbox.classify({ customerAuth: { experienceState: "revoked" } }), "revoked");
     assert.equal(sandbox.classify({ customerAuth: { experienceState: "unknown" } }), "verifying");
     assert.equal(
       sandbox.classify({ customerAuth: { experienceState: "authenticated_unregistered" } }),

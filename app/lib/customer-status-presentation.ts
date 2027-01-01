@@ -30,16 +30,19 @@ export const OBSOLETE_STATUS_STOCK_EN = {
     "Your account is currently pending approval. Please check your email for updates and further instructions.",
     "Thank you for registering. We're reviewing your application and will update you once a decision has been made.",
     "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   ],
   pending_submitted_account_message: [
     "Your account is currently pending approval. Please check your email for updates and further instructions.",
     "You have already submitted your account for approval. Please wait and check your emails.",
     "Thank you for registering. We're reviewing your application and will update you once a decision has been made.",
     "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   ],
   success_message: [
     "Registration successful! Your account is pending approval. You will receive an email once approved.",
     "Thank you for registering. Your application is currently under review.",
+    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
   ],
   application_processing_heading: ["Application processing"],
   application_processing_message: [
@@ -54,11 +57,11 @@ export const DEFAULT_STATUS_COPY_EN = {
   my_account: "My account",
   registration_pending_heading: "Application under review",
   registration_pending_message:
-    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
+    "Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.",
   pending_submitted_account_message:
-    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
+    "Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.",
   success_message:
-    "Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.",
+    "Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.",
   application_processing_heading: "Application under review",
   application_processing_message:
     "Your application is still being processed. Please check back later.",
@@ -117,6 +120,7 @@ export function isPendingLifecycleMessage(value: string | null | undefined): boo
   if (!trimmed) return false;
   if (/pending approval/i.test(trimmed)) return true;
   if (/under review/i.test(trimmed) && /thank you for registering/i.test(trimmed)) return true;
+  if (/thank you for registering/i.test(trimmed) && /reviewing your business information/i.test(trimmed)) return true;
   if (/you will receive an email/i.test(trimmed)) return true;
   if (/has been recorded/i.test(trimmed) && /reviewing your information/i.test(trimmed)) return true;
   if (isObsoleteStatusStockEn("success_message", trimmed)) return true;

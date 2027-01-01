@@ -1010,7 +1010,7 @@
     'Subscribe to newsletter': 'newsletter_label'
   };
 
-  var UNDER_REVIEW_DEFAULT_MSG = 'Your registration has been recorded. Our team is reviewing your information. You will be notified when your account is approved.';
+  var UNDER_REVIEW_DEFAULT_MSG = 'Thank you for registering. Our team is reviewing your business information. You can refresh this page to check for updates.';
   var CLASSIC_PENDING_DEFAULT_MSG =
     'Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.';
   var CLASSIC_APPROVED_DEFAULT_MSG =
@@ -1086,17 +1086,25 @@
       returnToStore: 'Return to store',
       refreshStatus: 'Refresh status',
       accountLogout: 'Log out',
-      statusBadgePending: 'Pending',
+      statusBadgePending: 'Under review',
       statusBadgeProcessing: 'Processing',
       statusBadgeApproved: 'Approved',
       statusBadgeRejected: 'Rejected',
+      statusBadgeRevoked: 'Revoked',
       statusBadgeVerifying: 'Verifying',
       statusStepSignedIn: 'Account signed in',
-      statusStepSubmitted: 'Application sent',
-      statusStepValidation: 'Validation',
-      statusAccountLabel: 'Account',
+      statusStepSubmitted: 'Application submitted',
+      statusStepValidation: 'Application review',
+      statusStepComplete: 'Complete',
+      statusStepCurrent: 'In progress',
+      statusStepUpcoming: 'Upcoming',
+      statusAccountLabel: 'Registered account',
+      statusSignedIn: 'Signed in',
+      statusB2bLabel: 'B2B access',
+      statusB2bAfterApproval: 'Available after approval',
       statusB2bRestricted: 'B2B access not authorized',
       statusB2bAuthorized: 'B2B access authorized',
+      emailApprovalRemovedContactSupport: 'Your account no longer shows as approved. Please contact support.',
       statusVerificationHeading: 'Verifying your account',
       statusVerificationMessage: 'We are verifying your account status. Please wait or try again.',
       applicationProcessingHeading: APP_UNDER_REVIEW_HEADING,
@@ -5225,6 +5233,10 @@
       var api = approvefyStatusApi();
       return api ? api.buildRejectedStatusHtml() : '';
     }
+    function buildRevokedStatusHtml() {
+      var api = approvefyStatusApi();
+      return api && api.buildRevokedStatusHtml ? api.buildRevokedStatusHtml() : buildRejectedStatusHtml();
+    }
     function buildProcessingStatusHtml() {
       var api = approvefyStatusApi();
       return api ? api.buildProcessingStatusHtml() : '';
@@ -5243,7 +5255,8 @@
       ) {
         return 'approved';
       }
-      if (state === 'rejected' || state === 'revoked') return 'rejected';
+      if (state === 'revoked') return 'revoked';
+      if (state === 'rejected') return 'rejected';
       if (state === 'approval_processing' || state === 'revocation_incomplete') {
         return 'processing';
       }
@@ -5316,9 +5329,9 @@
               mountLoggedInPendingHtml(buildApprovedStatusHtml());
               return;
             }
-            if (next === 'rejected') {
+            if (next === 'rejected' || next === 'revoked') {
               clearLoggedInPendingSubmittedSession();
-              mountLoggedInPendingHtml(buildRejectedStatusHtml());
+              mountLoggedInPendingHtml(next === 'revoked' ? buildRevokedStatusHtml() : buildRejectedStatusHtml());
               return;
             }
             if (next === 'processing') {
@@ -5420,7 +5433,7 @@
           if (!ok || !approvefyStatusApi()) return;
           var next = classifyStatusFromConfig(config);
           if (next === 'approved') mountLoggedInPendingHtml(buildApprovedStatusHtml());
-          else if (next === 'rejected') mountLoggedInPendingHtml(buildRejectedStatusHtml());
+          else if (next === 'rejected' || next === 'revoked') mountLoggedInPendingHtml(next === 'revoked' ? buildRevokedStatusHtml() : buildRejectedStatusHtml());
           else if (next === 'processing') mountLoggedInPendingHtml(buildProcessingStatusHtml());
           else if (next === 'pending') mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
           else mountLoggedInPendingHtml(buildVerifyingStatusHtml());
@@ -5577,7 +5590,9 @@
         experienceState === 'approved_wholesale'
       ) {
         statusHtml = buildApprovedStatusHtml();
-      } else if (experienceState === 'rejected' || experienceState === 'revoked') {
+      } else if (experienceState === 'revoked') {
+        statusHtml = buildRevokedStatusHtml();
+      } else if (experienceState === 'rejected') {
         statusHtml = buildRejectedStatusHtml();
       } else if (
         experienceState === 'approval_processing' ||

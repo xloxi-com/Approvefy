@@ -136,11 +136,23 @@ const APPROVAL_KEYS = [
   "refresh_status",
   "account_logout",
   "status_badge_pending",
+  "status_badge_processing",
+  "status_badge_approved",
+  "status_badge_rejected",
+  "status_badge_revoked",
+  "status_badge_verifying",
   "status_step_signed_in",
   "status_step_submitted",
   "status_step_validation",
+  "status_step_complete",
+  "status_step_current",
+  "status_step_upcoming",
   "status_account_label",
+  "status_signed_in",
+  "status_b2b_label",
+  "status_b2b_after_approval",
   "status_b2b_restricted",
+  "status_b2b_authorized",
 ] as const;
 
 const AUTH_KEYS = [

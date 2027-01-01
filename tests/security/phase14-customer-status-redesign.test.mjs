@@ -67,18 +67,19 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.match(cssSrc, /--approvefy-card-bg/);
     assert.match(cssSrc, /--approvefy-heading-color/);
     assert.match(cssSrc, /--approvefy-success-color/);
-    assert.match(cssSrc, /width:\s*40px/);
-    assert.match(cssSrc, /height:\s*40px/);
-    assert.match(cssSrc, /max-width:\s*min\(100%,\s*var\(--approvefy-form-max-width/);
+    assert.match(cssSrc, /width:\s*60px/);
+    assert.match(cssSrc, /height:\s*60px/);
+    assert.match(cssSrc, /max-width:\s*min\(100%,\s*560px/);
     assert.match(cssSrc, /#f8efd9/);
     assert.match(cssSrc, /#fde8e8/);
     assert.match(cssSrc, /#d97706/);
     assert.match(
       cssSrc,
-      /h2\.approvefy-status-panel__title[\s\S]*text-align:\s*left\s*!important/,
+      /h2\.approvefy-status-panel__title[\s\S]*text-align:\s*center\s*!important/,
     );
-    assert.match(cssSrc, /max-width:\s*440px/);
-    assert.doesNotMatch(cssSrc, /width:\s*56px/);
+    assert.match(cssSrc, /max-width:\s*480px/);
+    assert.match(cssSrc, /approvefy-status-panel__info/);
+    assert.match(cssSrc, /border-radius:\s*var\(--approvefy-card-radius,\s*16px\)/);
   });
 
   test("recoverable_failure maps to approval_processing (never approved)", () => {
@@ -134,7 +135,7 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
       successMessage: pendingSuccess,
     });
     assert.equal(pending.heading, "Application under review");
-    assert.match(pending.body, /has been recorded/i);
+    assert.match(pending.body, /reviewing your business information/i);
     assert.equal(pending.primaryLabel, "Return to store");
     assert.equal(pending.secondaryLabel, "Refresh status");
     assert.equal(approved.heading, "Your account is approved");
@@ -259,11 +260,15 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
     }
     assert.equal(langs.en.registration_pending_heading, "Application under review");
     assert.equal(langs.fr.registration_pending_heading, "Demande en cours d'examen");
-    assert.equal(langs.fr.status_badge_pending, "En attente");
+    assert.equal(langs.fr.status_badge_pending, "En cours d'examen");
+    assert.equal(langs.en.status_badge_pending, "Under review");
+    assert.match(langs.en.registration_pending_message, /refresh this page/);
+    assert.doesNotMatch(langs.en.registration_pending_message, /will be notified/i);
     assert.equal(langs.fr.return_to_store, "Retour à la boutique");
     assert.equal(langs.fr.refresh_status, "Actualiser le statut");
     assert.equal(langs.fr.account_logout, "Se déconnecter");
-    assert.match(langs.fr.registration_pending_message, /Votre inscription a bien été enregistrée/);
+    assert.match(langs.fr.registration_pending_message, /Merci pour votre inscription/);
+    assert.doesNotMatch(langs.fr.registration_pending_message, /informé lorsque votre compte sera approuvé/);
     assert.equal(langs.en.approved_account_heading, "Your account is approved");
     assert.equal(
       langs.en.approved_account_message,
