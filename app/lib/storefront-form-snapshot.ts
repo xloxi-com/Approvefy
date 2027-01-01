@@ -26,7 +26,12 @@ import {
 } from "./customer-status-presentation";
 
 export const STOREFRONT_FORM_SNAPSHOT_SCHEMA_VERSION = 1 as const;
-export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = 60_000;
+/**
+ * Shopify json metafields are limited to 128KB from API 2026-04.
+ * The previous 60,000-character app cap dropped merchant CSS once all locale packs were included.
+ */
+export const STOREFRONT_FORM_SNAPSHOT_SHOPIFY_JSON_BYTES = 128 * 1024;
+export const STOREFRONT_FORM_SNAPSHOT_MAX_CHARS = STOREFRONT_FORM_SNAPSHOT_SHOPIFY_JSON_BYTES;
 
 /** UI / validation strings safe to expose on the public storefront. */
 /** Builtin field-type translation keys used as Liquid pack lookups. */
@@ -594,6 +599,17 @@ function snapshotByteLength(snapshot: PublicStorefrontFormSnapshot): number {
   return JSON.stringify(snapshot).length;
 }
 
+function snapshotUtf8Bytes(snapshot: PublicStorefrontFormSnapshot): number {
+  return new TextEncoder().encode(JSON.stringify(snapshot)).length;
+}
+
+function snapshotExceedsBudget(snapshot: PublicStorefrontFormSnapshot): boolean {
+  return (
+    snapshotByteLength(snapshot) > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS ||
+    snapshotUtf8Bytes(snapshot) > STOREFRONT_FORM_SNAPSHOT_SHOPIFY_JSON_BYTES
+  );
+}
+
 function minifySnapshotAppearanceCss(css: string): string {
   return String(css || "")
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -740,7 +756,7 @@ export function buildPublicStorefrontFormSnapshot(
     fields,
     appearanceMode: input.appearanceMode === "theme_inherit" ? "theme_inherit" : "custom",
     cardLayout: input.cardLayout === "borderless" ? "borderless" : "card",
-    appearanceCss: minifySnapshotAppearanceCss(String(input.appearanceCss || "").slice(0, 50_000)),
+    appearanceCss: minifySnapshotAppearanceCss(String(input.appearanceCss || "")),
     defaultLanguage: str(input.defaultLanguage, 16) || "en",
     languages: uniqLangs,
     translations,
@@ -779,16 +795,16 @@ export function buildPublicStorefrontFormSnapshot(
     snapshot.shopCountryCode = str(input.shopCountryCode, 8).toUpperCase();
   }
 
-  // Bound size: drop help texts and duplicate aliases before CSS, and keep locale packs until last.
+  // Bound size without dropping merchant CSS or enabled locale packs.
   let bytes = snapshotByteLength(snapshot);
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+  if (snapshotExceedsBudget(snapshot)) {
     snapshot = {
       ...snapshot,
       fields: snapshot.fields.map(({ helpText: _h, ...rest }) => rest),
     };
     bytes = snapshotByteLength(snapshot);
   }
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
+  if (snapshotExceedsBudget(snapshot)) {
     const camelKeys = new Set(Object.keys(STOREFRONT_UI_KEY_ALIASES));
     translations = Object.fromEntries(
       Object.entries(snapshot.translations).map(([lang, pack]) => [
@@ -805,20 +821,10 @@ export function buildPublicStorefrontFormSnapshot(
     snapshot = { ...snapshot, translations };
     bytes = snapshotByteLength(snapshot);
   }
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
-    snapshot = { ...snapshot, appearanceCss: "" };
-    bytes = snapshotByteLength(snapshot);
-  }
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
-    const keep = new Set([snapshot.defaultLanguage, "en"]);
-    translations = Object.fromEntries(
-      Object.entries(snapshot.translations).filter(([lang]) => keep.has(lang)),
-    );
-    snapshot = { ...snapshot, translations };
-    bytes = snapshotByteLength(snapshot);
-  }
-  if (bytes > STOREFRONT_FORM_SNAPSHOT_MAX_CHARS) {
-    return { error: `Public snapshot exceeds ${STOREFRONT_FORM_SNAPSHOT_MAX_CHARS} chars (${bytes})` };
+  if (snapshotExceedsBudget(snapshot)) {
+    return {
+      error: `Public snapshot exceeds Shopify json metafield limit (${bytes} chars, ${snapshotUtf8Bytes(snapshot)} bytes)`,
+    };
   }
 
   return { snapshot, bytes };
