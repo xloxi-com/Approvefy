@@ -54,7 +54,7 @@ box-sizing: border-box;
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-eligibility-loading]:not([hidden])),
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-customer-state-pending:not([hidden])),
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-status-panel) {
-min-height: 527px;
+min-height: 557px;
 }
 #custom-registration-container,
 [data-approvefy-registration-root],
