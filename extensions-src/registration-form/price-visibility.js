@@ -737,26 +737,52 @@
     if (node.nodeType === 3) node = node.parentNode;
     if (!node || node.nodeType !== 1) return false;
     if (isOwnMutationNode(node) || isCta(node)) return false;
+    if (matchesAny(node, PRICE_SELS) || matchesAny(node, CARD_SELS)) return true;
     try {
-      if (node.matches && (node.matches(PRICE_SEL) || node.matches(CARD_SEL))) return true;
-    } catch (eMatch) {
-      if (matchesAny(node, PRICE_SELS) || matchesAny(node, CARD_SELS)) return true;
+      if (node.closest && (node.closest(CARD_SEL) || node.closest(PRICE_SEL))) return true;
+    } catch (eClosest) {
+      for (var i = 0; i < CARD_SELS.length; i++) {
+        try {
+          if (node.closest && node.closest(CARD_SELS[i])) return true;
+        } catch (eCard) {}
+      }
     }
     if (node.childNodes && node.childNodes.length) {
       try {
-        if (node.querySelector && (node.querySelector(PRICE_SEL) || node.querySelector(CARD_SEL))) return true;
-      } catch (eQuery) {
-        if (queryAny(node, PRICE_SELS).length || queryAny(node, CARD_SELS).length) return true;
+        if (node.getElementsByClassName) {
+          if (node.getElementsByClassName('price').length) return true;
+          if (node.getElementsByClassName('product-price').length) return true;
+          if (node.getElementsByClassName('card-wrapper').length) return true;
+        }
+        if (node.getElementsByTagName) {
+          if (node.getElementsByTagName('product-price').length) return true;
+          if (node.getElementsByTagName('product-card').length) return true;
+        }
+      } catch (eCheap) {
+        return true;
       }
+      if (queryAny(node, PRICE_SELS).length || queryAny(node, CARD_SELS).length) return true;
     }
-    try {
-      if (node.closest && (node.closest(PRICE_SEL) || node.closest(CARD_SEL))) return true;
-    } catch (eClosest) {
-      for (var i = 0; i < PRICE_SELS.length; i++) {
-        try {
-          if (node.closest && node.closest(PRICE_SELS[i])) return true;
-        } catch (eOne) {}
+    return false;
+  }
+
+  function mutationTargetTouchesPrices(rec) {
+    if (!rec) return false;
+    if (rec.type === 'characterData') return nodeTouchesPrices(rec.target);
+    if (rec.type === 'attributes') {
+      var attr = String(rec.attributeName || '');
+      if (
+        attr &&
+        attr !== 'class' &&
+        attr !== 'id' &&
+        attr !== 'hidden' &&
+        attr !== 'data-price' &&
+        attr !== 'data-product-price' &&
+        attr.indexOf('data-price') !== 0
+      ) {
+        return false;
       }
+      return nodeTouchesPrices(rec.target);
     }
     return false;
   }
@@ -765,7 +791,12 @@
     if (!records || !records.length) return true;
     for (var i = 0; i < records.length; i++) {
       var rec = records[i];
-      if (!rec || rec.type !== 'childList') continue;
+      if (!rec) continue;
+      if (rec.type === 'attributes' || rec.type === 'characterData') {
+        if (mutationTargetTouchesPrices(rec)) return true;
+        continue;
+      }
+      if (rec.type !== 'childList') continue;
       var added = rec.addedNodes || [];
       for (var a = 0; a < added.length; a++) {
         if (isOwnMutationNode(added[a])) continue;
@@ -775,16 +806,8 @@
       for (var r = 0; r < removed.length; r++) {
         var gone = removed[r];
         if (!gone || gone.nodeType !== 1 || isOwnMutationNode(gone) || isCta(gone)) continue;
-        try {
-          if (gone.matches && (gone.matches(PRICE_SEL) || gone.matches(CARD_SEL))) return true;
-        } catch (eGoneMatch) {
-          if (matchesAny(gone, PRICE_SELS) || matchesAny(gone, CARD_SELS)) return true;
-        }
-        try {
-          if (gone.querySelector && (gone.querySelector(PRICE_SEL) || gone.querySelector(CARD_SEL))) return true;
-        } catch (eGone) {
-          if (queryAny(gone, PRICE_SELS).length || queryAny(gone, CARD_SELS).length) return true;
-        }
+        if (matchesAny(gone, PRICE_SELS) || matchesAny(gone, CARD_SELS)) return true;
+        if (queryAny(gone, PRICE_SELS).length || queryAny(gone, CARD_SELS).length) return true;
       }
     }
     return false;
@@ -800,6 +823,16 @@
 
   document.addEventListener('shopify:section:load', function (event) {
     decorate(event.target || document);
+  });
+  document.addEventListener('variant:change', function (event) {
+    var target = event && event.target;
+    var scope = document;
+    try {
+      if (target && target.closest) scope = target.closest(CARD_SEL) || target;
+    } catch (eVariant) {
+      scope = target || document;
+    }
+    decorate(scope || document);
   });
   function decorateCartOrDocument() {
     var cartRoot = null;
@@ -833,9 +866,16 @@
       return false;
     }
     for (var i = 0; i < records.length; i++) {
-      var added = (records[i] && records[i].addedNodes) || [];
-      for (var a = 0; a < added.length; a++) {
-        var node = added[a];
+      var rec = records[i];
+      var nodes = [];
+      if (rec && (rec.type === 'attributes' || rec.type === 'characterData')) {
+        nodes.push(rec.target && rec.target.nodeType === 3 ? rec.target.parentNode : rec.target);
+      } else {
+        var added = (rec && rec.addedNodes) || [];
+        for (var a = 0; a < added.length; a++) nodes.push(added[a]);
+      }
+      for (var a2 = 0; a2 < nodes.length; a2++) {
+        var node = nodes[a2];
         if (!node || node.nodeType !== 1 || isOwnMutationNode(node) || isCta(node)) continue;
         if (!nodeTouchesPrices(node)) continue;
         var scope = node;
@@ -860,6 +900,9 @@
     observer = new MutationObserver(function (records) {
       if (records && records.length) {
         for (var i = 0; i < records.length; i++) pendingRecords.push(records[i]);
+        if (pendingRecords.length > 250) {
+          pendingRecords = [{ type: 'childList', addedNodes: [document.documentElement], removedNodes: [] }];
+        }
       }
       if (scheduled) return;
       scheduled = true;
@@ -867,7 +910,13 @@
       else if (window.queueMicrotask) window.queueMicrotask(flushMutations);
       else flushMutations();
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'id', 'hidden', 'data-price', 'data-product-price'],
+      characterData: true,
+    });
   }
 
   function teardown() {

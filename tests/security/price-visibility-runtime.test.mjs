@@ -286,6 +286,25 @@ test("unrelated DOM mutations skip a full price rescan", async () => {
   assert.equal(runtime.card.querySelectorAll(".approvefy-price-cta").length, 1);
 });
 
+test("class and text updates on reused price hosts still decorate", async () => {
+  const runtime = boot(guestCfg);
+  const host = runtime.card.querySelector("product-price");
+  host.className = "price";
+  runtime.fireMutations([
+    { type: "attributes", attributeName: "class", target: host, addedNodes: [], removedNodes: [] },
+  ]);
+  await wait(70);
+  assert.equal(runtime.card.querySelectorAll(".approvefy-price-cta").length, 1);
+
+  const text = host.childNodes[0];
+  text.textContent = "$12.00";
+  runtime.fireMutations([
+    { type: "characterData", target: text, addedNodes: [], removedNodes: [] },
+  ]);
+  await wait(70);
+  assert.equal(runtime.card.querySelectorAll(".approvefy-price-cta").length, 1);
+});
+
 test("dynamic product-card mutations still decorate new prices", async () => {
   const runtime = boot(guestCfg);
   const card = runtime.document.createElement("product-card");

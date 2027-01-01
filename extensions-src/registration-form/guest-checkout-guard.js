@@ -1562,7 +1562,7 @@
     if (!scan) return false;
     if (!node.querySelector) return true;
     try {
-      return !!node.querySelector(PAYMENT_BUTTON_HOSTS);
+      return !!node.querySelector('[data-shopify="payment-button"]');
     } catch (eQuery) {
       return true;
     }
@@ -1613,6 +1613,13 @@
       return;
     }
     for (i = 0; i < records.length; i++) {
+      if (records[i] && records[i].type === 'attributes') {
+        node = records[i].target;
+        if (isOwnGuardMutationNode(node)) continue;
+        if (nodeTouchesHeaderAccount(node)) guardNeedHeaderSync = true;
+        if (nodeTouchesPaymentHost(node)) guardNeedBinCover = true;
+        continue;
+      }
       added = (records[i] && records[i].addedNodes) || [];
       for (a = 0; a < added.length; a++) {
         node = added[a];
@@ -1660,6 +1667,8 @@
       guardDomObserver.observe(document.documentElement || document.body, {
         childList: true,
         subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'hidden', 'data-shopify', 'disabled'],
       });
     } catch (eObs) {
       guardDomObserver = null;
