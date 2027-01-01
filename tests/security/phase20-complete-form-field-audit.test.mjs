@@ -1057,6 +1057,7 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
     backendTranslations: null,
     collectRegistrationPasswordFlag: true,
     approvefyFlagSrc: (code) => `/ext-assets/approvefy-flag-${String(code || "us").toLowerCase()}.svg`,
+    CHEVRON_SVG_PATH: "M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z",
     CHEVRON_SVG_HTML: "<svg></svg>",
     LABEL_TO_KEY: {},
     FIELD_LABEL_BY_LOCALE: {},

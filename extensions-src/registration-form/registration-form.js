@@ -2051,15 +2051,6 @@
     document.body.classList.remove('approvefy-post-submit-success');
   }
 
-  function isApprovefyHeaderSection(section) {
-    if (!section || !section.classList) return false;
-    if (section.classList.contains('shopify-section-group-header-group')) return true;
-    var sectionId = String(section.id || '').toLowerCase();
-    if (sectionId.indexOf('header') !== -1 || sectionId.indexOf('announcement') !== -1) return true;
-    if (section.querySelector('header, sticky-header, .header-wrapper, .shopify-section-header')) return true;
-    return false;
-  }
-
   function configStructureFingerprint(cfg) {
     if (!cfg || typeof cfg !== 'object') return '';
     return JSON.stringify({
@@ -2729,6 +2720,8 @@
     return true;
   }
 
+  var CHEVRON_SVG_PATH = 'M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z';
+
   function buildPhoneCountryFaceHTML(selected) {
     var code = String(selected.c || 'US').toUpperCase();
     var dial = String(selected.d || '');
@@ -2742,7 +2735,7 @@
             : '<span class="custom-phone-country-flag-fallback" data-approvefy-phone-flag-fallback>' + escapeHtml(code) + '</span>') +
         '</span>' +
         '<span class="custom-phone-country-dial" data-approvefy-phone-dial-display>' + escapeHtml(dial) + '</span>' +
-        '<svg class="custom-phone-country-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>' +
+        '<svg class="custom-phone-country-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="' + CHEVRON_SVG_PATH + '"/></svg>' +
       '</div>'
     );
   }
@@ -3163,7 +3156,7 @@
 
   var MONTH_NAMES_FULL = ['january','february','march','april','may','june','july','august','september','october','november','december'];
   var MONTH_NAMES_SHORT = MONTH_NAMES_FULL.map(function (m) { return m.slice(0, 3); });
-  var CHEVRON_SVG_HTML = '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 13a1 1 0 0 1-.7-.3l-4-4a1 1 0 1 1 1.4-1.4L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4A1 1 0 0 1 10 13z"/></svg>';
+  var CHEVRON_SVG_HTML = '<svg class="custom-dropdown-chevron" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="' + CHEVRON_SVG_PATH + '"/></svg>';
 
   var TEXT_FORMAT_PATTERNS = {
     numbers: /^[0-9]+$/,
