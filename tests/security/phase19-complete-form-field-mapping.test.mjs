@@ -199,7 +199,7 @@ test("6. Newsletter consent is opt-in only on approval path", () => {
   );
 
   const storefrontSrc = read(
-    "extensions-src/registration-form/registration-form.js",
+    "extensions-src/registration-form/registration-form-fields.js",
   );
   // Newsletter checkboxes must not ship with checked attribute by default
   const newsletterBlock = storefrontSrc.slice(

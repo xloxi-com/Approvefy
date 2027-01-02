@@ -166,7 +166,7 @@ test("storefront autocomplete is lazy, uses the existing Address input, and neve
   const helpers = read("app/lib/address-autocomplete.ts");
   assert.match(main, /maybeInitAddressAutocomplete/);
   assert.match(main, /address-autocomplete\.js/);
-  assert.match(main, /addrType === 'address1'/);
+  assert.match(read("extensions-src/registration-form/registration-form-fields.js"), /addrType === 'address1'/);
   assert.match(main, /address1: 'address'/);
   const liquid = readFormFieldsLiquid(repoRoot);
   assert.match(liquid, /ftype == 'address1'/);

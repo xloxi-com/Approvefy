@@ -243,6 +243,8 @@
 
         guardPasswordSubmission(formData);
 
+        var statusModuleReady = approvefyLoadStatusModule();
+
         const shop = window.Shopify?.shop || (cfg.shop || '');
         
         const response = await fetch(approvefyAppProxyUrl('register', '?shop=' + encodeURIComponent(shop)), {
@@ -287,6 +289,7 @@
             window.location.href = redirectUrl;
             return;
           }
+          await statusModuleReady;
           if (cfg.customerLoggedIn) {
             setLoggedInPendingSubmittedSession();
             clearStoredApprovalConfigCache();
@@ -355,6 +358,7 @@
           // Password collection changed after this form loaded; drop the stale cached config.
           if (response.status === 409) clearStoredApprovalConfigCache();
           if (cfg.customerLoggedIn && isPendingDuplicate) {
+            await statusModuleReady;
             setLoggedInPendingSubmittedSession();
             clearStoredApprovalConfigCache();
             mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());

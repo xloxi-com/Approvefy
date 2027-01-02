@@ -1151,8 +1151,11 @@ describe("BUG 1 — Conditional Visibility & Required Checkbox Validation Pipeli
         "evaluateCondRule",
         "getConditionalFieldKey",
         "sanitizeCompanyTaxConfig",
-        "buildCompanyTaxInformationHTML",
       ],
+    );
+    const ctiFn = extractFunctions(
+      "extensions-src/registration-form/registration-form-fields.js",
+      ["buildCompanyTaxInformationHTML"],
     );
     const runStorefrontCondHelpers = new Function(
       "field",
@@ -1172,6 +1175,7 @@ describe("BUG 1 — Conditional Visibility & Required Checkbox Validation Pipeli
       function t(k) { return k; }
       var shopCountryCode = 'US';
       ${jsHelpers}
+      ${ctiFn}
       return {
         ctiHtml: buildCompanyTaxInformationHTML(field, 5),
         evalLegacyRadioOpt2: evaluateCondRule(

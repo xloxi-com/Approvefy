@@ -329,7 +329,8 @@ test("storefront reconciles a stale password policy from the published snapshot"
 
   const js = read(FORM_JS);
   assert.match(js, /passwordPolicyChanged\(config, fresh\)/);
-  assert.match(js, /insertMissingPasswordField\(getRegistrationFormElement\(liquidContainer\), config\)/);
+  assert.match(js, /insertMissingPasswordField\(liquidFormEl, config\)/);
+  assert.match(js, /approvefyEnsureFieldsModule\(\)/);
 });
 
 test("every admin language has the resend activation copy", async () => {

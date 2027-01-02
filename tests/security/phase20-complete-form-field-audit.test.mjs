@@ -1019,14 +1019,16 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
     "getConditionalFieldKey",
     "getCompanyTaxSubmitName",
     "sanitizeCompanyTaxConfig",
-    "buildCompanyTaxInformationHTML",
     "formatDateToDisplay",
     "buildCountryPanelInnerHtml",
     "buildDatePickerTailHtml",
-    "buildFieldHTML",
-    "formHasCtiShowCompany",
     "shouldCollectPasswordFromConfig",
     "getEnabledFormFields",
+  ]);
+  const fieldBuilderFns = extractFunctions("extensions-src/registration-form/registration-form-fields.js", [
+    "buildCompanyTaxInformationHTML",
+    "buildFieldHTML",
+    "formHasCtiShowCompany",
     "buildFormFieldsHTML",
   ]);
 
@@ -1073,6 +1075,7 @@ test("8. Behavioural end-to-end verification across all 26 active field types (s
     var MONTH_NAMES_SHORT = MONTH_NAMES_FULL.map(function (m) { return m.slice(0, 3); });
     ${dateParseDecl}
     ${renderFns}
+    ${fieldBuilderFns}
     var DATE_FORMAT_PLACEHOLDERS = (function () { var m = {}; Object.keys(DATE_PARSE_MAP).forEach(function (k) { m[k] = formatDateToDisplay('2026-03-05', k); }); return m; })();`,
     renderCtx,
   );

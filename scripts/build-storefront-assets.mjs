@@ -76,6 +76,11 @@ export const JS_ASSETS = [
     target: "es2020",
   },
   {
+    src: "extensions-src/registration-form/registration-form-fields.js",
+    out: "extensions/registration-form/assets/registration-form-fields.js",
+    target: "es2020",
+  },
+  {
     src: "extensions-src/registration-form/address-autocomplete.js",
     out: "extensions/registration-form/assets/address-autocomplete.js",
     target: "es2020",

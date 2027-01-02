@@ -150,8 +150,9 @@ test("Cloudflare and local preview CSS both include flattened CTI field rules", 
 
 test("storefront JS and Liquid render CTI fields without duplicate headings", () => {
   const js = read("extensions-src/registration-form/registration-form.js");
+  const fieldsJs = read("extensions-src/registration-form/registration-form-fields.js");
   const liquid = readFormFieldsLiquid(repoRoot);
-  const ctiFn = js.slice(js.indexOf("function buildCompanyTaxInformationHTML"), js.indexOf("var MONTH_NAMES_FULL"));
+  const ctiFn = fieldsJs.slice(fieldsJs.indexOf("function buildCompanyTaxInformationHTML"), fieldsJs.indexOf("function buildFieldHTML"));
   assert.doesNotMatch(ctiFn, /custom-heading-h3/);
   const syncFn = js.slice(js.indexOf("function syncCompanyTaxBlock"), js.indexOf("function syncAllCompanyTaxBlocks"));
   assert.doesNotMatch(syncFn, /custom-heading-h4/);

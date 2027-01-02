@@ -55,6 +55,11 @@ const JS_ASSETS = [
     target: "es2020",
   },
   {
+    src: "extensions-src/registration-form/registration-form-fields.js",
+    out: "assets/registration-form-fields.js",
+    target: "es2020",
+  },
+  {
     src: "extensions-src/registration-form/price-visibility.js",
     out: "assets/price-visibility.js",
     target: "es5",

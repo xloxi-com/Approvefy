@@ -336,7 +336,8 @@
           /registration-form\.js(?:\?|$)/.test(href) &&
           href.indexOf('registration-form-i18n') === -1 &&
           href.indexOf('registration-form-upload') === -1 &&
-          href.indexOf('registration-form-status') === -1
+          href.indexOf('registration-form-status') === -1 &&
+          href.indexOf('registration-form-fields') === -1
         ) {
           src = href;
           break;
@@ -361,6 +362,81 @@
       return true;
     });
     return approvefyStatusModulePromise;
+  }
+
+  function approvefyFieldsModuleUrl() {
+    var src = '';
+    try {
+      var nodes = document.querySelectorAll('script[src]');
+      for (var i = nodes.length - 1; i >= 0; i--) {
+        var href = String(nodes[i].src || '');
+        if (
+          /registration-form\.js(?:\?|$)/.test(href) &&
+          href.indexOf('registration-form-i18n') === -1 &&
+          href.indexOf('registration-form-upload') === -1 &&
+          href.indexOf('registration-form-status') === -1 &&
+          href.indexOf('registration-form-fields') === -1
+        ) {
+          src = href;
+          break;
+        }
+      }
+    } catch (eFieldsUrl) {
+      void eFieldsUrl;
+    }
+    return src ? src.replace(/registration-form\.js/, 'registration-form-fields.js') : '';
+  }
+  var approvefyFieldsModulePromise = null;
+  function approvefyLoadFieldsModule() {
+    if (typeof window.__approvefyFieldsFactory === 'function') return Promise.resolve(true);
+    if (approvefyFieldsModulePromise) return approvefyFieldsModulePromise;
+    var url = approvefyFieldsModuleUrl();
+    if (!url) return Promise.resolve(false);
+    approvefyFieldsModulePromise = approvefyLoadScriptOnce(url).then(function (loaded) {
+      if (!loaded || typeof window.__approvefyFieldsFactory !== 'function') {
+        approvefyFieldsModulePromise = null;
+        return false;
+      }
+      return true;
+    });
+    return approvefyFieldsModulePromise;
+  }
+  var approvefyFieldsApiCache = null;
+  function approvefyFieldsApi() {
+    if (approvefyFieldsApiCache) return approvefyFieldsApiCache;
+    if (typeof window.__approvefyFieldsFactory !== 'function') return null;
+    approvefyFieldsApiCache = window.__approvefyFieldsFactory({
+      sanitizeCompanyTaxConfig: sanitizeCompanyTaxConfig,
+      getConditionalFieldKey: getConditionalFieldKey,
+      escapeHtml: escapeHtml,
+      translateFieldHelpText: translateFieldHelpText,
+      translateLabel: translateLabel,
+      translateFieldPlaceholder: translateFieldPlaceholder,
+      explicitTrans: explicitTrans,
+      translateFieldOption: translateFieldOption,
+      getInputType: getInputType,
+      getFieldName: getFieldName,
+      t: t,
+      get shopCountryCode() { return shopCountryCode; },
+      buildPhoneNativeSelectHTML: buildPhoneNativeSelectHTML,
+      readOptionParts: readOptionParts,
+      CHEVRON_SVG_HTML: CHEVRON_SVG_HTML,
+      resolveTextFieldPlaceholder: resolveTextFieldPlaceholder,
+      getCountryOptionsForAddressField: getCountryOptionsForAddressField,
+      pickDefaultCountryForField: pickDefaultCountryForField,
+      getLocalizedCountryName: getLocalizedCountryName,
+      approvefyFlagSrc: approvefyFlagSrc,
+      buildCountryPanelInnerHtml: buildCountryPanelInnerHtml,
+      DATE_FORMAT_PLACEHOLDERS: DATE_FORMAT_PLACEHOLDERS,
+      buildDatePickerTailHtml: buildDatePickerTailHtml,
+      LABEL_TO_KEY: LABEL_TO_KEY,
+      getEnabledFormFields: getEnabledFormFields
+    });
+    return approvefyFieldsApiCache;
+  }
+  async function approvefyEnsureFieldsModule() {
+    var loaded = await approvefyLoadFieldsModule();
+    return !!(loaded && approvefyFieldsApi());
   }
 
   approvefyLoadI18nModule();

@@ -41,7 +41,15 @@
           }
         }
       }
-      insertMissingPasswordField(getRegistrationFormElement(liquidContainer), config);
+      var liquidFormEl = getRegistrationFormElement(liquidContainer);
+      if (
+        liquidFormEl &&
+        configShowsPasswordField(config) &&
+        !liquidFormEl.querySelector('input[name="password"]')
+      ) {
+        await approvefyEnsureFieldsModule();
+      }
+      insertMissingPasswordField(liquidFormEl, config);
       mountLiquidAuthTabs(
         liquidContainer,
         authTabsHtml,

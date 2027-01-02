@@ -41,7 +41,7 @@ test("a logged-in duplicate pending submit switches to the pending screen instea
   const src = fs.readFileSync(runtime, "utf8");
   assert.match(
     src,
-    /if \(cfg\.customerLoggedIn && isPendingDuplicate\) \{\s*setLoggedInPendingSubmittedSession\(\);\s*clearStoredApprovalConfigCache\(\);\s*mountLoggedInPendingHtml\(buildLoggedInPendingSubmittedHtml\(\)\);/,
+    /if \(cfg\.customerLoggedIn && isPendingDuplicate\) \{\s*await statusModuleReady;\s*setLoggedInPendingSubmittedSession\(\);\s*clearStoredApprovalConfigCache\(\);\s*mountLoggedInPendingHtml\(buildLoggedInPendingSubmittedHtml\(\)\);/,
   );
 });
 

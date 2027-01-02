@@ -29,6 +29,7 @@ test("registration-form.js is the concatenation of ordered source modules", asyn
   assert.match(concat.source, /function resolveAuthoritativeRegistrationState|function classifyStatusFromConfig/);
   assert.match(concat.source, /function resolveLoggedInAccountTab/);
   assert.match(concat.source, /function approvefyLoadStatusModule/);
+  assert.match(concat.source, /function approvefyLoadFieldsModule/);
   assert.match(concat.source, /function approvefyLoadI18nModule/);
   assert.match(concat.source, /function approvefyLoadDirectUploadModule/);
   assert.match(concat.source, /function maybeInitAddressAutocomplete/);
@@ -53,6 +54,18 @@ test("module directories contain only ordered source fragments", () => {
   assert.deepEqual(jsFiles, [...jsFiles].sort((a, b) => a.localeCompare(b, "en")));
   assert.ok(jsFiles.every((name) => /^\d{2}-.+\.js$/.test(name)));
   assert.ok(cssFiles.every((name) => /^\d{2}-.+\.css$/.test(name)));
+});
+
+test("optional field builders stay in a lazy asset and guest init does not wait on status", () => {
+  const main = read(REGISTRATION_FORM_JS_CONCAT);
+  const fields = read("extensions-src/registration-form/registration-form-fields.js");
+  assert.match(fields, /window\.__approvefyFieldsFactory/);
+  assert.match(fields, /function buildFieldHTML/);
+  assert.match(main, /approvefyLoadFieldsModule/);
+  assert.doesNotMatch(main, /function buildFieldHTML\(field, index\) \{\s*if \(String\(field && field\.type/);
+  assert.match(fields, /function buildFieldHTML/);
+  assert.match(main, /statusUiPresent \? approvefyLoadStatusModule\(\) : null/);
+  assert.doesNotMatch(main, /await approvefyLoadStatusModule\(\);\s*if \(initSeq !== approvefyInitSeq\) return;/);
 });
 
 test("production delivery still uses one registration JS and CSS asset", () => {
