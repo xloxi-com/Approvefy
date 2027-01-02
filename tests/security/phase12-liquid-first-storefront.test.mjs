@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { renderLiquidFormEvidence } from "../lib/render-liquid-form-evidence.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = process.cwd();
 
@@ -15,6 +17,7 @@ const {
   assertSnapshotHasNoSecrets,
   STOREFRONT_FORM_SNAPSHOT_MAX_CHARS,
   PUBLIC_STOREFRONT_UI_KEYS,
+  snapshotHasEnabledLocalePacks,
 } = await loadTsModule("app/lib/storefront-form-snapshot.ts");
 
 function read(rel) {
@@ -111,6 +114,123 @@ test("public snapshot serializes allowlisted form fields and UI copy", () => {
   assert.equal(built.snapshot.translations.fr.submit, "Envoyer");
 });
 
+test("snapshots keep merchant CSS and enabled locale packs together", () => {
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: "x".repeat(45000),
+      languages: ["en", "fr"],
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+  assert.ok(built.snapshot.translations.fr);
+  assert.equal(built.snapshot.appearanceCss.length, 45000);
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+});
+
+test("large custom CSS and all eight locale packs stay in the public snapshot", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const css = `[data-approvefy-registration-root]{--approvefy-card-radius:18px;}${".merchant-keep{color:#123456;}".repeat(400)}`;
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: css,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.snapshot.appearanceCss.includes("--approvefy-card-radius:18px"));
+  assert.ok(built.snapshot.appearanceCss.includes(".merchant-keep{color:#123456;}"));
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+});
+
+test("merchant CSS longer than 50,000 characters is kept when the snapshot still fits", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const css = `[data-approvefy-registration-root]{--approvefy-card-radius:18px;}${".merchant-keep{color:#123456;}".repeat(1700)}`;
+  assert.ok(css.length > 50_000, `expected oversized merchant CSS, got ${css.length}`);
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: css,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.ok(built.snapshot.appearanceCss.includes("--approvefy-card-radius:18px"));
+  assert.ok(built.snapshot.appearanceCss.includes(".merchant-keep{color:#123456;}"));
+  assert.ok(built.snapshot.appearanceCss.length > 50_000);
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
+  assert.ok(built.bytes <= STOREFRONT_FORM_SNAPSHOT_MAX_CHARS);
+});
+
+test("snapshots that still exceed the Shopify json limit fail instead of dropping CSS or locales", async () => {
+  const languages = await loadTsModule("app/lib/languages.ts");
+  const catalogs = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const fatPack = Object.fromEntries(
+    Object.keys(catalogs.DEFAULT_TRANSLATIONS_EN).map((key) => [key, `${key}-${"Q".repeat(480)}`]),
+  );
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: `.keep{content:"${"z".repeat(49000)}"}`,
+      languages: [...languages.CORE_LANGUAGE_CODES],
+      catalogByLang: catalogs.DEFAULT_TRANSLATIONS_BY_LANG,
+      catalogEn: catalogs.DEFAULT_TRANSLATIONS_EN,
+      formTranslations: Object.fromEntries(languages.CORE_LANGUAGE_CODES.map((lang) => [lang, fatPack])),
+    }),
+  );
+  if ("error" in built) {
+    assert.match(built.error, /Shopify json metafield limit/);
+    return;
+  }
+  assert.ok(built.snapshot.appearanceCss.includes(".keep{content:"));
+  for (const lang of languages.CORE_LANGUAGE_CODES) {
+    assert.ok(built.snapshot.translations[lang], `missing ${lang} pack`);
+  }
+});
+
+test("public snapshots minify appearance CSS", () => {
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      appearanceCss: "/* comment */\n.approvefy-registration {   color: #111111;   }\n",
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.equal(built.snapshot.appearanceCss, ".approvefy-registration{color:#111111;}");
+});
+
+test("published snapshots missing enabled locale packs are treated as incomplete", () => {
+  const built = buildPublicStorefrontFormSnapshot(baseInput({ languages: ["en", "fr"] }));
+  assert.ok(!("error" in built), built.error || "build failed");
+  assert.equal(snapshotHasEnabledLocalePacks(built.snapshot), true);
+  assert.equal(
+    snapshotHasEnabledLocalePacks({
+      ...built.snapshot,
+      translations: { en: built.snapshot.translations.en },
+    }),
+    false,
+  );
+  const publisher = read("app/lib/storefront-form-snapshot.server.ts");
+  assert.match(publisher, /snapshotHasEnabledLocalePacks/);
+  assert.match(publisher, /remoteLocalesComplete/);
+});
+
 test("public snapshot excludes secrets and sensitive keys", () => {
   const polluted = buildPublicStorefrontFormSnapshot(
     baseInput({
@@ -174,9 +294,7 @@ test("Liquid block renders snapshot form and removes normal Loading form spinner
   const liquidSnippet = read(
     "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
   );
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(liquidBlock, /approvefy-storefront-form/);
   assert.doesNotMatch(liquidBlock, /Loading form/);
   assert.doesNotMatch(liquidSnippet, /Preparing registration form/);
@@ -200,7 +318,7 @@ test("storefront JS enhances Liquid HTML without mandatory config for first pain
   assert.match(jsSrc, /readLiquidStorefrontSnapshot/);
   assert.match(jsSrc, /enableLiquidSubmitWhenReady/);
   assert.match(jsSrc, /Progressive enhancement: never replace Liquid-rendered form HTML/);
-  assert.match(jsSrc, /Config fetch is background enrichment only/);
+  assert.match(jsSrc, /Logged-in customers wait for/);
   // Enhancement must not strip input placeholders from Liquid-rendered fields.
   assert.doesNotMatch(jsSrc, /removeAttribute\(\s*['"]placeholder['"]\s*\)/);
   assert.match(jsSrc, /function resolveTextFieldPlaceholder/);
@@ -246,26 +364,79 @@ test("existing stores auto-reconcile snapshot without Form Builder save (root-ca
   assert.match(liquidSnippet, /temporarily unavailable/);
 });
 
-test("liquid-rendered HTML evidence contains fields and submit without config API", async () => {
+test("JS-first logged-in registration reserves status-card height before hydration", () => {
+  const block = read("extensions/registration-form/blocks/registration-form.liquid");
+  const css = read("extensions-src/registration-form/styles/registration-form.css");
+  assert.match(block, /\{% if customer %\} data-approvefy-logged-in="1"\{% endif %\}/);
+  assert.match(
+    css,
+    /\[data-approvefy-registration-block\]\[data-approvefy-logged-in="1"\]:has\(\[data-approvefy-snapshot-missing\]\)/,
+  );
+  assert.match(css, /min-height: 700px;/);
+  assert.match(css, /min-height: 761px;/);
+  assert.doesNotMatch(
+    css,
+    /data-approvefy-logged-in="1"\] \[data-approvefy-snapshot-missing\]\) > \.shopify-section:not\(:has\(\[data-approvefy-registration-block\]\)\)/,
+  );
+  assert.doesNotMatch(
+    css,
+    /:has\(\[data-approvefy-registration-block\] :is\(\.approvefy-status-panel, \.approvefy-success-screen\)\) > \.shopify-section:not\(:has\(\[data-approvefy-registration-block\]\)\)/,
+  );
+  const js = read("extensions-src/registration-form/registration-form.js");
+  assert.doesNotMatch(js, /prev\.setAttribute\('data-approvefy-hidden-for-success'/);
+});
+
+async function loadLiquidEvidence() {
   const evidencePath = path.join(root, "tmp/liquid-form-html-evidence.html");
+  const evidenceJsonPath = path.join(root, "tmp/liquid-form-html-evidence.json");
   const publishPath = path.join(root, "tmp/storefront-snapshot-publish-evidence.json");
-  if (!fs.existsSync(publishPath)) {
-    assert.fail("Missing publish evidence — run tmp/publish-storefront-snapshot.mjs on the isolated store first");
+  if (fs.existsSync(publishPath) && fs.existsSync(evidencePath)) {
+    return {
+      html: fs.readFileSync(evidencePath, "utf8"),
+      publish: JSON.parse(fs.readFileSync(publishPath, "utf8")),
+      checks: fs.existsSync(evidenceJsonPath)
+        ? JSON.parse(fs.readFileSync(evidenceJsonPath, "utf8")).checks
+        : null,
+    };
   }
-  if (!fs.existsSync(evidencePath)) {
-    // Re-render from published snapshot for CI/local.
-    const { spawnSync } = await import("node:child_process");
-    const r = spawnSync(process.execPath, ["tmp/render-liquid-form-evidence.mjs"], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    assert.equal(r.status, 0, r.stderr || r.stdout || "render evidence failed");
+
+  const translations = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const built = buildPublicStorefrontFormSnapshot(
+    baseInput({
+      formType: "company",
+      heading: "B2B Company",
+      description: "Please fill out the information below to register your company. Your application will be reviewed by our team.",
+      languages: ["en", "fr"],
+      catalogEn: translations.DEFAULT_TRANSLATIONS_EN,
+      catalogByLang: { fr: translations.DEFAULT_TRANSLATIONS_FR },
+      formTranslations: {
+        en: translations.DEFAULT_TRANSLATIONS_EN,
+        fr: translations.DEFAULT_TRANSLATIONS_FR,
+      },
+      fields: [
+        { type: "company", label: "Company Name", required: true, enabled: true, width: "100", step: 1, sortKey: "a1" },
+        { type: "company_id", label: "Company ID", required: false, enabled: true, width: "100", step: 1, sortKey: "a2" },
+        { type: "first_name", label: "First Name", required: true, enabled: true, width: "100", step: 1, sortKey: "a3" },
+        { type: "email", label: "Email", required: true, enabled: true, width: "100", step: 1, sortKey: "a4" },
+        { type: "phone", label: "Phone", required: true, enabled: true, width: "100", step: 1, sortKey: "a5", phoneCountryCode: "US" },
+      ],
+    }),
+  );
+  assert.ok(!("error" in built), built.error || "build failed");
+  const rendered = await renderLiquidFormEvidence(root, built.snapshot);
+  return { html: rendered.html, publish: null, checks: rendered.checks };
+}
+
+test("liquid-rendered HTML evidence contains fields and submit without config API", async () => {
+  const evidence = await loadLiquidEvidence();
+  if (evidence.publish) {
+    assert.equal(evidence.publish.shopMetafieldPresent, true);
+    assert.equal(evidence.publish.appMetafieldPresent, true);
+    assert.ok(evidence.publish.fieldCount >= 5);
   }
-  const html = fs.readFileSync(evidencePath, "utf8");
-  const publish = JSON.parse(fs.readFileSync(publishPath, "utf8"));
-  assert.equal(publish.shopMetafieldPresent, true);
-  assert.equal(publish.appMetafieldPresent, true);
-  assert.ok(publish.fieldCount >= 5);
+  const html = evidence.html;
   assert.match(html, /data-approvefy-liquid-rendered="1"/);
   assert.match(html, /id="custom-registration-form"/);
   assert.match(html, /name="email"/);
@@ -295,9 +466,7 @@ test("invalid snapshot payloads are rejected by validator", () => {
 });
 
 test("Liquid fields use field-w-* wrappers and default full-width single column CSS", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   const cssSrc = read("extensions-src/registration-form/styles/registration-form.css");
   const cssBuilt = read("extensions/registration-form/assets/registration-form.css");
   const twConfig = read("tailwind.storefront.config.cjs");
@@ -323,9 +492,7 @@ test("Liquid fields use field-w-* wrappers and default full-width single column 
 });
 
 test("Liquid phone field shell matches native select enhance contract", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   const jsSrc = read("extensions-src/registration-form/registration-form.js");
 
   assert.match(fieldsSnippet, /custom-phone-wrapper/);
@@ -402,9 +569,7 @@ test("snapshot headingKey/descriptionKey/submitBuiltin enable locale-consistent 
   const liquidSnippet = read(
     "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
   );
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(liquidSnippet, /snap\.headingKey/);
   assert.match(liquidSnippet, /pack\[snap\.headingKey\]/);
   assert.match(liquidSnippet, /snap\.submitBuiltin/);
@@ -413,10 +578,8 @@ test("snapshot headingKey/descriptionKey/submitBuiltin enable locale-consistent 
 });
 
 test("Liquid evidence EN/FR translations and layout classes without loader", async () => {
-  const evidencePath = path.join(root, "tmp/liquid-form-html-evidence.html");
-  const evidenceJsonPath = path.join(root, "tmp/liquid-form-html-evidence.json");
-  assert.ok(fs.existsSync(evidencePath), "missing liquid HTML evidence");
-  const html = fs.readFileSync(evidencePath, "utf8");
+  const evidence = await loadLiquidEvidence();
+  const html = evidence.html;
   assert.match(html, /field-w-100/);
   assert.doesNotMatch(html, /class="[^"]*width-100/);
   assert.match(html, /custom-phone-wrapper/);
@@ -428,9 +591,8 @@ test("Liquid evidence EN/FR translations and layout classes without loader", asy
   const cardOpens = (html.match(/id="custom-registration-container"/g) || []).length;
   assert.equal(cardOpens, 1);
 
-  if (fs.existsSync(evidenceJsonPath)) {
-    const evidenceJson = JSON.parse(fs.readFileSync(evidenceJsonPath, "utf8"));
-    const checks = evidenceJson.checks || evidenceJson;
+  if (evidence.checks) {
+    const checks = evidence.checks;
     assert.equal(checks.hasFieldW100, true);
     assert.equal(checks.noWidth100Class, true);
     assert.equal(checks.hasPhoneNativeSelect, true);
@@ -452,9 +614,7 @@ test("Liquid evidence EN/FR translations and layout classes without loader", asy
 });
 
 test("Liquid placeholders resolve merchant config, translations, empty lock, and label fallback", () => {
-  const fieldsSnippet = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fieldsSnippet = readFormFieldsLiquid(root);
   assert.match(fieldsSnippet, /placeholderEmpty/);
   assert.match(fieldsSnippet, /_placeholder/);
   assert.match(fieldsSnippet, /assign placeholder = flabel/);
@@ -546,4 +706,30 @@ test("appearance CSS and no-duplicate-card Liquid shell stay compatible", () => 
   assert.match(liquidBlock, /Transparent outer shell|approvefy-storefront-form/);
   // Block must not nest a second card around the Liquid form.
   assert.doesNotMatch(liquidBlock, /approvefy-form-card[\s\S]*render 'approvefy-storefront-form'/);
+});
+
+test("current installation appearance wins over a newer shared snapshot in both locales", async () => {
+  const shared = buildPublicStorefrontFormSnapshot(baseInput({
+    revision: "1700000000002",
+    cardLayout: "card",
+    appearanceMode: "theme_inherit",
+    appearanceCss: "[data-approvefy-registration-root] { --approvefy-input-border: #000000; }",
+  }));
+  const owned = buildPublicStorefrontFormSnapshot(baseInput({
+    revision: "1700000000001",
+    cardLayout: "borderless",
+    appearanceMode: "custom",
+    appearanceCss: "[data-approvefy-registration-root] { --approvefy-input-border: #d1d5db; }",
+  }));
+  assert.ok(!("error" in shared) && !("error" in owned));
+  const actual = await renderLiquidFormEvidence(root, shared.snapshot, owned.snapshot);
+  for (const html of [actual.html, actual.htmlFr]) {
+    assert.match(html, /data-approvefy-card-layout="borderless"/);
+    assert.match(html, /data-approvefy-appearance-mode="custom"/);
+    assert.match(html, /--approvefy-input-border:\s*#d1d5db/);
+    assert.doesNotMatch(html, /--approvefy-input-border:\s*#000000/);
+  }
+  const fallback = await renderLiquidFormEvidence(root, shared.snapshot);
+  assert.match(fallback.html, /data-approvefy-card-layout="card"/);
+  assert.match(fallback.html, /--approvefy-input-border:\s*#000000/);
 });

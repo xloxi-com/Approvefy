@@ -421,8 +421,9 @@ test("canonical scopes exclude production validation scopes; staging TOML may in
   assert.match(staging, /read_validations/);
   assert.match(staging, /write_validations/);
   assert.match(staging, /api_version\s*=\s*"2026-10"/);
-  assert.doesNotMatch(prod, /read_validations/);
-  assert.doesNotMatch(prod, /write_validations/);
+  // Validation scopes are on-demand only in production.
+  assert.doesNotMatch(prod.match(/^scopes = .*$/m)[0], /_validations/);
+  assert.match(prod, /^optional_scopes = \[.*"write_validations".*\]/m);
 });
 
 // ─── Network access declarations ───────────────────────────────────────────
@@ -434,7 +435,7 @@ test("network_access allowed_sources have no wildcards; Supabase origin not acti
     const allowedBlock = toml.match(/allowed_sources\s*=\s*\[([\s\S]*?)\]/);
     assert.ok(allowedBlock, `${file} missing allowed_sources`);
     const sources = allowedBlock[1];
-    assert.match(sources, /https:\/\/flagcdn\.com/);
+    assert.doesNotMatch(sources, /https:\/\/flagcdn\.com/);
     assert.match(sources, /https:\/\/fonts\.googleapis\.com/);
     assert.match(sources, /https:\/\/fonts\.gstatic\.com/);
     assert.match(sources, /https:\/\/nominatim\.openstreetmap\.org/);

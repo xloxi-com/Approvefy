@@ -1,0 +1,62 @@
+{% doc %}
+@param {object} [pv]
+@param {string} [pv_loc]
+{% enddoc %}{%- liquid
+assign pv_login_text = 'Log in to see price'
+if pv != blank and pv.loginText != blank
+assign pv_login_text = pv.loginText
+endif
+assign pv_register_text = 'Register to see price'
+if pv != blank and pv.registerText != blank
+assign pv_register_text = pv.registerText
+endif
+assign pv_pending_text = 'Pending account approval'
+if pv != blank and pv.pendingMessage != blank
+assign pv_pending_text = pv.pendingMessage
+endif
+assign pv_rejected_text = 'Account not approved'
+if pv != blank and pv.rejectedMessage != blank
+assign pv_rejected_text = pv.rejectedMessage
+endif
+assign pv_b2b_text = 'B2B access required'
+if pv != blank and pv.b2bMessage != blank
+assign pv_b2b_text = pv.b2bMessage
+endif
+assign pv_unavailable_text = 'Price unavailable'
+if pv != blank and pv.unavailableMessage != blank
+assign pv_unavailable_text = pv.unavailableMessage
+endif
+if pv != blank and pv.i18n != blank and pv.i18n[pv_loc] != blank
+assign pv_i18n = pv.i18n[pv_loc]
+if pv.loginBuiltin == true or pv.loginBuiltin == 'true'
+if pv_i18n.login != blank
+assign pv_login_text = pv_i18n.login
+endif
+endif
+if pv.registerBuiltin == true or pv.registerBuiltin == 'true'
+if pv_i18n.register != blank
+assign pv_register_text = pv_i18n.register
+endif
+endif
+if pv.pendingBuiltin == true or pv.pendingBuiltin == 'true'
+if pv_i18n.pending != blank
+assign pv_pending_text = pv_i18n.pending
+endif
+endif
+if pv.rejectedBuiltin == true or pv.rejectedBuiltin == 'true'
+if pv_i18n.rejected != blank
+assign pv_rejected_text = pv_i18n.rejected
+endif
+endif
+if pv.b2bBuiltin == true or pv.b2bBuiltin == 'true'
+if pv_i18n.b2b != blank
+assign pv_b2b_text = pv_i18n.b2b
+endif
+endif
+if pv.unavailableBuiltin == true or pv.unavailableBuiltin == 'true'
+if pv_i18n.unavailable != blank
+assign pv_unavailable_text = pv_i18n.unavailable
+endif
+endif
+endif
+-%}{{ pv_login_text }}__PV__{{ pv_register_text }}__PV__{{ pv_pending_text }}__PV__{{ pv_rejected_text }}__PV__{{ pv_b2b_text }}__PV__{{ pv_unavailable_text }}

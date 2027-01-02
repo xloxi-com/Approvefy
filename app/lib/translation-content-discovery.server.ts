@@ -14,6 +14,7 @@ import {
   type CustomFieldIdentityIssue,
 } from "./custom-field-translations";
 import { normalizeLangCode } from "./locale-normalize";
+import { formScopedTranslationKey } from "./translation-keys";
 import {
   legacyOptionTranslationKey,
   readPersistedFormOptions,
@@ -32,7 +33,8 @@ export type TranslationSectionId =
   | "validation"
   | "approval"
   | "auth"
-  | "checkout_popup";
+  | "checkout_popup"
+  | "price_visibility";
 
 export type DiscoveredTranslationEntry = {
   key: string;
@@ -55,6 +57,7 @@ export type TranslationFormSummary = {
 export type DiscoverTranslationFeatures = {
   showAuthTabs?: boolean;
   showCheckoutApprovalPopup?: boolean;
+  showPriceVisibility?: boolean;
   /** Classic Customer Accounts only — password fields */
   passwordCollectionAllowed?: boolean;
 };
@@ -69,6 +72,7 @@ const BUILTIN_TYPE_TO_LABEL_KEY: Record<string, string> = {
   company_id: "company_id",
   tax_id: "tax_id",
   address: "address",
+  address2: "address_line_2",
   city: "city",
   state: "state",
   zip_code: "zip_code",
@@ -94,6 +98,7 @@ const VALIDATION_CORE = [
   "invalid_response",
   "error_message",
   "error_occurred",
+  "registration_save_failed",
   "email_already_registered",
   "email_pending_approval",
   "email_already_pending_registration",
@@ -127,6 +132,27 @@ const APPROVAL_KEYS = [
   "approved_account_heading",
   "approved_account_message",
   "my_account",
+  "return_to_store",
+  "refresh_status",
+  "account_logout",
+  "status_badge_pending",
+  "status_badge_processing",
+  "status_badge_approved",
+  "status_badge_rejected",
+  "status_badge_revoked",
+  "status_badge_verifying",
+  "status_step_signed_in",
+  "status_step_submitted",
+  "status_step_validation",
+  "status_step_complete",
+  "status_step_current",
+  "status_step_upcoming",
+  "status_account_label",
+  "status_signed_in",
+  "status_b2b_label",
+  "status_b2b_after_approval",
+  "status_b2b_restricted",
+  "status_b2b_authorized",
 ] as const;
 
 const AUTH_KEYS = [
@@ -143,12 +169,39 @@ const AUTH_KEYS = [
 const AUTH_PASSWORD_KEYS = new Set(["forgot_password", "password", "enter_password"]);
 
 /** Reachable checkout popup keys only. */
+const PRICE_VISIBILITY_KEYS = [
+  "price_login_to_see",
+  "price_register_to_see",
+  "price_pending_approval",
+  "price_access_restricted",
+  "price_account_not_approved",
+  "price_b2b_access_required",
+  "price_unavailable",
+  "price_view_price",
+  "price_summary_register",
+  "price_summary_pending",
+  "price_summary_rejected",
+  "price_summary_b2b",
+  "price_summary_unavailable",
+] as const;
+
 const CHECKOUT_POPUP_KEYS = [
   "checkout_approval_popup_title",
   "checkout_approval_popup_message",
   "checkout_approval_popup_pending_message",
   "checkout_approval_popup_register_label",
   "checkout_approval_popup_sign_in_label",
+  "checkout_modal_registration_title",
+  "checkout_modal_registration_message",
+  "checkout_modal_pending_title",
+  "checkout_modal_pending_message",
+  "checkout_modal_rejected_title",
+  "checkout_modal_rejected_message",
+  "checkout_modal_unknown_title",
+  "checkout_modal_unknown_message",
+  "checkout_modal_view_application",
+  "checkout_modal_view_status",
+  "checkout_modal_check_status",
   "logged_in_checkout_close_label",
   "logged_in_checkout_blocked_message",
 ] as const;
@@ -168,6 +221,7 @@ const SECTION_HEADINGS: Record<TranslationSectionId, string> = {
   approval: "Customer approval messages",
   auth: "Login / Sign up interface",
   checkout_popup: "Checkout approval popup",
+  price_visibility: "Price visibility",
 };
 
 function normalizeFieldType(raw: unknown): string {
@@ -181,7 +235,12 @@ function isFieldEnabled(field: Record<string, unknown>): boolean {
   return field.enabled !== false;
 }
 
-function catalogText(key: string): string {
+function catalogText(key: string, sourceLang = "en"): string {
+  const lang = normalizeLangCode(sourceLang) || "en";
+  if (lang !== "en") {
+    const localized = String(DEFAULT_TRANSLATIONS_BY_LANG[lang]?.[key] ?? "").trim();
+    if (localized) return localized;
+  }
   return String(DEFAULT_TRANSLATIONS_EN[key] ?? "").trim() || key.replace(/_/g, " ");
 }
 
@@ -230,6 +289,13 @@ export async function discoverShopTranslationContent(
   /** Read-only identity issues — never auto-persisted on Settings load. */
   identityIssues: CustomFieldIdentityIssue[];
 }> {
+  const settings = await prisma.appSettings.findUnique({
+    where: { shop },
+    select: { defaultLanguage: true },
+  });
+  const sourceLang = normalizeLangCode(settings?.defaultLanguage) || "en";
+  const catalogForSource = (key: string) => catalogText(key, sourceLang);
+
   const formsDb = await prisma.formConfig.findMany({
     where: { shop },
     select: {
@@ -264,6 +330,7 @@ export async function discoverShopTranslationContent(
   const features: DiscoverTranslationFeatures = {
     showAuthTabs: opts?.features?.showAuthTabs !== false,
     showCheckoutApprovalPopup: opts?.features?.showCheckoutApprovalPopup !== false,
+    showPriceVisibility: opts?.features?.showPriceVisibility === true,
     passwordCollectionAllowed: opts?.features?.passwordCollectionAllowed === true,
   };
 
@@ -306,7 +373,7 @@ export async function discoverShopTranslationContent(
   ) => {
     for (const key of keys) {
       if (filter && !filter(key)) continue;
-      push(key, catalogText(key), "message", section, catalogText(key));
+      push(key, catalogForSource(key), "message", section, catalogForSource(key));
     }
   };
 
@@ -335,8 +402,16 @@ export async function discoverShopTranslationContent(
             : typeof f.content === "string" && f.content.trim()
               ? f.content.trim()
               : "";
-        // Headings are content, not translation keys unless custom — skip dedicated key.
-        void headingText;
+        const headingKey =
+          typeof f.translationKey === "string" ? f.translationKey.trim() : "";
+        // Headings use a persisted custom_field_* key. Skip until Form Builder save/repair.
+        if (!headingKey || !isCustomFieldTranslationKey(headingKey)) continue;
+        const label = headingText || "Heading";
+        push(headingKey, label, "label", "form_fields", label);
+        const helpText = typeof f.helpText === "string" ? f.helpText.trim() : "";
+        if (helpText) {
+          push(`${headingKey}_help`, helpText, "help", "form_fields", `${label} · Help text`);
+        }
         continue;
       }
 
@@ -347,20 +422,27 @@ export async function discoverShopTranslationContent(
       // Built-in fields
       if (BUILTIN_TRANSLATION_FIELD_TYPES.has(type)) {
         const labelKey = BUILTIN_TYPE_TO_LABEL_KEY[type] || type;
+        const scopedLabelKey = formScopedTranslationKey(selected.id, labelKey);
         if (type === "password" && !features.passwordCollectionAllowed) continue;
         const label =
           typeof f.label === "string" && f.label.trim()
             ? f.label.trim()
-            : catalogText(labelKey);
-        push(labelKey, label, "label", "form_fields", label);
+            : catalogForSource(labelKey);
+        push(scopedLabelKey, label, "label", "form_fields", label);
         const helpText = typeof f.helpText === "string" ? f.helpText.trim() : "";
         if (helpText) {
-          push(`${labelKey}_help`, helpText, "help", "form_fields", `${label} · Help text`);
+          push(
+            formScopedTranslationKey(selected.id, `${labelKey}_help`),
+            helpText,
+            "help",
+            "form_fields",
+            `${label} · Help text`,
+          );
         }
         const placeholder = typeof f.placeholder === "string" ? f.placeholder.trim() : "";
         if (placeholder) {
           push(
-            `${labelKey}_placeholder`,
+            formScopedTranslationKey(selected.id, `${labelKey}_placeholder`),
             placeholder,
             "placeholder",
             "form_fields",
@@ -368,11 +450,23 @@ export async function discoverShopTranslationContent(
           );
         }
         if (type === "newsletter") {
-          push("newsletter_option_email", catalogText("newsletter_option_email"), "option", "form_fields", "Newsletter · Email");
-          push("newsletter_option_sms", catalogText("newsletter_option_sms"), "option", "form_fields", "Newsletter · SMS");
           push(
-            "newsletter_option_whatsapp",
-            catalogText("newsletter_option_whatsapp"),
+            formScopedTranslationKey(selected.id, "newsletter_option_email"),
+            catalogForSource("newsletter_option_email"),
+            "option",
+            "form_fields",
+            "Newsletter · Email",
+          );
+          push(
+            formScopedTranslationKey(selected.id, "newsletter_option_sms"),
+            catalogForSource("newsletter_option_sms"),
+            "option",
+            "form_fields",
+            "Newsletter · SMS",
+          );
+          push(
+            formScopedTranslationKey(selected.id, "newsletter_option_whatsapp"),
+            catalogForSource("newsletter_option_whatsapp"),
             "option",
             "form_fields",
             "Newsletter · WhatsApp",
@@ -471,26 +565,32 @@ export async function discoverShopTranslationContent(
     const heading =
       typeof selected.storefrontHeading === "string" && selected.storefrontHeading.trim()
         ? selected.storefrontHeading.trim()
-        : catalogText(headingKey);
+        : catalogForSource(headingKey);
     const description =
       typeof selected.storefrontDescription === "string" &&
       selected.storefrontDescription.trim()
         ? selected.storefrontDescription.trim()
-        : catalogText(descKey);
-    push(headingKey, heading, "message", "form_chrome", heading);
-    push(descKey, description, "message", "form_chrome", "Form description");
+        : catalogForSource(descKey);
+    push(formScopedTranslationKey(selected.id, headingKey), heading, "message", "form_chrome", heading);
+    push(
+      formScopedTranslationKey(selected.id, descKey),
+      description,
+      "message",
+      "form_chrome",
+      "Form description",
+    );
     const submit =
       typeof selected.storefrontSubmitButtonText === "string" &&
       selected.storefrontSubmitButtonText.trim()
         ? selected.storefrontSubmitButtonText.trim()
-        : catalogText("submit");
-    push("submit", submit, "message", "form_chrome", "Submit button");
+        : catalogForSource("submit");
+    push(formScopedTranslationKey(selected.id, "submit"), submit, "message", "form_chrome", "Submit button");
     for (const key of FORM_CHROME_ALWAYS) {
-      push(key, catalogText(key), "message", "form_chrome", catalogText(key));
+      push(key, catalogForSource(key), "message", "form_chrome", catalogForSource(key));
     }
     if (caps.multiStep) {
       for (const key of FORM_CHROME_MULTISTEP) {
-        push(key, catalogText(key), "message", "form_chrome", catalogText(key));
+        push(key, catalogForSource(key), "message", "form_chrome", catalogForSource(key));
       }
     }
   }
@@ -513,19 +613,23 @@ export async function discoverShopTranslationContent(
       return true;
     });
     if (features.passwordCollectionAllowed) {
-      push("password", catalogText("password"), "label", "auth", catalogText("password"));
+      push("password", catalogForSource("password"), "label", "auth", catalogForSource("password"));
       push(
         "enter_password",
-        catalogText("enter_password"),
+        catalogForSource("enter_password"),
         "placeholder",
         "auth",
-        catalogText("enter_password"),
+        catalogForSource("enter_password"),
       );
     }
   }
 
   if (features.showCheckoutApprovalPopup) {
     pushMessageKeys(CHECKOUT_POPUP_KEYS, "checkout_popup");
+  }
+
+  if (features.showPriceVisibility) {
+    pushMessageKeys(PRICE_VISIBILITY_KEYS, "price_visibility");
   }
 
   const sectionOrder: TranslationSectionId[] = [
@@ -535,6 +639,7 @@ export async function discoverShopTranslationContent(
     "approval",
     "auth",
     "checkout_popup",
+    "price_visibility",
   ];
   const sections = sectionOrder
     .map((id) => {

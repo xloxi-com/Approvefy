@@ -11,7 +11,9 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
   },
   "upload_source_maps": true,
   "vars": {
@@ -20,10 +22,23 @@
     "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
     // Isolated preview hostname only. Production Shopify URLs stay on Vercel.
     "SHOPIFY_APP_URL": "https://approvefy-preview.nirojannirojan68.workers.dev",
-    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+    "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,read_validations,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes,write_validations",
     "APPROVEFY_DISABLE_OUTBOUND_EMAIL": "1",
+    "APPROVEFY_RESEND_ENABLED": "0",
+    "RESEND_FROM_EMAIL": "notifications@approvefy.xloxi.com",
+    "RESEND_FROM_NAME": "Approvefy",
+    "RESEND_GLOBAL_DAILY_LIMIT": "100",
+    "RESEND_GLOBAL_MONTHLY_LIMIT": "3000",
+    "RESEND_SHOP_DAILY_LIMIT": "20",
+    "RESEND_SHOP_MONTHLY_LIMIT": "500",
     "APPROVEFY_PREVIEW_ALLOWED_SHOP": "test-kqnmlfaz.myshopify.com",
-    "APPROVEFY_DURABLE_RATE_LIMIT": "1"
+    "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+    "APPROVEFY_WORKER_NAME": "approvefy-preview",
+    "APPROVEFY_PREVIEW_BUILD": "1",
+    "APPROVEFY_PREVIEW_BUILD_TARGET": "preview",
+    "APPROVEFY_PREVIEW_TEST_BILLING": "1",
+    // Opt in for Hosted Preview with a preview-only APPROVEFY_REGISTRATION_PASSWORD_KEY.
+    "APPROVEFY_LEGACY_PASSWORD_WORKFLOW": "0"
   },
   // Required Worker secrets are listed in docs/cloudflare-isolated-preview-plan.md
   // and `.dev.vars.example`. Do not commit secret values.
@@ -36,5 +51,58 @@
       // Local wrangler only. Isolated staging Postgres, never production.
       "localConnectionString": "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging"
     }
-  ]
+  ],
+  // Production Worker is prepared here and must not be deployed until the owner
+  // approves the release gate. Build with CLOUDFLARE_ENV=production.
+  "env": {
+    "production": {
+      "name": "approvefy-production",
+      // Production serves only on its workers.dev origin. No routes or custom
+      // domains; Vercel production URLs stay live until the Shopify cutover.
+      "workers_dev": true,
+      "preview_urls": false,
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "head_sampling_rate": 1 },
+        "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+      },
+      "placement": {
+        "region": "aws:ap-southeast-1"
+      },
+      "vars": {
+        "APPROVEFY_RUNTIME": "cloudflare",
+        "NODE_ENV": "production",
+        "SUPABASE_UPLOAD_BUCKET": "b2b-uploads",
+        // Must be exactly this Worker's workers.dev origin. Do not reuse the preview hostname.
+        "SHOPIFY_APP_URL": "https://approvefy-production.nirojannirojan68.workers.dev",
+        // Required scopes only. Optional scopes (write_validations,
+        // write_online_store_navigation) live in shopify.app.toml optional_scopes.
+        "SCOPES": "read_companies,read_customers,read_locales,read_markets,read_online_store_pages,read_themes,unauthenticated_write_customers,write_app_proxy,write_companies,write_customers,write_online_store_pages,write_products,write_themes",
+        "APPROVEFY_DURABLE_RATE_LIMIT": "1",
+        "APPROVEFY_RESEND_ENABLED": "0",
+        "RESEND_FROM_EMAIL": "notifications@approvefy.xloxi.com",
+        "RESEND_FROM_NAME": "Approvefy",
+        "RESEND_GLOBAL_DAILY_LIMIT": "100",
+        "RESEND_GLOBAL_MONTHLY_LIMIT": "3000",
+        "RESEND_SHOP_DAILY_LIMIT": "20",
+        "RESEND_SHOP_MONTHLY_LIMIT": "500",
+        "APPROVEFY_WORKER_NAME": "approvefy-production",
+        "APPROVEFY_PREVIEW_BUILD": "0",
+        "APPROVEFY_PREVIEW_BUILD_TARGET": "production",
+        // Classic password collection for every eligible store. Stays off unless the
+        // APPROVEFY_REGISTRATION_PASSWORD_KEY Worker secret is also set.
+        "APPROVEFY_LEGACY_PASSWORD_WORKFLOW": "1"
+      },
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE",
+          // approvefy-production-db: production Supabase direct Postgres origin on port
+          // 5432, not the pooler. Never reuse preview or other apps.
+          // Created with --caching-disabled --sslmode require. Query caching must stay off
+          // so sessions, billing, and post-write reads remain fresh.
+          "id": "34c1e8a0cceb4244bac22898f8407995"
+        }
+      ]
+    }
+  }
 }

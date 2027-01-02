@@ -17,6 +17,7 @@ export const BUILTIN_TRANSLATION_FIELD_TYPES = new Set([
   "company_id",
   "tax_id",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",
@@ -34,16 +35,29 @@ export type CustomFieldTranslationEntry = {
 };
 
 function normalizeFieldType(raw: unknown): string {
-  return String(raw ?? "")
+  const key = String(raw ?? "")
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, "_");
+    .replace(/[\s-]+/g, "_");
+  if (key === "address_2" || key === "address_line_2" || key === "address_line2") return "address2";
+  if (key === "state_province" || key === "province") return "state";
+  if (key === "zip" || key === "postal_code" || key === "postcode") return "zip_code";
+  return key;
 }
 
 export function isCustomTranslatableFieldType(type: unknown): boolean {
   const t = normalizeFieldType(type);
   if (!t || t === "heading") return false;
   return !BUILTIN_TRANSLATION_FIELD_TYPES.has(t);
+}
+
+/** Headings are display content with a stable custom_field_* key, not submit fields. */
+export function isHeadingTranslationFieldType(type: unknown): boolean {
+  return normalizeFieldType(type) === "heading";
+}
+
+export function fieldNeedsPersistedTranslationKey(type: unknown): boolean {
+  return isCustomTranslatableFieldType(type) || isHeadingTranslationFieldType(type);
 }
 
 export function newCustomFieldTranslationKey(): string {
@@ -127,6 +141,7 @@ export function planCustomFieldIdentityRepairs<T extends IdentityFieldShape>(
   const formId = String(opts?.formId ?? "").trim();
   const issues: CustomFieldIdentityIssue[] = [];
   const seen = new Set<string>();
+  let seenPrimaryCountry = false;
   let changed = false;
 
   const nextFields = fields.map((field, index) => {
@@ -142,7 +157,16 @@ export function planCustomFieldIdentityRepairs<T extends IdentityFieldShape>(
       return field;
     }
 
-    if (!isCustomTranslatableFieldType(field.type)) {
+    const isSecondaryCountry = type === "country" && seenPrimaryCountry;
+    if (type === "country" && !seenPrimaryCountry) {
+      seenPrimaryCountry = true;
+    }
+
+    if (
+      !isCustomTranslatableFieldType(field.type) &&
+      !isHeadingTranslationFieldType(field.type) &&
+      !isSecondaryCountry
+    ) {
       if (field.translationKey != null) {
         const cleaned = { ...field } as T & { translationKey?: string };
         delete cleaned.translationKey;
@@ -358,7 +382,7 @@ export function ctiNestedFieldTranslationKey(field: {
 export function ensureFieldTranslationKey<
   T extends { type?: unknown; translationKey?: unknown; sortKey?: unknown; id?: unknown },
 >(field: T, opts?: { formId?: string; index?: number }): T & { translationKey?: string } {
-  if (!isCustomTranslatableFieldType(field.type)) {
+  if (!fieldNeedsPersistedTranslationKey(field.type)) {
     const next = { ...field } as T & { translationKey?: string };
     delete next.translationKey;
     return next;
@@ -399,8 +423,11 @@ export function getCustomFieldSubmitName(
   field: { type?: unknown; label?: unknown; translationKey?: unknown },
   index: number,
 ): string | null {
-  if (!isCustomTranslatableFieldType(field.type)) return null;
   const tk = typeof field.translationKey === "string" ? field.translationKey.trim() : "";
+  if (normalizeFieldType(field.type) === "country") {
+    return tk && isCustomFieldTranslationKey(tk) ? tk : null;
+  }
+  if (!isCustomTranslatableFieldType(field.type)) return null;
   if (tk && isCustomFieldTranslationKey(tk)) return tk;
   const label = String(field.label ?? "").trim() || "field";
   const slug = label.toLowerCase().replace(/\s+/g, "_");
@@ -427,7 +454,10 @@ export function duplicateCustomFormField<
   };
   delete base.isDefault;
   base.sortKey = newSortKey();
-  if (isCustomTranslatableFieldType(base.type)) {
+  if (
+    fieldNeedsPersistedTranslationKey(base.type) ||
+    normalizeFieldType(base.type) === "country"
+  ) {
     base.translationKey = newCustomFieldTranslationKey();
   } else {
     delete base.translationKey;
@@ -488,7 +518,12 @@ export function collectCustomFieldTranslationEntries(
   for (const f of uniqued) {
     const type = normalizeFieldType(f.type);
 
-    if (isCustomTranslatableFieldType(f.type)) {
+    if (
+      isCustomTranslatableFieldType(f.type) ||
+      (type === "country" &&
+        typeof f.translationKey === "string" &&
+        isCustomFieldTranslationKey(f.translationKey))
+    ) {
       const key = typeof f.translationKey === "string" ? f.translationKey.trim() : "";
       const label =
         typeof f.label === "string" && f.label.trim() ? f.label.trim() : "Custom field";

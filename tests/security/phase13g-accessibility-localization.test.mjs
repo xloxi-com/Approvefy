@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -104,8 +105,8 @@ test("4. Merchant field label overrides are preserved over catalog defaults", as
   });
   // Merchant override wins.
   assert.equal(pack.email, "Courriel professionnel");
-  // Identical-to-EN merchant value is ignored so catalog locale string remains.
-  assert.equal(pack.company, "Nom de l'entreprise");
+  // Explicit merchant values win even when they match the English source copy.
+  assert.equal(pack.company, "Company Name");
 });
 
 test("5. Form Builder chrome packs complete for all core locales", async () => {
@@ -139,9 +140,9 @@ test("7. Liquid unique IDs use block_id when present", () => {
   assert.match(form, /custom-registration-form-' \| append: block_id_safe/);
   assert.match(form, /data-approvefy-registration-root/);
   assert.match(form, /data-approvefy-form-message/);
-  const fields = read("extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid");
+  const fields = readFormFieldsLiquid(REPO_ROOT);
   assert.match(fields, /field_id_prefix/);
-  assert.match(fields, /id="\{\{ field_id_prefix \}\}-\{\{ forloop\.index0 \}\}"/);
+  assert.match(fields, /id="\{\{ field_id_prefix \}\}-\{\{ field_index \}\}"/);
 });
 
 test("8. Storefront JS prefers scoped form lookup and gates analytics session attribution", () => {

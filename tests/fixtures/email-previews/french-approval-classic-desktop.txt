@@ -1,0 +1,16 @@
+Northwind
+
+Approuvé
+
+Compte approuvé
+
+Bonjour Alex,
+
+Votre compte client chez Northwind a été approuvé. Connectez-vous ci-dessous pour commencer.
+
+L'équipe Northwind
+
+Se connecter: https://example.com/account/activate
+
+© 2026 Northwind
+Powered by Approvefy

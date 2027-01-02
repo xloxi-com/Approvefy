@@ -78,12 +78,7 @@ test("7. selectKeysForAutoTranslate preserves manual edits", async () => {
       const src = String(opts.sourceStrings[key] || "").trim();
       if (!src) continue;
       const current = String(targetBlock[key] || "").trim();
-      const isCustom = key.startsWith("custom_field_");
-      if (!current || (isCustom && current === src && targetLang !== sourceLang)) {
-        missing[key] = src;
-        continue;
-      }
-      if (targetLang !== sourceLang && current === src) missing[key] = src;
+      if (!current) missing[key] = src;
     }
     return missing;
   }
@@ -103,8 +98,11 @@ test("7. selectKeysForAutoTranslate preserves manual edits", async () => {
     },
   });
   assert.equal(missing.first_name, undefined);
-  assert.equal(missing.custom_field_abc, "Company Name");
+  assert.equal(missing.custom_field_abc, undefined);
   assert.equal(missing.email, "Email");
+  const autoSrc = read("app/lib/translation-auto.server.ts");
+  assert.match(autoSrc, /if \(current\) continue;/);
+  assert.doesNotMatch(autoSrc, /current === src/);
 });
 
 test("8. Env example documents DeepL without legacy providers", () => {

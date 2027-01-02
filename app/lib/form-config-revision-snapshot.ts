@@ -78,6 +78,15 @@ const FIELD_ALLOW_KEYS = new Set([
   "dateFormat",
   "textFormat",
   "companyTaxInformation",
+  "phoneCountryCode",
+  "showAllCountries",
+  "addressAutocomplete",
+  "maxFileCount",
+  "minRequired",
+  "headingLevel",
+  "newsletterChannels",
+  "newsletterChannelOrder",
+  "placeholderEmpty",
 ]);
 
 function stableStringify(value: unknown): string {

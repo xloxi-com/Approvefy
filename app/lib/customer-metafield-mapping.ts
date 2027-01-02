@@ -79,6 +79,7 @@ export const METAFIELD_ELIGIBLE_FIELD_TYPES = new Set([
   "tax_id",
   "company",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",
@@ -123,6 +124,8 @@ const RESERVED_KEYS = new Set([
   "checkout_validation_config",
   "approval_status",
   "approval_grants",
+  "price_visibility",
+  "price_access",
 ]);
 
 const DEFINITION_ID_RE = /^gid:\/\/shopify\/MetafieldDefinition\/\d+$/;
@@ -162,6 +165,7 @@ export function isFieldTypeCompatibleWithMetafieldType(
     "tax_id",
     "company",
     "address",
+    "address2",
     "city",
     "state",
     "zip_code",

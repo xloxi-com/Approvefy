@@ -5,9 +5,14 @@ import {
     useCallback,
     memo,
     useRef,
+    lazy,
+    Suspense,
     type FormEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_MEDIUM, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { getSettingsAppNavUiStrings } from "../lib/settings-app-nav-ui-i18n";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import type { Prisma } from "@prisma/client";
 import { useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useBlocker, useRevalidator, redirect } from "react-router";
@@ -26,11 +31,12 @@ import {
     groupFieldOptionsByCategory,
     type FormFieldCategoryId,
 } from "../lib/form-builder-field-categories";
+import { COUNTRY_DIAL_BY_CODE, COUNTRY_ENTRIES, COUNTRY_NAME_BY_CODE } from "../lib/country-code";
 import { isProtectedCustomerDataFieldType } from "../lib/protected-customer-data-fields";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
-import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { inspectShopB2bCapabilities } from "../lib/shopify-b2b-capabilities.server";
 import {
     duplicateCustomFormField,
@@ -39,9 +45,12 @@ import {
     isCustomTranslatableFieldType,
 } from "../lib/custom-field-translations";
 import {
+    addFormOption,
     normalizeFormOptions,
     optionsToPlainLabels,
-    syncOptionsFromText,
+    readEditableFormOptions,
+    removeOptionById,
+    updateOptionText,
 } from "../lib/translation-option-identity";
 import {
     buildBuiltinFieldLabelsMap,
@@ -55,7 +64,9 @@ import { invalidateFormFieldsCache } from "../lib/form-config-labels.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
 import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
 import { TEXT_FORMAT_OPTIONS, normalizeTextFormat, getTextFormatHelp } from "../lib/text-format";
-import { FormAppearancePanel } from "../components/FormAppearancePanel";
+const FormAppearancePanel = lazy(() =>
+    import("../components/FormAppearancePanel").then((mod) => ({ default: mod.FormAppearancePanel })),
+);
 import { SettingsCollapsibleSection } from "../components/SettingsCollapsibleSection";
 import { SettingsSectionCard } from "../components/SettingsSectionCard";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
@@ -129,7 +140,18 @@ import { ConditionalLogicEditor } from "../components/ConditionalLogicEditor";
 import { CountryRequirementsEditor } from "../components/CountryRequirementsEditor";
 import { CustomerMetafieldMappingEditor } from "../components/CustomerMetafieldMappingEditor";
 import { FieldValidationEditor } from "../components/FieldValidationEditor";
-import { COUNTRY_ENTRIES } from "../lib/country-code";
+import { FieldSettingsAccordion, FieldSettingsInfo } from "../components/FieldSettingsAccordion";
+import {
+    canShowConditionalSection,
+    canShowMappingSection,
+    canUseCountryRequirements,
+    fieldConditionalSummary,
+    fieldHasDisplayConfiguration,
+    fieldMappingSummary,
+    fieldValidationRuleCount,
+    findFirstFieldEditorIssue,
+    type FieldEditorSectionId,
+} from "../lib/form-builder-field-editor";
 import {
     applyCountryRequirementsToFields,
     getCountryRequirementPreset,
@@ -153,7 +175,6 @@ import {
     describeConditionalIssues,
     evaluateAllVisibility,
     normalizeFieldTypeKey,
-    PROTECTED_CONDITIONAL_TARGET_TYPES,
     resolveFieldKey,
     sanitizeConditionalLogic,
     validateConditionalGraph,
@@ -277,7 +298,7 @@ function getNativeShopifyDestinationDescription(
         case "phone":
             return "Shopify Customer → phone when valid (invalid values retained securely; not force-written).";
         case "password":
-            return "Classic Customer Accounts only. Never stored in Approvefy. New Customer Accounts use Shopify OTP.";
+            return null;
         case "company":
             return formType === "company"
                 ? "Shopify Company → name (B2B) and customer address company."
@@ -292,14 +313,16 @@ function getNativeShopifyDestinationDescription(
                 : "Stored for notes / customer metafield mapping.";
         case "address":
             return "Shopify customer address → address1 (B2B location address when company form).";
+        case "address2":
+            return "Shopify customer address → address2 (B2B location address when company form).";
         case "city":
             return "Shopify customer address → city.";
         case "state":
-            return "Shopify customer address → provinceCode (short codes only).";
+            return "Shopify customer address → provinceCode (normalized ISO region codes).";
         case "zip_code":
             return "Shopify customer address → zip.";
         case "country":
-            return "Shopify customer address → countryCode.";
+            return "Shopify customer address → countryCode (or custom data for additional country fields).";
         case "company_tax_information":
             return "B2B: location tax registration, address, optional company metafields (CTI). Never auto tax-exempt.";
         case "newsletter":
@@ -322,14 +345,14 @@ const SINGLE_INSTANCE_FIELD_TYPES = new Set([
     "tax_id",
     "company_tax_information",
     "address",
+    "address2",
     "city",
     "state",
     "zip_code",
-    "country",
     "newsletter",
 ]);
-const ADDRESS_BUNDLE_TYPES = ["address", "city", "state", "zip_code", "country"] as const;
-const ADDRESS_BUNDLE_CHILD_TYPES = new Set(["city", "state", "zip_code", "country"]);
+const ADDRESS_BUNDLE_TYPES = ["address", "address2", "city", "state", "zip_code", "country"] as const;
+const ADDRESS_BUNDLE_CHILD_TYPES = new Set<string>();
 const DEFAULT_REQUIRED_FIELD_TYPES = new Set(["email", "city", "state", "zip_code", "country"]);
 const LOCKED_REQUIRED_FIELD_TYPES = new Set(["email"]);
 /** Storefront visibility: false only when explicitly disabled (handles string booleans from legacy JSON). */
@@ -352,7 +375,8 @@ function normalizeFieldType(value: unknown): string {
     if (raw === "company_id") return "company_id";
     if (raw === "tax_id") return "tax_id";
     if (raw === "company_tax_information") return "company_tax_information";
-    if (raw === "address") return "address";
+    if (["address", "address1", "address_1", "address_line_1", "address_line1", "address line 1"].includes(raw)) return "address";
+    if (["address2", "address_2", "address_line_2", "address_line2", "address line 2"].includes(raw)) return "address2";
     if (raw === "city") return "city";
     if (["state", "state_province", "province", "state / province"].includes(raw)) return "state";
     if (["zip_code", "zip", "postal_code", "postcode", "zip / postal code"].includes(raw)) return "zip_code";
@@ -538,6 +562,8 @@ interface FormField {
     phoneCountryCode?: string;
     /** Country field only: when true, list every country; when false/omitted, limit to Shopify Markets. */
     showAllCountries?: boolean;
+    /** Address field only. Off unless the merchant enables Géoplateforme/BAN suggestions. */
+    addressAutocomplete?: boolean;
     /** Plain strings (legacy) or `{ id, text|label }` for stable translation keys. */
     options?: Array<string | { id?: string; text?: string; label?: string; value?: string }>;
     headingLevel?: "h2" | "h3" | "h4";
@@ -810,8 +836,11 @@ const SortableFieldRow = memo(function SortableFieldRow({
     hasExistingAddressOnForm,
     taxCountryOptions,
     formType = "wholesale",
-    collectRegistrationPassword = true,
+    customerAccountsVersion = "unknown",
+    collectRegistrationPassword = false,
     b2bCompaniesAccessible = false,
+    revealSection = null,
+    revealToken = 0,
 }: {
     field: FormField;
     index: number;
@@ -831,8 +860,11 @@ const SortableFieldRow = memo(function SortableFieldRow({
     hasExistingAddressOnForm?: boolean;
     taxCountryOptions?: { label: string; value: string }[];
     formType?: string;
+    customerAccountsVersion?: string;
     collectRegistrationPassword?: boolean;
     b2bCompaniesAccessible?: boolean;
+    revealSection?: FieldEditorSectionId | null;
+    revealToken?: number;
 }) {
     const adminUiLanguage = useAdminUiLanguage();
     const fbUi = useMemo(
@@ -843,7 +875,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
         () => getDateFormatOptions(adminUiLanguage),
         [adminUiLanguage],
     );
-    const [advancedOpen, setAdvancedOpen] = useState(false);
+    const [openAdvancedSection, setOpenAdvancedSection] = useState<FieldEditorSectionId | null>(null);
     const labelInputRef = useRef<HTMLElement | null>(null);
     const {
         attributes,
@@ -866,7 +898,9 @@ const SortableFieldRow = memo(function SortableFieldRow({
         !SINGLE_INSTANCE_FIELD_TYPES.has(normalizedFieldType) &&
         normalizedFieldType !== "heading" &&
         !isCompanyTaxInformationType(normalizedFieldType);
-    const canToggleStorefrontVisibility = true;
+    const isInactivePasswordField =
+        normalizedFieldType === "password" && collectRegistrationPassword !== true;
+    const canToggleStorefrontVisibility = !isInactivePasswordField;
     const actionsMenuId = `field-actions-${fieldId}`;
     const supportsPlaceholder =
         !isCompanyTaxInformationType(normalizedFieldType) &&
@@ -877,7 +911,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
 
     useEffect(() => {
         if (!isExpanded) {
-            setAdvancedOpen(false);
+            setOpenAdvancedSection(null);
             return;
         }
         const t = window.setTimeout(() => {
@@ -887,6 +921,11 @@ const SortableFieldRow = memo(function SortableFieldRow({
         return () => window.clearTimeout(t);
     }, [isExpanded]);
 
+    useEffect(() => {
+        if (!isExpanded || !revealSection) return;
+        setOpenAdvancedSection(revealSection);
+    }, [isExpanded, revealSection, revealToken]);
+
     const style = {
         transform: CSS.Transform.toString(transform),
         transition,
@@ -894,7 +933,7 @@ const SortableFieldRow = memo(function SortableFieldRow({
     };
     const iconType: FieldIconType =
         (FIELD_ICON_TYPES as Record<string, FieldIconType>)[field.type] ?? "text";
-    const isShownOnStorefront = field.enabled !== false;
+    const isShownOnStorefront = !isInactivePasswordField && field.enabled !== false;
     const fullLabel = String(field.label || fbUi.newField);
 
     return (
@@ -923,12 +962,12 @@ const SortableFieldRow = memo(function SortableFieldRow({
                         onClick={() => onToggleExpand(fieldId)}
                         padding="small-200"
                         borderRadius="small"
-                        accessibilityLabel={`${fullLabel}${field.required ? `, ${fbUi.required}` : ""}`}
+                        accessibilityLabel={`${fullLabel}${field.required && !isInactivePasswordField ? `, ${fbUi.required}` : ""}`}
                     >
                         <s-stack direction="inline" gap="small-200" alignItems="center">
                             <s-icon type={iconType} color="subdued" />
                             <s-text type="strong">{fullLabel}</s-text>
-                            {field.required && (
+                            {field.required && !isInactivePasswordField && (
                                 <s-text tone="critical" type="strong">
                                     *
                                 </s-text>
@@ -937,9 +976,11 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 isProtectedCustomerDataFieldType(normalizedFieldType)) && (
                                 <s-badge tone="info">{fbUi.protectedField}</s-badge>
                             )}
-                            {!isShownOnStorefront && (
+                            {isInactivePasswordField ? (
+                                <s-badge tone="neutral">Inactive</s-badge>
+                            ) : !isShownOnStorefront ? (
                                 <s-badge tone="neutral">Hidden</s-badge>
-                            )}
+                            ) : null}
                             {isCompanyTaxInformationType(normalizedFieldType) && (
                                 <s-badge tone="neutral">
                                     {(field.companyTaxInformation?.countries?.length ?? 0) > 0
@@ -1034,8 +1075,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
             </s-box>
 
             {isExpanded && (
-                <s-box padding="base" background="subdued">
-                    <s-stack gap="base">
+                <s-box padding="small" background="subdued">
+                    <s-stack gap="small">
                         {/* Common settings first (progressive disclosure) */}
                         <s-text-field
                             ref={labelInputRef as never}
@@ -1053,40 +1094,53 @@ const SortableFieldRow = memo(function SortableFieldRow({
                                 placeholder="Placeholder text for input"
                             />
                         )}
-                        <s-stack direction="inline" gap="base" alignItems="center">
-                            {!isCompanyTaxInformationType(normalizedFieldType) && (
+                        {!isInactivePasswordField && (
+                            <s-grid
+                                gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))"
+                                gap="small-200"
+                                alignItems="center"
+                            >
+                                {!isCompanyTaxInformationType(normalizedFieldType) && (
+                                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                                        <s-checkbox
+                                            label={fbUi.required}
+                                            checked={field.required}
+                                            onChange={(e) =>
+                                                onUpdate(index, "required", readCheckboxChecked(e))
+                                            }
+                                            disabled={
+                                                (field.type || "").toLowerCase() === "heading" ||
+                                                isRequiredLocked
+                                            }
+                                        />
+                                        {isRequiredLocked ? (
+                                            <FieldSettingsInfo
+                                                id={`required-lock-${fieldId}`}
+                                                label={fbUi.moreInformation}
+                                            >
+                                                <s-paragraph>
+                                                    Email is required for customer creation.
+                                                </s-paragraph>
+                                            </FieldSettingsInfo>
+                                        ) : null}
+                                    </s-stack>
+                                )}
                                 <s-checkbox
-                                    label={fbUi.required}
-                                    checked={field.required}
+                                    label={fbUi.showField}
+                                    checked={isShownOnStorefront}
                                     onChange={(e) =>
-                                        onUpdate(index, "required", readCheckboxChecked(e))
-                                    }
-                                    disabled={
-                                        (field.type || "").toLowerCase() === "heading" ||
-                                        isRequiredLocked
-                                    }
-                                    details={
-                                        isRequiredLocked
-                                            ? "Email is required for customer creation."
-                                            : undefined
+                                        onUpdate(index, "enabled", readCheckboxChecked(e))
                                     }
                                 />
-                            )}
-                            <s-checkbox
-                                label={fbUi.showField}
-                                checked={isShownOnStorefront}
-                                onChange={(e) =>
-                                    onUpdate(index, "enabled", readCheckboxChecked(e))
-                                }
-                            />
-                        </s-stack>
+                            </s-grid>
+                        )}
 
-                        {normalizedFieldType === "password" && (
-                            <s-banner tone={collectRegistrationPassword ? "warning" : "critical"}>
+                        {isInactivePasswordField && (
+                            <s-banner tone="info">
                                 <s-paragraph>
-                                    {collectRegistrationPassword
-                                        ? "Classic Customer Accounts only. Passwords are never stored in Approvefy — Shopify handles account activation."
-                                        : "New Customer Accounts (or unknown/disabled): Password is disabled. Shopify OTP authentication is used. This legacy field is kept in the form config for compatibility but is excluded from storefront rendering and submission."}
+                                    {customerAccountsVersion === "classic"
+                                        ? "Customers will set their password after approval."
+                                        : "New Customer Accounts stay passwordless."}
                                 </s-paragraph>
                             </s-banner>
                         )}
@@ -1098,9 +1152,17 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             );
                             if (!nativeDest) return null;
                             return (
-                                <s-paragraph tone="neutral">
-                                    {nativeDest}
-                                </s-paragraph>
+                                <s-stack direction="inline" gap="small-200" alignItems="center">
+                                    <s-text color="subdued">{fbUi.nativeShopifyMapping}</s-text>
+                                    <s-text>{nativeDest}</s-text>
+                                    <FieldSettingsInfo
+                                        id={`native-map-${fieldId}`}
+                                        label={fbUi.moreInformation}
+                                    >
+                                        <s-paragraph>{nativeDest}</s-paragraph>
+                                        <s-paragraph>{fbUi.mappingIndependenceNote}</s-paragraph>
+                                    </FieldSettingsInfo>
+                                </s-stack>
                             );
                         })()}
 
@@ -1116,409 +1178,801 @@ const SortableFieldRow = memo(function SortableFieldRow({
                             />
                         )}
 
-                        <s-button
-                            type="button"
-                            variant="tertiary"
-                            icon={advancedOpen ? "chevron-up" : "chevron-down"}
-                            onClick={() => setAdvancedOpen((v) => !v)}
-                            accessibilityLabel={fbUi.advancedSettings}
-                        >
-                            {fbUi.advancedSettings}
-                        </s-button>
+                        {(() => {
+                            const nativeDest = getNativeShopifyDestinationDescription(
+                                normalizedFieldType,
+                                formType,
+                            );
+                            const showDisplay =
+                                !isCompanyTaxInformationType(normalizedFieldType) ||
+                                showStepField !== false;
+                            const showConditional = canShowConditionalSection(normalizedFieldType);
+                            const showValidation = canHaveAdvancedValidation(normalizedFieldType);
+                            const showMapping = canShowMappingSection(
+                                normalizedFieldType,
+                                nativeDest,
+                            );
+                            const countryUse = canUseCountryRequirements(normalizedFieldType);
+                            const displayConfigured = fieldHasDisplayConfiguration(field, {
+                                defaultCountry: shopCountryCode,
+                            });
+                            const conditionalSummary = fieldConditionalSummary(field);
+                            const validationCount = fieldValidationRuleCount(field);
+                            const mappingSummary = fieldMappingSummary(field);
+                            const saveIssue = findFirstFieldEditorIssue(allFields);
+                            const fieldHasSaveIssue =
+                                saveIssue?.sortKey === fieldId ? saveIssue.section : null;
 
-                        {advancedOpen && (
-                            <s-stack gap="base">
-                                {!isCompanyTaxInformationType(normalizedFieldType) && (
-                                    <s-text-field
-                                        label={fbUi.helpText}
-                                        value={field.helpText ?? ""}
-                                        onInput={(e) => onUpdate(index, "helpText", readFieldValue(e))}
-                                        autocomplete="off"
-                                        placeholder="Optional helper or description"
-                                    />
-                                )}
+                            const displaySummary = displayConfigured
+                                ? [
+                                      field.helpText?.trim() ? fbUi.helpText : null,
+                                      field.width && field.width !== "100"
+                                          ? `${fbUi.fieldWidth} ${field.width}%`
+                                          : null,
+                                      (field.step ?? 1) > 1 ? `${fbUi.step} ${field.step}` : null,
+                                  ]
+                                      .filter(Boolean)
+                                      .join(" · ") || fbUi.summaryConfigured
+                                : fbUi.notConfigured;
+                            const conditionalSummaryText = [
+                                conditionalSummary.countryCount > 0
+                                    ? formatFormBuilderCount(
+                                          fbUi.summaryCountriesCount,
+                                          conditionalSummary.countryCount,
+                                      )
+                                    : null,
+                                conditionalSummary.hasConditions ? fbUi.summaryConditions : null,
+                            ]
+                                .filter(Boolean)
+                                .join(" · ") || fbUi.notConfigured;
+                            const validationSummary =
+                                validationCount > 0
+                                    ? formatFormBuilderCount(fbUi.summaryRulesCount, validationCount)
+                                    : fbUi.notConfigured;
+                            const mappingSummaryText = mappingSummary.mapped
+                                ? `${fbUi.summaryMapped}${mappingSummary.destination ? ` · ${mappingSummary.destination}` : ""}`
+                                : nativeDest
+                                  ? fbUi.nativeShopifyMapping
+                                  : fbUi.summaryApprovefyOnly;
 
-                                {field.type === "heading" ? (
-                                    <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
-                                        <s-select
-                                            label={fbUi.fieldWidth}
-                                            value={field.width ?? "100"}
-                                            onChange={(e) =>
-                                                onUpdate(
-                                                    index,
-                                                    "width",
-                                                    readFieldValue(e) as "30" | "50" | "100",
-                                                )
-                                            }
-                                        >
-                                            <s-option value="100">100%</s-option>
-                                            <s-option value="50">50%</s-option>
-                                            <s-option value="30">33%</s-option>
-                                        </s-select>
-                                        <s-select
-                                            label={fbUi.headingLevel}
-                                            value={field.headingLevel ?? "h3"}
-                                            onChange={(e) =>
-                                                onUpdate(
-                                                    index,
-                                                    "headingLevel",
-                                                    readFieldValue(e) as "h2" | "h3" | "h4",
-                                                )
-                                            }
-                                        >
-                                            <s-option value="h2">Heading 2</s-option>
-                                            <s-option value="h3">Heading 3</s-option>
-                                            <s-option value="h4">Heading 4</s-option>
-                                        </s-select>
-                                    </s-grid>
-                                ) : (
-                                    !isCompanyTaxInformationType(normalizedFieldType) && (
-                                        <s-select
-                                            label={fbUi.fieldWidth}
-                                            value={field.width ?? "100"}
-                                            onChange={(e) =>
-                                                onUpdate(
-                                                    index,
-                                                    "width",
-                                                    readFieldValue(e) as "30" | "50" | "100",
-                                                )
-                                            }
-                                        >
-                                            <s-option value="100">100%</s-option>
-                                            <s-option value="50">50%</s-option>
-                                            <s-option value="30">33%</s-option>
-                                        </s-select>
-                                    )
-                                )}
+                            const items = [
+                                showDisplay
+                                    ? {
+                                          id: "display",
+                                          heading: fbUi.displaySettings,
+                                          summary: displaySummary,
+                                          error: fieldHasSaveIssue === "display",
+                                          children: (
+                                              <s-stack gap="small">
+                                                  {!isCompanyTaxInformationType(
+                                                      normalizedFieldType,
+                                                  ) && (
+                                                      <s-text-field
+                                                          label={fbUi.helpText}
+                                                          value={field.helpText ?? ""}
+                                                          onInput={(e) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "helpText",
+                                                                  readFieldValue(e),
+                                                              )
+                                                          }
+                                                          autocomplete="off"
+                                                          placeholder="Optional helper or description"
+                                                      />
+                                                  )}
 
-                                {["dropdown", "checkbox", "radio"].includes((field.type || "").toLowerCase()) && (
-                                    <s-text-area
-                                        label={fbUi.optionsOnePerLine}
-                                        value={optionsToPlainLabels(field.options).join("\n")}
-                                        onInput={(e) =>
-                                            onUpdate(
-                                                index,
-                                                "options",
-                                                syncOptionsFromText(
-                                                    field.options,
-                                                    readFieldValue(e),
-                                                    parseOptionsFromText,
-                                                ).map((o) => ({ id: o.id, label: o.text })),
+                                                  {field.type === "heading" ? (
+                                                      <s-grid
+                                                          gridTemplateColumns="repeat(auto-fit, minmax(160px, 1fr))"
+                                                          gap="small"
+                                                      >
+                                                          <s-select
+                                                              label={fbUi.fieldWidth}
+                                                              value={field.width ?? "100"}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "width",
+                                                                      readFieldValue(e) as
+                                                                          | "30"
+                                                                          | "50"
+                                                                          | "100",
+                                                                  )
+                                                              }
+                                                          >
+                                                              <s-option value="100">100%</s-option>
+                                                              <s-option value="50">50%</s-option>
+                                                              <s-option value="30">33%</s-option>
+                                                          </s-select>
+                                                          <s-select
+                                                              label={fbUi.headingLevel}
+                                                              value={field.headingLevel ?? "h3"}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "headingLevel",
+                                                                      readFieldValue(e) as
+                                                                          | "h2"
+                                                                          | "h3"
+                                                                          | "h4",
+                                                                  )
+                                                              }
+                                                          >
+                                                              <s-option value="h2">Heading 2</s-option>
+                                                              <s-option value="h3">Heading 3</s-option>
+                                                              <s-option value="h4">Heading 4</s-option>
+                                                          </s-select>
+                                                      </s-grid>
+                                                  ) : (
+                                                      !isCompanyTaxInformationType(
+                                                          normalizedFieldType,
+                                                      ) && (
+                                                          <s-select
+                                                              label={fbUi.fieldWidth}
+                                                              value={field.width ?? "100"}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "width",
+                                                                      readFieldValue(e) as
+                                                                          | "30"
+                                                                          | "50"
+                                                                          | "100",
+                                                                  )
+                                                              }
+                                                          >
+                                                              <s-option value="100">100%</s-option>
+                                                              <s-option value="50">50%</s-option>
+                                                              <s-option value="30">33%</s-option>
+                                                          </s-select>
+                                                      )
+                                                  )}
+
+                                                  {["dropdown", "checkbox", "radio"].includes(
+                                                      (field.type || "").toLowerCase(),
+                                                  ) && (
+                                                      <s-stack gap="small-200">
+                                                          <s-text type="strong">{fbUi.optionsOnePerLine}</s-text>
+                                                          {readEditableFormOptions(field.options).map((option) => (
+                                                              <s-stack
+                                                                  key={option.id}
+                                                                  direction="inline"
+                                                                  gap="small-200"
+                                                                  alignItems="end"
+                                                              >
+                                                                  <s-text-field
+                                                                      label={fbUi.label}
+                                                                      value={option.text}
+                                                                      onInput={(e) =>
+                                                                          onUpdate(
+                                                                              index,
+                                                                              "options",
+                                                                              updateOptionText(
+                                                                                  field.options,
+                                                                                  option.id,
+                                                                                  String(readFieldValue(e) ?? ""),
+                                                                              ).map((o) => ({
+                                                                                  id: o.id,
+                                                                                  label: o.text,
+                                                                              })),
+                                                                          )
+                                                                      }
+                                                                      autocomplete="off"
+                                                                  />
+                                                                  <s-button
+                                                                      variant="tertiary"
+                                                                      onClick={() =>
+                                                                          onUpdate(
+                                                                              index,
+                                                                              "options",
+                                                                              removeOptionById(
+                                                                                  field.options,
+                                                                                  option.id,
+                                                                              ).map((o) => ({
+                                                                                  id: o.id,
+                                                                                  label: o.text,
+                                                                              })),
+                                                                          )
+                                                                      }
+                                                                  >
+                                                                      {fbUi.removeField}
+                                                                  </s-button>
+                                                              </s-stack>
+                                                          ))}
+                                                          <s-button
+                                                              variant="secondary"
+                                                              onClick={() =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "options",
+                                                                      addFormOption(field.options, "").map((o) => ({
+                                                                          id: o.id,
+                                                                          label: o.text,
+                                                                      })),
+                                                                  )
+                                                              }
+                                                          >
+                                                              {fbUi.addOption}
+                                                          </s-button>
+                                                      </s-stack>
+                                                  )}
+
+                                                  {normalizedFieldType === "newsletter" && (
+                                                      <NewsletterChannelsEditor
+                                                          field={field}
+                                                          index={index}
+                                                          onUpdate={onUpdate}
+                                                      />
+                                                  )}
+
+                                                  {(field.type || "").toLowerCase() ===
+                                                      "checkbox" && (
+                                                      <s-select
+                                                          label={fbUi.minimumRequired}
+                                                          value={String(field.minRequired ?? 0)}
+                                                          onChange={(e) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "minRequired",
+                                                                  parseInt(readFieldValue(e), 10) ||
+                                                                      0,
+                                                              )
+                                                          }
+                                                      >
+                                                          <s-option value="0">None</s-option>
+                                                          <s-option value="1">1</s-option>
+                                                          <s-option value="2">2</s-option>
+                                                          <s-option value="3">3</s-option>
+                                                          <s-option value="4">4</s-option>
+                                                          <s-option value="5">5</s-option>
+                                                          <s-option value="6">6</s-option>
+                                                          <s-option value="7">7</s-option>
+                                                          <s-option value="8">8</s-option>
+                                                          <s-option value="9">9</s-option>
+                                                          <s-option value="10">10</s-option>
+                                                      </s-select>
+                                                  )}
+
+                                                  {((field.type || "").toLowerCase() === "phone" ||
+                                                      (field.type || "").toLowerCase() ===
+                                                          "country") && (
+                                                      <s-select
+                                                          label={
+                                                              field.type === "country"
+                                                                  ? fbUi.defaultCountry
+                                                                  : fbUi.defaultCountryCode
+                                                          }
+                                                          value={
+                                                              field.phoneCountryCode ||
+                                                              shopCountryCode
+                                                          }
+                                                          onChange={(e) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "phoneCountryCode",
+                                                                  readFieldValue(e),
+                                                              )
+                                                          }
+                                                      >
+                                                          {COUNTRY_OPTIONS.map((opt) => (
+                                                              <s-option
+                                                                  key={opt.value}
+                                                                  value={opt.value}
+                                                              >
+                                                                  {opt.label}
+                                                              </s-option>
+                                                          ))}
+                                                      </s-select>
+                                                  )}
+
+                                                  {(field.type || "").toLowerCase() ===
+                                                      "country" && (
+                                                      <s-stack
+                                                          direction="inline"
+                                                          gap="small-200"
+                                                          alignItems="center"
+                                                      >
+                                                          <s-checkbox
+                                                              label={fbUi.showAllCountries}
+                                                              checked={
+                                                                  field.showAllCountries === true
+                                                              }
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "showAllCountries",
+                                                                      readCheckboxChecked(e),
+                                                                  )
+                                                              }
+                                                          />
+                                                          <FieldSettingsInfo
+                                                              id={`show-all-countries-${fieldId}`}
+                                                              label={fbUi.moreInformation}
+                                                          >
+                                                              <s-paragraph>
+                                                                  Off: only countries in your Shopify
+                                                                  Markets. On: full worldwide list.
+                                                              </s-paragraph>
+                                                          </FieldSettingsInfo>
+                                                      </s-stack>
+                                                  )}
+
+                                                  {normalizedFieldType === "address" && (
+                                                      <s-stack gap="small-200">
+                                                          <s-paragraph>{fbUi.addressAutocomplete}</s-paragraph>
+                                                          <s-checkbox
+                                                              label={fbUi.addressAutocompleteEnable}
+                                                              checked={field.addressAutocomplete === true}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "addressAutocomplete",
+                                                                      readCheckboxChecked(e),
+                                                                  )
+                                                              }
+                                                          />
+                                                          <s-paragraph>{fbUi.addressAutocompleteProvider}</s-paragraph>
+                                                          <s-paragraph>{fbUi.addressAutocompleteManual}</s-paragraph>
+                                                          <s-paragraph>{fbUi.addressAutocompleteHint}</s-paragraph>
+                                                      </s-stack>
+                                                  )}
+
+                                                  {(field.type || "").toLowerCase() === "date" && (
+                                                      <s-select
+                                                          label={fbUi.dateFormat}
+                                                          value={
+                                                              field.dateFormat ?? "dd_slash_mm_yyyy"
+                                                          }
+                                                          onChange={(e) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "dateFormat",
+                                                                  readFieldValue(e),
+                                                              )
+                                                          }
+                                                      >
+                                                          {rowDateFormatOptions.map((opt) => (
+                                                              <s-option
+                                                                  key={opt.value}
+                                                                  value={opt.value}
+                                                              >
+                                                                  {opt.label}
+                                                              </s-option>
+                                                          ))}
+                                                      </s-select>
+                                                  )}
+
+                                                  {(["text", "textarea"] as const).includes(
+                                                      normalizedFieldType as "text" | "textarea",
+                                                  ) && (
+                                                      <s-stack gap="small-100">
+                                                          <s-stack
+                                                              direction="inline"
+                                                              gap="small-200"
+                                                              alignItems="center"
+                                                          >
+                                                              <s-text>{fbUi.format}</s-text>
+                                                              <FieldSettingsInfo
+                                                                  id={`text-format-${fieldId}`}
+                                                                  label={fbUi.moreInformation}
+                                                              >
+                                                                  <s-paragraph>
+                                                                      {getTextFormatHelp(
+                                                                          field.textFormat ??
+                                                                              "text",
+                                                                      )}
+                                                                  </s-paragraph>
+                                                              </FieldSettingsInfo>
+                                                          </s-stack>
+                                                          <s-select
+                                                              label={fbUi.format}
+                                                              labelAccessibilityVisibility="exclusive"
+                                                              value={field.textFormat ?? "text"}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "textFormat",
+                                                                      readFieldValue(e),
+                                                                  )
+                                                              }
+                                                          >
+                                                              {TEXT_FORMAT_OPTIONS.map((opt) => (
+                                                                  <s-option
+                                                                      key={opt.value}
+                                                                      value={opt.value}
+                                                                  >
+                                                                      {opt.label}
+                                                                  </s-option>
+                                                              ))}
+                                                          </s-select>
+                                                      </s-stack>
+                                                  )}
+
+                                                  {(field.type || "").toLowerCase() ===
+                                                      "file_upload" && (
+                                                      <s-grid
+                                                          gridTemplateColumns="repeat(auto-fit, minmax(160px, 1fr))"
+                                                          gap="small"
+                                                      >
+                                                          <s-number-field
+                                                              label={fbUi.maxFileUploadCount}
+                                                              value={String(field.maxFileCount ?? 1)}
+                                                              onInput={(e) => {
+                                                                  const val = readFieldValue(e);
+                                                                  const n =
+                                                                      val === ""
+                                                                          ? 1
+                                                                          : parseInt(val, 10);
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "maxFileCount",
+                                                                      Number.isNaN(n) || n < 1
+                                                                          ? 1
+                                                                          : n > 20
+                                                                            ? 20
+                                                                            : n,
+                                                                  );
+                                                              }}
+                                                              autocomplete="off"
+                                                              min={1}
+                                                              max={20}
+                                                          />
+                                                          <s-select
+                                                              label={fbUi.maxFileSizeMb}
+                                                              value={String(
+                                                                  field.maxFileSizeMb ?? 5,
+                                                              )}
+                                                              onChange={(e) =>
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "maxFileSizeMb",
+                                                                      parseInt(
+                                                                          readFieldValue(e),
+                                                                          10,
+                                                                      ) || 5,
+                                                                  )
+                                                              }
+                                                          >
+                                                              <s-option value="2">2 MB</s-option>
+                                                              <s-option value="5">5 MB</s-option>
+                                                              <s-option value="10">10 MB</s-option>
+                                                              <s-option value="15">15 MB</s-option>
+                                                              <s-option value="20">20 MB</s-option>
+                                                              <s-option value="25">25 MB</s-option>
+                                                          </s-select>
+                                                      </s-grid>
+                                                  )}
+
+                                                  {showStepField !== false && (
+                                                      <s-number-field
+                                                          label={fbUi.step}
+                                                          value={String(field.step ?? 1)}
+                                                          onInput={(e) => {
+                                                              const val = readFieldValue(e);
+                                                              onUpdate(
+                                                                  index,
+                                                                  "step",
+                                                                  val === ""
+                                                                      ? 1
+                                                                      : parseInt(val, 10) || 1,
+                                                              );
+                                                          }}
+                                                          autocomplete="off"
+                                                          min={1}
+                                                      />
+                                                  )}
+                                              </s-stack>
+                                          ),
+                                      }
+                                    : null,
+                                showConditional
+                                    ? {
+                                          id: "conditional",
+                                          heading: fbUi.conditionalLogic,
+                                          summary: conditionalSummaryText,
+                                          error: fieldHasSaveIssue === "conditional",
+                                          children: (
+                                              <s-stack gap="small">
+                                                  {countryUse ? (
+                                                      <>
+                                                          <s-text type="strong">
+                                                              {fbUi.countryRequirements}
+                                                          </s-text>
+                                                          <CountryRequirementsEditor
+                                                              value={field.countryRequirements}
+                                                              canUse={countryUse}
+                                                              countryCatalog={COUNTRY_ENTRIES}
+                                                              countrySourceOptions={allFields
+                                                                  .filter(
+                                                                      (f) =>
+                                                                          f.enabled !== false &&
+                                                                          normalizeFieldTypeKey(
+                                                                              f.type,
+                                                                          ) === "country",
+                                                                  )
+                                                                  .map((f) => ({
+                                                                      key: resolveFieldKey(f),
+                                                                      label:
+                                                                          String(
+                                                                              f.label || "Country",
+                                                                          ).trim() || "Country",
+                                                                  }))
+                                                                  .filter((o) => o.key)}
+                                                              onChange={(next) => {
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "countryRequirements",
+                                                                      next,
+                                                                  );
+                                                                  if (next?.enabled) {
+                                                                      const source =
+                                                                          next.countrySourceFieldKey ||
+                                                                          allFields.find(
+                                                                              (f) =>
+                                                                                  f.enabled !==
+                                                                                      false &&
+                                                                                  normalizeFieldTypeKey(
+                                                                                      f.type,
+                                                                                  ) === "country",
+                                                                          );
+                                                                      const sourceKey =
+                                                                          typeof source === "string"
+                                                                              ? source
+                                                                              : source
+                                                                                ? resolveFieldKey(
+                                                                                      source,
+                                                                                  )
+                                                                                : "";
+                                                                      if (
+                                                                          sourceKey &&
+                                                                          next.countries.length
+                                                                      ) {
+                                                                          onUpdate(
+                                                                              index,
+                                                                              "conditionalLogic",
+                                                                              {
+                                                                                  version: 1,
+                                                                                  enabled: true,
+                                                                                  action: "show",
+                                                                                  match: "any",
+                                                                                  rules: next.countries.map(
+                                                                                      (code) => ({
+                                                                                          sourceFieldKey:
+                                                                                              sourceKey,
+                                                                                          operator:
+                                                                                              "equals",
+                                                                                          value: code,
+                                                                                      }),
+                                                                                  ),
+                                                                              },
+                                                                          );
+                                                                          if (
+                                                                              next.requiredWhenMatched
+                                                                          ) {
+                                                                              onUpdate(
+                                                                                  index,
+                                                                                  "required",
+                                                                                  true,
+                                                                              );
+                                                                          }
+                                                                      }
+                                                                  }
+                                                              }}
+                                                              onApplyPreset={(presetId) => {
+                                                                  const preset =
+                                                                      getCountryRequirementPreset(
+                                                                          presetId,
+                                                                      );
+                                                                  if (!preset) return;
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "label",
+                                                                      preset.label,
+                                                                  );
+                                                                  if (preset.helpText) {
+                                                                      onUpdate(
+                                                                          index,
+                                                                          "helpText",
+                                                                          `${preset.helpText} ${preset.disclaimer}`,
+                                                                      );
+                                                                  }
+                                                                  if (preset.validation) {
+                                                                      onUpdate(
+                                                                          index,
+                                                                          "validation",
+                                                                          preset.validation,
+                                                                      );
+                                                                  }
+                                                                  const nextReq: CountryRequirementsConfig =
+                                                                      {
+                                                                          schemaVersion: 1,
+                                                                          enabled: true,
+                                                                          countries: [
+                                                                              ...preset.countries,
+                                                                          ],
+                                                                          requiredWhenMatched: true,
+                                                                          hideWhenUnmatched: true,
+                                                                          countrySourceFieldKey:
+                                                                              field
+                                                                                  .countryRequirements
+                                                                                  ?.countrySourceFieldKey,
+                                                                      };
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "countryRequirements",
+                                                                      nextReq,
+                                                                  );
+                                                                  onUpdate(
+                                                                      index,
+                                                                      "required",
+                                                                      true,
+                                                                  );
+                                                              }}
+                                                          />
+                                                      </>
+                                                  ) : null}
+
+                                                  {sanitizeCountryRequirements(
+                                                      field.countryRequirements,
+                                                  )?.enabled ? (
+                                                      <s-banner tone="info">
+                                                          <s-paragraph>
+                                                              {fbUi.countryRequirementsManaged}
+                                                          </s-paragraph>
+                                                      </s-banner>
+                                                  ) : (
+                                                      <ConditionalLogicEditor
+                                                          field={field}
+                                                          fieldIndex={index}
+                                                          allFields={allFields}
+                                                          value={field.conditionalLogic}
+                                                          onChange={(next) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "conditionalLogic",
+                                                                  next,
+                                                              )
+                                                          }
+                                                      />
+                                                  )}
+                                              </s-stack>
+                                          ),
+                                      }
+                                    : null,
+                                showValidation
+                                    ? {
+                                          id: "validation",
+                                          heading: fbUi.validationRules,
+                                          summary: validationSummary,
+                                          error: fieldHasSaveIssue === "validation",
+                                          children: (
+                                              <FieldValidationEditor
+                                                  fieldType={normalizedFieldType}
+                                                  value={field.validation}
+                                                  textFormat={field.textFormat}
+                                                  minRequired={field.minRequired}
+                                                  options={field.options}
+                                                  onChange={(next) =>
+                                                      onUpdate(index, "validation", next)
+                                                  }
+                                              />
+                                          ),
+                                      }
+                                    : null,
+                                showMapping
+                                    ? {
+                                          id: "mapping",
+                                          heading: fbUi.shopifyMapping,
+                                          summary: mappingSummaryText,
+                                          error: fieldHasSaveIssue === "mapping",
+                                          children: (
+                                              <s-stack gap="small">
+                                                  {nativeDest ? (
+                                                      <s-stack gap="small-100">
+                                                          <s-stack
+                                                              direction="inline"
+                                                              gap="small-200"
+                                                              alignItems="center"
+                                                          >
+                                                              <s-text type="strong">
+                                                                  {fbUi.nativeShopifyMapping}
+                                                              </s-text>
+                                                              <FieldSettingsInfo
+                                                                  id={`mapping-native-${fieldId}`}
+                                                                  label={fbUi.moreInformation}
+                                                              >
+                                                                  <s-paragraph>
+                                                                      {nativeDest}
+                                                                  </s-paragraph>
+                                                                  <s-paragraph>
+                                                                      {fbUi.mappingIndependenceNote}
+                                                                  </s-paragraph>
+                                                              </FieldSettingsInfo>
+                                                          </s-stack>
+                                                          <s-text color="subdued">
+                                                              {nativeDest}
+                                                          </s-text>
+                                                      </s-stack>
+                                                  ) : null}
+                                                  {canMapFieldType(normalizedFieldType) ? (
+                                                      <CustomerMetafieldMappingEditor
+                                                          fieldType={normalizedFieldType}
+                                                          value={field.customerMetafieldMapping}
+                                                          fieldKey={resolveFieldKey(field)}
+                                                          formType={formType}
+                                                          b2bCompaniesAccessible={
+                                                              b2bCompaniesAccessible
+                                                          }
+                                                          syncHeading={fbUi.optionalMetafieldSync}
+                                                          syncHelp={fbUi.mappingIndependenceNote}
+                                                          infoLabel={fbUi.moreInformation}
+                                                          otherDestinations={allFields
+                                                              .map((f) => {
+                                                                  const m =
+                                                                      sanitizeCustomerMetafieldMapping(
+                                                                          f.customerMetafieldMapping,
+                                                                      );
+                                                                  if (!m?.enabled) return null;
+                                                                  return {
+                                                                      fieldKey: resolveFieldKey(f),
+                                                                      owner: m.owner,
+                                                                      namespace: m.namespace,
+                                                                      key: m.key,
+                                                                  };
+                                                              })
+                                                              .filter(
+                                                                  (
+                                                                      x,
+                                                                  ): x is {
+                                                                      fieldKey: string;
+                                                                      owner: import("../lib/customer-metafield-mapping").MetafieldMappingOwner;
+                                                                      namespace: string;
+                                                                      key: string;
+                                                                  } => Boolean(x?.fieldKey),
+                                                              )}
+                                                          onChange={(next) =>
+                                                              onUpdate(
+                                                                  index,
+                                                                  "customerMetafieldMapping",
+                                                                  next,
+                                                              )
+                                                          }
+                                                      />
+                                                  ) : (
+                                                      <s-text color="subdued">
+                                                          {fbUi.summaryApprovefyOnly}
+                                                      </s-text>
+                                                  )}
+                                              </s-stack>
+                                          ),
+                                      }
+                                    : null,
+                            ].filter(Boolean) as Array<{
+                                id: FieldEditorSectionId;
+                                heading: string;
+                                summary?: string;
+                                error?: boolean;
+                                children: import("react").ReactNode;
+                            }>;
+
+                            return (
+                                <>
+                                    <s-text type="strong">{fbUi.advancedSettings}</s-text>
+                                    <FieldSettingsAccordion
+                                        items={items}
+                                        openId={openAdvancedSection}
+                                        onOpenChange={(id) =>
+                                            setOpenAdvancedSection(
+                                                (id as FieldEditorSectionId | null) ?? null,
                                             )
                                         }
-                                        autocomplete="off"
-                                        rows={3}
-                                        placeholder="Option 1\nOption 2\nOption 3"
+                                        expandLabel={fbUi.expandSection}
+                                        collapseLabel={fbUi.collapseSection}
                                     />
-                                )}
-
-                                {normalizedFieldType === "newsletter" && (
-                                    <NewsletterChannelsEditor field={field} index={index} onUpdate={onUpdate} />
-                                )}
-
-                                {(field.type || "").toLowerCase() === "checkbox" && (
-                                    <s-select
-                                        label={fbUi.minimumRequired}
-                                        value={String(field.minRequired ?? 0)}
-                                        onChange={(e) =>
-                                            onUpdate(index, "minRequired", parseInt(readFieldValue(e), 10) || 0)
-                                        }
-                                    >
-                                        <s-option value="0">None</s-option>
-                                        <s-option value="1">1</s-option>
-                                        <s-option value="2">2</s-option>
-                                        <s-option value="3">3</s-option>
-                                        <s-option value="4">4</s-option>
-                                        <s-option value="5">5</s-option>
-                                        <s-option value="6">6</s-option>
-                                        <s-option value="7">7</s-option>
-                                        <s-option value="8">8</s-option>
-                                        <s-option value="9">9</s-option>
-                                        <s-option value="10">10</s-option>
-                                    </s-select>
-                                )}
-
-                                {((field.type || "").toLowerCase() === "phone" || (field.type || "").toLowerCase() === "country") && (
-                                    <s-select
-                                        label={
-                                            field.type === "country" ? fbUi.defaultCountry : fbUi.defaultCountryCode
-                                        }
-                                        value={field.phoneCountryCode || shopCountryCode}
-                                        onChange={(e) => onUpdate(index, "phoneCountryCode", readFieldValue(e))}
-                                    >
-                                        {COUNTRY_OPTIONS.map((opt) => (
-                                            <s-option key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </s-option>
-                                        ))}
-                                    </s-select>
-                                )}
-
-                                {(field.type || "").toLowerCase() === "country" && (
-                                    <s-checkbox
-                                        label={fbUi.showAllCountries}
-                                        checked={field.showAllCountries === true}
-                                        onChange={(e) =>
-                                            onUpdate(index, "showAllCountries", readCheckboxChecked(e))
-                                        }
-                                        details="Off: only countries in your Shopify Markets. On: full worldwide list."
-                                    />
-                                )}
-
-                                {(field.type || "").toLowerCase() === "date" && (
-                                    <s-select
-                                        label={fbUi.dateFormat}
-                                        value={field.dateFormat ?? "dd_slash_mm_yyyy"}
-                                        onChange={(e) => onUpdate(index, "dateFormat", readFieldValue(e))}
-                                    >
-                                        {rowDateFormatOptions.map((opt) => (
-                                            <s-option key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </s-option>
-                                        ))}
-                                    </s-select>
-                                )}
-
-                                {(["text", "textarea"] as const).includes(
-                                    normalizedFieldType as "text" | "textarea",
-                                ) && (
-                                    <s-select
-                                        label={fbUi.format}
-                                        value={field.textFormat ?? "text"}
-                                        onChange={(e) => onUpdate(index, "textFormat", readFieldValue(e))}
-                                        details={getTextFormatHelp(field.textFormat ?? "text")}
-                                    >
-                                        {TEXT_FORMAT_OPTIONS.map((opt) => (
-                                            <s-option key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </s-option>
-                                        ))}
-                                    </s-select>
-                                )}
-
-                                {(field.type || "").toLowerCase() === "file_upload" && (
-                                    <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
-                                        <s-number-field
-                                            label={fbUi.maxFileUploadCount}
-                                            value={String(field.maxFileCount ?? 1)}
-                                            onInput={(e) => {
-                                                const val = readFieldValue(e);
-                                                const n = val === "" ? 1 : parseInt(val, 10);
-                                                onUpdate(
-                                                    index,
-                                                    "maxFileCount",
-                                                    Number.isNaN(n) || n < 1 ? 1 : n > 20 ? 20 : n,
-                                                );
-                                            }}
-                                            autocomplete="off"
-                                            min={1}
-                                            max={20}
-                                            details="Number of files the customer can upload (1–20)."
-                                        />
-                                        <s-select
-                                            label={fbUi.maxFileSizeMb}
-                                            value={String(field.maxFileSizeMb ?? 5)}
-                                            onChange={(e) =>
-                                                onUpdate(
-                                                    index,
-                                                    "maxFileSizeMb",
-                                                    parseInt(readFieldValue(e), 10) || 5,
-                                                )
-                                            }
-                                        >
-                                            <s-option value="2">2 MB</s-option>
-                                            <s-option value="5">5 MB</s-option>
-                                            <s-option value="10">10 MB</s-option>
-                                            <s-option value="15">15 MB</s-option>
-                                            <s-option value="20">20 MB</s-option>
-                                            <s-option value="25">25 MB</s-option>
-                                        </s-select>
-                                    </s-grid>
-                                )}
-
-                                {showStepField !== false && (
-                                    <s-number-field
-                                        label={fbUi.step}
-                                        value={String(field.step ?? 1)}
-                                        onInput={(e) => {
-                                            const val = readFieldValue(e);
-                                            onUpdate(
-                                                index,
-                                                "step",
-                                                val === "" ? 1 : parseInt(val, 10) || 1,
-                                            );
-                                        }}
-                                        autocomplete="off"
-                                        min={1}
-                                    />
-                                )}
-
-                                <s-divider />
-                                <s-text type="strong">Country requirements</s-text>
-                                <CountryRequirementsEditor
-                                    value={field.countryRequirements}
-                                    canUse={
-                                        !PROTECTED_CONDITIONAL_TARGET_TYPES.has(
-                                            normalizeFieldTypeKey(field.type),
-                                        ) &&
-                                        normalizeFieldTypeKey(field.type) !== "country" &&
-                                        normalizeFieldTypeKey(field.type) !== "heading" &&
-                                        normalizeFieldTypeKey(field.type) !== "password"
-                                    }
-                                    countryCatalog={COUNTRY_ENTRIES}
-                                    countrySourceOptions={allFields
-                                        .filter(
-                                            (f) =>
-                                                f.enabled !== false &&
-                                                normalizeFieldTypeKey(f.type) === "country",
-                                        )
-                                        .map((f) => ({
-                                            key: resolveFieldKey(f),
-                                            label:
-                                                String(f.label || "Country").trim() || "Country",
-                                        }))
-                                        .filter((o) => o.key)}
-                                    onChange={(next) => {
-                                        onUpdate(index, "countryRequirements", next);
-                                        if (next?.enabled) {
-                                            // Preview compile in the editor so merchants see expected show-when.
-                                            const source =
-                                                next.countrySourceFieldKey ||
-                                                allFields.find(
-                                                    (f) =>
-                                                        f.enabled !== false &&
-                                                        normalizeFieldTypeKey(f.type) === "country",
-                                                );
-                                            const sourceKey =
-                                                typeof source === "string"
-                                                    ? source
-                                                    : source
-                                                      ? resolveFieldKey(source)
-                                                      : "";
-                                            if (sourceKey && next.countries.length) {
-                                                onUpdate(index, "conditionalLogic", {
-                                                    version: 1,
-                                                    enabled: true,
-                                                    action: "show",
-                                                    match: "any",
-                                                    rules: next.countries.map((code) => ({
-                                                        sourceFieldKey: sourceKey,
-                                                        operator: "equals",
-                                                        value: code,
-                                                    })),
-                                                });
-                                                if (next.requiredWhenMatched) {
-                                                    onUpdate(index, "required", true);
-                                                }
-                                            }
-                                        }
-                                    }}
-                                    onApplyPreset={(presetId) => {
-                                        const preset = getCountryRequirementPreset(presetId);
-                                        if (!preset) return;
-                                        onUpdate(index, "label", preset.label);
-                                        if (preset.helpText) {
-                                            onUpdate(
-                                                index,
-                                                "helpText",
-                                                `${preset.helpText} ${preset.disclaimer}`,
-                                            );
-                                        }
-                                        if (preset.validation) {
-                                            onUpdate(index, "validation", preset.validation);
-                                        }
-                                        const nextReq: CountryRequirementsConfig = {
-                                            schemaVersion: 1,
-                                            enabled: true,
-                                            countries: [...preset.countries],
-                                            requiredWhenMatched: true,
-                                            hideWhenUnmatched: true,
-                                            countrySourceFieldKey:
-                                                field.countryRequirements?.countrySourceFieldKey,
-                                        };
-                                        onUpdate(index, "countryRequirements", nextReq);
-                                        onUpdate(index, "required", true);
-                                    }}
-                                />
-
-                                <s-divider />
-                                <s-text type="strong">Conditional logic</s-text>
-                                {sanitizeCountryRequirements(field.countryRequirements)?.enabled ? (
-                                    <s-banner tone="info">
-                                        <s-paragraph>
-                                            Conditional show-when rules are managed by Country
-                                            requirements for this field. Disable country requirements
-                                            to edit conditional logic manually.
-                                        </s-paragraph>
-                                    </s-banner>
-                                ) : (
-                                    <ConditionalLogicEditor
-                                        field={field}
-                                        fieldIndex={index}
-                                        allFields={allFields}
-                                        value={field.conditionalLogic}
-                                        onChange={(next) =>
-                                            onUpdate(index, "conditionalLogic", next)
-                                        }
-                                    />
-                                )}
-
-                                {canHaveAdvancedValidation(normalizedFieldType) && (
-                                    <>
-                                        <s-divider />
-                                        <s-text type="strong">Validation rules</s-text>
-                                        <FieldValidationEditor
-                                            fieldType={normalizedFieldType}
-                                            value={field.validation}
-                                            textFormat={field.textFormat}
-                                            minRequired={field.minRequired}
-                                            options={field.options}
-                                            onChange={(next) => onUpdate(index, "validation", next)}
-                                        />
-                                    </>
-                                )}
-
-                                {canMapFieldType(normalizedFieldType) && (
-                                    <>
-                                        <s-divider />
-                                        <s-text type="strong">Shopify metafield mapping</s-text>
-                                        <CustomerMetafieldMappingEditor
-                                            fieldType={normalizedFieldType}
-                                            value={field.customerMetafieldMapping}
-                                            fieldKey={resolveFieldKey(field)}
-                                            formType={formType}
-                                            b2bCompaniesAccessible={b2bCompaniesAccessible}
-                                            otherDestinations={allFields
-                                                .map((f) => {
-                                                    const m = sanitizeCustomerMetafieldMapping(
-                                                        f.customerMetafieldMapping,
-                                                    );
-                                                    if (!m?.enabled) return null;
-                                                    return {
-                                                        fieldKey: resolveFieldKey(f),
-                                                        owner: m.owner,
-                                                        namespace: m.namespace,
-                                                        key: m.key,
-                                                    };
-                                                })
-                                                .filter(
-                                                    (
-                                                        x,
-                                                    ): x is {
-                                                        fieldKey: string;
-                                                        owner: import("../lib/customer-metafield-mapping").MetafieldMappingOwner;
-                                                        namespace: string;
-                                                        key: string;
-                                                    } => Boolean(x?.fieldKey),
-                                                )}
-                                            onChange={(next) =>
-                                                onUpdate(index, "customerMetafieldMapping", next)
-                                            }
-                                        />
-                                    </>
-                                )}
-                            </s-stack>
-                        )}
+                                </>
+                            );
+                        })()}
                     </s-stack>
                 </s-box>
             )}
@@ -1529,54 +1983,8 @@ const SortableFieldRow = memo(function SortableFieldRow({
 
 // ─── Loader & Action (unchanged) ───
 
-const COUNTRY_TO_DIAL: Record<string, string> = {
-    AF: "+93", AL: "+355", DZ: "+213", AD: "+376", AO: "+244", AG: "+1268", AR: "+54", AM: "+374", AU: "+61", AT: "+43", AZ: "+994",
-    BS: "+1242", BH: "+973", BD: "+880", BB: "+1246", BY: "+375", BE: "+32", BZ: "+501", BJ: "+229", BT: "+975", BO: "+591", BA: "+387",
-    BW: "+267", BR: "+55", BN: "+673", BG: "+359", BF: "+226", BI: "+257", KH: "+855", CM: "+237", CA: "+1", CV: "+238", CF: "+236",
-    TD: "+235", CL: "+56", CN: "+86", CO: "+57", KM: "+269", CG: "+242", CD: "+243", CR: "+506", CI: "+225", HR: "+385", CU: "+53",
-    CY: "+357", CZ: "+420", DK: "+45", DJ: "+253", DM: "+1767", DO: "+1809", EC: "+593", EG: "+20", SV: "+503", GQ: "+240", ER: "+291",
-    EE: "+372", SZ: "+268", ET: "+251", FJ: "+679", FI: "+358", FR: "+33", GA: "+241", GM: "+220", GE: "+995", DE: "+49", GH: "+233",
-    GR: "+30", GD: "+1473", GT: "+502", GN: "+224", GW: "+245", GY: "+592", HT: "+509", HN: "+504", HK: "+852", HU: "+36", IS: "+354",
-    IN: "+91", ID: "+62", IR: "+98", IQ: "+964", IE: "+353", IL: "+972", IT: "+39", JM: "+1876", JP: "+81", JO: "+962", KZ: "+7",
-    KE: "+254", KI: "+686", KP: "+850", KR: "+82", KW: "+965", KG: "+996", LA: "+856", LV: "+371", LB: "+961", LS: "+266", LR: "+231",
-    LY: "+218", LI: "+423", LT: "+370", LU: "+352", MO: "+853", MG: "+261", MW: "+265", MY: "+60", MV: "+960", ML: "+223", MT: "+356",
-    MH: "+692", MR: "+222", MU: "+230", MX: "+52", FM: "+691", MD: "+373", MC: "+377", MN: "+976", ME: "+382", MA: "+212", MZ: "+258",
-    MM: "+95", NA: "+264", NR: "+674", NP: "+977", NL: "+31", NZ: "+64", NI: "+505", NE: "+227", NG: "+234", MK: "+389", NO: "+47",
-    OM: "+968", PK: "+92", PW: "+680", PA: "+507", PG: "+675", PY: "+595", PE: "+51", PH: "+63", PL: "+48", PT: "+351", PR: "+1787",
-    QA: "+974", RO: "+40", RU: "+7", RW: "+250", KN: "+1869", LC: "+1758", VC: "+1784", WS: "+685", SM: "+378", ST: "+239", SA: "+966",
-    SN: "+221", RS: "+381", SC: "+248", SL: "+232", SG: "+65", SK: "+421", SI: "+386", SB: "+677", SO: "+252", ZA: "+27", SS: "+211",
-    ES: "+34", LK: "+94", SD: "+249", SR: "+597", SE: "+46", CH: "+41", SY: "+963", TW: "+886", TJ: "+992", TZ: "+255", TH: "+66",
-    TL: "+670", TG: "+228", TO: "+676", TT: "+1868", TN: "+216", TM: "+993", TV: "+688", UG: "+256", UA: "+380", AE: "+971", GB: "+44",
-    US: "+1", UY: "+598", UZ: "+998", VU: "+678", VA: "+379", VE: "+58", VN: "+84", YE: "+967", ZM: "+260", ZW: "+263", XK: "+383",
-};
-
-const COUNTRY_NAMES: Record<string, string> = {
-    AF: "Afghanistan", AL: "Albania", DZ: "Algeria", AD: "Andorra", AO: "Angola", AG: "Antigua", AR: "Argentina", AM: "Armenia",
-    AU: "Australia", AT: "Austria", AZ: "Azerbaijan", BS: "Bahamas", BH: "Bahrain", BD: "Bangladesh", BB: "Barbados", BY: "Belarus",
-    BE: "Belgium", BZ: "Belize", BJ: "Benin", BT: "Bhutan", BO: "Bolivia", BA: "Bosnia", BW: "Botswana", BR: "Brazil", BN: "Brunei",
-    BG: "Bulgaria", BF: "Burkina Faso", BI: "Burundi", KH: "Cambodia", CM: "Cameroon", CA: "Canada", CV: "Cape Verde", CF: "Central African Rep",
-    TD: "Chad", CL: "Chile", CN: "China", CO: "Colombia", KM: "Comoros", CG: "Congo", CD: "DR Congo", CR: "Costa Rica", CI: "Ivory Coast",
-    HR: "Croatia", CU: "Cuba", CY: "Cyprus", CZ: "Czech Republic", DK: "Denmark", DJ: "Djibouti", DM: "Dominica", DO: "Dominican Rep",
-    EC: "Ecuador", EG: "Egypt", SV: "El Salvador", GQ: "Equatorial Guinea", ER: "Eritrea", EE: "Estonia", SZ: "Eswatini", ET: "Ethiopia",
-    FJ: "Fiji", FI: "Finland", FR: "France", GA: "Gabon", GM: "Gambia", GE: "Georgia", DE: "Germany", GH: "Ghana", GR: "Greece",
-    GD: "Grenada", GT: "Guatemala", GN: "Guinea", GW: "Guinea-Bissau", GY: "Guyana", HT: "Haiti", HN: "Honduras", HK: "Hong Kong",
-    HU: "Hungary", IS: "Iceland", IN: "India", ID: "Indonesia", IR: "Iran", IQ: "Iraq", IE: "Ireland", IL: "Israel", IT: "Italy",
-    JM: "Jamaica", JP: "Japan", JO: "Jordan", KZ: "Kazakhstan", KE: "Kenya", KI: "Kiribati", KP: "North Korea", KR: "South Korea",
-    KW: "Kuwait", KG: "Kyrgyzstan", LA: "Laos", LV: "Latvia", LB: "Lebanon", LS: "Lesotho", LR: "Liberia", LY: "Libya", LI: "Liechtenstein",
-    LT: "Lithuania", LU: "Luxembourg", MO: "Macau", MG: "Madagascar", MW: "Malawi", MY: "Malaysia", MV: "Maldives", ML: "Mali",
-    MT: "Malta", MH: "Marshall Islands", MR: "Mauritania", MU: "Mauritius", MX: "Mexico", FM: "Micronesia", MD: "Moldova", MC: "Monaco",
-    MN: "Mongolia", ME: "Montenegro", MA: "Morocco", MZ: "Mozambique", MM: "Myanmar", NA: "Namibia", NR: "Nauru", NP: "Nepal",
-    NL: "Netherlands", NZ: "New Zealand", NI: "Nicaragua", NE: "Niger", NG: "Nigeria", MK: "North Macedonia", NO: "Norway",
-    OM: "Oman", PK: "Pakistan", PW: "Palau", PA: "Panama", PG: "Papua New Guinea", PY: "Paraguay", PE: "Peru", PH: "Philippines",
-    PL: "Poland", PT: "Portugal", PR: "Puerto Rico", QA: "Qatar", RO: "Romania", RU: "Russia", RW: "Rwanda", KN: "Saint Kitts",
-    LC: "Saint Lucia", VC: "Saint Vincent", WS: "Samoa", SM: "San Marino", ST: "Sao Tome", SA: "Saudi Arabia", SN: "Senegal",
-    RS: "Serbia", SC: "Seychelles", SL: "Sierra Leone", SG: "Singapore", SK: "Slovakia", SI: "Slovenia", SB: "Solomon Islands",
-    SO: "Somalia", ZA: "South Africa", SS: "South Sudan", ES: "Spain", LK: "Sri Lanka", SD: "Sudan", SR: "Suriname", SE: "Sweden",
-    CH: "Switzerland", SY: "Syria", TW: "Taiwan", TJ: "Tajikistan", TZ: "Tanzania", TH: "Thailand", TL: "Timor-Leste", TG: "Togo",
-    TO: "Tonga", TT: "Trinidad", TN: "Tunisia", TR: "Turkey", TM: "Turkmenistan", TV: "Tuvalu", UG: "Uganda", UA: "Ukraine",
-    AE: "UAE", GB: "United Kingdom", US: "United States", UY: "Uruguay", UZ: "Uzbekistan", VU: "Vanuatu", VA: "Vatican", VE: "Venezuela",
-    VN: "Vietnam", YE: "Yemen", ZM: "Zambia", ZW: "Zimbabwe", XK: "Kosovo",
-};
+const COUNTRY_TO_DIAL: Record<string, string> = COUNTRY_DIAL_BY_CODE;
+const COUNTRY_NAMES: Record<string, string> = COUNTRY_NAME_BY_CODE;
 
 const COUNTRY_OPTIONS = Object.entries(COUNTRY_TO_DIAL)
     .sort(([a], [b]) => (COUNTRY_NAMES[a] || a).localeCompare(COUNTRY_NAMES[b] || b))
@@ -1675,12 +2083,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const [settingsRow, merchantPlan, customerAccountsVersion, b2bCaps] = await Promise.all([
         getCachedAppSettings(shop),
         resolveMerchantPlanForAdmin(admin, shop),
-        readPersistedCustomerAccountsVersion(shop),
+        resolveStorefrontCustomerAccountsVersion(admin, shop),
         inspectShopB2bCapabilities(admin, shop).catch(() => ({
             b2bCompaniesAccessible: false,
         })),
     ]);
-    const collectRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
+    const collectRegistrationPassword = await resolveCollectRegistrationPassword(
+        admin,
+        shop,
+        customerAccountsVersion,
+    );
     const b2bCompaniesAccessible = b2bCaps.b2bCompaniesAccessible === true;
     const shopDefaultLanguage =
         normalizeLangCode((settingsRow as { defaultLanguage?: string } | null)?.defaultLanguage) ||
@@ -2018,6 +2430,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
     }
 
+    // Row ids generated during render would differ between SSR and hydration (React #418/#425).
+    config.fields = assignSortKeys(config.fields as FormField[]);
+
     return {
         config,
         shopCountryCode,
@@ -2095,6 +2510,8 @@ function validateField(raw: unknown): FormField | null {
     const phoneCountryCode = typeof o.phoneCountryCode === "string" ? o.phoneCountryCode : undefined;
     const showAllCountries =
         normalizedType === "country" ? o.showAllCountries === true : undefined;
+    const addressAutocomplete =
+        normalizedType === "address" ? o.addressAutocomplete === true : undefined;
     const ALLOWED_FILE_SIZE_MB = [2, 5, 10, 15, 20, 25] as const;
     let maxFileCount: number | undefined;
     let maxFileSizeMb: number | undefined;
@@ -2165,6 +2582,7 @@ function validateField(raw: unknown): FormField | null {
         options: options?.length ? options : undefined,
         phoneCountryCode: phoneCountryCode || undefined,
         showAllCountries: showAllCountries || undefined,
+        addressAutocomplete: addressAutocomplete || undefined,
         dateFormat: dateFormat ?? undefined,
         textFormat: textFormat ?? undefined,
         companyTaxInformation: companyTaxInformation ?? undefined,
@@ -2745,10 +3163,12 @@ export default function FormBuilder() {
         merchantPlan: loaderMerchantPlan,
         builtinFieldLabels: loaderBuiltinFieldLabels = {},
         storefrontRegistrationBaseCss = "",
-        collectRegistrationPassword: loaderCollectRegistrationPassword = true,
+        collectRegistrationPassword: loaderCollectRegistrationPassword = false,
+        customerAccountsVersion: loaderCustomerAccountsVersion = "unknown",
         b2bCompaniesAccessible: loaderB2bCompaniesAccessible = false,
     } = useLoaderData<typeof loader>();
-    const collectRegistrationPassword = loaderCollectRegistrationPassword !== false;
+    const collectRegistrationPassword = loaderCollectRegistrationPassword === true;
+    const customerAccountsVersion = String(loaderCustomerAccountsVersion || "unknown");
     const b2bCompaniesAccessible = loaderB2bCompaniesAccessible === true;
     const adminUi = useAdminUiStrings();
     const adminUiLanguage = useAdminUiLanguage();
@@ -2849,6 +3269,7 @@ export default function FormBuilder() {
         formUpdatedAt: loaderFormUpdatedAt ?? null,
     }));
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(loaderFormUpdatedAt ?? null);
+    const hydrated = useHydrated();
     const lastSyncedLoaderRevisionRef = useRef<string | null>(null);
     /** Prevents the post-save effect from re-running when `fields`/other state change while actionData.success is still set. */
     const lastHandledSaveRevisionRef = useRef<string | null>(null);
@@ -2924,6 +3345,11 @@ export default function FormBuilder() {
     /** Ensures success/error notifications only fire once per action response (actionData persists across re-renders). */
     const lastNotifiedActionDataRef = useRef<typeof actionData>(undefined);
     const [expandedSortKey, setExpandedSortKey] = useState<string | null>(null);
+    const [fieldEditorReveal, setFieldEditorReveal] = useState<{
+        sortKey: string;
+        section: FieldEditorSectionId;
+        token: number;
+    } | null>(null);
     const [addFieldQuery, setAddFieldQuery] = useState("");
     const addFieldPopoverRef = useRef<OverlayModalElement | null>(null);
     const [leaveStayModal, setLeaveStayModal] = useState<"blocker" | null>(null);
@@ -2950,22 +3376,13 @@ export default function FormBuilder() {
             ? STOREFRONT_COMPANY_FORM_DEFAULTS_EN.description
             : STOREFRONT_FORM_DEFAULTS_EN.form_description;
     const formRef = useRef<HTMLFormElement>(null);
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app");
-        }
-    }, [navigate]);
-
     const enabledPreviewFields = useMemo(
         () =>
             fields.filter((f: FormField) => {
-                // Password always shows in preview when present (same as storefront / wholesale).
-                if (normalizeFieldType(f.type) === "password") return true;
+                if (normalizeFieldType(f.type) === "password" && !collectRegistrationPassword) return false;
                 return f.enabled !== false;
             }),
-        [fields]
+        [fields, collectRegistrationPassword]
     );
     const previewStepCount = useMemo(() => {
         if (!formSupportsMultiStepSettings(formType)) return 1;
@@ -3031,6 +3448,20 @@ export default function FormBuilder() {
             setShowErrorBanner(true);
             if ((actionData as { conflict?: boolean }).conflict) {
                 shopify.toast.show(actionData.error, { isError: true });
+            }
+            const issue = findFirstFieldEditorIssue(fieldsRef.current);
+            if (issue?.sortKey) {
+                setExpandedSortKey(issue.sortKey);
+                setFieldEditorReveal({
+                    sortKey: issue.sortKey,
+                    section: issue.section,
+                    token: Date.now(),
+                });
+                window.setTimeout(() => {
+                    document
+                        .querySelector(`[data-field-sort-key="${issue.sortKey}"]`)
+                        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }, 0);
             }
         }
     }, [actionData, shopify, adminUi.settingsSaved]);
@@ -3211,7 +3642,7 @@ export default function FormBuilder() {
                 existingTypes.add(bundleType);
             });
         }
-        setFields(newFields);
+        setFields(assignUniqueTranslationKeys(newFields));
         setExpandedSortKey(newField.sortKey || null);
         setAddFieldQuery("");
         addFieldPopoverRef.current?.hideOverlay?.();
@@ -3219,12 +3650,8 @@ export default function FormBuilder() {
     const addableCustomFieldTypeOptions = useMemo((): FieldTypeSelectOption[] => {
         return getSelectableCustomTypeOptions(customFieldTypeOptionsBase)
             .filter((opt) => {
-                /* New Customer Accounts: hide Password from Add field (legacy fields remain in config). */
-                if (
-                    normalizeFieldType(opt.value) === "password" &&
-                    !collectRegistrationPassword
-                ) {
-                    return false;
+                if (normalizeFieldType(opt.value) === "password") {
+                    if (!collectRegistrationPassword) return false;
                 }
                 if (formType !== "company" && isCompanyFormOnlyFieldType(opt.value)) return false;
                 if (formType === "company" && isCompanyFormExcludedFieldType(opt.value)) return false;
@@ -3263,13 +3690,19 @@ export default function FormBuilder() {
         [groupedAddFieldOptions.available],
     );
     const fieldCountSummary = useMemo(() => {
-        const total = fields.length;
-        const required = fields.filter((f) => f.required).length;
+        const total = fields.filter(
+            (f) => collectRegistrationPassword || normalizeFieldType(f.type) !== "password",
+        ).length;
+        const required = fields.filter(
+            (f) =>
+                f.required &&
+                (collectRegistrationPassword || normalizeFieldType(f.type) !== "password"),
+        ).length;
         return {
             totalLabel: formatFormBuilderCount(fbUi.fieldsCount, total),
             requiredLabel: formatFormBuilderCount(fbUi.requiredCount, required),
         };
-    }, [fields, fbUi.fieldsCount, fbUi.requiredCount]);
+    }, [fields, fbUi.fieldsCount, fbUi.requiredCount, collectRegistrationPassword]);
     const categoryHeading = (id: FormFieldCategoryId): string => {
         switch (id) {
             case "customer":
@@ -3292,28 +3725,12 @@ export default function FormBuilder() {
         const targetType = normalizeFieldType(fields[index]?.type);
         if (ADDRESS_BUNDLE_CHILD_TYPES.has(targetType)) return;
 
-        let removedIndices: number[] = [index];
-        let newFields = [...fields];
+        const removedKey = fields[index]?.sortKey;
+        const newFields = [...fields];
+        newFields.splice(index, 1);
 
-        if (targetType === "address") {
-            removedIndices = fields
-                .map((field, i) => ({ i, type: normalizeFieldType(field.type) }))
-                .filter(({ type }) => ADDRESS_BUNDLE_TYPES.includes(type as (typeof ADDRESS_BUNDLE_TYPES)[number]))
-                .map(({ i }) => i);
-            newFields = fields.filter(
-                (field) => !ADDRESS_BUNDLE_TYPES.includes(normalizeFieldType(field.type) as (typeof ADDRESS_BUNDLE_TYPES)[number]),
-            );
-        } else {
-            newFields.splice(index, 1);
-        }
-
-        setFields(newFields);
-        const removedKeys = new Set(
-            removedIndices
-                .map((i) => fields[i]?.sortKey)
-                .filter((k): k is string => typeof k === "string" && k.length > 0),
-        );
-        if (expandedSortKey && removedKeys.has(expandedSortKey)) {
+        setFields(assignUniqueTranslationKeys(newFields));
+        if (expandedSortKey && removedKey === expandedSortKey) {
             setExpandedSortKey(null);
         }
     };
@@ -3352,6 +3769,20 @@ export default function FormBuilder() {
         }
         const currentType = normalizeFieldType(newFields[index]?.type);
 
+        if (
+            !collectRegistrationPassword &&
+            currentType === "password" &&
+            (key === "enabled" || key === "required")
+        ) {
+            return;
+        }
+        if (
+            !collectRegistrationPassword &&
+            key === "type" &&
+            normalizeFieldType(value) === "password"
+        ) {
+            return;
+        }
         if (key === "required" && currentType === "email") {
             next.required = true;
         }
@@ -3586,16 +4017,9 @@ export default function FormBuilder() {
         else el.hideOverlay?.();
     }, [leaveStayModal]);
 
+    const formLastSavedAt = formatDateForRender(lastSavedAtDisplay, hydrated, DATE_TIME_MEDIUM);
     const formLastSavedSubtitle =
-        lastSavedAtDisplay != null
-            ? fbUi.lastSavedLabel.replace(
-                  "{date}",
-                  new Date(lastSavedAtDisplay).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                  }),
-              )
-            : undefined;
+        formLastSavedAt != null ? fbUi.lastSavedLabel.replace("{date}", formLastSavedAt) : undefined;
 
     const errorBannerMarkup = showErrorBanner && actionData?.success === false ? (
         <s-banner
@@ -3672,9 +4096,9 @@ export default function FormBuilder() {
                 heading={name || adminUi.formBuilder}
                 inlineSize="base"
             >
-                <s-button slot="breadcrumb-actions" type="button" onClick={handleBack}>
-                    {adminUi.back}
-                </s-button>
+                <PageBreadcrumbLink to="/app/form-config">
+                    {getSettingsAppNavUiStrings(adminUiLanguage).formBuilder}
+                </PageBreadcrumbLink>
                 <s-button
                     slot="secondary-actions"
                     type="button"
@@ -3687,6 +4111,15 @@ export default function FormBuilder() {
                 <form ref={formRef} onSubmit={handleSaveBarSubmit} onReset={handleSaveBarReset}>
                     <s-stack gap="base">
                         {errorBannerMarkup}
+                        <s-banner tone="info">
+                            <s-paragraph>
+                                {customerAccountsVersion === "classic"
+                                    ? collectRegistrationPassword
+                                        ? "Classic customers can register with a password. Pending applicants cannot log in until approval."
+                                        : "Customers will set their password after approval."
+                                    : "New Customer Accounts stay passwordless."}
+                            </s-paragraph>
+                        </s-banner>
                         {/*
                           Native Polaris page (inlineSize=base, not full-width) + equal
                           ~40%/40% columns inside the centered content width.
@@ -3694,7 +4127,7 @@ export default function FormBuilder() {
                           branch (e.g. minmax(0, 1fr) breaks parsing into 1fr).
                           Retained CSS: sticky preview rail (Polaris has no sticky prop).
                         */}
-                        <style>{`
+                        <style dangerouslySetInnerHTML={{ __html: `
                           @media (min-width: 641px) {
                             .fb-preview-sticky {
                               position: sticky;
@@ -3708,7 +4141,7 @@ export default function FormBuilder() {
                             min-width: 0;
                             max-width: 100%;
                           }
-                        `}</style>
+                        ` }} />
                         <s-stack gap="base">
                             {/*
                               Two independent Polaris buttons (not s-button-group):
@@ -3902,11 +4335,24 @@ export default function FormBuilder() {
                                                                     }
                                                                     taxCountryOptions={TAX_COUNTRY_NAME_OPTIONS}
                                                                     formType={formType}
+                                                                    customerAccountsVersion={
+                                                                        customerAccountsVersion
+                                                                    }
                                                                     collectRegistrationPassword={
                                                                         collectRegistrationPassword
                                                                     }
                                                                     b2bCompaniesAccessible={
                                                                         b2bCompaniesAccessible
+                                                                    }
+                                                                    revealSection={
+                                                                        fieldEditorReveal?.sortKey ===
+                                                                        field.sortKey
+                                                                            ? fieldEditorReveal?.section ??
+                                                                              null
+                                                                            : null
+                                                                    }
+                                                                    revealToken={
+                                                                        fieldEditorReveal?.token ?? 0
                                                                     }
                                                                 />
                                                             ))}
@@ -4000,6 +4446,16 @@ export default function FormBuilder() {
                                         ) : null}
 
                                         {builderLeftTab === 1 ? (
+                                            <Suspense
+                                                fallback={
+                                                    <s-section>
+                                                        <s-stack direction="inline" gap="small" alignItems="center">
+                                                            <s-spinner accessibilityLabel="Loading appearance" />
+                                                            <s-text color="subdued">Loading appearance...</s-text>
+                                                        </s-stack>
+                                                    </s-section>
+                                                }
+                                            >
                                             <FormAppearancePanel
                                                 themeSettings={themeSettings}
                                                 setThemeSettings={setThemeSettings}
@@ -4010,6 +4466,7 @@ export default function FormBuilder() {
                                                 disabled={isSaving}
                                                 saveActionLabel="Save"
                                             />
+                                            </Suspense>
                                         ) : null}
 
                                         {pendingRestore ? (
@@ -4113,6 +4570,7 @@ export default function FormBuilder() {
                                                 dateFormatPlaceholders={DATE_FORMAT_PLACEHOLDERS}
                                                 errorColor={previewVisualTheme.errorColor}
                                                 resolveFieldKey={resolveFieldKey}
+                                                previewValues={previewValues}
                                                 onPreviewValueChange={(key, value) => {
                                                     setPreviewValues((prev) =>
                                                         prev[key] === value

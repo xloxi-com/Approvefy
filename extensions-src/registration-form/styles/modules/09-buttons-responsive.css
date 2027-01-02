@@ -1,0 +1,99 @@
+.custom-registration-form-el .approvefy-step-nav-wrap { margin-top: 24px; }
+.custom-registration-form-el .approvefy-step-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+[data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-track { flex: 1; min-width: 0; height: 6px; border-radius: 999px; background-color: var(--approvefy-input-border, #e2e8f0) !important; overflow: hidden; }
+[data-approvefy-registration-root] .custom-registration-form-el .approvefy-step-progress-bar { display: block !important; height: 100%; border-radius: 999px; background-color: var(--approvefy-accent-color, #0f172a) !important; transition: width 250ms ease; }
+.custom-registration-form-el .approvefy-step-progress-text { flex-shrink: 0; font-size: 12.5px; font-weight: 500; color: var(--approvefy-secondary-text, #64748b); min-width: 4.5em; text-align: right; }
+.custom-registration-form-el .form-step-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0 0; }
+.custom-registration-form-el > .custom-submit-btn,
+.custom-registration-form-el .custom-submit-btn.form-final-step {
+margin-top: 24px;
+}
+.custom-submit-btn,
+.custom-prev-btn,
+.custom-next-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: 8px;
+width: 100%;
+min-height: var(--approvefy-button-height, 44px);
+padding: 0 18px;
+background: var(--approvefy-primary-button-bg, #0f172a);
+color: var(--approvefy-primary-button-text, #ffffff);
+border: 1px solid transparent;
+border-radius: var(--approvefy-button-radius, 8px);
+font-family: inherit;
+font-size: var(--approvefy-button-font-size, 14px);
+font-weight: 500;
+line-height: 1.25;
+text-align: center;
+cursor: pointer;
+appearance: none;
+-webkit-appearance: none;
+transition: background-color 150ms ease, opacity 150ms ease;
+}
+:is(.custom-submit-btn, .custom-next-btn):hover:not(:disabled) { filter: brightness(1.08); }
+:is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):focus-visible {
+outline: 2px solid var(--approvefy-accent-color, #0f172a);
+outline-offset: 2px;
+}
+:is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+.approvefy-login-panel__cta:not([aria-busy="true"])::after, .form-final-step [id^="btn-text"]::after { content: " →" / ""; }
+.custom-message, .approvefy-form-message { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 13.5px; line-height: 1.5; display: none; }
+[data-approvefy-registration-root] > .custom-message { width: 100%; margin-top: 20px; }
+.custom-message.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; text-align: center; }
+.custom-message.error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.custom-message.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; text-align: center; }
+.custom-message .approvefy-contact-link { font-weight: 600; text-decoration: underline; color: inherit; }
+@media (max-width: 749px) {
+/* The theme owns the gutter; every mobile customer view shares its content width.
+   Important chrome resets also cover previously published custom Appearance CSS. */
+:is(#custom-registration-container, [data-approvefy-registration-root], [data-approvefy-awaiting-config]) {
+width: 100%;
+max-width: 100% !important;
+margin-inline: 0 !important;
+padding: 0 !important;
+border: 0 !important;
+border-radius: 0 !important;
+box-shadow: none !important;
+background: transparent !important;
+}
+[data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, [id^="approvefy-login-email"], [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
+width: 100%;
+max-width: 100%;
+box-sizing: border-box;
+}
+[data-approvefy-registration-root] .approvefy-login-panel { gap: 12px; padding: 0; }
+[data-approvefy-registration-root] .custom-form-field > label { text-align: left; }
+[data-approvefy-registration-root] :is(h2, h3, .approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-form-title):focus { outline: none; }
+[data-approvefy-registration-root] :is(h2, h3, .approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-form-title):focus-visible { outline: 2px solid var(--approvefy-accent-color, #0f172a); outline-offset: 2px; }
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-snapshot-missing]),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-eligibility-loading]:not([hidden])),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-customer-state-pending:not([hidden])),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-status-panel) {
+min-height: 761px;
+}
+}
+@media (max-width: 640px) {
+[data-approvefy-registration-root],
+[data-approvefy-registration-block] [data-approvefy-registration-root],
+.shopify-section:has([data-approvefy-registration-block] [data-approvefy-registration-root]) [data-approvefy-registration-root] {
+margin-block: 16px;
+}
+.custom-registration-form-el .company-tax-address-fields { column-gap: var(--approvefy-field-stack-gap, 16px); }
+.custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }
+.custom-registration-form-el .company-tax-information-block { padding: 0; }
+.custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]):not(.custom-dropdown-search), select, textarea),
+.custom-select-trigger,
+.custom-country-select-trigger,
+.custom-form-field .custom-dropdown-search,
+.custom-dropdown-search { font-size: max(16px, var(--approvefy-input-font-size, 14px)); }
+:is(.custom-radio-item, .custom-checkbox-item) { min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px); padding: 2px 0; }
+.custom-file-upload-zone { min-height: 112px; padding: 22px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+[data-approvefy-registration-root] :is(*, *::before, *::after) {
+transition: none !important;
+animation-duration: 0.01ms !important;
+}
+}

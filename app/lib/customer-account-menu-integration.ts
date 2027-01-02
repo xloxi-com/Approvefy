@@ -10,9 +10,11 @@
  * @see https://shopify.dev/docs/api/admin-graphql/latest/mutations/menuUpdate
  */
 
+import { findMissingScopes, parseScopeList } from "./optional-feature-scopes";
+
 export const DEFAULT_CUSTOMER_ACCOUNT_MENU_HANDLE = "customer-account-main-menu";
 
-/** Required for menus / menuUpdate — NOT in APP_OAUTH_SCOPES until owner-authorized. */
+/** Required for menus / menuUpdate. Granted on demand through optional_scopes. */
 export const OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES = [
   "read_online_store_navigation",
   "write_online_store_navigation",
@@ -27,6 +29,7 @@ export type MenuItemSnapshot = {
   type: string;
   url?: string | null;
   resourceId?: string | null;
+  tags?: string[] | null;
   items?: MenuItemSnapshot[] | null;
 };
 
@@ -36,6 +39,7 @@ export type MenuItemUpdatePayload = {
   type: string;
   url?: string | null;
   resourceId?: string | null;
+  tags?: string[];
   items?: MenuItemUpdatePayload[];
 };
 
@@ -48,13 +52,9 @@ export type RegisterMenuLinkInput = {
 export function sessionHasOnlineStoreNavigationScopes(
   scopeCsv: string | null | undefined,
 ): { granted: string[]; missing: OnlineStoreNavigationScope[]; ok: boolean } {
-  const granted = String(scopeCsv || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  const set = new Set(granted);
-  const missing = OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES.filter((s) => !set.has(s));
-  return { granted, missing: [...missing], ok: missing.length === 0 };
+  const granted = parseScopeList(scopeCsv);
+  const missing = findMissingScopes(granted, OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES);
+  return { granted, missing, ok: missing.length === 0 };
 }
 
 export function normalizeMenuHandle(raw: string | null | undefined): string {
@@ -92,7 +92,8 @@ export function normalizeStorefrontPath(pathOrUrl: string | null | undefined): s
   } catch {
     /* fall through */
   }
-  const path = raw.startsWith("/") ? raw : `/${raw}`;
+  const bare = raw.split(/[?#]/)[0] || "/";
+  const path = bare.startsWith("/") ? bare : `/${bare}`;
   return path.replace(/\/+$/, "") || "/";
 }
 
@@ -104,6 +105,8 @@ export function pathsMatchRegistration(
   const b = normalizeStorefrontPath(registrationPath).toLowerCase();
   if (!a || !b) return false;
   if (a === b) return true;
+  // A home link must never match every other menu item.
+  if (a === "/" || b === "/") return false;
   // Locale-prefixed storefront paths: /fr/pages/customer-registration
   return a.endsWith(b) || b.endsWith(a);
 }
@@ -177,6 +180,7 @@ export function toMenuItemUpdatePayload(item: MenuItemSnapshot): MenuItemUpdateP
   if (item.resourceId != null && String(item.resourceId).trim()) {
     payload.resourceId = String(item.resourceId);
   }
+  if (Array.isArray(item.tags) && item.tags.length > 0) payload.tags = [...item.tags];
   const children = Array.isArray(item.items) ? item.items : [];
   payload.items = children.map((child) => toMenuItemUpdatePayload(child));
   return payload;
@@ -251,6 +255,8 @@ export function removeRegisterLinksFromItems(
       if (!item) continue;
       if (itemMatchesRegistration(item, registrationPath, pageResourceId)) {
         removedCount += 1;
+        // Keep unrelated links nested under the removed item.
+        out.push(...walk(item.items || []));
         continue;
       }
       const payload = toMenuItemUpdatePayload({ ...item, items: [] });
@@ -262,7 +268,17 @@ export function removeRegisterLinksFromItems(
   return { items: walk(items), removedCount };
 }
 
+/**
+ * Shopify opens the account sheet only for New Customer Accounts. On Classic
+ * accounts the avatar links straight to the sign-in page.
+ * https://shopify.dev/docs/storefronts/themes/customer-engagement/account-component
+ */
+export function customerAccountsSupportMenu(version: string | null | undefined): boolean {
+  return version !== "classic" && version !== "disabled";
+}
+
 export type CustomerAccountMenuIntegrationStatusCode =
+  | "unsupported_accounts"
   | "missing_scopes"
   | "unpublished_registration_page"
   | "missing_registration_page"

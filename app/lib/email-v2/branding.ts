@@ -4,6 +4,7 @@
  */
 import { isAllowedLogoUrl, isSvgLogoUrl, isValidHexColor } from "../email-template-ui";
 import {
+  EMAIL_DEFAULT_PALETTE,
   getEmailLayout,
   isEmailLayoutId,
   isLegacyDesignId,
@@ -40,16 +41,15 @@ export function brandingFromLayout(
   hints?: EmailBrandHints,
 ): EmailBranding {
   const layout = getEmailLayout(layoutId);
-  const primary = safeHex(hints?.primaryColor, layout.primaryColor);
   return {
     layoutId,
     logoUrl: (hints?.logoUrl ?? "").trim(),
     brandName: (hints?.shopName ?? "").trim(),
-    primaryColor: primary,
-    backgroundColor: layout.emailBg,
-    textColor: layout.textColor,
-    buttonColor: primary || layout.buttonColor,
-    buttonTextColor: layout.buttonTextColor,
+    primaryColor: layout.primaryColor || EMAIL_DEFAULT_PALETTE.primary,
+    backgroundColor: layout.emailBg || EMAIL_DEFAULT_PALETTE.emailBg,
+    textColor: layout.textColor || EMAIL_DEFAULT_PALETTE.body,
+    buttonColor: layout.buttonColor || EMAIL_DEFAULT_PALETTE.button,
+    buttonTextColor: layout.buttonTextColor || EMAIL_DEFAULT_PALETTE.buttonText,
     footerText: "",
   };
 }
@@ -122,7 +122,7 @@ export function resolveEmailBranding(
     readString(cas, "approveEmailEmailBg") ||
     readString(cas, "rejectEmailBg");
   const text = readString(cas, "approveEmailTextColor") || readString(cas, "rejectEmailTextColor");
-  const primary = button || hints?.primaryColor || base.primaryColor;
+  const primary = button || base.primaryColor;
 
   return {
     ...base,

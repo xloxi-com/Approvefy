@@ -95,9 +95,9 @@ export const THEME_DEFAULTS: ThemeSettings = {
   headingColor: "#111827",
   formDescriptionColor: "#6b7280",
   formTitleTextAlign: "left",
-  formTitleTextAlignMobile: "center",
+  formTitleTextAlignMobile: "left",
   formDescriptionTextAlign: "left",
-  formDescriptionTextAlignMobile: "center",
+  formDescriptionTextAlignMobile: "left",
   baseFontSize: "14px",
   formTitleFontSize: "28px",
   formDescriptionFontSize: "14px",
@@ -608,6 +608,9 @@ function themeVariableBlock(theme: ThemeSettings): string {
   return `${approvefyFormRoot()} {\n${lines}\n}`;
 }
 
+const MOBILE_TEXT_CONTROLS =
+  ' .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea)';
+
 export function buildThemeCss(theme: ThemeSettings): string {
   const accentRgb = hexToRgb(theme.accentColor) ?? "0, 49, 40";
   const errorRgb = hexToRgb(theme.errorColor) ?? "220, 38, 38";
@@ -642,31 +645,17 @@ ${approvefyFormRoot(" button")} {
 `;
 
   const titleDescRules = `${approvefyFormRoot(" .approvefy-form-title")},
-${approvefyFormRoot(" h2.approvefy-form-title")},
-${approvefyFormRoot(" h2")} {
+${approvefyFormRoot(" h2.approvefy-form-title")} {
   color: var(--approvefy-heading-color);
   font-size: var(--approvefy-title-font-size);
-  text-align: var(--approvefy-title-text-align);
+  text-align: left !important;
 }
 
 ${approvefyFormRoot(" .approvefy-form-description")},
 ${approvefyFormRoot(" .form-description")} {
   font-size: var(--approvefy-desc-font-size);
   color: var(--approvefy-secondary-text);
-  text-align: var(--approvefy-desc-text-align);
-}
-
-@media (max-width: 749px) {
-  ${approvefyFormRoot(" .approvefy-form-title")},
-  ${approvefyFormRoot(" h2.approvefy-form-title")},
-  ${approvefyFormRoot(" h2")} {
-    text-align: var(--approvefy-title-text-align-mobile);
-  }
-
-  ${approvefyFormRoot(" .approvefy-form-description")},
-  ${approvefyFormRoot(" .form-description")} {
-    text-align: var(--approvefy-desc-text-align-mobile);
-  }
+  text-align: left !important;
 }`;
 
   const fieldRules = `${approvefyFormRoot(" .custom-form-field > label")} {
@@ -787,6 +776,16 @@ ${approvefyFormRoot(" .custom-message.error")} {
 ${approvefyFormRoot(" .approvefy-approved-card__accent")},
 ${approvefyFormRoot(" .approvefy-success-card")} {
   --approvefy-success-accent: var(--approvefy-success-color);
+}
+
+/* iOS Safari zooms into focused controls under 16px; larger merchant sizes are kept. */
+@media (max-width: 640px) {
+${approvefyFormRoot(MOBILE_TEXT_CONTROLS)},
+${approvefyFormEl(MOBILE_TEXT_CONTROLS)},
+${approvefyFormEl(" .custom-select-trigger")},
+${approvefyFormEl(" .custom-country-select-trigger")} {
+  font-size: max(16px, var(--approvefy-input-font-size));
+}
 }`;
 
   const customOnlyDensity = inherit

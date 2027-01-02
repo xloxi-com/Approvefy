@@ -1,0 +1,68 @@
+[data-approvefy-eligibility-loading]:not([hidden]),
+.approvefy-customer-state-pending:not([hidden]) {
+min-height: 3rem;
+display: flex;
+align-items: center;
+justify-content: center;
+}
+[data-approvefy-eligibility-loading]:not([hidden]) > .ap-sr-only {
+position: static;
+width: auto;
+height: auto;
+margin: 0;
+overflow: visible;
+clip: auto;
+white-space: normal;
+text-align: center;
+font-size: 14px;
+line-height: 1.5;
+}
+[data-approvefy-eligibility-form][hidden],
+[data-approvefy-awaiting-eligibility="1"] [data-approvefy-eligibility-form],
+[data-approvefy-eligibility-loading][hidden],
+[data-approvefy-eligibility-fallback][hidden],
+[data-approvefy-customer-state][hidden] {
+display: none !important;
+}
+[data-approvefy-eligibility-error],
+[data-approvefy-eligibility-fallback]:not([hidden]),
+.approvefy-customer-state-retry:not([hidden]) {
+min-height: 3rem;
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+justify-content: center;
+gap: 12px;
+text-align: left;
+}
+#btn-loading.custom-btn-loading, [data-approvefy-scoped-id="btn-loading"].custom-btn-loading { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.custom-btn-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff; animation: custom-spin 0.65s linear infinite; flex-shrink: 0; }
+@keyframes custom-spin { to { transform: rotate(360deg); } }
+#custom-registration-form.custom-registration-form-el .form-fields-grid,
+.custom-registration-form-el .form-fields-grid {
+display: grid;
+grid-template-columns: repeat(12, minmax(0, 1fr));
+column-gap: var(--approvefy-field-stack-gap, 16px) !important;
+row-gap: 0 !important;
+gap: unset;
+overflow: visible;
+}
+.custom-registration-form-el .form-step { overflow: visible; }
+#custom-registration-form.custom-registration-form-el .form-fields-grid > .custom-form-field,
+.custom-registration-form-el .form-fields-grid > .custom-form-field {
+grid-column: span 12;
+width: 100%;
+max-width: 100%;
+min-width: 0;
+margin-bottom: var(--approvefy-field-stack-gap, 16px) !important;
+}
+#custom-registration-form.custom-registration-form-el .form-fields-grid > .custom-form-field:last-child,
+.custom-registration-form-el .form-fields-grid > .custom-form-field:last-child {
+margin-bottom: 0 !important;
+}
+.custom-registration-form-el .custom-form-field.field-w-30 { grid-column: span 4; }
+.custom-registration-form-el .custom-form-field.field-w-50 { grid-column: span 6; }
+.custom-registration-form-el .custom-form-field.field-w-100 { grid-column: span 12; }
+.custom-registration-form-el .custom-form-field.approvefy-cond-hidden {
+display: none !important;
+}

@@ -10,16 +10,44 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const ALWAYS_KEEP_SERVER_MODULES = [
   "runtime.server",
   "request-context.server",
+  "request-inflight.server",
   "background-task.server",
+  // Pure path helper with no I/O. Stubbing it makes normalizeAppProxyBase undefined.
+  "app-proxy-path.server",
+  // Pure thrown-value formatter with no I/O.
+  "unknown-thrown.server",
 ];
 
-export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {}) {
+/** Default idle stub: password workflow stays off unless a test keeps the real module. */
+const DEFAULT_SERVER_STUBS = {
+  "classic-account-activation.server": `
+    export async function resolveClassicCustomerActivation() {
+      return { activationUrl: null, state: null, inviteSent: false };
+    }
+    export async function inviteClassicCustomerIfNotEnabled() { return false; }
+  `,
+  "legacy-password-approval.server": `
+    export async function activateNewClassicCustomerWithStoredPassword() {
+      return { activated: false, usedPasswordWorkflow: false, activationUrl: null };
+    }
+    export async function assertStoredRegistrationPasswordUsable() {}
+    export async function deleteStoredRegistrationPassword() {}
+    export async function markCreatedCustomerForPasswordActivation() {}
+    export async function registrationCreatedCustomerForPasswordActivation() {
+      return false;
+    }
+  `,
+};
+
+/** `stubs` maps a `*.server` module basename to ESM source used instead of the empty stub. */
+export async function loadTsModule(relativeEntry, { keepServerModules = [], stubs = {} } = {}) {
   const entry = path.join(repoRoot, relativeEntry);
   const keep = new Set([
     path.basename(entry, ".ts"),
     ...ALWAYS_KEEP_SERVER_MODULES,
     ...keepServerModules,
   ]);
+  const mergedStubs = { ...DEFAULT_SERVER_STUBS, ...stubs };
   const result = await esbuild.build({
     entryPoints: [entry],
     bundle: true,
@@ -36,7 +64,10 @@ export async function loadTsModule(relativeEntry, { keepServerModules = [] } = {
             if (keep.has(path.basename(args.path))) return undefined;
             return { path: args.path, namespace: "server-stub" };
           });
-          build.onLoad({ filter: /.*/, namespace: "server-stub" }, () => ({ contents: "module.exports = {};", loader: "js" }));
+          build.onLoad({ filter: /.*/, namespace: "server-stub" }, (args) => {
+            const custom = mergedStubs[path.basename(args.path)];
+            return custom ? { contents: custom, loader: "js" } : { contents: "module.exports = {};", loader: "js" };
+          });
         },
       },
     ],

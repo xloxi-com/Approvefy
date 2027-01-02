@@ -11,6 +11,7 @@ import {
   maybeLazyCleanupUploads,
 } from "../lib/upload-intent.server";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
+import { resolveAppProxyBaseFromRequest } from "../lib/app-proxy-path.server";
 import {
   authenticateUploadAppProxy,
   loadFormConfigForUpload,
@@ -87,6 +88,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       merchantPlan,
       fieldMaxBytes: matched.fieldMaxBytes,
       fieldEnabled: matched.fieldEnabled,
+      appProxyBase: resolveAppProxyBaseFromRequest(request),
     });
 
     if (!result.ok) {

@@ -6,7 +6,12 @@
  * - INTENTIONAL_EMPTY_EMAIL_COPY → merchant cleared the field → render empty
  * - any other string → merchant override
  */
-import { builtinEmailCopy, isUncustomizedEmailField, type EmailCopyField } from "./default-copy";
+import {
+  builtinEmailCopy,
+  classicApprovalEmailCopy,
+  isUncustomizedEmailField,
+  type EmailCopyField,
+} from "./default-copy";
 import { applyEmailLocaleToCas, readEmailTranslationPacks } from "./email-translations";
 import { resolveEmailBranding } from "./branding";
 import { INTENTIONAL_EMPTY_EMAIL_COPY, isIntentionalEmptyEmailCopy } from "./empty-copy";
@@ -115,8 +120,14 @@ export function resolveEffectiveCopyField(
   stored: string,
   locale: string | null | undefined,
   templateValue = "",
+  classicActivation = false,
 ): EffectiveEmailField {
-  const builtin = builtinEmailCopy(kind, locale)[field];
+  const builtin =
+    classicActivation &&
+    kind === "approval" &&
+    (field === "message" || field === "buttonText")
+      ? classicApprovalEmailCopy(locale)[field]
+      : builtinEmailCopy(kind, locale)[field];
   const storedRaw = stored ?? "";
   const storedTrim = storedRaw.trim();
   const templateTrim = (templateValue ?? "").trim();
@@ -183,6 +194,7 @@ export function storageValueForEditorInput(
 export type ResolveEffectiveContentOptions = {
   locale?: string | null;
   defaultLanguage?: string | null;
+  classicActivation?: boolean;
 };
 
 /**
@@ -203,8 +215,23 @@ export function resolveEffectiveEmailContent(
 
   const subject = resolveEffectiveCopyField(kind, "subject", readString(o, `${p}Subject`), locale);
   const heading = resolveEffectiveCopyField(kind, "heading", readString(o, `${p}HeaderTitle`), locale);
-  const message = resolveEffectiveCopyField(kind, "message", readString(o, `${p}Body`), locale);
-  const buttonText = resolveEffectiveCopyField(kind, "buttonText", readString(o, `${p}ButtonText`), locale);
+  const classicActivation = options?.classicActivation === true;
+  const message = resolveEffectiveCopyField(
+    kind,
+    "message",
+    readString(o, `${p}Body`),
+    locale,
+    "",
+    classicActivation,
+  );
+  const buttonText = resolveEffectiveCopyField(
+    kind,
+    "buttonText",
+    readString(o, `${p}ButtonText`),
+    locale,
+    "",
+    classicActivation,
+  );
   const buttonUrl = resolveEffectiveCopyField(kind, "buttonUrl", readString(o, `${p}ButtonUrl`), locale);
 
   const notificationFooterRaw =

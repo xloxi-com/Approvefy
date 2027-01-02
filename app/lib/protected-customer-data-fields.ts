@@ -12,8 +12,9 @@ export function normalizeProtectedFieldTypeKey(value: unknown): string {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
-  if (raw === "zip" || raw === "postal" || raw === "postcode") return "zip_code";
-  if (raw === "province") return "state";
+  if (raw === "zip" || raw === "postal" || raw === "postcode" || raw === "postal_code") return "zip_code";
+  if (raw === "province" || raw === "state_province") return "state";
+  if (raw === "address_2" || raw === "address_line_2" || raw === "address_line2") return "address2";
   if (raw === "firstname") return "first_name";
   if (raw === "lastname") return "last_name";
   return raw;
@@ -29,6 +30,7 @@ export const PROTECTED_CUSTOMER_DATA_FIELD_TYPES = new Set([
   "email",
   "phone",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",

@@ -17,7 +17,7 @@ Includes Phase 17 PCD controls + Phase 18 merchant DPA acceptance:
 ## 2. Database migration plan
 
 1. Take verified production backup; record SHA-256 checksum.  
-2. Run `npm run db:migrate` with production confirmation flags required by `scripts/safe-db-migrate.cjs` (`--confirm-production-migration --backup-checksum=<64-hex>`).  
+2. Run `npm run db:migrate` with production confirmation flags required by `scripts/safe-db-migrate.cjs` (`--confirm-production-migration --backup-file=<verified .dump.afyenc> --backup-checksum=<64-hex SHA-256 of that file>`).  
 3. Migrations are **additive** (new tables/columns, RLS enable, no destructive DDL in Phase 17/18 SQL).  
 4. Verify `_prisma_migrations` count = 35 and new tables exist.  
 5. Do **not** run retention execute against production in the same window.

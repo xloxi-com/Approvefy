@@ -190,6 +190,31 @@ export async function readRequestBodyWithLimit(
   return out;
 }
 
+export class RegistrationContentTypeError extends Error {
+  readonly status = 415;
+  constructor(contentType: string | null) {
+    super(
+      contentType
+        ? "Registration requires multipart/form-data or application/x-www-form-urlencoded."
+        : "Registration request is missing a Content-Type header.",
+    );
+    this.name = "RegistrationContentTypeError";
+  }
+}
+
+export function isSupportedRegistrationContentType(
+  contentType: string | null | undefined,
+): boolean {
+  const value = String(contentType || "")
+    .split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  return (
+    value === "multipart/form-data" ||
+    value === "application/x-www-form-urlencoded"
+  );
+}
+
 /**
  * Parse multipart/urlencoded registration body with a hard size limit.
  */
@@ -200,6 +225,9 @@ export async function parseRegistrationFormData(
   const body = await readRequestBodyWithLimit(request, maxBytes);
   const headers = new Headers();
   const ct = request.headers.get("content-type");
+  if (!isSupportedRegistrationContentType(ct)) {
+    throw new RegistrationContentTypeError(ct);
+  }
   if (ct) headers.set("content-type", ct);
   // Copy into a fresh ArrayBuffer-backed Uint8Array for Request BodyInit typing.
   const ab = new ArrayBuffer(body.byteLength);
@@ -209,7 +237,11 @@ export async function parseRegistrationFormData(
     headers,
     body: ab,
   });
-  return rebuilt.formData();
+  try {
+    return await rebuilt.formData();
+  } catch {
+    throw new RegistrationContentTypeError(ct);
+  }
 }
 
 /** Generic storefront-safe rejection (no internal rule disclosure). */

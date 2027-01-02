@@ -4,7 +4,8 @@
 
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { shopHasActiveAppSubscription } from "./app-subscription.server";
+import { appProxyAuthFailure } from "./app-proxy-rejection";
+import { resolveStorefrontBillingAccess } from "./app-subscription.server";
 import {
   assertContentLengthAllowed,
   readRequestBodyWithLimit,
@@ -49,7 +50,27 @@ export function uploadLoaderMethodNotAllowed(allow: string) {
 }
 
 export async function authenticateUploadAppProxy(request: Request) {
-  const { admin, session } = await authenticate.public.appProxy(request);
+  const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+    const rejected = appProxyAuthFailure(
+      error,
+      {
+        unauthorized: { ok: false, error: "unauthorized" },
+        unavailable: { ok: false, error: "unavailable" },
+      },
+      uploadJsonHeaders,
+    );
+    if (rejected) {
+      if (error instanceof Response && error.status >= 500) {
+        console.error("Upload auth error: offline session refresh failed: Response", error.status);
+      }
+      return rejected;
+    }
+    throw error;
+  });
+  if (auth instanceof Response) {
+    return { ok: false as const, response: auth };
+  }
+  const { admin, session } = auth;
   const shop = session?.shop ? String(session.shop).trim() : "";
   if (!admin) {
     return {
@@ -63,13 +84,17 @@ export async function authenticateUploadAppProxy(request: Request) {
       response: uploadJson(403, { ok: false, error: "unauthorized" }),
     };
   }
-  if (!(await shopHasActiveAppSubscription(admin, shop))) {
+  const billingAccess = await resolveStorefrontBillingAccess(admin, shop);
+  if (billingAccess !== "active") {
+    const unverified = billingAccess === "unverified";
     return {
       ok: false as const,
-      response: uploadJson(403, {
+      response: uploadJson(unverified ? 503 : 403, {
         ok: false,
-        error: "subscription_required",
-        message: "Choose a subscription plan in Approvefy admin (Pricing) before uploading files.",
+        error: unverified ? "billing_lookup_failed" : "subscription_required",
+        message: unverified
+          ? "Upload is unavailable because the subscription could not be verified."
+          : "Choose a subscription plan in Approvefy admin (Pricing) before uploading files.",
       }),
     };
   }

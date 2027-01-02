@@ -31,9 +31,7 @@ const KNOWN_PROD_SHOPIFY_CLIENT_IDS = new Set([
  * store-isolated `shopify app dev` previews (never deploy/release, never prod DB/Storage,
  * never production TOML files, never any other store).
  */
-const AUTHORIZED_DEV_PREVIEW_EXCEPTIONS = new Map([
-  ["d915bdc3b1b08393f68636970989c5e8", new Set(["test-kqnmlfaz.myshopify.com"])],
-]);
+const AUTHORIZED_DEV_PREVIEW_EXCEPTIONS = new Map();
 
 function isAuthorizedDevPreviewException(clientId, env, argv, mode) {
   if (!clientId) return false;
@@ -58,6 +56,7 @@ const KNOWN_PROD_APP_HOSTS = new Set([
   "approvefy.vercel.app",
   "approvefy-prod.vercel.app",
   "approvefy-app.vercel.app",
+  "approvefy-production.nirojannirojan68.workers.dev",
 ]);
 
 const KNOWN_PROD_SHOPIFY_CONFIG_FILES = new Set([
@@ -501,6 +500,17 @@ function evaluateDevSafety(options) {
           !isAuthorizedDevPreviewException(info.clientId, env, argv, mode)
         ) {
           errors.push(`Config "${configFile}" references the production Approvefy client_id. Refusing to start shopify app dev.`);
+        }
+        if (configFile.toLowerCase() === "shopify.app.staging-dev.toml") {
+          const previewClient = "d45d785991a477fcd9ce2bdca1d1d691";
+          const previewStore = "test-kqnmlfaz.myshopify.com";
+          if (info.clientId && info.clientId !== previewClient) {
+            errors.push(`Config "${configFile}" must use the dedicated Approvefy Preview client_id.`);
+          }
+          const cliStore = (extractArgValue(argv, ["--store", "-s"]) || env.SHOPIFY_FLAG_STORE || "").trim().toLowerCase();
+          if (cliStore !== previewStore) {
+            errors.push(`Isolated local preview requires --store=${previewStore}.`);
+          }
         }
         if (info.appUrlHost && KNOWN_PROD_APP_HOSTS.has(info.appUrlHost)) {
           errors.push(`Config "${configFile}" references production application_url host "${info.appUrlHost}". Refusing to start shopify app dev.`);

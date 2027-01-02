@@ -333,6 +333,8 @@ describe("Phase 03B — 3. Cross-Tenant Authorization, Safe Company Lifecycle, S
     assert.match(regSrc, /checkRegisterShopRateLimit/);
     assert.match(regSrc, /checkRegisterEmailRateLimit/);
     assert.match(regSrc, /parseRegistrationFormData/);
+    // Storefront submits through the same-origin App Proxy path; no cross-origin reads of responses.
+    assert.equal(regSrc.includes("Access-Control-Allow-Origin"), false);
 
     const phoneSrc = readAppFile("app/routes/api.check-phone.tsx");
     assert.match(phoneSrc, /checkPhoneRateLimits/);
@@ -396,7 +398,7 @@ describe("Phase 03B — 4. GDPR Compliance Webhooks (HMAC, Tenant Scoping, Post-
         });
 
       const mockDb = {
-        $transaction: async (ops) => Promise.all(ops),
+        $transaction: async (ops) => (typeof ops === "function" ? ops(mockDb) : Promise.all(ops)),
         registration: {
           count: async ({ where }) => filterRegs(where).length,
           findMany: async ({ where }) => filterRegs(where),

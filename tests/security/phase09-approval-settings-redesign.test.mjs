@@ -171,10 +171,10 @@ test("7. Manual and automatic approval choices are wired; failed auto never clai
     register,
     /An admin will review your account shortly/,
   );
-  // Approved account card requires verified approved customer tag, not method alone.
+  // Approved account card requires server customerAuth, not client tags or method alone.
   assert.match(
     storefront,
-    /customerAlreadyApproved = cfg\.customerLoggedIn && customerHasApprovedTagFromSettings/,
+    /customerAlreadyApproved =\s*cfg\.customerLoggedIn && registrationUiState === 'approved'/,
   );
   assert.doesNotMatch(
     storefront,

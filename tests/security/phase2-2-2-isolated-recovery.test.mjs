@@ -89,16 +89,27 @@ function writePassphrase(dir) {
   return file;
 }
 
+function readClusterLog(logFile) {
+  try {
+    return fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 function createSourceCluster(root) {
   const dataDir = path.join(root, "source-pgdata");
   const logFile = path.join(root, "source.log");
   const init = run(tool("initdb"), ["-D", dataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
   assert.equal(init.status, 0, init.stderr || init.stdout);
+  workspace.confineClusterUnixSockets(dataDir);
+  rehearsal.assertRecoveryPortFreeSync(SOURCE_PORT);
   const start = spawnSync(tool("pg_ctl"), ["-D", dataDir, "-l", logFile, "-o", `-h 127.0.0.1 -p ${SOURCE_PORT}`, "start"], {
     encoding: "utf8",
     stdio: "ignore",
   });
-  assert.equal(start.status, 0, "source pg_ctl start failed");
+  const log = readClusterLog(logFile);
+  assert.equal(start.status, 0, log ? `source pg_ctl start failed\n${log}` : "source pg_ctl start failed");
   waitReady(SOURCE_PORT);
   return { dataDir, logFile };
 }
@@ -323,6 +334,108 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     assert.ok(cli.errors.some((e) => /production CLI/i.test(e)));
   });
 
+  test("--recovery-parent-dir only relocates the workspace and rejects unsafe locations", () => {
+    const resolve = (dir) => rehearsal.resolveRecoveryParentDir([`--recovery-parent-dir=${dir}`], {}, repoRoot);
+    assert.equal(rehearsal.resolveRecoveryParentDir([], {}, repoRoot).parentDir, path.resolve(repoRoot, ".."));
+    assert.equal(resolve("relative/dir").ok, false);
+    assert.equal(resolve(path.join(os.tmpdir(), `approvefy-missing-${Date.now()}`)).ok, false);
+    assert.match(resolve(repoRoot).errors.join(" "), /Git repository/);
+    assert.match(resolve(path.join(repoRoot, "scripts")).errors.join(" "), /Git repository/);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-recovery-parent-"));
+    const target = path.join(tmp, "real");
+    const link = path.join(tmp, "link");
+    fs.mkdirSync(target);
+    try {
+      fs.symlinkSync(target, link, "junction");
+      assert.match(resolve(link).errors.join(" "), /symbolic link, junction/);
+
+      const accepted = resolve(target);
+      assert.equal(accepted.ok, true, accepted.errors.join("; "));
+      assert.equal(accepted.parentDir, path.resolve(target));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("--recovery-parent-dir is still subject to encryption-at-rest verification", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "approvefy-recovery-parent-enc-"));
+    try {
+      const checked = [];
+      const allowed = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${tmp}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: (p) => {
+          checked.push(path.resolve(p));
+          return allowSyntheticEncryption();
+        },
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(allowed.ok, true, allowed.errors.join("; "));
+      assert.deepEqual(checked, [path.resolve(tmp)]);
+
+      const denied = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${tmp}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: denyEncryption,
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(denied.ok, false);
+      assert.ok(denied.errors.some((e) => /encrypt/i.test(e)));
+      assert.deepEqual(fs.readdirSync(tmp), []);
+
+      const unsafe = rehearsal.runIsolatedRecoveryRehearsal({
+        argv: ["--synthetic-fixture", `--recovery-parent-dir=${repoRoot}`],
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        encryptionVerifier: allowSyntheticEncryption,
+        allowTestOnlyEncryptionVerifier: true,
+      });
+      assert.equal(unsafe.ok, false);
+      assert.ok(unsafe.errors.some((e) => /Git repository/.test(e)));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("rehearsal cluster requires SCRAM-SHA-256 and never passes the password as an argument", () => {
+    const secret = "f".repeat(64);
+    const pwFile = path.join("R:", "rehearsal", "ws", "temp", "initdb-pwfile");
+    const args = rehearsal.buildInitdbArgs({
+      dataDir: path.join("R:", "rehearsal", "ws", "pgdata"),
+      pwFile,
+      marker: "approvefy_recovery_feedfacecafebeef",
+    });
+    assert.ok(args.includes("--auth-host=scram-sha-256"));
+    assert.ok(args.includes("--auth-local=scram-sha-256"));
+    assert.ok(args.includes(`--pwfile=${pwFile}`));
+    assert.ok(args.includes("password_encryption=scram-sha-256"));
+    assert.equal(args.includes("-A"), false);
+    assert.equal(args.some((a) => /trust/i.test(a)), false);
+    assert.equal(args.join(" ").includes(secret), false);
+
+    const strict = rehearsal.evaluateRecoveryHba(rehearsal.recoveryHbaConf());
+    assert.deepEqual({ ok: strict.ok, ruleCount: strict.ruleCount, trustRules: strict.trustRules }, { ok: true, ruleCount: 1, trustRules: 0 });
+    for (const extra of [
+      "host all all 127.0.0.1/32 trust",
+      "local all all trust",
+      "host all all 0.0.0.0/0 scram-sha-256",
+      "host all all ::1/128 scram-sha-256",
+      "host all postgres 127.0.0.1/32 md5",
+      "host all anon 127.0.0.1/32 scram-sha-256",
+      "host replication all 127.0.0.1/32 scram-sha-256",
+    ]) {
+      assert.equal(rehearsal.evaluateRecoveryHba(`${rehearsal.recoveryHbaConf()}${extra}\n`).ok, false, extra);
+    }
+    assert.equal(rehearsal.evaluateRecoveryHba("# comments only\n").ok, false);
+
+    assert.equal(rehearsal.pgpassLine("55439", secret), `127.0.0.1:55439:*:postgres:${secret}\n`);
+    assert.equal(rehearsal.redactSecret(`prisma failed near ${secret}.`, secret), "prisma failed near [redacted].");
+
+    const src = fs.readFileSync(path.join(repoRoot, "scripts", "db-backup", "run-isolated-recovery-rehearsal.cjs"), "utf8");
+    assert.doesNotMatch(src, /"-A",\s*"trust"/);
+    assert.doesNotMatch(src, /PGPASSWORD\s*[:=]\s*clusterPassword/);
+  });
+
   test("loopback-only network isolation refuses non-loopback sockets", () => {
     const isolated = rehearsal.buildIsolatedRecoveryEnv();
     const probe = spawnSync(
@@ -363,6 +476,33 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     }
   });
 
+  test("migration checksums tolerate only CRLF/LF differences, matching Prisma", () => {
+    const local = rehearsal.localMigrationChecksums(repoRoot);
+    assert.ok(local.length > 0);
+    const sha = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+    const migDir = path.join(repoRoot, "prisma", "migrations");
+    const lf = (name) => fs.readFileSync(path.join(migDir, name, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+
+    const exact = new Map(local.map((m) => [m.name, m.sha256]));
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, exact), { mismatched: [], lineEndingOnly: 0 });
+
+    const crlf = new Map(local.map((m) => [m.name, sha(lf(m.name).replace(/\n/g, "\r\n"))]));
+    const crlfResult = rehearsal.compareMigrationChecksums(local, crlf);
+    assert.deepEqual(crlfResult.mismatched, []);
+    assert.equal(crlfResult.lineEndingOnly, local.filter((m) => crlf.get(m.name) !== m.sha256).length);
+
+    const [first, second, third] = local;
+    const tampered = new Map(exact);
+    tampered.set(first.name, sha(`${lf(first.name)}\n-- edited after apply\n`));
+    tampered.set(second.name, sha(`${lf(second.name)} `.replace(/\n/g, "\r\n")));
+    tampered.delete(third.name);
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, tampered).mismatched, [first.name, second.name, third.name]);
+
+    const arbitrary = new Map(exact);
+    arbitrary.set(first.name, "0".repeat(64));
+    assert.deepEqual(rehearsal.compareMigrationChecksums(local, arbitrary).mismatched, [first.name]);
+  });
+
   test("synthetic restore, migration, sanitization, RLS checks, interrupted cleanup, and staging preservation", () => {
     const before = stagingSnapshot();
     const parent = path.resolve(repoRoot, "..");
@@ -371,6 +511,16 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
     let source = null;
     try {
       source = createSourceCluster(fixtureRoot);
+      const trustVerdict = rehearsal.verifyPasswordAuthenticationEnforced({
+        psqlPath: tool("psql"),
+        env: rehearsal.buildIsolatedRecoveryEnv(),
+        port: SOURCE_PORT,
+        tempDir: fixtureRoot,
+        dataDir: source.dataDir,
+      });
+      assert.equal(trustVerdict.ok, false, "a trust-auth cluster must fail the SCRAM enforcement check");
+      assert.equal(trustVerdict.unauthenticatedRejected, false);
+      assert.ok(trustVerdict.trustRules > 0);
       const sourceDb = "approvefy_disposable_source_20261220";
       assert.equal(psql(SOURCE_PORT, "postgres", `CREATE DATABASE "${sourceDb}";`).status, 0);
 
@@ -382,6 +532,11 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       const prismaEntry = path.join(repoRoot, "node_modules", "prisma", "build", "index.js");
       const migrated = run(process.execPath, [prismaEntry, "migrate", "deploy"], { cwd: repoRoot, env: prismaEnv });
       assert.equal(migrated.status, 0, migrated.stderr || migrated.stdout);
+      const [crlfMigration] = rehearsal.localMigrationChecksums(repoRoot);
+      assert.equal(psql(SOURCE_PORT, sourceDb, `
+        UPDATE public."_prisma_migrations" SET checksum = '${crlfMigration.lineEndingChecksums[1]}'
+        WHERE migration_name = '${crlfMigration.name}';
+      `).status, 0);
 
       assert.equal(psql(SOURCE_PORT, sourceDb, `
         INSERT INTO public."AppSettings" ("id","shop","defaultLanguage","languageOptions","merchantPlan","createdAt","updatedAt")
@@ -452,6 +607,19 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
         storageManifest: { registration_file_count: 0 },
       });
       assert.equal(report.ok, true, (report.errors || []).join("; "));
+      assert.equal(report.migrations.applied, report.migrations.local);
+      assert.equal(report.migrations.lineEndingOnlyChecksums, 1);
+      assert.deepEqual(report.authentication, {
+        method: "scram-sha-256",
+        unauthenticatedRejected: true,
+        wrongPasswordRejected: true,
+        trustRules: 0,
+        activeRules: 1,
+        liveRulesAllScram: true,
+        passwordStoredAsScram: true,
+        ok: true,
+      });
+      assert.doesNotMatch(JSON.stringify(report), /[0-9a-f]{64}/);
       assert.equal(report.cleanup.ok, true);
       assert.equal(report.cleanup.secureErasure, false);
       assert.equal(report.cleanup.portReleased, true);
@@ -547,7 +715,7 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       assert.notEqual(dup.status, 0, "idempotent unique event id must still reject duplicates");
 
       const tracked = fs.readdirSync(path.join(repoRoot, "prisma", "migrations")).filter((n) => fs.statSync(path.join(repoRoot, "prisma", "migrations", n)).isDirectory());
-      assert.equal(tracked.length, 35);
+      assert.equal(tracked.length, 37);
       assert.equal(tracked.includes("20261206163000_phase04c_flow_outbox"), true);
 
       const after = stagingSnapshot();
@@ -567,11 +735,13 @@ describe("Phase 2.2.2 isolated recovery safety (synthetic only)", () => {
       const logFile = path.join(fixtureRoot, "occupied.log");
       const init = run(tool("initdb"), ["-D", dataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
       assert.equal(init.status, 0, init.stderr || init.stdout);
+      workspace.confineClusterUnixSockets(dataDir);
       const start = spawnSync(tool("pg_ctl"), ["-D", dataDir, "-l", logFile, "-o", `-h 127.0.0.1 -p ${RECOVERY_PORT}`, "start"], {
         encoding: "utf8",
         stdio: "ignore",
       });
-      assert.equal(start.status, 0, "occupied-port fixture failed to start");
+      const occupiedLog = readClusterLog(logFile);
+      assert.equal(start.status, 0, occupiedLog ? `occupied-port fixture failed to start\n${occupiedLog}` : "occupied-port fixture failed to start");
       waitReady(RECOVERY_PORT);
       source = { dataDir };
       assert.throws(() => rehearsal.assertRecoveryPortFreeSync(RECOVERY_PORT), /occupied/);

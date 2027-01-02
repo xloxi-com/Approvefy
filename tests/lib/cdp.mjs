@@ -59,7 +59,11 @@ export async function startBrowser() {
     async close() {
       child.kill();
       await sleep(300);
-      fs.rmSync(userDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      try {
+        fs.rmSync(userDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {
+        /* Windows may keep Edge profile files locked after headless exit. */
+      }
     },
   };
 }

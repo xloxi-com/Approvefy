@@ -23,6 +23,7 @@ import { after, before, describe, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { extractFunctions, loadTsModule } from "../lib/load-ts.mjs";
+import { findFunctionRunnerBinary as locateFunctionRunner } from "../lib/find-function-runner.mjs";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -65,21 +66,7 @@ const WASM_PATH = path.join(
   "checkout-validation.wasm",
 );
 
-function findFunctionRunnerBinary() {
-  const searchDirs = [
-    path.join(process.env.APPDATA || "", "npm", "node_modules", "@shopify", "cli", "bin"),
-    path.join(repoRoot, "node_modules", "@shopify", "cli", "bin"),
-    path.join(process.env.LOCALAPPDATA || "", "shopify-cli-nodejs", "Cache", "function-runner"),
-  ];
-  for (const dir of searchDirs) {
-    if (!dir || !fs.existsSync(dir)) continue;
-    const found = fs.readdirSync(dir).find((f) => /^function-runner.*(\.exe)?$/i.test(f));
-    if (found) return path.join(dir, found);
-  }
-  return null;
-}
-
-const FUNCTION_RUNNER_BIN = findFunctionRunnerBinary();
+const FUNCTION_RUNNER_BIN = locateFunctionRunner(repoRoot);
 
 function runWasmStrictB2bCheck(customerId, companyId, locationId, contactId, grantsJson) {
   assert.ok(fs.existsSync(WASM_PATH), "Compiled WASM missing");
@@ -336,11 +323,12 @@ describe("Phase 06 Suite 2 — Safe Return URLs, Official Shopify OTP Handoff & 
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Phase 06 Suite 3 — Password Policy, Guest Enumeration Prevention & 9 Experience States", () => {
-  test("Password collection is disabled for New, Disabled, and Unknown accounts; allowed only for Classic", () => {
+  test("Password collection is disabled for every customer account version", () => {
     assert.equal(authMod.shouldCollectRegistrationPassword("new"), false);
     assert.equal(authMod.shouldCollectRegistrationPassword("disabled"), false);
     assert.equal(authMod.shouldCollectRegistrationPassword("unknown"), false);
-    assert.equal(authMod.shouldCollectRegistrationPassword("classic"), true);
+    assert.equal(authMod.shouldCollectRegistrationPassword("classic"), false);
+    assert.equal(authMod.isClassicCustomerAccounts("classic"), true);
   });
 
   test("Guest receives 'guest' state regardless of registration data (prevents email/account enumeration)", () => {
@@ -452,16 +440,17 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       "extractApprovefyLocalePrefix",
       "currentApprovefyLocalePrefix",
       "stripApprovefyLocalePrefix",
-      "withApprovefyLocalePrefix",
       "markApprovefyPendingPostLogin",
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = { URL, URLSearchParams, window: { location: { pathname: "/", origin: "https://example.myshopify.com" } } };
     vm.runInNewContext(
-      `${code}\nthis.exports = { sanitizeApprovefyReturnTo, extractApprovefyLocalePrefix, isApprovefyValidEmailSyntax, buildApprovefyShopifyLoginHref, bindApprovefyAuthTabsAndLogin, withApprovefyLocalePrefix };`,
+      `${code}\nthis.exports = { sanitizeApprovefyReturnTo, extractApprovefyLocalePrefix, isApprovefyValidEmailSyntax, buildApprovefyShopifyLoginHref, bindApprovefyAuthTabsAndLogin, stripApprovefyLocalePrefix };`,
       sandbox,
     );
     const fn = sandbox.exports;
@@ -472,7 +461,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.equal(fn.sanitizeApprovefyReturnTo("/fr/products/b2b-kit", "/"), "/fr/products/b2b-kit");
     assert.equal(fn.isApprovefyValidEmailSyntax("bad-email"), false);
     assert.equal(fn.isApprovefyValidEmailSyntax("buyer@company.example"), true);
-    assert.equal(fn.withApprovefyLocalePrefix("/pages/customer-registration", "/"), "/pages/customer-registration");
+    assert.equal(fn.stripApprovefyLocalePrefix("/pages/customer-registration", "/"), "/pages/customer-registration");
 
     const otpUrl = fn.buildApprovefyShopifyLoginHref({
       accountVersion: "new",
@@ -496,17 +485,18 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.ok(!frUrl.includes("return_to=%2Ffr%2Fpages%2Fcustomer-registration"));
   });
 
-  test("Interactive Login/Register tabs support keyboard navigation (ArrowRight/ArrowLeft) and email OTP handoff", () => {
+  test("Interactive Login/Register destination links support keyboard activation and email OTP handoff", () => {
     const code = extractFunctions("extensions-src/registration-form/registration-form.js", [
       "sanitizeApprovefyReturnTo",
       "extractApprovefyLocalePrefix",
       "currentApprovefyLocalePrefix",
       "stripApprovefyLocalePrefix",
-      "withApprovefyLocalePrefix",
       "markApprovefyPendingPostLogin",
       "clearApprovefyPendingPostLogin",
       "isApprovefyValidEmailSyntax",
       "buildApprovefyShopifyLoginHref",
+      "approvefyCssAttrValue",
+      "approvefyFindScopedId",
       "bindApprovefyAuthTabsAndLogin",
     ]);
     const sandbox = {
@@ -528,6 +518,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
         focused: false,
         getAttribute(k) { return this.attrs[k] ?? null; },
         setAttribute(k, v) { this.attrs[k] = String(v); },
+        removeAttribute(k) { delete this.attrs[k]; },
         classList: {
           toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
           contains(c) { return classes.has(c); },
@@ -541,17 +532,19 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       };
     }
 
-    const tabLogin = makeEl({ role: "tab", "data-approvefy-tab": "login", "aria-selected": "false" });
-    const tabRegister = makeEl({ role: "tab", "data-approvefy-tab": "register", "aria-selected": "true" });
+    const tabLogin = makeEl({ "data-approvefy-tab": "login" });
+    const tabRegister = makeEl({ "data-approvefy-tab": "register" });
     const panelLogin = makeEl({ hidden: true });
     const panelRegister = makeEl({ hidden: false });
+    panelLogin.querySelector = () => null;
+    panelRegister.querySelector = () => null;
     const emailInput = makeEl({});
     const errBox = makeEl({ hidden: true });
     const otpForm = makeEl({});
     otpForm.querySelector = (sel) => (sel === "#approvefy-login-email" ? emailInput : sel === "#approvefy-login-error" ? errBox : null);
 
     const rootEl = makeEl({});
-    rootEl.querySelectorAll = (sel) => (sel.includes('role="tab"') ? [tabLogin, tabRegister] : []);
+    rootEl.querySelectorAll = (sel) => (sel.includes("data-approvefy-tab") ? [tabLogin, tabRegister] : []);
     rootEl.querySelector = (sel) => {
       if (sel === "#approvefy-panel-login") return panelLogin;
       if (sel === "#approvefy-panel-register") return panelRegister;
@@ -569,10 +562,10 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       onNavigate: (url) => { navigatedTo = url; },
     });
 
-    // Keyboard ArrowLeft from Register tab activates Login tab & moves focus
-    tabRegister.dispatch("keydown", { key: "ArrowLeft" });
-    assert.equal(tabLogin.getAttribute("aria-selected"), "true");
-    assert.equal(tabLogin.focused, true);
+    // Keyboard activation of the destination button shows Log in and focuses the panel.
+    tabLogin.dispatch("click");
+    assert.equal(tabLogin.classList.contains("approvefy-auth-tab--active"), true);
+    assert.equal(panelLogin.focused, true);
     assert.equal(panelLogin.hidden, false);
     assert.equal(panelRegister.hidden, true);
 
@@ -760,6 +753,8 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.match(guardSrc, /checkoutApprovalPopupRegisterLabel|Register now/);
     assert.match(guardSrc, /buildOfficialShopifySignInUrl/);
     assert.match(guardSrc, /customerIsPendingApproval/);
+    assert.match(guardSrc, /resolveCheckoutModalKind/);
+    assert.match(guardSrc, /kind === 'guest'/);
     assert.match(guardSrc, /isShopifyDesignMode/);
     assert.match(guardSrc, /customerHasApprovedTag/);
     assert.doesNotMatch(guardSrc, /shadowRoot|attachShadow/i);
@@ -784,7 +779,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       path.join(repoRoot, "extensions", "registration-form", "assets", "registration-form.css"),
       "utf8",
     );
-    assert.ok(css.includes("@media (max-width: 640px)"));
+    assert.match(css, /@media \(max-width:\s*640px\)/);
     assert.ok(css.includes(".approvefy-login-panel"));
     assert.ok(css.includes(".approvefy-status-panel"));
   });

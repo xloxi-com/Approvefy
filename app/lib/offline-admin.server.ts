@@ -10,11 +10,14 @@
  * single process does not stampede refresh-token rotation.
  */
 import { unauthenticated } from "../shopify.server";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "./request-inflight.server";
 
 type OfflineAdminContext = Awaited<ReturnType<typeof unauthenticated.admin>>;
 
 const WITHIN_MS_OF_EXPIRY = 5 * 60 * 1000;
-const inflightByShop = new Map<string, Promise<OfflineAdminContext>>();
 
 function normalizeShop(shop: string | null | undefined): string {
   return (shop || "").trim().toLowerCase();
@@ -33,16 +36,9 @@ export async function getOfflineAdminForShop(
     throw new Error("A valid *.myshopify.com shop is required for offline admin.");
   }
 
-  let pending = inflightByShop.get(key);
-  if (!pending) {
-    pending = unauthenticated.admin(shop.trim()).finally(() => {
-      if (inflightByShop.get(key) === pending) {
-        inflightByShop.delete(key);
-      }
-    });
-    inflightByShop.set(key, pending);
-  }
-  return pending;
+  return dedupeRequestInflight("offline-admin", key, () =>
+    unauthenticated.admin(shop.trim()),
+  );
 }
 
 /**
@@ -126,12 +122,12 @@ export async function adminGraphqlWithBoundedOfflineRetry(
   if (res1.status !== 401) return res1;
 
   // Drop coalesced cache and resolve once more (SDK refresh if still possible).
-  inflightByShop.delete(normalizeShop(shop));
+  clearRequestInflight("offline-admin", normalizeShop(shop));
   const second = await getOfflineAdminForShop(shop);
   return execute(second.admin);
 }
 
 /** @internal test seam — clears in-flight coalescing map. */
 export function __resetOfflineAdminInflightForTests(): void {
-  inflightByShop.clear();
+  clearRequestInflight("offline-admin");
 }

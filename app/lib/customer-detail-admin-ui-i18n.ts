@@ -47,6 +47,8 @@ export type CustomerDetailUiStrings = {
   refreshVerificationStatus: string;
   resendRejectionEmail: string;
   resendApprovalEmail: string;
+  resendActivationLink: string;
+  resendActivationHelp: string;
   planResendNote: string;
   planResendBold: string;
   rejectionEmailSent: string;
@@ -60,6 +62,8 @@ export type CustomerDetailUiStrings = {
   deleteConfirmBody: string;
   download: string;
   viewFile: string;
+  filePreviewLoading: string;
+  filePreviewFailed: string;
   deleteChooseHow: string;
   deleteShopifyOnly: string;
   deleteShopifyOnlyHelp: string;
@@ -83,6 +87,21 @@ export type CustomerDetailUiStrings = {
   syncSynchronized: string;
   syncFailed: string;
   syncVerificationRequired: string;
+  activityViewTechnical: string;
+  activityViewMore: string;
+  activityShowLess: string;
+  activityNoMeaningfulEvents: string;
+  activityRegistrationSubmitted: string;
+  activityCustomerApproved: string;
+  activityCustomerRejected: string;
+  activityApprovalFailed: string;
+  activityManualReviewRequired: string;
+  activityApprovalRevoked: string;
+  activitySyncCompleted: string;
+  activitySyncFailed: string;
+  activityRevocationFailed: string;
+  activityFlowFailed: string;
+  activityNotificationFailed: string;
 };
 
 const EN: CustomerDetailUiStrings = {
@@ -132,6 +151,8 @@ const EN: CustomerDetailUiStrings = {
   "refreshVerificationStatus": "Refresh verification status",
   "resendRejectionEmail": "Resend rejection email",
   "resendApprovalEmail": "Resend approval email",
+  "resendActivationLink": "Resend activation link",
+  "resendActivationHelp": "Sends a new Shopify activation link so the customer can set a password. Previous unused links stop working.",
   "planResendNote": "Resending the approval email from this page unlocks after you upgrade (Settings → Pricing).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Rejection email sent.",
@@ -145,6 +166,8 @@ const EN: CustomerDetailUiStrings = {
   "deleteConfirmBody": "This cannot be undone.",
   "download": "Download",
   "viewFile": "View file",
+  "filePreviewLoading": "Loading preview…",
+  "filePreviewFailed": "Unable to preview this file. Try downloading it instead.",
   "deleteChooseHow": "Choose how you want to delete this customer. This action cannot be undone.",
   "deleteShopifyOnly": "Delete from Shopify only",
   "deleteShopifyOnlyHelp": "Remove from Shopify customers and Companies. App records will remain.",
@@ -167,7 +190,22 @@ const EN: CustomerDetailUiStrings = {
   "syncSynchronizing": "Synchronizing",
   "syncSynchronized": "Synchronized",
   "syncFailed": "Synchronization failed",
-  "syncVerificationRequired": "Verification required"
+  "syncVerificationRequired": "Verification required",
+  "activityViewTechnical": "View technical activity",
+  "activityViewMore": "View more",
+  "activityShowLess": "Show less",
+  "activityNoMeaningfulEvents": "No merchant-facing approval events yet.",
+  "activityRegistrationSubmitted": "Registration submitted",
+  "activityCustomerApproved": "Customer approved",
+  "activityCustomerRejected": "Customer rejected",
+  "activityApprovalFailed": "Approval failed",
+  "activityManualReviewRequired": "Manual review required",
+  "activityApprovalRevoked": "Approval revoked",
+  "activitySyncCompleted": "Shopify synchronization completed",
+  "activitySyncFailed": "Shopify synchronization failed",
+  "activityRevocationFailed": "Approval revocation failed",
+  "activityFlowFailed": "Shopify Flow delivery failed",
+  "activityNotificationFailed": "Notification delivery failed"
 };
 
 type Lang = "fr" | "de" | "es" | "it" | "nl" | "pl" | "pt";
@@ -220,6 +258,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Actualiser le statut de vérification",
   "resendRejectionEmail": "Renvoyer l'e-mail de refus",
   "resendApprovalEmail": "Renvoyer l'e-mail d'approbation",
+  "resendActivationLink": "Renvoyer le lien d'activation",
+  "resendActivationHelp": "Envoie un nouveau lien d'activation Shopify pour que le client puisse définir un mot de passe. Les liens précédents non utilisés cessent de fonctionner.",
   "planResendNote": "Le renvoi de l'e-mail d'approbation depuis cette page est disponible après une mise à niveau (Paramètres → Tarifs).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "E-mail de refus envoyé.",
@@ -233,6 +273,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Cette action est irréversible.",
   "download": "Télécharger",
   "viewFile": "Voir le fichier",
+  "filePreviewLoading": "Chargement de l’aperçu…",
+  "filePreviewFailed": "Impossible d’afficher ce fichier. Essayez de le télécharger.",
   "deleteChooseHow": "Choisissez comment supprimer ce client. Cette action est irréversible.",
   "deleteShopifyOnly": "Supprimer de Shopify uniquement",
   "deleteShopifyOnlyHelp": "Supprimer des clients et des entreprises Shopify. Les enregistrements de l'application resteront.",
@@ -255,7 +297,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Synchronisation en cours",
   "syncSynchronized": "Synchronisé",
   "syncFailed": "Échec de la synchronisation",
-  "syncVerificationRequired": "Vérification requise"
+  "syncVerificationRequired": "Vérification requise",
+  "activityViewTechnical": "Voir l’activité technique",
+  "activityViewMore": "Voir plus",
+  "activityShowLess": "Afficher moins",
+  "activityNoMeaningfulEvents": "Aucun événement d’approbation destiné au marchand pour le moment.",
+  "activityRegistrationSubmitted": "Inscription envoyée",
+  "activityCustomerApproved": "Client approuvé",
+  "activityCustomerRejected": "Client refusé",
+  "activityApprovalFailed": "Échec de l’approbation",
+  "activityManualReviewRequired": "Examen manuel requis",
+  "activityApprovalRevoked": "Approbation révoquée",
+  "activitySyncCompleted": "Synchronisation Shopify terminée",
+  "activitySyncFailed": "Échec de la synchronisation Shopify",
+  "activityRevocationFailed": "Échec de la révocation de l’approbation",
+  "activityFlowFailed": "Échec de l’envoi Shopify Flow",
+  "activityNotificationFailed": "Échec de l’envoi de la notification"
 },
   de: {
   "firstName": "Vorname",
@@ -304,6 +361,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Verifizierungsstatus aktualisieren",
   "resendRejectionEmail": "Ablehnungs-E-Mail erneut senden",
   "resendApprovalEmail": "Freigabe-E-Mail erneut senden",
+  "resendActivationLink": "Aktivierungslink erneut senden",
+  "resendActivationHelp": "Sendet einen neuen Shopify-Aktivierungslink, damit der Kunde ein Passwort festlegen kann. Frühere ungenutzte Links werden ungültig.",
   "planResendNote": "Erneutes Senden der Freigabe-E-Mail von dieser Seite ist nach einem Upgrade verfügbar (Einstellungen → Preise).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Ablehnungs-E-Mail gesendet.",
@@ -317,6 +376,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Dies kann nicht rückgängig gemacht werden.",
   "download": "Herunterladen",
   "viewFile": "Datei anzeigen",
+  "filePreviewLoading": "Vorschau wird geladen…",
+  "filePreviewFailed": "Dateivorschau nicht verfügbar. Laden Sie die Datei herunter.",
   "deleteChooseHow": "Wählen Sie, wie dieser Kunde gelöscht werden soll. Dies kann nicht rückgängig gemacht werden.",
   "deleteShopifyOnly": "Nur aus Shopify löschen",
   "deleteShopifyOnlyHelp": "Aus Shopify-Kunden und -Unternehmen entfernen. App-Datensätze bleiben erhalten.",
@@ -339,7 +400,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Wird synchronisiert",
   "syncSynchronized": "Synchronisiert",
   "syncFailed": "Synchronisierung fehlgeschlagen",
-  "syncVerificationRequired": "Überprüfung erforderlich"
+  "syncVerificationRequired": "Überprüfung erforderlich",
+  "activityViewTechnical": "Technische Aktivität anzeigen",
+  "activityViewMore": "Mehr anzeigen",
+  "activityShowLess": "Weniger anzeigen",
+  "activityNoMeaningfulEvents": "Noch keine händlerrelevanten Freigabeereignisse.",
+  "activityRegistrationSubmitted": "Registrierung eingereicht",
+  "activityCustomerApproved": "Kunde freigegeben",
+  "activityCustomerRejected": "Kunde abgelehnt",
+  "activityApprovalFailed": "Freigabe fehlgeschlagen",
+  "activityManualReviewRequired": "Manuelle Prüfung erforderlich",
+  "activityApprovalRevoked": "Freigabe widerrufen",
+  "activitySyncCompleted": "Shopify-Synchronisierung abgeschlossen",
+  "activitySyncFailed": "Shopify-Synchronisierung fehlgeschlagen",
+  "activityRevocationFailed": "Widerruf der Freigabe fehlgeschlagen",
+  "activityFlowFailed": "Shopify-Flow-Zustellung fehlgeschlagen",
+  "activityNotificationFailed": "Benachrichtigungszustellung fehlgeschlagen"
 },
   es: {
   "firstName": "Nombre",
@@ -388,6 +464,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Actualizar estado de verificación",
   "resendRejectionEmail": "Reenviar correo de rechazo",
   "resendApprovalEmail": "Reenviar correo de aprobación",
+  "resendActivationLink": "Reenviar enlace de activación",
+  "resendActivationHelp": "Envía un nuevo enlace de activación de Shopify para que el cliente pueda establecer una contraseña. Los enlaces anteriores sin usar dejan de funcionar.",
   "planResendNote": "Reenviar el correo de aprobación desde esta página está disponible tras actualizar el plan (Ajustes → Precios).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Correo de rechazo enviado.",
@@ -401,6 +479,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Esta acción no se puede deshacer.",
   "download": "Descargar",
   "viewFile": "Ver archivo",
+  "filePreviewLoading": "Cargando vista previa…",
+  "filePreviewFailed": "No se puede mostrar el archivo. Intente descargarlo.",
   "deleteChooseHow": "Elija cómo eliminar este cliente. Esta acción no se puede deshacer.",
   "deleteShopifyOnly": "Eliminar solo de Shopify",
   "deleteShopifyOnlyHelp": "Eliminar de clientes y empresas de Shopify. Los registros de la app permanecerán.",
@@ -423,7 +503,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Sincronizando",
   "syncSynchronized": "Sincronizado",
   "syncFailed": "Error de sincronización",
-  "syncVerificationRequired": "Verificación requerida"
+  "syncVerificationRequired": "Verificación requerida",
+  "activityViewTechnical": "Ver actividad técnica",
+  "activityViewMore": "Ver más",
+  "activityShowLess": "Mostrar menos",
+  "activityNoMeaningfulEvents": "Aún no hay eventos de aprobación para el comerciante.",
+  "activityRegistrationSubmitted": "Registro enviado",
+  "activityCustomerApproved": "Cliente aprobado",
+  "activityCustomerRejected": "Cliente rechazado",
+  "activityApprovalFailed": "Error de aprobación",
+  "activityManualReviewRequired": "Revisión manual requerida",
+  "activityApprovalRevoked": "Aprobación revocada",
+  "activitySyncCompleted": "Sincronización con Shopify completada",
+  "activitySyncFailed": "Error de sincronización con Shopify",
+  "activityRevocationFailed": "Error al revocar la aprobación",
+  "activityFlowFailed": "Error de entrega de Shopify Flow",
+  "activityNotificationFailed": "Error de entrega de la notificación"
 },
   it: {
   "firstName": "Nome",
@@ -472,6 +567,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Aggiorna stato verifica",
   "resendRejectionEmail": "Reinvia email di rifiuto",
   "resendApprovalEmail": "Reinvia email di approvazione",
+  "resendActivationLink": "Reinvia link di attivazione",
+  "resendActivationHelp": "Invia un nuovo link di attivazione Shopify per consentire al cliente di impostare una password. I link precedenti non utilizzati smettono di funzionare.",
   "planResendNote": "Reinviare l'email di approvazione da questa pagina è disponibile dopo un upgrade (Impostazioni → Prezzi).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Email di rifiuto inviata.",
@@ -485,6 +582,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Questa azione non può essere annullata.",
   "download": "Scarica",
   "viewFile": "Visualizza file",
+  "filePreviewLoading": "Caricamento anteprima…",
+  "filePreviewFailed": "Impossibile visualizzare il file. Prova a scaricarlo.",
   "deleteChooseHow": "Scegli come eliminare questo cliente. Questa azione non può essere annullata.",
   "deleteShopifyOnly": "Elimina solo da Shopify",
   "deleteShopifyOnlyHelp": "Rimuovi da clienti e aziende Shopify. I record dell'app resteranno.",
@@ -507,7 +606,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Sincronizzazione in corso",
   "syncSynchronized": "Sincronizzato",
   "syncFailed": "Sincronizzazione non riuscita",
-  "syncVerificationRequired": "Verifica richiesta"
+  "syncVerificationRequired": "Verifica richiesta",
+  "activityViewTechnical": "Visualizza attività tecnica",
+  "activityViewMore": "Mostra altro",
+  "activityShowLess": "Mostra meno",
+  "activityNoMeaningfulEvents": "Nessun evento di approvazione per il merchant al momento.",
+  "activityRegistrationSubmitted": "Registrazione inviata",
+  "activityCustomerApproved": "Cliente approvato",
+  "activityCustomerRejected": "Cliente rifiutato",
+  "activityApprovalFailed": "Approvazione non riuscita",
+  "activityManualReviewRequired": "Revisione manuale richiesta",
+  "activityApprovalRevoked": "Approvazione revocata",
+  "activitySyncCompleted": "Sincronizzazione Shopify completata",
+  "activitySyncFailed": "Sincronizzazione Shopify non riuscita",
+  "activityRevocationFailed": "Revoca dell'approvazione non riuscita",
+  "activityFlowFailed": "Invio Shopify Flow non riuscito",
+  "activityNotificationFailed": "Invio della notifica non riuscito"
 },
   nl: {
   "firstName": "Voornaam",
@@ -556,6 +670,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Verificatiestatus vernieuwen",
   "resendRejectionEmail": "Afwijzingsmail opnieuw verzenden",
   "resendApprovalEmail": "Goedkeuringsmail opnieuw verzenden",
+  "resendActivationLink": "Activeringslink opnieuw verzenden",
+  "resendActivationHelp": "Verstuurt een nieuwe Shopify-activeringslink zodat de klant een wachtwoord kan instellen. Eerdere ongebruikte links werken niet meer.",
   "planResendNote": "Goedkeuringsmail opnieuw verzenden vanaf deze pagina is beschikbaar na een upgrade (Instellingen → Prijzen).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Afwijzingsmail verzonden.",
@@ -569,6 +685,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Dit kan niet ongedaan worden gemaakt.",
   "download": "Downloaden",
   "viewFile": "Bestand bekijken",
+  "filePreviewLoading": "Voorbeeld laden…",
+  "filePreviewFailed": "Kan dit bestand niet weergeven. Probeer het te downloaden.",
   "deleteChooseHow": "Kies hoe u deze klant wilt verwijderen. Dit kan niet ongedaan worden gemaakt.",
   "deleteShopifyOnly": "Alleen uit Shopify verwijderen",
   "deleteShopifyOnlyHelp": "Verwijder uit Shopify-klanten en -bedrijven. App-records blijven behouden.",
@@ -591,7 +709,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Bezig met synchroniseren",
   "syncSynchronized": "Gesynchroniseerd",
   "syncFailed": "Synchronisatie mislukt",
-  "syncVerificationRequired": "Verificatie vereist"
+  "syncVerificationRequired": "Verificatie vereist",
+  "activityViewTechnical": "Technische activiteit bekijken",
+  "activityViewMore": "Meer weergeven",
+  "activityShowLess": "Minder weergeven",
+  "activityNoMeaningfulEvents": "Nog geen goedkeuringsgebeurtenissen voor de merchant.",
+  "activityRegistrationSubmitted": "Registratie ingediend",
+  "activityCustomerApproved": "Klant goedgekeurd",
+  "activityCustomerRejected": "Klant afgewezen",
+  "activityApprovalFailed": "Goedkeuring mislukt",
+  "activityManualReviewRequired": "Handmatige controle vereist",
+  "activityApprovalRevoked": "Goedkeuring ingetrokken",
+  "activitySyncCompleted": "Shopify-synchronisatie voltooid",
+  "activitySyncFailed": "Shopify-synchronisatie mislukt",
+  "activityRevocationFailed": "Intrekken van goedkeuring mislukt",
+  "activityFlowFailed": "Shopify Flow-bezorging mislukt",
+  "activityNotificationFailed": "Bezorging van melding mislukt"
 },
   pl: {
   "firstName": "Imię",
@@ -640,6 +773,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Odśwież status weryfikacji",
   "resendRejectionEmail": "Wyślij ponownie e-mail odrzucenia",
   "resendApprovalEmail": "Wyślij ponownie e-mail zatwierdzenia",
+  "resendActivationLink": "Wyślij ponownie link aktywacyjny",
+  "resendActivationHelp": "Wysyła nowy link aktywacyjny Shopify, aby klient mógł ustawić hasło. Wcześniejsze nieużyte linki przestają działać.",
   "planResendNote": "Ponowne wysłanie e-maila zatwierdzenia z tej strony jest dostępne po ulepszeniu (Ustawienia → Cennik).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "Wysłano e-mail odrzucenia.",
@@ -653,6 +788,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Tej operacji nie można cofnąć.",
   "download": "Pobierz",
   "viewFile": "Zobacz plik",
+  "filePreviewLoading": "Wczytywanie podglądu…",
+  "filePreviewFailed": "Nie można wyświetlić pliku. Spróbuj go pobrać.",
   "deleteChooseHow": "Wybierz sposób usunięcia tego klienta. Tej operacji nie można cofnąć.",
   "deleteShopifyOnly": "Usuń tylko z Shopify",
   "deleteShopifyOnlyHelp": "Usuń z klientów i firm Shopify. Rekordy aplikacji pozostaną.",
@@ -675,7 +812,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "Trwa synchronizacja",
   "syncSynchronized": "Zsynchronizowano",
   "syncFailed": "Synchronizacja nie powiodła się",
-  "syncVerificationRequired": "Wymagana weryfikacja"
+  "syncVerificationRequired": "Wymagana weryfikacja",
+  "activityViewTechnical": "Pokaż aktywność techniczną",
+  "activityViewMore": "Pokaż więcej",
+  "activityShowLess": "Pokaż mniej",
+  "activityNoMeaningfulEvents": "Brak jeszcze zdarzeń zatwierdzenia dla sprzedawcy.",
+  "activityRegistrationSubmitted": "Rejestracja przesłana",
+  "activityCustomerApproved": "Klient zatwierdzony",
+  "activityCustomerRejected": "Klient odrzucony",
+  "activityApprovalFailed": "Zatwierdzenie nie powiodło się",
+  "activityManualReviewRequired": "Wymagana ręczna weryfikacja",
+  "activityApprovalRevoked": "Zatwierdzenie cofnięte",
+  "activitySyncCompleted": "Synchronizacja Shopify zakończona",
+  "activitySyncFailed": "Synchronizacja Shopify nie powiodła się",
+  "activityRevocationFailed": "Cofnięcie zatwierdzenia nie powiodło się",
+  "activityFlowFailed": "Dostarczenie Shopify Flow nie powiodło się",
+  "activityNotificationFailed": "Dostarczenie powiadomienia nie powiodło się"
 },
   pt: {
   "firstName": "Nome",
@@ -724,6 +876,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "refreshVerificationStatus": "Atualizar estado de verificação",
   "resendRejectionEmail": "Reenviar e-mail de rejeição",
   "resendApprovalEmail": "Reenviar e-mail de aprovação",
+  "resendActivationLink": "Reenviar link de ativação",
+  "resendActivationHelp": "Envia um novo link de ativação da Shopify para que o cliente possa definir uma palavra-passe. Os links anteriores não utilizados deixam de funcionar.",
   "planResendNote": "Reenviar o e-mail de aprovação a partir desta página fica disponível após atualizar o plano (Definições → Preços).",
   "planResendBold": "Standard or Premium:",
   "rejectionEmailSent": "E-mail de rejeição enviado.",
@@ -737,6 +891,8 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "deleteConfirmBody": "Esta ação não pode ser anulada.",
   "download": "Transferir",
   "viewFile": "Ver ficheiro",
+  "filePreviewLoading": "A carregar pré-visualização…",
+  "filePreviewFailed": "Não foi possível pré-visualizar o ficheiro. Tente descarregá-lo.",
   "deleteChooseHow": "Escolha como eliminar este cliente. Esta ação não pode ser anulada.",
   "deleteShopifyOnly": "Eliminar apenas do Shopify",
   "deleteShopifyOnlyHelp": "Remover de clientes e empresas Shopify. Os registos da app permanecem.",
@@ -759,7 +915,22 @@ const BY_LANG: Record<Lang, CustomerDetailUiStrings> = {
   "syncSynchronizing": "A sincronizar",
   "syncSynchronized": "Sincronizado",
   "syncFailed": "Falha na sincronização",
-  "syncVerificationRequired": "Verificação necessária"
+  "syncVerificationRequired": "Verificação necessária",
+  "activityViewTechnical": "Ver atividade técnica",
+  "activityViewMore": "Ver mais",
+  "activityShowLess": "Mostrar menos",
+  "activityNoMeaningfulEvents": "Ainda não há eventos de aprovação para o comerciante.",
+  "activityRegistrationSubmitted": "Registo submetido",
+  "activityCustomerApproved": "Cliente aprovado",
+  "activityCustomerRejected": "Cliente rejeitado",
+  "activityApprovalFailed": "Falha na aprovação",
+  "activityManualReviewRequired": "Revisão manual necessária",
+  "activityApprovalRevoked": "Aprovação revogada",
+  "activitySyncCompleted": "Sincronização Shopify concluída",
+  "activitySyncFailed": "Falha na sincronização Shopify",
+  "activityRevocationFailed": "Falha ao revogar a aprovação",
+  "activityFlowFailed": "Falha no envio do Shopify Flow",
+  "activityNotificationFailed": "Falha no envio da notificação"
 },
 };
 

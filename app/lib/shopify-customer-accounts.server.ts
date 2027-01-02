@@ -243,3 +243,31 @@ export async function readPersistedCustomerAccountsVersion(
   });
   return normalizePersistedVersion(row?.customerAccountsVersion);
 }
+
+/**
+ * Storefront password policy: a missing DB value is unknown, not "new".
+ * When persisted state is unknown, confirm the live Shopify account version
+ * before deciding whether a password field may be collected.
+ * Never persist from this storefront path, and never collect passwords unless
+ * classic accounts are confirmed.
+ */
+export async function resolveStorefrontCustomerAccountsVersion(
+  admin: CustomerAccountsAdminGraphQL | null | undefined,
+  shop: string,
+): Promise<ExtendedCustomerAccountsVersion> {
+  const persisted = await readPersistedCustomerAccountsVersion(shop);
+  if (persisted !== "unknown" || !admin || !shop) return persisted;
+  try {
+    const detected = await detectShopifyCustomerAccountsVersion(admin, shop, { persist: false });
+    if (
+      detected.version === "classic" ||
+      detected.version === "new" ||
+      detected.version === "disabled"
+    ) {
+      return detected.version;
+    }
+  } catch {
+    /* Keep unknown. */
+  }
+  return "unknown";
+}

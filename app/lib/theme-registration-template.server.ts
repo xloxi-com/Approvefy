@@ -6,7 +6,11 @@ import { WORKERS_REGISTRATION_PAGE_TEMPLATE } from "./workers-bundled-assets.gen
 import { REGISTRATION_PAGE_HANDLE } from "./registration-page.constants";
 import {
   blockTypeMatchesApprovefyBlock,
+  currentThemeAppIdentity,
+  parseAppBlockType,
   REGISTRATION_FORM_BLOCK_HANDLE,
+  scanRegistrationTemplateBlocks,
+  setResolvedThemeAppHandle,
   THEME_EXTENSION_HANDLE,
 } from "./theme-extension-setup-status";
 import {
@@ -77,12 +81,13 @@ function registrationFormBlockType(explicitType?: string | null): string {
   if (fromTheme && blockTypeMatchesApprovefyBlock(fromTheme, REGISTRATION_FORM_BLOCK_HANDLE)) {
     return fromTheme;
   }
-  const apiKey = (process.env.SHOPIFY_API_KEY || "").trim();
+  const { appHandle, apiKey } = currentThemeAppIdentity();
+  const appSegment = appHandle || apiKey || "";
   const extensionUid =
     (process.env.SHOPIFY_REGISTRATION_EXTENSION_UID || "").trim() ||
     DEFAULT_REGISTRATION_EXTENSION_UID;
-  if (apiKey && extensionUid) {
-    return `shopify://apps/${apiKey}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}/${extensionUid}`;
+  if (appSegment && extensionUid) {
+    return `shopify://apps/${appSegment}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}/${extensionUid}`;
   }
   return `shopify://apps/${THEME_EXTENSION_HANDLE}/blocks/${REGISTRATION_FORM_BLOCK_HANDLE}`;
 }
@@ -247,8 +252,8 @@ function removeRegistrationFormBlocksFromSections(
       const blockType =
         block && typeof block === "object" ? (block as { type?: string }).type : undefined;
       if (
-        blockId === REGISTRATION_FORM_BLOCK_ID ||
-        (typeof blockType === "string" && blockType.includes(REGISTRATION_FORM_BLOCK_HANDLE))
+        blockTypeMatchesApprovefyBlock(blockType, REGISTRATION_FORM_BLOCK_HANDLE) ||
+        (blockId === REGISTRATION_FORM_BLOCK_ID && !parseAppBlockType(blockType))
       ) {
         removeIds.push(blockId);
       }
@@ -428,6 +433,11 @@ async function buildRegistrationPageTemplateBody(
 export async function getMainThemeId(admin: AdminGraphqlClient): Promise<string | null> {
   const res = await admin.graphql(`#graphql
     query ApprovefyMainThemeId {
+      currentAppInstallation {
+        app {
+          handle
+        }
+      }
       themes(first: 1, roles: [MAIN]) {
         nodes {
           id
@@ -436,13 +446,18 @@ export async function getMainThemeId(admin: AdminGraphqlClient): Promise<string 
     }
   `);
   const json = (await res.json()) as {
-    data?: { themes?: { nodes?: Array<{ id?: string }> } };
+    data?: {
+      currentAppInstallation?: { app?: { handle?: string } };
+      themes?: { nodes?: Array<{ id?: string }> };
+    };
     errors?: unknown;
   };
   if (json.errors) {
     console.warn("[ThemeRegistrationTemplate] themes query failed:", json.errors);
     return null;
   }
+  // Template writers match existing blocks by app handle; resolve it before any read/merge.
+  setResolvedThemeAppHandle(json.data?.currentAppInstallation?.app?.handle);
   return json.data?.themes?.nodes?.[0]?.id ?? null;
 }
 
@@ -490,41 +505,20 @@ export async function readThemeFile(
   return decodeThemeFileBody(node?.body) || null;
 }
 
-function registrationFormBlockPlacement(raw: string): "apps" | "main" | "none" {
+function registrationFormBlockPlacement(raw: string): "apps" | "section" | "none" {
   try {
-    const parsed = JSON.parse(stripJsonComments(raw)) as {
-      sections?: Record<
-        string,
-        {
-          type?: string;
-          blocks?: Record<string, { type?: string }>;
-        }
-      >;
-    };
-    const sections = parsed.sections;
-    if (!sections) return "none";
-
-    let inApps = false;
-    let inMain = false;
-    for (const [sectionKey, section] of Object.entries(sections)) {
-      if (!section?.blocks) continue;
-      const hasBlock = Object.values(section.blocks).some(
-        (block) =>
-          typeof block?.type === "string" && block.type.includes(REGISTRATION_FORM_BLOCK_HANDLE),
-      );
-      if (!hasBlock) continue;
-      if (section.type === "apps") {
-        inApps = true;
-      } else if (section.type === "main-page" || sectionKey === "main") {
-        inMain = true;
-      }
-    }
-    if (inApps) return "apps";
-    if (inMain) return "main";
+    const scan = scanRegistrationTemplateBlocks(JSON.parse(stripJsonComments(raw)));
+    if (scan.inAppsSection) return "apps";
+    if (scan.inOtherSection) return "section";
     return "none";
   } catch {
     return "none";
   }
+}
+
+/** Any active Registration Form block of this app on the template (never add a second one). */
+function templateHasRegistrationFormBlock(raw: string | null | undefined): boolean {
+  return !!raw?.trim() && registrationFormBlockPlacement(raw) !== "none";
 }
 
 function stripRegistrationFormBlocksFromTemplate(pageJsonRaw: string): string | null {
@@ -546,7 +540,7 @@ function stripRegistrationFormBlocksFromTemplate(pageJsonRaw: string): string | 
       if (!section?.blocks) continue;
       const removeIds: string[] = [];
       for (const [blockId, block] of Object.entries(section.blocks)) {
-        if (typeof block?.type === "string" && block.type.includes(REGISTRATION_FORM_BLOCK_HANDLE)) {
+        if (blockTypeMatchesApprovefyBlock(block?.type, REGISTRATION_FORM_BLOCK_HANDLE)) {
           removeIds.push(blockId);
         }
       }
@@ -1135,8 +1129,8 @@ export async function ensureRegistrationPageThemeTemplate(
     }
     if (existing?.trim()) {
       const placement = registrationFormBlockPlacement(existing);
-      if (placement === "apps") {
-        if (!quick) {
+      if (placement !== "none") {
+        if (!quick && placement === "apps") {
           try {
             const parsed = JSON.parse(stripJsonComments(existing)) as {
               sections?: Record<string, { type?: string }>;
@@ -1159,38 +1153,35 @@ export async function ensureRegistrationPageThemeTemplate(
           themeFileWriteAccessDenied: false,
         };
       }
-      if (placement === "main" || placement === "none") {
-        const merged = mergeRegistrationFormBlockIntoTemplate(existing, resolvedBlockType);
-        if (merged) {
-          const wrote = await persistRegistrationPageTemplate(admin, themeId, merged, persistOpts);
-          if (wrote.ok) {
-            if (quick) {
-              return {
-                created: true,
-                templateExists: true,
-                blockOnTemplate: registrationFormBlockPlacement(merged) === "apps",
-                themeFileWriteAccessDenied: false,
-              };
-            }
-            const written =
-              (await pollForThemeFile(
-                admin,
-                themeId,
-                REGISTRATION_PAGE_TEMPLATE_FILE,
-                { attempts: 8, delayMs: 500 },
-              )) ?? "";
-            const blockOnTemplate =
-              !!written.trim() && registrationFormBlockPlacement(written) === "apps";
+      const merged = mergeRegistrationFormBlockIntoTemplate(existing, resolvedBlockType);
+      if (merged) {
+        const wrote = await persistRegistrationPageTemplate(admin, themeId, merged, persistOpts);
+        if (wrote.ok) {
+          if (quick) {
             return {
-              created: blockOnTemplate,
-              templateExists: !!written.trim(),
-              blockOnTemplate,
+              created: true,
+              templateExists: true,
+              blockOnTemplate: templateHasRegistrationFormBlock(merged),
               themeFileWriteAccessDenied: false,
             };
           }
-          if (wrote.accessDenied) {
-            return { ...fallback, themeFileWriteAccessDenied: true };
-          }
+          const written =
+            (await pollForThemeFile(
+              admin,
+              themeId,
+              REGISTRATION_PAGE_TEMPLATE_FILE,
+              { attempts: 8, delayMs: 500 },
+            )) ?? "";
+          const blockOnTemplate = templateHasRegistrationFormBlock(written);
+          return {
+            created: blockOnTemplate,
+            templateExists: !!written.trim(),
+            blockOnTemplate,
+            themeFileWriteAccessDenied: false,
+          };
+        }
+        if (wrote.accessDenied) {
+          return { ...fallback, themeFileWriteAccessDenied: true };
         }
       }
     }
@@ -1210,7 +1201,7 @@ export async function ensureRegistrationPageThemeTemplate(
         return {
           created: true,
           templateExists: true,
-          blockOnTemplate: registrationFormBlockPlacement(templateBody) === "apps",
+          blockOnTemplate: templateHasRegistrationFormBlock(templateBody),
           themeFileWriteAccessDenied: false,
         };
       }
@@ -1222,8 +1213,7 @@ export async function ensureRegistrationPageThemeTemplate(
           { attempts: 8, delayMs: 500 },
         )) ?? "";
       const templateExists = !!written.trim();
-      const blockOnTemplate =
-        templateExists && registrationFormBlockPlacement(written) === "apps";
+      const blockOnTemplate = templateExists && templateHasRegistrationFormBlock(written);
       return {
         created: blockOnTemplate,
         templateExists,
@@ -1242,7 +1232,7 @@ export async function ensureRegistrationPageThemeTemplate(
         return {
           created: false,
           templateExists: true,
-          blockOnTemplate: registrationFormBlockPlacement(existingQuick) === "apps",
+          blockOnTemplate: templateHasRegistrationFormBlock(existingQuick),
           themeFileWriteAccessDenied: false,
         };
       }
@@ -1252,7 +1242,7 @@ export async function ensureRegistrationPageThemeTemplate(
     existing =
       (await pollForThemeFile(admin, themeId, REGISTRATION_PAGE_TEMPLATE_FILE, 3, 500)) ?? "";
     const templateExists = !!existing.trim();
-    const blockOnTemplate = templateExists && registrationFormBlockPlacement(existing) === "apps";
+    const blockOnTemplate = templateExists && templateHasRegistrationFormBlock(existing);
     return {
       created: false,
       templateExists,
@@ -1271,7 +1261,7 @@ export async function readRegistrationPageTemplateOnMainTheme(
   const themeId = await getMainThemeId(admin);
   if (!themeId) return { themeId: null, raw: null, blockOnTemplate: false };
   const raw = await readThemeFile(admin, themeId, REGISTRATION_PAGE_TEMPLATE_FILE);
-  const blockOnTemplate = !!raw?.trim() && registrationFormBlockPlacement(raw) === "apps";
+  const blockOnTemplate = templateHasRegistrationFormBlock(raw);
   return { themeId, raw, blockOnTemplate };
 }
 
@@ -1380,8 +1370,8 @@ export async function createCustomerRegistrationPageTemplate(
       readThemeFile(admin, themeId, "templates/page.json"),
     ]);
 
-    /** Template exists with Apps block already — nothing to create. */
-    if (existingRaw?.trim() && registrationFormBlockPlacement(existingRaw) === "apps") {
+    /** Template already has the Registration Form block — nothing to create. */
+    if (templateHasRegistrationFormBlock(existingRaw)) {
       return templateCreateSuccess(themeId, false, false, true);
     }
 
@@ -1403,7 +1393,7 @@ export async function createCustomerRegistrationPageTemplate(
     }
 
     const templateBody = resolveTemplateBodyFromDefaultPage(defaultPageJson);
-    const blockOnTemplate = registrationFormBlockPlacement(templateBody) === "apps";
+    const blockOnTemplate = templateHasRegistrationFormBlock(templateBody);
     const themeNumericId = themeNumericIdFromGid(themeId);
 
     const tryCliPushRegistrationTemplate = async (
@@ -1516,7 +1506,7 @@ export async function createCustomerRegistrationPageTemplate(
         themeId,
         true,
         false,
-        registrationFormBlockPlacement(created) === "apps",
+        templateHasRegistrationFormBlock(created),
       );
     }
 
@@ -1545,7 +1535,7 @@ export async function createCustomerRegistrationPageTemplate(
         themeId,
         true,
         false,
-        registrationFormBlockPlacement(finalCheck) === "apps",
+        templateHasRegistrationFormBlock(finalCheck),
       );
     }
 

@@ -12,6 +12,10 @@ import {
 import { sessionHasWriteThemesScope } from "./app-scopes.server";
 import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
 import { ensureDefaultLanguageFromShopifyStore } from "./shop-default-language.server";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "./request-inflight.server";
 
 type AdminGraphqlClient = {
   graphql: (
@@ -19,8 +23,6 @@ type AdminGraphqlClient = {
     options?: { variables?: Record<string, unknown> },
   ) => Promise<Response>;
 };
-
-const installSetupInflight = new Map<string, Promise<void>>();
 
 /** Seed default form + storefront registration page when a merchant installs or re-authenticates. */
 export async function runAppInstallSetup(
@@ -31,17 +33,10 @@ export async function runAppInstallSetup(
 ): Promise<void> {
   if (!shop) return;
 
-  const inflight = installSetupInflight.get(shop);
-  if (inflight) {
-    await inflight;
-    return;
-  }
-
-  const task = runAppInstallSetupOnce(admin, shop, accessToken, grantedScope).finally(() => {
-    installSetupInflight.delete(shop);
-  });
-  installSetupInflight.set(shop, task);
-  await task;
+  // installSetupInflight: coalesce concurrent setup for this shop in the current request/isolate.
+  await dedupeRequestInflight("app-install", shop, () =>
+    runAppInstallSetupOnce(admin, shop, accessToken, grantedScope),
+  );
 }
 
 export function invalidateAppInstallSetupCache(shop: string): void {
@@ -49,6 +44,8 @@ export function invalidateAppInstallSetupCache(shop: string): void {
   if (!key) return;
   invalidateRegistrationPageCache(key);
   invalidateCache(shopKey(key, "installSetupDone"));
+  clearRequestInflight("app-install", key);
+  clearRequestInflight("app-install", shop);
 }
 
 async function runAppInstallSetupOnce(

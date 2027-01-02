@@ -1,9 +1,15 @@
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_MEDIUM, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { Await, useLoaderData, useSubmit, useNavigation, useActionData, useNavigate, useLocation, useFetcher, useOutlet } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import {
+    sanitizeSettingsSectionFormId,
+    shouldApplySettingsSectionPayload,
+} from "../lib/settings-section-request";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
 import prisma from "../db.server";
 import { PlanUpgradeBanner } from "../components/PlanUpgradeBanner";
@@ -13,6 +19,7 @@ import {
     type MerchantPlanId,
 } from "../lib/merchant-plan";
 import {
+    planAllowsCheckoutProtection,
     planAllowsCustomManualLanguages,
     planAllowsManualApproval,
     planAllowsMultipleStorefrontLanguages,
@@ -20,6 +27,15 @@ import {
 } from "../lib/plan-limits";
 import { applyPlanLanguageLimitsForShop } from "../lib/plan-language-limits.server";
 import { getSmtpSettings, upsertSmtpSettings } from "../lib/smtp.server";
+import {
+    parseEmailDeliveryProvider,
+    type EmailDeliveryProvider,
+} from "../lib/email-delivery-routing";
+import {
+    upsertEmailDeliveryProvider,
+    type EmailDeliveryPublicStatus,
+} from "../lib/email-delivery.server";
+import { getEmailDeliveryUiStrings } from "../lib/email-delivery-ui-i18n";
 import { assertSafePublicSmtpHost } from "../lib/security.server";
 import {
     getEmailTemplatesBySlugs,
@@ -38,7 +54,6 @@ import { getAppearanceTemplateId } from "../lib/appearance-templates";
 import { getShopDisplayName } from "../lib/liquid-placeholders";
 import { invalidateCustomerApprovalModeCache } from "../models/approval.server";
 import { invalidateCache, shopKey } from "../lib/cache.server";
-import { getCachedAppSettings } from "../lib/cached-settings.server";
 import {
     emptyAutomaticApprovalRules,
     sanitizeAutomaticApprovalRules,
@@ -67,12 +82,43 @@ import {
 } from "../lib/translation-option-identity";
 import {
     repairEnglishPackInMemory,
-    resolveLanguagePack,
 } from "../lib/translation-resolver";
 import {
+    applyTranslationReviewOnSave,
+    hydrateMerchantTranslationState,
+    isTranslationOutdated,
+    mergeResetDraftIntoPack,
+    mergeTranslationDocuments,
+    migrateLegacyReviewSnapshots,
+    writeLanguageReviewSnapshots,
+} from "../lib/translation-admin";
+import {
+    isStaleSettingsRevision,
+    isStaleTranslationRevision,
+    mergeSettingsSectionsForSave,
+    optimisticLockHeld,
+    parseDirtySettingsSections,
+    parseSettingsSectionRevisions,
+    sanitizeStoredFormTranslations,
+    settingsDocumentRevision,
+    settingsLockPayload,
+    settingsSectionRevisions,
+    staleDirtySettingsSections,
+    translationDocumentRevision,
+    type SettingsSectionId,
+} from "../lib/settings-optimistic-lock";
+import { computeDirtySettingsSections } from "../lib/settings-section-keys";
+import {
+    isReservedTranslationPackCode,
+    isValidCustomLanguageCode,
+    normalizeCustomLanguageCode,
+} from "../lib/translation-keys";
+import { getTranslationPanelUiStrings } from "../lib/translation-panel-i18n";
+import {
     sanitizeSafeReturnToPath,
-    shouldCollectRegistrationPassword,
+    type ExtendedCustomerAccountsVersion,
 } from "../lib/storefront-auth";
+import { resolveCollectRegistrationPassword } from "../lib/legacy-password-permission.server";
 import { LanguageTranslationsPanel } from "../components/LanguageTranslationsPanel";
 import {
     SettingsMobileNavSelect,
@@ -103,11 +149,15 @@ import {
     type PrivacyPolicyLink,
 } from "../lib/privacy-policy-links";
 import {
+    loadAcceptedDpaDocument,
+    loadLegalDocuments,
+} from "../lib/legal-documents";
+import type { LegalDocumentView } from "../lib/legal-document-types";
+import {
     ensureRegistrationStorefrontPage,
     inspectRegistrationPageDestination,
     shouldSkipEnsureRegistrationStorefront,
 } from "../lib/registration-page.server";
-import { getThemeSetupStatus } from "../lib/theme-setup-status.server";
 import {
     CHECKOUT_APPROVAL_POPUP_DEFAULTS,
     readCheckoutApprovalPopupSettings,
@@ -143,6 +193,11 @@ import {
     BUILTIN_EN_LOGGED_IN_BLOCKED_MESSAGE,
     getSettingsStoreUiStrings,
 } from "../lib/settings-ui-i18n";
+import {
+    PRICE_VISIBILITY_DEFAULTS,
+    readPriceVisibilitySettings,
+} from "../lib/price-visibility";
+import { schedulePriceVisibilityStorefrontSync } from "../lib/price-visibility.server";
 import { getSettingsNavUiStrings } from "../lib/settings-nav-ui-i18n";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getSettingsChromeUiStrings } from "../lib/settings-chrome-i18n";
@@ -195,6 +250,7 @@ import {
     syncCheckoutValidationConfiguration,
     type CheckoutValidationReadinessReport,
 } from "../lib/checkout-validation-lifecycle.server";
+import { syncSessionFeatureScopes } from "../lib/session-scope-sync.server";
 import { AppSaveBar, useProgrammaticSaveBar } from "../components/AppSaveBar";
 import {
     DEFAULT_APPROVE_BODY,
@@ -274,11 +330,18 @@ function sanitizeLanguageOptions(options: Array<{ code?: string; name?: string }
     });
 }
 
-function ensureCoreLanguagesEnabled(options: LanguageOption[]): LanguageOption[] {
+/** Keep merchant enable/disable choices. Always keep the default language enabled. */
+function ensureDefaultLanguageEnabled(
+    options: LanguageOption[],
+    defaultLanguage: string,
+): LanguageOption[] {
+    const safeDefault = normalizeLangCode(defaultLanguage) || "en";
     const byCode = new Map(options.map((l) => [normalizeLangCode(l.code), l]));
-    for (const core of CORE_LANGUAGES) {
-        if (!byCode.has(core.code)) byCode.set(core.code, core);
+    if (!byCode.has(safeDefault)) {
+        const core = CORE_LANGUAGES.find((l) => l.code === safeDefault);
+        byCode.set(safeDefault, core || { code: safeDefault, name: safeDefault });
     }
+    if (byCode.size === 0) byCode.set("en", { code: "en", name: "English" });
     return Array.from(byCode.values());
 }
 
@@ -286,9 +349,14 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
     const out: Record<string, Record<string, string>> = {};
     if (!input || typeof input !== "object" || Array.isArray(input)) return out;
     let sourcesPack: Record<string, string> | null = null;
+    let reviewPack: Record<string, string> | null = null;
     for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
         if ((k === "_sources" || normalizeLangCode(k) === "_sources") && v && typeof v === "object" && !Array.isArray(v)) {
             sourcesPack = v as Record<string, string>;
+            continue;
+        }
+        if (k === "_review" && v && typeof v === "object" && !Array.isArray(v)) {
+            reviewPack = v as Record<string, string>;
             continue;
         }
         const code = normalizeLangCode(k);
@@ -300,6 +368,7 @@ function sanitizeFormTranslations(input: unknown): Record<string, Record<string,
         if (!out[core.code]) out[core.code] = {};
     }
     if (sourcesPack) out._sources = sourcesPack;
+    if (reviewPack) out._review = reviewPack;
     return out;
 }
 
@@ -406,6 +475,19 @@ export type CustomerApprovalSettings = {
      * instead of sending guests to a missing/unpublished registration page.
      */
     registrationDestinationAvailable?: boolean;
+    /** Storefront price hiding. Off by default. UX only — not confidential pricing. */
+    priceRestrictionEnabled: boolean;
+    priceVisibilityMode: "logged_in" | "shopify_b2b" | "approvefy_approved";
+    hidePurchaseButtons: boolean;
+    priceLoginButtonText: string;
+    priceRegisterButtonText: string;
+    pricePendingApprovalMessage: string;
+    priceRejectedAccountMessage: string;
+    priceB2bAccessMessage: string;
+    priceUnavailableMessage: string;
+    priceCustomPriceSelectors: string;
+    priceCustomCardSelectors: string;
+    priceCustomPurchaseSelectors: string;
 };
 
 const CUSTOMER_APPROVAL_DEFAULTS: CustomerApprovalSettings = {
@@ -493,6 +575,7 @@ const CUSTOMER_APPROVAL_DEFAULTS: CustomerApprovalSettings = {
         redirectSignInLinksToFormPage: STOREFRONT_REDIRECT_DEFAULTS.redirectSignInLinksToFormPage,
     }),
     redirectSignInLinksToFormPage: STOREFRONT_REDIRECT_DEFAULTS.redirectSignInLinksToFormPage,
+    ...PRICE_VISIBILITY_DEFAULTS,
 };
 
 type ShopMetaCacheEntry = {
@@ -625,6 +708,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     let postLoginRedirectPath = "/";
     let smtpSettings: Awaited<ReturnType<typeof getSmtpSettings>> = null;
     let appSettingsUpdatedAt: string | null = null;
+    let translationsRevision = translationDocumentRevision({});
+    let settingsRevision = settingsDocumentRevision(null);
+    let settingsSectionRevisionsState = settingsSectionRevisions(null);
     if (shop) {
         type SettingsLoaderRow = {
             updatedAt: Date;
@@ -638,7 +724,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             shopCountryCode: string | null;
         };
         let settings: SettingsLoaderRow | null = null;
-        let smtp: Awaited<ReturnType<typeof getSmtpSettings>> = null;
         let rejectionTemplate: EmailTemplateRecord | null = null;
         let approvalTemplate: EmailTemplateRecord | null = null;
         const cachedShopMeta = getCachedShopMeta(shop);
@@ -647,23 +732,36 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 "../lib/shop-default-language.server"
             );
 
-            const [settingsResult, smtpResult, emailTemplatesBySlug] = await Promise.all([
+            const [settingsResult, emailTemplatesBySlug] = await Promise.all([
                 (async () => {
-                    const row = await getCachedAppSettings(shop);
+                    const readSettingsRow = () =>
+                        prisma.appSettings.findUnique({
+                            where: { shop },
+                            select: {
+                                updatedAt: true,
+                                defaultLanguage: true,
+                                languageOptions: true,
+                                formTranslations: true,
+                                customerApprovalSettings: true,
+                                customCss: true,
+                                themeSettings: true,
+                                merchantPlan: true,
+                                shopCountryCode: true,
+                            },
+                        });
+                    const row = await readSettingsRow();
                     const opts = row?.languageOptions;
                     if (Array.isArray(opts) && opts.length > 0) return row;
                     await ensureDefaultLanguageFromShopifyStore(admin, shop);
                     invalidateCache(shopKey(shop, "appSettings"));
-                    return getCachedAppSettings(shop);
+                    return readSettingsRow();
                 })(),
-                getSmtpSettings(shop),
                 getEmailTemplatesBySlugs(shop, ["rejection", "approval"]),
             ]);
             settings = settingsResult;
-            smtp = smtpResult;
             rejectionTemplate = emailTemplatesBySlug.get("rejection") ?? null;
             approvalTemplate = emailTemplatesBySlug.get("approval") ?? null;
-            smtpSettings = smtp;
+            smtpSettings = null;
             if (!shouldSkipEnsureRegistrationStorefront(shop)) {
                 scheduleBackgroundTask(ensureRegistrationStorefrontPage(admin, shop), (err) => {
                     console.warn("[Settings] ensureRegistrationStorefrontPage failed:", err);
@@ -683,6 +781,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
         if (settings) {
                 appSettingsUpdatedAt = settings.updatedAt.toISOString();
+                settingsRevision = settingsDocumentRevision(settings);
+                settingsSectionRevisionsState = settingsSectionRevisions(settings);
                 defaultLanguage = (settings.defaultLanguage as string) || "en";
                 const opts = settings.languageOptions as unknown;
                 if (Array.isArray(opts) && opts.length > 0) {
@@ -769,6 +869,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                             o,
                             "redirectSignInLinksToFormPage",
                         ),
+                        ...readPriceVisibilitySettings(o),
                         emailOnReject: o.emailOnReject === true,
                         rejectionEmailPresetId: typeof o.rejectionEmailPresetId === "string" ? o.rejectionEmailPresetId.trim() : "",
                         // Prefer email_template table for subject/body so reload always shows last-saved template
@@ -953,8 +1054,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
 
     defaultLanguage = normalizeLangCode(defaultLanguage) || "en";
-    languageOptions = ensureCoreLanguagesEnabled(languageOptions);
+    languageOptions = ensureDefaultLanguageEnabled(languageOptions, defaultLanguage);
     formTranslations = sanitizeFormTranslations(formTranslations);
+    translationsRevision = translationDocumentRevision(sanitizeStoredFormTranslations(formTranslations));
 
     const uiDefaultsForShop = getSettingsStoreUiStrings(defaultLanguage);
     if (
@@ -1008,124 +1110,24 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         );
     }
 
-    let checkoutProtection: CheckoutProtectionUiData;
-    try {
-        const readiness = await inspectCheckoutValidationReadiness(admin, shop, {
-            persistSnapshot: false,
-        });
-        checkoutProtection = mapCheckoutReadinessToUi(readiness);
-    } catch (err) {
-        console.warn("[Settings] Checkout validation readiness check failed:", err);
-        checkoutProtection = {
-            desiredMode: "off",
-            requireAuthentication: true,
-            approvedTags: ["status:approved"],
-            requireCompanyContact: true,
-            blockedGuestMessage: DEFAULT_CHECKOUT_MESSAGES.blockedGuestMessage,
-            blockedUnapprovedMessage: DEFAULT_CHECKOUT_MESSAGES.blockedUnapprovedMessage,
-            blockedStrictB2bMessage: DEFAULT_CHECKOUT_MESSAGES.blockedStrictB2bMessage,
-            configRevision: 0,
-            capabilities: {
-                isShopifyPlus: false,
-                hasCompaniesAccess: false,
-                customerAccountsVersion: "unknown",
-                supportedForStrictB2bMode: false,
-                planDisplayName: null,
-            },
-            scopes: {
-                hasRequiredScopes: false,
-                missingScopes: ["read_validations", "write_validations"],
-            },
-            functionInfo: {
-                installed: false,
-                title: null,
-                apiVersion: null,
-            },
-            remote: {
-                shopifyValidationId: null,
-                functionId: null,
-                functionInstalled: false,
-                duplicateValidationIds: [],
-                remoteEnabled: false,
-                remoteBlockOnFailure: false,
-                remoteMode: null,
-                remoteConfigRevision: null,
-                remoteConfigValid: false,
-                hasRequiredScopes: false,
-                missingScopes: ["read_validations", "write_validations"],
-                activationStatus: "not_configured",
-                lastVerifiedAt: null,
-                lastError: null,
-            },
-            eligibility: {
-                legacyTagSupported: false,
-                strictB2bSupported: false,
-                legacyTagBlockers: ["Could not inspect Shopify validation capabilities right now."],
-                strictB2bBlockers: ["Could not inspect Shopify validation capabilities right now."],
-                functionAvailabilityNote:
-                    "Public Shopify App Store apps with Cart & Checkout Validation Functions work on all Shopify plans (for Legacy Tag mode). Custom apps with Functions require Shopify Plus. Strict B2B Mode requires Shopify Plus + New Customer Accounts.",
-            },
-        };
-    }
+    const { loadPersistedCheckoutProtectionUi } = await import(
+        "../lib/settings-section-diagnostics.server"
+    );
+    let checkoutProtection: CheckoutProtectionUiData = shop
+        ? await loadPersistedCheckoutProtectionUi(shop)
+        : await loadPersistedCheckoutProtectionUi("__missing__");
 
-    let destinationWarning: string | null = null;
-    let destinationOk = true;
-    let registrationPageDestination: RegistrationPageDestinationUi = {
+    const destinationWarning: string | null = null;
+    const destinationOk = true;
+    const registrationPageDestination: RegistrationPageDestinationUi = {
         ok: true,
         warning: null,
         pageExists: false,
         pagePublished: false,
         targetsRegistrationPage: false,
     };
-    let appEmbedEnabled = false;
-    let themeSetupCheckAvailable = false;
-    try {
-        const themeSetup = await getThemeSetupStatus(admin, shop);
-        appEmbedEnabled = themeSetup.appEmbedEnabled === true;
-        themeSetupCheckAvailable = themeSetup.themeCheckAvailable === true;
-    } catch (themeErr) {
-        console.warn("[Settings] theme setup status failed:", themeErr);
-    }
-    try {
-        const guestRedirectPath =
-            customerApprovalSettings.guestCheckoutRedirectUrl || "/pages/customer-registration";
-        let guestDest = await inspectRegistrationPageDestination(admin, guestRedirectPath, shop);
-        let destStatus = await inspectRegistrationPageDestination(admin, postLoginRedirectPath, shop);
-        destinationWarning = destStatus.warning;
-        destinationOk = destStatus.ok;
-        const needsHeal =
-            (!guestDest.ok &&
-                guestDest.targetsRegistrationPage &&
-                guestDest.pageExists &&
-                !guestDest.pagePublished) ||
-            (!destStatus.ok &&
-                destStatus.targetsRegistrationPage &&
-                destStatus.pageExists &&
-                !destStatus.pagePublished);
-        if (needsHeal) {
-            // Heal legacy unpublish caused by account-icon redirect=false (does not touch other pages).
-            await ensureRegistrationStorefrontPage(admin, shop);
-            guestDest = await inspectRegistrationPageDestination(admin, guestRedirectPath, shop);
-            destStatus = await inspectRegistrationPageDestination(admin, postLoginRedirectPath, shop);
-            destinationWarning = destStatus.warning;
-            destinationOk = destStatus.ok;
-        }
-        registrationPageDestination = {
-            ok: guestDest.ok,
-            warning: guestDest.warning,
-            pageExists: guestDest.pageExists,
-            pagePublished: guestDest.pagePublished,
-            targetsRegistrationPage: guestDest.targetsRegistrationPage,
-        };
-        // In-memory only for Admin warnings / next Save payload; never write AppSettings on load.
-        customerApprovalSettings = {
-            ...customerApprovalSettings,
-            registrationDestinationAvailable:
-                !guestDest.targetsRegistrationPage || guestDest.ok,
-        };
-    } catch (destErr) {
-        console.warn("[Settings] registration destination inspection failed:", destErr);
-    }
+    const appEmbedEnabled = false;
+    const themeSetupCheckAvailable = false;
 
     checkoutProtection = {
         ...checkoutProtection,
@@ -1147,27 +1149,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         },
     ) as CustomerApprovalSettings;
 
-    const translationFeatures = {
-        showAuthTabs: customerApprovalSettings.showAuthTabsOnRegistration !== false,
-        showCheckoutApprovalPopup: customerApprovalSettings.showCheckoutApprovalPopup !== false,
-        passwordCollectionAllowed: shouldCollectRegistrationPassword(
-            checkoutProtection.capabilities.customerAccountsVersion,
-        ),
-    };
-    const discovered = await discoverShopTranslationContent(shop, {
-        formId: translationFormIdParam,
-        features: translationFeatures,
-        formTranslations,
-    });
-    // In-memory only — persist migrations on Save (never write on Settings load).
-    const migratedPacks = migrateLegacyOptionKeysInPacks(
-        formTranslations,
-        discovered.legacyOptionMigrations,
-    );
-    formTranslations = migratedPacks.formTranslations;
     const defaultTranslationsEnMerged = {
-        ...discovered.sourceDefaultsEn,
+        ...DEFAULT_TRANSLATIONS_EN,
         ...(formTranslations.en || {}),
+    };
+    const discovered = {
+        keys: [] as string[],
+        entries: [] as DiscoveredTranslationEntry[],
+        sections: [] as Array<{ id: TranslationSectionId; heading: string; entryKeys: string[] }>,
+        forms: [] as TranslationFormSummary[],
+        selectedFormId: translationFormIdParam,
+        catalogKeyCount: 0,
+        identityIssues: [] as CustomFieldIdentityIssue[],
     };
 
     const { durableRateLimitStatusForAdmin } = await import("../lib/rate-limit-durable.server");
@@ -1211,31 +1204,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
     }
 
-    let customerAccountMenuIntegration: CustomerAccountMenuIntegrationUi | null = null;
-    try {
-        const inspection = await inspectCustomerAccountMenuIntegration(admin, {
-            shop,
-            registrationPath: customerApprovalSettings.guestCheckoutRedirectUrl,
-        });
-        customerAccountMenuIntegration = {
-            ok: inspection.ok,
-            status: inspection.status,
-            requiredScopes: [...inspection.requiredScopes],
-            missingScopes: inspection.missingScopes,
-            hasNavigationScopes: inspection.hasNavigationScopes,
-            menuHandle: inspection.menuHandle,
-            menus: inspection.menus,
-            selectedMenu: inspection.selectedMenu,
-            registrationPath: inspection.registrationPath,
-            registrationPagePublished: inspection.registrationPagePublished,
-            message: inspection.message,
-            manualSetupSteps: inspection.manualSetupSteps,
-        };
-    } catch (menuErr) {
-        console.warn("[Settings] customer account menu inspection failed:", menuErr);
-    }
+    const customerAccountMenuIntegration: CustomerAccountMenuIntegrationUi | null = null;
 
     const policyLinks = buildPrivacyPolicyLinks(process.cwd());
+    const legalDocuments = loadLegalDocuments(process.cwd());
+    const acceptedDpaDocument = loadAcceptedDpaDocument(process.cwd());
     let legalDpa: MerchantDpaAcceptanceStatus = {
         shop,
         currentVersion: CURRENT_DPA_VERSION,
@@ -1276,6 +1249,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         customerApprovalSettings,
         smtpSettings,
         appSettingsUpdatedAt,
+        translationsRevision,
+        settingsRevision,
+        settingsSectionRevisions: settingsSectionRevisionsState,
         storeDomain: storeHandle,
         merchantPlan,
         checkoutProtection,
@@ -1288,7 +1264,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         legalDpa,
         legalDeliveries,
         policyLinks,
-        dpaReviewUrl: policyLinks.find((p: PrivacyPolicyLink) => p.id === "dpa")?.url || null,
+        legalDocuments,
+        acceptedDpaDocument,
         /** Resolved after DB work — stream first paint via `<Await>` + `<Suspense>`. */
         shopMeta: shopMetaPromise,
     };
@@ -1321,7 +1298,9 @@ function mapCheckoutReadinessToUi(
         scopes: {
             hasRequiredScopes: readiness.scopes.hasRequiredScopes,
             missingScopes: readiness.scopes.missingScopes,
+            checkFailed: readiness.scopes.checkFailed === true,
         },
+        verifiedLive: true,
         functionInfo: {
             installed: readiness.functionInfo.installed,
             title: readiness.functionInfo.title,
@@ -1389,6 +1368,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const readiness = await inspectCheckoutValidationReadiness(admin, shop, {
             persistSnapshot: true,
         });
+        await syncSessionFeatureScopes(session, readiness.scopes.granted);
         invalidateCache(shopKey(shop, "appSettings"));
         return {
             ok: true,
@@ -1410,28 +1390,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             typeof cas.guestCheckoutRedirectUrl === "string"
                 ? cas.guestCheckoutRedirectUrl
                 : "/pages/customer-registration";
+        const { mapCustomerAccountMenuToUi, resolveMenuCustomerAccountsVersion } = await import(
+            "../lib/settings-section-diagnostics.server"
+        );
         const inspection = await inspectCustomerAccountMenuIntegration(admin, {
             shop,
             preferredHandle: menuHandle || undefined,
             registrationPath,
+            customerAccountsVersion: await resolveMenuCustomerAccountsVersion(admin, shop),
         });
+        await syncSessionFeatureScopes(session, inspection.grantedScopes);
         return {
             ok: inspection.ok,
             intent,
-            customerAccountMenuIntegration: {
-                ok: inspection.ok,
-                status: inspection.status,
-                requiredScopes: [...inspection.requiredScopes],
-                missingScopes: inspection.missingScopes,
-                hasNavigationScopes: inspection.hasNavigationScopes,
-                menuHandle: inspection.menuHandle,
-                menus: inspection.menus,
-                selectedMenu: inspection.selectedMenu,
-                registrationPath: inspection.registrationPath,
-                registrationPagePublished: inspection.registrationPagePublished,
-                message: inspection.message,
-                manualSetupSteps: inspection.manualSetupSteps,
-            },
+            customerAccountMenuIntegration: mapCustomerAccountMenuToUi(inspection),
         };
     }
 
@@ -1455,6 +1427,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             typeof cas.guestCheckoutRedirectUrl === "string"
                 ? cas.guestCheckoutRedirectUrl
                 : "/pages/customer-registration";
+        const { mapCustomerAccountMenuToUi, resolveMenuCustomerAccountsVersion } = await import(
+            "../lib/settings-section-diagnostics.server"
+        );
+        const customerAccountsVersion = await resolveMenuCustomerAccountsVersion(admin, shop);
         const result =
             intent === "removeRegisterFromCustomerAccountMenu"
                 ? await removeRegisterLinkFromCustomerAccountMenu(admin, {
@@ -1473,12 +1449,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                       expectedFingerprint: expectedFingerprint || undefined,
                       registrationPath,
                       registerLabel,
+                      customerAccountsVersion,
                   });
         const inspection = await inspectCustomerAccountMenuIntegration(admin, {
             shop,
             preferredHandle: result.menuHandle || menuHandle || undefined,
             registrationPath,
+            customerAccountsVersion,
         });
+        await syncSessionFeatureScopes(session, inspection.grantedScopes);
         return {
             ok: result.ok,
             intent,
@@ -1488,20 +1467,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 missingScopes: result.missingScopes,
                 removedCount: result.removedCount ?? null,
             },
-            customerAccountMenuIntegration: {
-                ok: inspection.ok,
-                status: inspection.status,
-                requiredScopes: [...inspection.requiredScopes],
-                missingScopes: inspection.missingScopes,
-                hasNavigationScopes: inspection.hasNavigationScopes,
-                menuHandle: inspection.menuHandle,
-                menus: inspection.menus,
-                selectedMenu: inspection.selectedMenu,
-                registrationPath: inspection.registrationPath,
-                registrationPagePublished: inspection.registrationPagePublished,
-                message: inspection.message,
-                manualSetupSteps: inspection.manualSetupSteps,
-            },
+            customerAccountMenuIntegration: mapCustomerAccountMenuToUi(inspection),
         };
     }
 
@@ -1532,6 +1498,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             },
         });
         invalidateCache(shopKey(shop, "appSettings"));
+        const postLoginLock = settingsLockPayload(
+            await prisma.appSettings.findUnique({
+                where: { shop },
+                select: {
+                    updatedAt: true,
+                    defaultLanguage: true,
+                    languageOptions: true,
+                    customerApprovalSettings: true,
+                    formTranslations: true,
+                },
+            }),
+        );
 
         let destinationWarning: string | null = null;
         let destinationOk = true;
@@ -1556,6 +1534,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             error: destinationOk
                 ? undefined
                 : destinationWarning || "Post-login destination page is missing or unpublished.",
+            ...postLoginLock,
             checkoutProtection: {
                 ...mapCheckoutReadinessToUi(readiness),
                 authSettings: {
@@ -1572,28 +1551,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const res = await disableCheckoutValidation(admin, shop);
         // Preserve experience mode; re-derive intercept for protectionMode=off (legacy storefront-only stays on).
         try {
-            const row = await prisma.appSettings.findUnique({ where: { shop } });
-            const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
-            const nextCas = applyCheckoutExperienceToCas(cas, {
-                protectionMode: "off",
-                requireAuthentication: true,
-                experienceMode: normalizeCheckoutExperienceMode(cas.checkoutExperienceMode, cas),
-            });
-            await prisma.appSettings.upsert({
-                where: { shop },
-                create: { shop, customerApprovalSettings: toDbJson(nextCas) },
-                update: { customerApprovalSettings: toDbJson(nextCas) },
-            });
-            const guardSync = await syncCheckoutGuardMetafield(admin, nextCas, {
-                shop,
-                source: "disableCheckoutValidation",
-            });
-            if (!guardSync.ok) {
-                console.warn("[Settings] checkout guard sync after protection disable failed:", {
-                    correlationId: guardSync.correlationId,
-                    status: guardSync.status,
-                    detail: guardSync.detail,
+            if (normalizeCheckoutProtectionMode(res.desiredSettings.checkoutProtectionMode) === "off") {
+                const row = await prisma.appSettings.findUnique({ where: { shop } });
+                const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
+                const nextCas = applyCheckoutExperienceToCas(cas, {
+                    protectionMode: "off",
+                    requireAuthentication: true,
+                    experienceMode: normalizeCheckoutExperienceMode(cas.checkoutExperienceMode, cas),
                 });
+                await prisma.appSettings.upsert({
+                    where: { shop },
+                    create: { shop, customerApprovalSettings: toDbJson(nextCas) },
+                    update: { customerApprovalSettings: toDbJson(nextCas) },
+                });
+                const guardSync = await syncCheckoutGuardMetafield(admin, nextCas, {
+                    shop,
+                    source: "disableCheckoutValidation",
+                });
+                if (!guardSync.ok) {
+                    console.warn("[Settings] checkout guard sync after protection disable failed:", {
+                        correlationId: guardSync.correlationId,
+                        status: guardSync.status,
+                        detail: guardSync.detail,
+                    });
+                }
             }
         } catch (syncErr) {
             console.warn("[Settings] experience re-derive after protection disable failed:", syncErr);
@@ -1606,6 +1587,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ok: res.ok,
             intent,
             error: res.error,
+            ...settingsLockPayload(
+                await prisma.appSettings.findUnique({
+                    where: { shop },
+                    select: {
+                        updatedAt: true,
+                        defaultLanguage: true,
+                        languageOptions: true,
+                        customerApprovalSettings: true,
+                        formTranslations: true,
+                    },
+                }),
+            ),
             checkoutProtection: mapCheckoutReadinessToUi(readiness),
         };
     }
@@ -1637,6 +1630,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (intent === "syncCheckoutValidation") {
         const mode = normalizeCheckoutProtectionMode(formData.get("checkoutProtectionMode"));
         const requireAuthentication = formData.get("checkoutRequireAuthentication") !== "false";
+        if (!planAllowsCheckoutProtection(merchantPlan, mode)) {
+            return {
+                ok: false,
+                intent,
+                error: "Checkout Protection is not included in your Approvefy plan.",
+                errorCode: "PLAN_NOT_ENTITLED",
+            };
+        }
         const res = await syncCheckoutValidationConfiguration(admin, shop, {
             mode,
             requireAuthentication,
@@ -1649,57 +1650,71 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
         // Persist checkout experience + popup copy from this tab, then derive intercept flags.
         let guardSyncResult: Awaited<ReturnType<typeof syncCheckoutGuardMetafield>> | undefined;
+        // Derive storefront flags from the mode that was actually saved.
+        const savedMode = normalizeCheckoutProtectionMode(
+            res.desiredSettings.checkoutProtectionMode,
+        );
+        const refused =
+            !res.ok &&
+            (res.errorCode === "MISSING_VALIDATION_SCOPES" ||
+                res.errorCode === "SCOPE_CHECK_FAILED" ||
+                res.errorCode === "REMOTE_STATE_UNVERIFIED");
         try {
-            const row = await prisma.appSettings.findUnique({ where: { shop } });
-            const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
-            const experienceMode = normalizeCheckoutExperienceMode(
-                formData.get("checkoutExperienceMode") ?? cas.checkoutExperienceMode,
-                cas,
-            );
-            const withExperienceFields: Record<string, unknown> = {
-                ...cas,
-                checkoutExperienceMode: experienceMode,
-            };
-            const popupTitle = String(formData.get("checkoutApprovalPopupTitle") ?? "").trim();
-            const popupMessage = String(formData.get("checkoutApprovalPopupMessage") ?? "").trim();
-            const popupPending = String(
-                formData.get("checkoutApprovalPopupPendingMessage") ?? "",
-            ).trim();
-            const popupRegister = String(
-                formData.get("checkoutApprovalPopupRegisterLabel") ?? "",
-            ).trim();
-            const popupSignIn = String(
-                formData.get("checkoutApprovalPopupSignInLabel") ?? "",
-            ).trim();
-            if (popupTitle) withExperienceFields.checkoutApprovalPopupTitle = popupTitle;
-            if (popupMessage) {
-                withExperienceFields.checkoutApprovalPopupMessage = popupMessage;
-                withExperienceFields.loggedInCheckoutBlockedMessage = popupMessage;
-            }
-            if (popupPending) withExperienceFields.checkoutApprovalPopupPendingMessage = popupPending;
-            if (popupRegister) withExperienceFields.checkoutApprovalPopupRegisterLabel = popupRegister;
-            if (popupSignIn) withExperienceFields.checkoutApprovalPopupSignInLabel = popupSignIn;
+            if (!refused) {
+                const row = await prisma.appSettings.findUnique({ where: { shop } });
+                const cas = parseCustomerApprovalSettings(row?.customerApprovalSettings);
+                const experienceMode = normalizeCheckoutExperienceMode(
+                    formData.get("checkoutExperienceMode") ?? cas.checkoutExperienceMode,
+                    cas,
+                );
+                const withExperienceFields: Record<string, unknown> = {
+                    ...cas,
+                    checkoutExperienceMode: experienceMode,
+                };
+                const popupTitle = String(formData.get("checkoutApprovalPopupTitle") ?? "").trim();
+                const popupMessage = String(formData.get("checkoutApprovalPopupMessage") ?? "").trim();
+                const popupPending = String(
+                    formData.get("checkoutApprovalPopupPendingMessage") ?? "",
+                ).trim();
+                const popupRegister = String(
+                    formData.get("checkoutApprovalPopupRegisterLabel") ?? "",
+                ).trim();
+                const popupSignIn = String(
+                    formData.get("checkoutApprovalPopupSignInLabel") ?? "",
+                ).trim();
+                if (popupTitle) withExperienceFields.checkoutApprovalPopupTitle = popupTitle;
+                if (popupMessage) {
+                    withExperienceFields.checkoutApprovalPopupMessage = popupMessage;
+                    withExperienceFields.loggedInCheckoutBlockedMessage = popupMessage;
+                }
+                if (popupPending) withExperienceFields.checkoutApprovalPopupPendingMessage = popupPending;
+                if (popupRegister) withExperienceFields.checkoutApprovalPopupRegisterLabel = popupRegister;
+                if (popupSignIn) withExperienceFields.checkoutApprovalPopupSignInLabel = popupSignIn;
 
-            const nextCas = applyCheckoutExperienceToCas(withExperienceFields, {
-                protectionMode: mode,
-                requireAuthentication,
-                experienceMode,
-            });
-            await prisma.appSettings.upsert({
-                where: { shop },
-                create: { shop, customerApprovalSettings: toDbJson(nextCas) },
-                update: { customerApprovalSettings: toDbJson(nextCas) },
-            });
-            guardSyncResult = await syncCheckoutGuardMetafield(admin, nextCas, {
-                shop,
-                source: "syncCheckoutValidation",
-            });
-            if (!guardSyncResult.ok) {
-                console.warn("[Settings] checkout guard sync after protection save failed:", {
-                    correlationId: guardSyncResult.correlationId,
-                    status: guardSyncResult.status,
-                    detail: guardSyncResult.detail,
+                const nextCas = applyCheckoutExperienceToCas(withExperienceFields, {
+                    protectionMode: savedMode,
+                    requireAuthentication:
+                        savedMode === mode
+                            ? requireAuthentication
+                            : res.desiredSettings.checkoutRequireAuthentication !== false,
+                    experienceMode,
                 });
+                await prisma.appSettings.upsert({
+                    where: { shop },
+                    create: { shop, customerApprovalSettings: toDbJson(nextCas) },
+                    update: { customerApprovalSettings: toDbJson(nextCas) },
+                });
+                guardSyncResult = await syncCheckoutGuardMetafield(admin, nextCas, {
+                    shop,
+                    source: "syncCheckoutValidation",
+                });
+                if (!guardSyncResult.ok) {
+                    console.warn("[Settings] checkout guard sync after protection save failed:", {
+                        correlationId: guardSyncResult.correlationId,
+                        status: guardSyncResult.status,
+                        detail: guardSyncResult.detail,
+                    });
+                }
             }
         } catch (syncErr) {
             console.warn("[Settings] experience re-derive after protection save failed:", syncErr);
@@ -1717,7 +1732,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ok: res.ok,
             intent,
             error: res.error,
+            errorCode: res.errorCode,
             checkoutGuardSync: guardSummary,
+            ...settingsLockPayload(
+                await prisma.appSettings.findUnique({
+                    where: { shop },
+                    select: {
+                        updatedAt: true,
+                        defaultLanguage: true,
+                        languageOptions: true,
+                        customerApprovalSettings: true,
+                        formTranslations: true,
+                    },
+                }),
+            ),
             checkoutProtection: mapCheckoutReadinessToUi(readiness),
         };
     }
@@ -1738,13 +1766,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 normalizeLangCode(
                     (existing as { defaultLanguage?: string } | null)?.defaultLanguage || "en",
                 ) || "en";
-            const translatingToEnglish = targetLang === "en";
-            if (translatingToEnglish && shopDefaultLang === "en") {
+            if (targetLang === shopDefaultLang) {
                 return {
-                    error: "English is the source language. Open another language tab to auto-translate.",
+                    error: "This tab is the source language. Open another language tab to auto-translate.",
                 };
             }
-            const sourceLang = translatingToEnglish ? shopDefaultLang : "en";
+            const sourceLang = shopDefaultLang;
+            const mode = String(formData.get("translateMode") || "missing") === "outdated" ? "outdated" : "missing";
+            const requestId = String(formData.get("requestId") || "").trim();
             const cas = parseCustomerApprovalSettings(existing?.customerApprovalSettings);
             const popup = readCheckoutApprovalPopupSettings(
                 (existing?.customerApprovalSettings || {}) as Record<string, unknown>,
@@ -1752,14 +1781,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             // Prefer client-provided capability from Settings loader — avoid a second Shopify readiness call.
             const accountsVersion = String(
                 formData.get("customerAccountsVersion") || "unknown",
-            ) as Parameters<typeof shouldCollectRegistrationPassword>[0];
+            ) as ExtendedCustomerAccountsVersion;
             const formId = String(formData.get("translationFormId") || "").trim() || null;
+            const passwordCollectionAllowed = await resolveCollectRegistrationPassword(
+                admin,
+                shop,
+                accountsVersion,
+            );
             const discovered = await discoverShopTranslationContent(shop, {
                 formId,
                 features: {
                     showAuthTabs: cas.showAuthTabsOnRegistration !== false,
                     showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
-                    passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
+                    passwordCollectionAllowed,
+                    showPriceVisibility: cas.priceRestrictionEnabled === true,
                 },
                 formTranslations,
             });
@@ -1767,22 +1802,37 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 formTranslations,
                 discovered.legacyOptionMigrations,
             );
-            const packs = migrated.formTranslations;
-            const sourcePack = resolveLanguagePack({
-                formTranslations: packs,
-                lang: sourceLang,
-                sourceLang,
-                catalogEn: discovered.sourceDefaultsEn,
-                catalogByLang: (
-                    await import("../lib/translations.server")
-                ).DEFAULT_TRANSLATIONS_BY_LANG,
-            });
-            const sourceStrings: Record<string, string> = {};
-            for (const key of discovered.keys) {
-                const v = String(sourcePack[key] ?? discovered.sourceDefaultsEn[key] ?? "").trim();
-                if (v) sourceStrings[key] = v;
+            const packs = { ...migrated.formTranslations };
+            const editorJson = String(formData.get("editorTranslations") || "");
+            if (editorJson) {
+                try {
+                    const editorPacks = JSON.parse(editorJson) as Record<string, Record<string, string>>;
+                    if (editorPacks && typeof editorPacks === "object") {
+                        for (const [lang, pack] of Object.entries(editorPacks)) {
+                            const code = normalizeLangCode(lang);
+                            if (!code || isReservedTranslationPackCode(code) || !pack || typeof pack !== "object") continue;
+                            packs[code] = { ...(packs[code] || {}), ...pack };
+                        }
+                    }
+                } catch {
+                    // Ignore malformed editor overlay; saved packs remain the source of truth.
+                }
             }
-            const outdatedKeys = discovered.entries.filter((e) => e.outdated).map((e) => e.key);
+            const sourceStrings: Record<string, string> = {};
+            for (const entry of discovered.entries) {
+                const v = String(entry.sourceText || discovered.sourceDefaultsEn[entry.key] || "").trim();
+                if (v) sourceStrings[entry.key] = v;
+            }
+            const outdatedKeys = discovered.entries
+                .filter((e) =>
+                    isTranslationOutdated({
+                        key: e.key,
+                        lang: targetLang,
+                        sourceText: e.sourceText,
+                        formTranslations: packs,
+                    }),
+                )
+                .map((e) => e.key);
             const result = await buildAutoTranslateDraft({
                 keys: discovered.keys,
                 targetLang,
@@ -1791,15 +1841,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 sourceStrings,
                 sourceSnapshots: readSourceSnapshots(packs),
                 outdatedKeys,
+                mode,
             });
             return {
                 success: true,
                 autoTranslateDraft: true,
-                alreadyTranslated: result.translatedCount === 0,
+                alreadyTranslated: result.translatedCount === 0 && result.failedCount === 0,
                 targetLang: result.targetLang,
+                formId,
                 draft: result.draft,
                 translatedCount: result.translatedCount,
                 skippedCount: result.skippedCount,
+                failedCount: result.failedCount,
+                partialError: result.partialError,
+                requestId,
+                translateMode: mode,
                 // Review-before-save: no settingsUpdatedAt / DB mutation.
             };
         } catch (e) {
@@ -1826,10 +1882,35 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
         try {
             const formId = String(formData.get("translationFormId") || "").trim() || null;
-            const discovered = await discoverShopTranslationContent(shop, { formId });
+            const existing = await prisma.appSettings.findUnique({ where: { shop } });
+            const cas = parseCustomerApprovalSettings(existing?.customerApprovalSettings);
+            const popup = readCheckoutApprovalPopupSettings(
+                (existing?.customerApprovalSettings || {}) as Record<string, unknown>,
+            );
+            const accountsVersion = String(
+                formData.get("customerAccountsVersion") || "unknown",
+            ) as ExtendedCustomerAccountsVersion;
+            const passwordCollectionAllowed = await resolveCollectRegistrationPassword(
+                admin,
+                shop,
+                accountsVersion,
+            );
+            const discovered = await discoverShopTranslationContent(shop, {
+                formId,
+                features: {
+                    showAuthTabs: cas.showAuthTabsOnRegistration !== false,
+                    showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
+                    passwordCollectionAllowed,
+                    showPriceVisibility: cas.priceRestrictionEnabled === true,
+                },
+                formTranslations: sanitizeFormTranslations(existing?.formTranslations),
+            });
+            const resetKeys = discovered.entries
+                .filter((e) => e.section === "form_fields" || e.key.startsWith("f_"))
+                .map((e) => e.key);
             const draft = buildResetLanguageDraft({
                 targetLang,
-                keys: discovered.keys,
+                keys: resetKeys,
                 sourceDefaultsEn: discovered.sourceDefaultsEn,
             });
             return {
@@ -1837,6 +1918,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 languageResetDraft: true,
                 targetLang,
                 draft,
+                requestId: String(formData.get("requestId") || "").trim(),
             };
         } catch (e) {
             console.error("Reset language translations failed:", e);
@@ -1934,65 +2016,142 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         try {
             const parsed = translationsJson ? (JSON.parse(translationsJson) as Record<string, Record<string, string>>) : {};
             let formTranslations = sanitizeFormTranslations(parsed);
-            const existing = await prisma.appSettings.findUnique({ where: { shop } });
-            const base = existing || { defaultLanguage: "en", languageOptions: [] };
-            const existingLanguageOptions = sanitizeLanguageOptions(
-                Array.isArray((base as { languageOptions?: unknown }).languageOptions)
-                    ? ((base as { languageOptions: Array<{ code?: string; name?: string }> }).languageOptions)
-                    : [],
-            );
-            const cas = parseCustomerApprovalSettings(existing?.customerApprovalSettings);
-            const popup = readCheckoutApprovalPopupSettings(
-                (existing?.customerApprovalSettings || {}) as Record<string, unknown>,
-            );
-            const accountsVersion = String(
-                formData.get("customerAccountsVersion") || "unknown",
-            ) as Parameters<typeof shouldCollectRegistrationPassword>[0];
-            const formId = String(formData.get("translationFormId") || "").trim() || null;
-            const discovered = await discoverShopTranslationContent(shop, {
-                formId,
-                features: {
-                    showAuthTabs: cas.showAuthTabsOnRegistration !== false,
-                    showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
-                    passwordCollectionAllowed: shouldCollectRegistrationPassword(accountsVersion),
-                },
-                formTranslations,
-            });
-            formTranslations = migrateLegacyOptionKeysInPacks(
-                formTranslations,
-                discovered.legacyOptionMigrations,
-            ).formTranslations;
-            formTranslations = writeSourceSnapshots(
-                formTranslations,
-                discovered.sourceDefaultsEn,
-            );
-            const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
-                defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
-                languageOptions: existingLanguageOptions,
-                formTranslations,
-            });
-            formTranslations = limited.formTranslations;
-            await prisma.appSettings.upsert({
-                where: { shop },
-                update: { formTranslations, updatedAt: new Date() },
-                create: {
+            const clientTranslationsRevision = String(formData.get("translationsRevision") || "").trim();
+            const clientSettingsRevision = String(formData.get("settingsUpdatedAt") || "").trim();
+            const submittedTranslations = formTranslations;
+            let existing = await prisma.appSettings.findUnique({ where: { shop } });
+            let saved = false;
+            for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+                const latestTranslations = sanitizeFormTranslations(existing?.formTranslations);
+                if (clientTranslationsRevision) {
+                    if (isStaleTranslationRevision(sanitizeStoredFormTranslations(existing?.formTranslations), clientTranslationsRevision)) {
+                        return {
+                            error: "Translations were updated in another session. Reload Settings and save again.",
+                        };
+                    }
+                } else if (isStaleSettingsRevision(existing?.updatedAt, clientSettingsRevision)) {
+                    return {
+                        error: "Translations were updated in another session. Reload Settings and save again.",
+                    };
+                }
+                formTranslations = sanitizeFormTranslations(
+                    mergeTranslationDocuments(latestTranslations, submittedTranslations),
+                );
+                const base = existing || { defaultLanguage: "en", languageOptions: [] };
+                const existingLanguageOptions = sanitizeLanguageOptions(
+                    Array.isArray((base as { languageOptions?: unknown }).languageOptions)
+                        ? ((base as { languageOptions: Array<{ code?: string; name?: string }> }).languageOptions)
+                        : [],
+                );
+                const cas = parseCustomerApprovalSettings(existing?.customerApprovalSettings);
+                const popup = readCheckoutApprovalPopupSettings(
+                    (existing?.customerApprovalSettings || {}) as Record<string, unknown>,
+                );
+                const accountsVersion = String(
+                    formData.get("customerAccountsVersion") || "unknown",
+                ) as ExtendedCustomerAccountsVersion;
+                const formId = String(formData.get("translationFormId") || "").trim() || null;
+                const passwordCollectionAllowed = await resolveCollectRegistrationPassword(
+                    admin,
                     shop,
-                    defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
-                    languageOptions: (base as { languageOptions?: unknown }).languageOptions || [],
+                    accountsVersion,
+                );
+                const discovered = await discoverShopTranslationContent(shop, {
+                    formId,
+                    features: {
+                        showAuthTabs: cas.showAuthTabsOnRegistration !== false,
+                        showCheckoutApprovalPopup: popup.showCheckoutApprovalPopup !== false,
+                        passwordCollectionAllowed,
+                        showPriceVisibility: cas.priceRestrictionEnabled === true,
+                    },
                     formTranslations,
-                },
-            });
+                });
+                formTranslations = migrateLegacyOptionKeysInPacks(
+                    formTranslations,
+                    discovered.legacyOptionMigrations,
+                ).formTranslations;
+                const selectedLangForReview = normalizeLangCode(String(formData.get("targetLang") || "")) || "";
+                const reviewedKeys = String(formData.get("reviewedKeys") || "")
+                    .split(",")
+                    .map((k) => k.trim())
+                    .filter(Boolean);
+                const skipReviewKeys = discovered.entries
+                    .filter((entry) => {
+                        const outdated = isTranslationOutdated({
+                            key: entry.key,
+                            lang: selectedLangForReview,
+                            sourceText: entry.sourceText,
+                            formTranslations: latestTranslations,
+                        });
+                        return outdated && !reviewedKeys.includes(entry.key);
+                    })
+                    .map((entry) => entry.key);
+                formTranslations = applyTranslationReviewOnSave({
+                    formTranslations,
+                    langs: existingLanguageOptions.map((option) => option.code),
+                    selectedLang: selectedLangForReview,
+                    currentSources: discovered.sourceDefaultsEn,
+                    skipKeys: skipReviewKeys,
+                });
+                const limited = applyPlanLanguageLimitsForShop(merchantPlan, {
+                    defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
+                    languageOptions: existingLanguageOptions,
+                    formTranslations,
+                });
+                formTranslations = limited.formTranslations;
+                if (existing) {
+                    const locked = await prisma.appSettings.updateMany({
+                        where: { shop, updatedAt: existing.updatedAt },
+                        data: { formTranslations, updatedAt: new Date() },
+                    });
+                    if (optimisticLockHeld(locked.count)) {
+                        saved = true;
+                        break;
+                    }
+                    existing = await prisma.appSettings.findUnique({ where: { shop } });
+                    continue;
+                }
+                await prisma.appSettings.create({
+                    data: {
+                        shop,
+                        defaultLanguage: (base as { defaultLanguage?: string }).defaultLanguage || "en",
+                        languageOptions: (base as { languageOptions?: unknown }).languageOptions || [],
+                        formTranslations,
+                    },
+                });
+                saved = true;
+            }
+            if (!saved) {
+                return {
+                    error: "Translations were updated in another session. Reload Settings and save again.",
+                };
+            }
             invalidateCache(shopKey(shop, "appSettings"));
             const snapshotPublish = await publishStorefrontFormSnapshotSafe(admin, shop);
             if (!snapshotPublish.ok) {
                 console.warn("[Settings] storefront form snapshot publish failed:", snapshotPublish.error);
             }
-            const fresh = await prisma.appSettings.findUnique({ where: { shop }, select: { updatedAt: true } });
+            const fresh = await prisma.appSettings.findUnique({
+                where: { shop },
+                select: {
+                    updatedAt: true,
+                    defaultLanguage: true,
+                    languageOptions: true,
+                    customerApprovalSettings: true,
+                    formTranslations: true,
+                },
+            });
+            const lock = settingsLockPayload(fresh);
             return {
                 success: true,
                 translationsSaved: true,
                 formTranslations,
-                settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+                settingsUpdatedAt: lock.settingsUpdatedAt,
+                translationsRevision: translationDocumentRevision(
+                    sanitizeStoredFormTranslations(fresh?.formTranslations ?? formTranslations),
+                ),
+                settingsRevision: lock.settingsRevision,
+                settingsSectionRevisions: lock.settingsSectionRevisions,
                 storefrontSnapshotPublished: snapshotPublish.ok === true,
                 storefrontSnapshotError: snapshotPublish.ok ? null : snapshotPublish.error,
             };
@@ -2006,7 +2165,36 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return { error: "Invalid request" };
     }
 
-    const existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+    let existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+    const clientSectionRevisions = parseSettingsSectionRevisions(formData.get("settingsSectionRevisions"));
+    const dirtySettingsSections = parseDirtySettingsSections(formData.get("dirtySettingsSections"));
+    const clientSettingsRevision = String(formData.get("settingsRevision") || "").trim();
+    const clientTranslationsRevision = String(formData.get("translationsRevision") || "").trim();
+    const translationsDirty = String(formData.get("translationsDirty") || "") === "1";
+    const hasSectionLock = Object.keys(clientSectionRevisions).length > 0;
+    if (hasSectionLock) {
+        if (staleDirtySettingsSections(existingRow, clientSectionRevisions, dirtySettingsSections).length > 0) {
+            return {
+                error: "Settings were updated in another session. Reload Settings and save again.",
+            };
+        }
+    } else if (clientSettingsRevision && settingsDocumentRevision(existingRow) !== clientSettingsRevision) {
+        return {
+            error: "Settings were updated in another session. Reload Settings and save again.",
+        };
+    }
+    if (
+        translationsDirty &&
+        clientTranslationsRevision &&
+        isStaleTranslationRevision(
+            sanitizeStoredFormTranslations(existingRow?.formTranslations),
+            clientTranslationsRevision,
+        )
+    ) {
+        return {
+            error: "Settings were updated in another session. Reload Settings and save again.",
+        };
+    }
 
     const defaultLanguage = (formData.get("defaultLanguage") as string) || "en";
     let themeSettings: ThemeSettings = THEME_DEFAULTS;
@@ -2048,8 +2236,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const coreByCode = new Map(CORE_LANGUAGES.map((l) => [l.code, l]));
     const customByCode = new Map<string, string>();
     customLangCodes.forEach((code, i) => {
-        const c = code?.trim().toLowerCase();
-        if (c) customByCode.set(c, (customLangNames[i] || code).trim() || c);
+        const c = normalizeCustomLanguageCode(code);
+        if (!c || !isValidCustomLanguageCode(c)) return;
+        customByCode.set(c, (customLangNames[i] || code).trim() || c);
     });
 
     let languageOptions: LanguageOption[] = enabledCodes
@@ -2059,21 +2248,46 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (fromCore) return fromCore;
             const customName = customByCode.get(c);
             if (customName) return { code: c, name: customName };
-            return { code: c, name: c };
+            return null;
         })
         .filter((l): l is LanguageOption => !!l);
-    languageOptions = ensureCoreLanguagesEnabled(sanitizeLanguageOptions(languageOptions));
+    languageOptions = ensureDefaultLanguageEnabled(
+        sanitizeLanguageOptions(languageOptions),
+        defaultLanguage,
+    );
     const limitedLanguageSettings = applyPlanLanguageLimitsForShop(merchantPlan, {
         defaultLanguage: normalizeLangCode(defaultLanguage) || "en",
         languageOptions,
         formTranslations:
             formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)
-                ? sanitizeFormTranslations(formTranslations)
-                : {},
+                ? sanitizeFormTranslations(
+                      mergeTranslationDocuments(
+                          sanitizeFormTranslations(existingRow?.formTranslations),
+                          sanitizeFormTranslations(formTranslations),
+                      ),
+                  )
+                : sanitizeFormTranslations(existingRow?.formTranslations),
     });
     languageOptions = limitedLanguageSettings.languageOptions;
     const safeDefaultLanguage = limitedLanguageSettings.defaultLanguage;
     formTranslations = limitedLanguageSettings.formTranslations;
+    if (formTranslations && typeof formTranslations === "object") {
+        try {
+            const discoveredForSave = await discoverShopTranslationContent(shop, {
+                formTranslations,
+            });
+            formTranslations = migrateLegacyReviewSnapshots(
+                formTranslations,
+                languageOptions.map((option) => option.code),
+            );
+            formTranslations = writeSourceSnapshots(
+                formTranslations,
+                discoveredForSave.sourceDefaultsEn,
+            );
+        } catch (snapshotErr) {
+            console.warn("[Settings] translation source snapshot write skipped:", snapshotErr);
+        }
+    }
 
     let customerApprovalSettings: CustomerApprovalSettings | undefined;
     const rawCas = formData.get("customerApprovalSettings") as string | null;
@@ -2153,6 +2367,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         o,
                         "redirectSignInLinksToFormPage",
                     ),
+                    ...readPriceVisibilitySettings(o),
                     emailOnReject: o.emailOnReject === true,
                     rejectionEmailPresetId: typeof o.rejectionEmailPresetId === "string" ? o.rejectionEmailPresetId.trim() : "",
                     rejectEmailSubject: typeof o.rejectEmailSubject === "string" ? o.rejectEmailSubject : DEFAULT_REJECT_SUBJECT,
@@ -2198,6 +2413,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
     let settingsToPersist = {
         ...(customerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS),
+        ...readPriceVisibilitySettings(customerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS),
     };
     {
         const mode = settingsToPersist.approvalMode;
@@ -2395,6 +2611,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const smtpPassword = (formData.get("smtpPassword") as string) || "";
     const smtpFromEmail = (formData.get("smtpFromEmail") as string)?.trim() ?? "";
     const smtpFromName = (formData.get("smtpFromName") as string)?.trim() ?? "";
+    const emailProvider = parseEmailDeliveryProvider(formData.get("emailProvider"));
 
     // Infer Gmail SMTP when From email is Gmail but host was not filled (so save is not skipped)
     if (smtpFromEmail && /@gmail\.com$/i.test(smtpFromEmail) && !smtpHost) {
@@ -2408,47 +2625,153 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
 
     try {
-        const customerApprovalJson = toDbJson(
-            withOnboardingSettingsSaved(settingsToPersist as unknown as Record<string, unknown>),
-        );
+        const languageDirty =
+            dirtySettingsSections.length === 0 || dirtySettingsSections.includes("language");
+        const persistTranslations = translationsDirty || languageDirty;
+        let saved = false;
+        for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+            if (attempt > 0) {
+                existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+            }
+            if (hasSectionLock) {
+                if (staleDirtySettingsSections(existingRow, clientSectionRevisions, dirtySettingsSections).length > 0) {
+                    return {
+                        error: "Settings were updated in another session. Reload Settings and save again.",
+                    };
+                }
+            } else if (clientSettingsRevision && settingsDocumentRevision(existingRow) !== clientSettingsRevision) {
+                return {
+                    error: "Settings were updated in another session. Reload Settings and save again.",
+                };
+            }
+            if (
+                persistTranslations &&
+                clientTranslationsRevision &&
+                isStaleTranslationRevision(
+                    sanitizeStoredFormTranslations(existingRow?.formTranslations),
+                    clientTranslationsRevision,
+                )
+            ) {
+                return {
+                    error: "Settings were updated in another session. Reload Settings and save again.",
+                };
+            }
 
-        const updatePayload: {
-            defaultLanguage: string;
-            languageOptions: ReturnType<typeof toDbJson>;
-            updatedAt: Date;
-            customCss: string;
-            themeSettings: ReturnType<typeof toDbJson>;
-            formTranslations?: ReturnType<typeof toDbJson>;
-            customerApprovalSettings?: ReturnType<typeof toDbJson>;
-        } = {
-            defaultLanguage: safeDefaultLanguage,
-            languageOptions: toDbJson(languageOptions),
-            updatedAt: new Date(),
-            customCss,
-            themeSettings: toDbJson(themeSettings),
-        };
-        if (formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)) {
-            updatePayload.formTranslations = toDbJson(formTranslations);
-        }
-        updatePayload.customerApprovalSettings = customerApprovalJson;
-        await prisma.appSettings.upsert({
-            where: { shop },
-            update: updatePayload,
-            create: {
-                shop,
-                defaultLanguage: safeDefaultLanguage,
-                languageOptions: toDbJson(languageOptions),
-                formTranslations: formTranslations ? toDbJson(formTranslations) : undefined,
-                customCss,
-                themeSettings: toDbJson(themeSettings),
+            const mergedCas = mergeSettingsSectionsForSave({
+                latestCas: existingRow?.customerApprovalSettings,
+                incomingCas: settingsToPersist as unknown as Record<string, unknown>,
+                dirtySections: dirtySettingsSections,
+            });
+            if (
+                dirtySettingsSections.length === 0 ||
+                dirtySettingsSections.includes("store") ||
+                dirtySettingsSections.includes("checkout")
+            ) {
+                if (
+                    Object.prototype.hasOwnProperty.call(
+                        settingsToPersist as unknown as Record<string, unknown>,
+                        "registrationDestinationAvailable",
+                    )
+                ) {
+                    mergedCas.registrationDestinationAvailable = (
+                        settingsToPersist as unknown as Record<string, unknown>
+                    ).registrationDestinationAvailable;
+                }
+            }
+            const preservedCas = withPreservedOnboardingFlags(
+                mergedCas,
+                existingRow?.customerApprovalSettings &&
+                    typeof existingRow.customerApprovalSettings === "object" &&
+                    !Array.isArray(existingRow.customerApprovalSettings)
+                    ? (existingRow.customerApprovalSettings as Record<string, unknown>)
+                    : null,
+            );
+            settingsToPersist = withOnboardingSettingsSaved(preservedCas) as CustomerApprovalSettings;
+            const customerApprovalJson = toDbJson(settingsToPersist as unknown as Record<string, unknown>);
+
+            const writeLanguage = languageDirty;
+            const nextDefaultLanguage = writeLanguage
+                ? safeDefaultLanguage
+                : existingRow?.defaultLanguage || safeDefaultLanguage;
+            const nextLanguageOptions = writeLanguage
+                ? languageOptions
+                : Array.isArray(existingRow?.languageOptions)
+                  ? existingRow.languageOptions
+                  : languageOptions;
+            const clientSentTheme = Boolean(rawTheme && rawTheme.length > 0);
+            const clientSentCss = rawCustomCss !== null && typeof rawCustomCss === "string";
+            const nextThemeSettings = clientSentTheme
+                ? themeSettings
+                : existingRow?.themeSettings
+                  ? normalizeThemeSettings(existingRow.themeSettings)
+                  : themeSettings;
+            const nextCustomCss = clientSentCss
+                ? customCss
+                : typeof existingRow?.customCss === "string"
+                  ? existingRow.customCss
+                  : customCss;
+            const nextFormTranslations = persistTranslations
+                ? formTranslations
+                : existingRow?.formTranslations;
+
+            const updatePayload: {
+                defaultLanguage: string;
+                languageOptions: ReturnType<typeof toDbJson>;
+                updatedAt: Date;
+                customCss: string;
+                themeSettings: ReturnType<typeof toDbJson>;
+                formTranslations?: ReturnType<typeof toDbJson>;
+                customerApprovalSettings?: ReturnType<typeof toDbJson>;
+            } = {
+                defaultLanguage: nextDefaultLanguage,
+                languageOptions: toDbJson(nextLanguageOptions),
+                updatedAt: new Date(),
+                customCss: nextCustomCss,
+                themeSettings: toDbJson(nextThemeSettings),
                 customerApprovalSettings: customerApprovalJson,
-            },
-        });
+            };
+            if (persistTranslations && nextFormTranslations && typeof nextFormTranslations === "object") {
+                updatePayload.formTranslations = toDbJson(nextFormTranslations);
+            }
+            if (existingRow) {
+                const locked = await prisma.appSettings.updateMany({
+                    where: { shop, updatedAt: existingRow.updatedAt },
+                    data: updatePayload,
+                });
+                if (optimisticLockHeld(locked.count)) {
+                    saved = true;
+                    break;
+                }
+                continue;
+            }
+            await prisma.appSettings.create({
+                data: {
+                    shop,
+                    defaultLanguage: nextDefaultLanguage,
+                    languageOptions: toDbJson(nextLanguageOptions),
+                    formTranslations: nextFormTranslations ? toDbJson(nextFormTranslations) : undefined,
+                    customCss: nextCustomCss,
+                    themeSettings: toDbJson(nextThemeSettings),
+                    customerApprovalSettings: customerApprovalJson,
+                },
+            });
+            saved = true;
+        }
+        if (!saved) {
+            return {
+                error: "Settings were updated in another session. Reload Settings and save again.",
+            };
+        }
         invalidateCustomerApprovalModeCache(shop);
         invalidateCache(shopKey(shop, "appSettings"));
         invalidateCache(shopKey(shop, "registrationAfterSubmit"));
         invalidateCache(shopKey(shop, "approvalMode"));
         invalidateCache(shopKey(shop, "approvedTags"));
+        try {
+            schedulePriceVisibilityStorefrontSync(admin, shop, settingsToPersist);
+        } catch (priceVisErr) {
+            console.warn("[Settings] price visibility sync failed:", priceVisErr);
+        }
         try {
             const guardSync = await syncCheckoutGuardMetafield(admin, settingsToPersist, {
                 shop,
@@ -2486,7 +2809,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             console.warn("[Settings] registration page visibility sync failed:", visibilityErr);
         }
         if (merchantPlan !== "basic") {
-            if (smtpHost && smtpFromEmail) {
+            const smtpDeferred = formData.get("smtpDeferred") === "1";
+            if (!smtpDeferred && smtpHost && smtpFromEmail) {
                 await upsertSmtpSettings(shop, {
                     host: smtpHost,
                     port: smtpPort,
@@ -2496,6 +2820,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     fromEmail: smtpFromEmail,
                     fromName: smtpFromName || undefined,
                 });
+            }
+            if (!smtpDeferred && emailProvider) {
+                if (emailProvider === "smtp") {
+                    const smtpReady = Boolean((await getSmtpSettings(shop))?.host && (await getSmtpSettings(shop))?.fromEmail);
+                    if (!smtpReady) {
+                        return { error: "Custom SMTP is selected but the server details are incomplete." };
+                    }
+                }
+                await upsertEmailDeliveryProvider(shop, emailProvider);
             }
             // Store subject + body in email_template so loader can read last-saved template and infer preset if needed
             await upsertRejectionTemplate(shop, {
@@ -2511,10 +2844,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (!snapshotPublish.ok) {
             console.warn("[Settings] storefront form snapshot publish failed:", snapshotPublish.error);
         }
-        const fresh = await prisma.appSettings.findUnique({ where: { shop }, select: { updatedAt: true } });
+        const fresh = await prisma.appSettings.findUnique({
+            where: { shop },
+            select: {
+                updatedAt: true,
+                defaultLanguage: true,
+                languageOptions: true,
+                customerApprovalSettings: true,
+                formTranslations: true,
+            },
+        });
+        const lock = settingsLockPayload(fresh);
         return {
             success: true,
-            settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+            settingsUpdatedAt: lock.settingsUpdatedAt,
+            settingsRevision: lock.settingsRevision,
+            settingsSectionRevisions: lock.settingsSectionRevisions,
+            translationsRevision: lock.translationsRevision,
             storefrontSnapshotPublished: snapshotPublish.ok === true,
             storefrontSnapshotError: snapshotPublish.ok ? null : snapshotPublish.error,
         };
@@ -2523,22 +2869,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return { error: "Failed to save settings" };
     }
 };
-
-function getLangTranslations(
-    formTranslations: Record<string, Record<string, string>>,
-    lang: string,
-    defaultTranslationsEn: Record<string, string>,
-    defaultTranslationsByLang: Record<string, Record<string, string>>,
-    sourceLang = "en",
-): Record<string, string> {
-    return resolveLanguagePack({
-        formTranslations,
-        lang,
-        sourceLang,
-        catalogEn: defaultTranslationsEn,
-        catalogByLang: defaultTranslationsByLang,
-    });
-}
 
 /** Normalized JSON.stringify for comparisons — ignores object key insertion order so Save Bar stays hidden when values match. */
 function sortKeysDeep(value: unknown): unknown {
@@ -2590,6 +2920,7 @@ function coerceApprovalSettingsUiDefaults(cas: CustomerApprovalSettings): Custom
         approveEmailButtonAlign: cas.approveEmailButtonAlign ?? "left",
         approveEmailFooterText: cas.approveEmailFooterText ?? "",
         approveEmailShowPoweredBy: cas.approveEmailShowPoweredBy ?? true,
+        ...readPriceVisibilitySettings(cas),
     };
 }
 
@@ -2633,6 +2964,9 @@ type SettingsPageLoaderData = {
     smtpSettings: Awaited<ReturnType<typeof getSmtpSettings>>;
     /** Server `AppSettings.updatedAt` when a row exists (for “last saved” + discard reset). */
     appSettingsUpdatedAt: string | null;
+    translationsRevision: string;
+    settingsRevision: string;
+    settingsSectionRevisions: Record<SettingsSectionId, string>;
     storeDomain: string;
     merchantPlan: MerchantPlanId;
     checkoutProtection: CheckoutProtectionUiData;
@@ -2666,19 +3000,18 @@ type SettingsPageLoaderData = {
         createdAt: string;
     }>;
     policyLinks: PrivacyPolicyLink[];
-    dpaReviewUrl: string | null;
+    legalDocuments: LegalDocumentView[];
+    acceptedDpaDocument: LegalDocumentView;
 };
 
 function SettingsRouteSkeleton() {
     return (
-        <s-page heading="Settings" inlineSize="base">
-            <s-section>
-                <s-stack direction="inline" gap="small" alignItems="center">
-                    <s-spinner accessibilityLabel="Loading settings" />
-                    <s-text color="subdued">Loading settings...</s-text>
-                </s-stack>
-            </s-section>
-        </s-page>
+        <s-section>
+            <s-stack direction="inline" gap="small" alignItems="center">
+                <s-spinner accessibilityLabel="Loading settings" />
+                <s-text color="subdued">Loading settings...</s-text>
+            </s-stack>
+        </s-section>
     );
 }
 
@@ -2687,14 +3020,20 @@ export default function Settings() {
     // so React Router Single Fetch always has parent routeId `routes/app.settings`.
     const outlet = useOutlet();
     const raw = useLoaderData<typeof loader>();
+    const adminUi = useAdminUiStrings();
     if (outlet) return outlet;
     const { shopMeta, ...staticPart } = raw;
+    // One s-page outside the boundary: streamed content is parked in a hidden node before it
+    // replaces the fallback, so a page inside both would briefly mount two Page components.
     return (
-        <Suspense fallback={<SettingsRouteSkeleton />}>
-            <Await resolve={shopMeta}>
-                {(meta) => <SettingsPage data={{ ...staticPart, ...meta } as SettingsPageLoaderData} />}
-            </Await>
-        </Suspense>
+        <s-page heading={adminUi.settings} inlineSize="base">
+            <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
+            <Suspense fallback={<SettingsRouteSkeleton />}>
+                <Await resolve={shopMeta}>
+                    {(meta) => <SettingsPage data={{ ...staticPart, ...meta } as SettingsPageLoaderData} />}
+                </Await>
+            </Suspense>
+        </s-page>
     );
 }
 
@@ -2703,26 +3042,29 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         defaultLanguage,
         languageOptions,
         allLanguages,
-        formTranslations,
-        translationEntries,
-        translationSections,
-        translationForms,
-        selectedTranslationFormId,
-        translationIdentityIssues: initialIdentityIssues,
-        defaultTranslationsEn,
+        formTranslations: loaderFormTranslations,
+        translationEntries: loaderTranslationEntries,
+        translationSections: loaderTranslationSections,
+        translationForms: loaderTranslationForms,
+        selectedTranslationFormId: loaderSelectedTranslationFormId,
+        translationIdentityIssues: loaderIdentityIssues,
+        defaultTranslationsEn: loaderDefaultTranslationsEn,
         defaultTranslationsByLang,
         translationProvider,
         customerApprovalSettings: initialCustomerApprovalSettings,
-        smtpSettings: initialSmtpSettings,
+        smtpSettings: loaderSmtpSettings,
         appSettingsUpdatedAt: initialAppSettingsUpdatedAt,
-        registrationPageDestination,
-        appEmbedEnabled = false,
-        themeSetupCheckAvailable = false,
-        customerAccountMenuIntegration = null,
+        translationsRevision: loaderTranslationsRevision,
+        settingsRevision: loaderSettingsRevision,
+        settingsSectionRevisions: loaderSettingsSectionRevisions,
+        registrationPageDestination: loaderRegistrationPageDestination,
+        appEmbedEnabled: loaderAppEmbedEnabled = false,
+        themeSetupCheckAvailable: loaderThemeSetupCheckAvailable = false,
+        customerAccountMenuIntegration: loaderCustomerAccountMenuIntegration = null,
         storeName: initialStoreName,
         storeDomain: initialStoreDomain,
         merchantPlan,
-        checkoutProtection,
+        checkoutProtection: loaderCheckoutProtection,
         spamProtection,
         approvalRuleSourceFields = [],
         legalDpa = {
@@ -2734,9 +3076,71 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             actorId: null,
         },
         legalDeliveries = [],
-        policyLinks = [],
-        dpaReviewUrl = null,
+        legalDocuments = [],
+        acceptedDpaDocument = {
+            id: "dpa-accepted",
+            title: "Merchant Data Processing Agreement",
+            version: CURRENT_DPA_VERSION,
+            effectiveDate: "pending publication",
+            reviewStatus: "pending_review",
+            reviewStatusLabel: "Draft — pending review",
+            markdown: "",
+            publicUrl: null,
+        },
     } = data;
+    const [formTranslations, setFormTranslations] = useState(loaderFormTranslations);
+    const [translationEntries, setTranslationEntries] = useState(loaderTranslationEntries);
+    const [translationSections, setTranslationSections] = useState(loaderTranslationSections);
+    const [translationForms, setTranslationForms] = useState(loaderTranslationForms);
+    const [selectedTranslationFormId, setSelectedTranslationFormId] = useState(
+        loaderSelectedTranslationFormId,
+    );
+    const [initialIdentityIssues, setInitialIdentityIssues] = useState(loaderIdentityIssues);
+    const [defaultTranslationsEn, setDefaultTranslationsEn] = useState(loaderDefaultTranslationsEn);
+    const [languageSectionReady, setLanguageSectionReady] = useState(
+        loaderTranslationEntries.length > 0,
+    );
+    const [checkoutProtection, setCheckoutProtection] = useState(loaderCheckoutProtection);
+    const [checkoutSectionReady, setCheckoutSectionReady] = useState(false);
+    const [registrationPageDestination, setRegistrationPageDestination] = useState(
+        loaderRegistrationPageDestination,
+    );
+    const [appEmbedEnabled, setAppEmbedEnabled] = useState(loaderAppEmbedEnabled);
+    const [themeSetupCheckAvailable, setThemeSetupCheckAvailable] = useState(
+        loaderThemeSetupCheckAvailable,
+    );
+    const [publishedThemeName, setPublishedThemeName] = useState<string | null>(null);
+    const [customerAccountMenuIntegration, setCustomerAccountMenuIntegration] = useState(
+        loaderCustomerAccountMenuIntegration,
+    );
+    const [initialSmtpSettings, setInitialSmtpSettings] = useState(loaderSmtpSettings);
+    const [smtpLoaded, setSmtpLoaded] = useState(loaderSmtpSettings != null);
+    const sectionRequestSeqRef = useRef(0);
+    const expectedSectionRequestRef = useRef({ rid: "", part: "", tf: "" });
+    const sectionFetcher = useFetcher<{
+        ok?: boolean;
+        part?: string;
+        rid?: string;
+        tf?: string;
+        smtpSettings?: SettingsPageLoaderData["smtpSettings"];
+        emailDelivery?: EmailDeliveryPublicStatus;
+        checkoutProtection?: CheckoutProtectionUiData;
+        registrationPageDestination?: RegistrationPageDestinationUi;
+        destinationWarning?: string | null;
+        destinationOk?: boolean;
+        appEmbedEnabled?: boolean;
+        themeSetupCheckAvailable?: boolean;
+        publishedThemeName?: string | null;
+        customerAccountMenuIntegration?: CustomerAccountMenuIntegrationUi | null;
+        translationEntries?: DiscoveredTranslationEntry[];
+        translationSections?: Array<{ id: TranslationSectionId; heading: string; entryKeys: string[] }>;
+        translationForms?: TranslationFormSummary[];
+        selectedTranslationFormId?: string | null;
+        translationIdentityIssues?: CustomFieldIdentityIssue[];
+        defaultTranslationsEn?: Record<string, string>;
+        formTranslations?: Record<string, Record<string, string>>;
+        translationsRevision?: string;
+    }>();
     const planBasic = merchantPlan === "basic";
     const planLanguageLocked = !planAllowsMultipleStorefrontLanguages(merchantPlan);
     const planCustomLanguageLocked = !planAllowsCustomManualLanguages(merchantPlan);
@@ -2774,13 +3178,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     );
     const [newLangCode, setNewLangCode] = useState("");
     const [newLangName, setNewLangName] = useState("");
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app");
-        }
-    }, [navigate]);
     const [customerApprovalSettings, setCustomerApprovalSettings] = useState<CustomerApprovalSettings>(
         initialCustomerApprovalSettings ?? CUSTOMER_APPROVAL_DEFAULTS
     );
@@ -2791,21 +3188,23 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [smtpPassword, setSmtpPassword] = useState("");
     const [smtpFromEmail, setSmtpFromEmail] = useState(initialSmtpSettings?.fromEmail ?? "");
     const [smtpFromName, setSmtpFromName] = useState(initialSmtpSettings?.fromName ?? "");
+    const [emailProvider, setEmailProvider] = useState<EmailDeliveryProvider>(
+        initialSmtpSettings?.host && initialSmtpSettings?.fromEmail ? "smtp" : "approvefy",
+    );
+    const [emailDelivery, setEmailDelivery] = useState<EmailDeliveryPublicStatus | null>(null);
+    const [savedEmailProvider, setSavedEmailProvider] = useState<EmailDeliveryProvider>(
+        initialSmtpSettings?.host && initialSmtpSettings?.fromEmail ? "smtp" : "approvefy",
+    );
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
-    /** Must match loader `customerApprovalSettings` (includes inferred preset ids). Do not re-fetch from `/app/api/template-selection` on mount — that API reads raw JSON and can disagree with the loader, which falsely triggers the Save Bar. */
+    const [translationsRevision, setTranslationsRevision] = useState(loaderTranslationsRevision);
+    const [settingsRevision, setSettingsRevision] = useState(loaderSettingsRevision);
+    const [settingsSectionRevisions, setSettingsSectionRevisions] = useState(loaderSettingsSectionRevisions);
+    const hydrated = useHydrated();
     const buildTranslationsFromLoader = useCallback(() => {
-        const init: Record<string, Record<string, string>> = {};
         const langs = new Set(["en", ...languageOptions.map((l) => l.code), ...Object.keys(formTranslations || {})]);
-        langs.forEach((lang) => {
-            if (lang === "_sources") {
-                init[lang] = { ...(formTranslations?._sources || {}) };
-                return;
-            }
-            init[lang] = getLangTranslations(formTranslations || {}, lang, defaultTranslationsEn, defaultTranslationsByLang);
-        });
-        return init;
-    }, [formTranslations, languageOptions, defaultTranslationsEn, defaultTranslationsByLang]);
+        return hydrateMerchantTranslationState(formTranslations || {}, langs);
+    }, [formTranslations, languageOptions]);
     const [translations, setTranslations] = useState<Record<string, Record<string, string>>>(buildTranslationsFromLoader);
     /** Prevents loader→translations overwrite after save / while editing (same race as form-builder). */
     const lastSyncedTranslationsRevisionRef = useRef<string | null>(null);
@@ -2835,13 +3234,21 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
 
     // Sync translations from loader only when server revision changes and the user is not mid-edit.
     useEffect(() => {
-        const revision = initialAppSettingsUpdatedAt ?? "__none__";
+        const revision = loaderTranslationsRevision || initialAppSettingsUpdatedAt || "__none__";
         if (lastSyncedTranslationsRevisionRef.current === revision) return;
         if (hasUnsavedChangesRef.current) return;
         lastSyncedTranslationsRevisionRef.current = revision;
         const next = buildTranslationsFromLoader();
         setTranslations((prev) => (serializedSettingsEqual(prev, next) ? prev : next));
-    }, [buildTranslationsFromLoader, initialAppSettingsUpdatedAt]);
+    }, [buildTranslationsFromLoader, initialAppSettingsUpdatedAt, loaderTranslationsRevision]);
+
+    useEffect(() => {
+        if (!languageSectionReady) return;
+        if (hasUnsavedChangesRef.current) return;
+        if (skipSyncAfterSaveRef.current) return;
+        const next = buildTranslationsFromLoader();
+        setTranslations((prev) => (serializedSettingsEqual(prev, next) ? prev : next));
+    }, [languageSectionReady, buildTranslationsFromLoader]);
 
     useEffect(() => {
         if (!enabledCodesList.includes(selectedLangTab)) {
@@ -2868,6 +3275,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   translationsSaved?: boolean;
                   formTranslations?: Record<string, Record<string, string>>;
                   settingsUpdatedAt?: string | null;
+                  translationsRevision?: string | null;
+                  settingsRevision?: string | null;
+                  settingsSectionRevisions?: Record<SettingsSectionId, string> | null;
               }
             | undefined;
         if (!data?.translationsSaved || !data?.formTranslations) return;
@@ -2876,20 +3286,14 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if (lastHandledTranslationsSaveRef.current === handleKey) return;
         lastHandledTranslationsSaveRef.current = handleKey;
 
-        const init: Record<string, Record<string, string>> = {};
         const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
-        langs.forEach((lang) => {
-            init[lang] = getLangTranslations(
-                data.formTranslations!,
-                lang,
-                defaultTranslationsEn,
-                defaultTranslationsByLang,
-            );
-        });
-        setTranslations(init);
-        lastSyncedTranslationsRevisionRef.current = data.settingsUpdatedAt ?? "__none__";
+        setTranslations(hydrateMerchantTranslationState(data.formTranslations, langs));
+        lastSyncedTranslationsRevisionRef.current = data.translationsRevision ?? data.settingsUpdatedAt ?? "__none__";
         if (data.settingsUpdatedAt) setLastSavedAtDisplay(data.settingsUpdatedAt);
-    }, [actionData, defaultTranslationsEn, defaultTranslationsByLang]);
+        if (data.translationsRevision) setTranslationsRevision(data.translationsRevision);
+        if (data.settingsRevision) setSettingsRevision(data.settingsRevision);
+        if (data.settingsSectionRevisions) setSettingsSectionRevisions(data.settingsSectionRevisions);
+    }, [actionData]);
 
     const [showToast, setShowToast] = useState(false);
     const [translationsSavedToast, setTranslationsSavedToast] = useState(false);
@@ -2900,6 +3304,11 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     const [langSearchQuery, setLangSearchQuery] = useState("");
     const lastHandledAutoTranslateRef = useRef<string | null>(null);
     const lastHandledLanguageResetRef = useRef<string | null>(null);
+    const pendingAutoTranslateRequestRef = useRef<string | null>(null);
+    const pendingAutoTranslateOriginalRef = useRef<Record<string, string>>({});
+    const reviewedTranslationKeysRef = useRef<string[]>([]);
+    const pendingResetRequestRef = useRef<string | null>(null);
+    const discardedAutoTranslateRef = useRef(false);
     const resetLanguageModalRef = useRef<(HTMLElement & { showOverlay?: () => void; hideOverlay?: () => void }) | null>(null);
 
     const settingsFormRef = useRef<HTMLFormElement>(null);
@@ -2938,22 +3347,33 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   autoTranslateDraft?: boolean;
                   alreadyTranslated?: boolean;
                   targetLang?: string;
+                  formId?: string | null;
                   draft?: Record<string, string>;
                   translatedCount?: number;
+                  failedCount?: number;
+                  partialError?: string | null;
+                  requestId?: string;
                   error?: string;
               }
             | undefined;
         if (!data || autoTranslateFetcher.state !== "idle") return;
         const kind = data.autoTranslateDraft
-            ? `draft:${data.targetLang}:${data.translatedCount ?? 0}`
+            ? `draft:${data.requestId || ""}:${data.targetLang}:${data.translatedCount ?? 0}`
             : data.alreadyTranslated
-              ? `already:${data.targetLang}`
+              ? `already:${data.requestId || ""}:${data.targetLang}`
               : data.error
-                ? `err:${data.error}`
+                ? `err:${data.requestId || ""}:${data.error}`
                 : null;
         if (!kind) return;
         if (lastHandledAutoTranslateRef.current === kind) return;
         lastHandledAutoTranslateRef.current = kind;
+        if (data.requestId && pendingAutoTranslateRequestRef.current && data.requestId !== pendingAutoTranslateRequestRef.current) {
+            return;
+        }
+        if (discardedAutoTranslateRef.current) {
+            discardedAutoTranslateRef.current = false;
+            return;
+        }
 
         if (data.error) {
             setAutoTranslateError(data.error);
@@ -2962,21 +3382,44 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         }
         setAutoTranslateError(null);
         const targetLang = normalizeLangCode(data.targetLang || "") || selectedLangTab;
-        if (data.alreadyTranslated || !data.draft || Object.keys(data.draft).length === 0) {
-            setAutoTranslateNotice("Already up to date — nothing new to translate.");
+        if (normalizeLangCode(selectedLangTab) !== targetLang) {
+            setAutoTranslateNotice("Translation finished for another language tab. Open that tab to review.");
             return;
         }
-        setTranslations((prev) => ({
-            ...prev,
-            [targetLang]: {
-                ...(prev[targetLang] || {}),
-                ...data.draft,
-            },
-        }));
+        if (
+            data.formId &&
+            selectedTranslationFormId &&
+            data.formId !== selectedTranslationFormId
+        ) {
+            return;
+        }
+        if (data.alreadyTranslated || !data.draft || Object.keys(data.draft).length === 0) {
+            setAutoTranslateNotice(
+                data.partialError
+                    ? data.partialError
+                    : "Already up to date — nothing new to translate.",
+            );
+            return;
+        }
+        setTranslations((prev) => {
+            const current = { ...(prev[targetLang] || {}) };
+            const originals = pendingAutoTranslateOriginalRef.current || {};
+            for (const [key, value] of Object.entries(data.draft || {})) {
+                const now = String(current[key] || "");
+                const original = String(originals[key] || "");
+                if (now.trim() !== original.trim()) continue;
+                current[key] = value;
+            }
+            return { ...prev, [targetLang]: current };
+        });
         const n = data.translatedCount ?? Object.keys(data.draft).length;
+        const failed = data.failedCount ?? 0;
         setAutoTranslateNotice(
-            `Generated ${n} translation${n === 1 ? "" : "s"} for review. Save when ready.`,
+            failed > 0
+                ? `Generated ${n} translation${n === 1 ? "" : "s"} for review. ${failed} could not be translated. Save when ready.`
+                : `Generated ${n} translation${n === 1 ? "" : "s"} for review. Save when ready.`,
         );
+        if (data.partialError) setAutoTranslateError(data.partialError);
     }, [autoTranslateFetcher.data, autoTranslateFetcher.state, selectedLangTab]);
 
     useEffect(() => {
@@ -2986,18 +3429,22 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   languageResetDraft?: boolean;
                   targetLang?: string;
                   draft?: Record<string, string>;
+                  requestId?: string;
                   error?: string;
               }
             | undefined;
         if (!data || resetLanguageFetcher.state !== "idle") return;
         const kind = data.languageResetDraft
-            ? `reset:${data.targetLang}:${Object.keys(data.draft || {}).length}`
+            ? `reset:${data.requestId || ""}:${data.targetLang}:${Object.keys(data.draft || {}).length}`
             : data.error
-              ? `err:${data.error}`
+              ? `err:${data.requestId || ""}:${data.error}`
               : null;
         if (!kind) return;
         if (lastHandledLanguageResetRef.current === kind) return;
         lastHandledLanguageResetRef.current = kind;
+        if (data.requestId && pendingResetRequestRef.current && data.requestId !== pendingResetRequestRef.current) {
+            return;
+        }
         setResetLanguageModalOpen(false);
         if (data.error) {
             setAutoTranslateError(data.error);
@@ -3007,10 +3454,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if (data.draft) {
             setTranslations((prev) => ({
                 ...prev,
-                [targetLang]: { ...data.draft },
+                [targetLang]: mergeResetDraftIntoPack(prev[targetLang] || {}, data.draft || {}),
             }));
             setAutoTranslateNotice(
-                "Language reset to built-in defaults for review. Save when ready.",
+                "Language reset to built-in defaults for this form. Other forms and languages were kept. Save when ready.",
             );
         }
     }, [resetLanguageFetcher.data, resetLanguageFetcher.state, selectedLangTab]);
@@ -3054,10 +3501,20 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
 
     const handleAddCustomLanguage = () => {
         if (planCustomLanguageLocked) return;
-        const code = newLangCode.trim().toLowerCase();
+        const code = normalizeCustomLanguageCode(newLangCode);
         const name = newLangName.trim() || code;
         if (!code) return;
-        if (customLanguages.some((l) => l.code === code) || allLanguages.some((l) => l.code === code)) return;
+        if (!isValidCustomLanguageCode(code)) {
+            setAutoTranslateError("Enter a valid language code such as ja or pt-BR. Built-in languages cannot be added as custom.");
+            return;
+        }
+        if (
+            customLanguages.some((l) => l.code.toLowerCase() === code) ||
+            allLanguages.some((l) => l.code.toLowerCase() === code)
+        ) {
+            setAutoTranslateError("That language code is already in use.");
+            return;
+        }
         setCustomLanguages((prev) => [...prev, { code, name }]);
         setEnabledCodes((prev) => new Set([...prev, code]));
         setNewLangCode("");
@@ -3119,8 +3576,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if (justSaved) {
             skipSyncAfterSaveRef.current = true;
             const at =
-                (actionData as { settingsUpdatedAt?: string | null }).settingsUpdatedAt ??
-                initialAppSettingsUpdatedAt ??
+                (actionData as { settingsRevision?: string | null }).settingsRevision ??
+                loaderSettingsRevision ??
                 null;
             syncedServerRevisionRef.current = at ?? "__none__";
             return;
@@ -3129,7 +3586,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             skipSyncAfterSaveRef.current = false;
         }
 
-        const revision = initialAppSettingsUpdatedAt ?? "__none__";
+        const revision = loaderSettingsRevision ?? "__none__";
         const isFirstHydration = syncedServerRevisionRef.current === null;
         const serverRevisionChanged = syncedServerRevisionRef.current !== revision;
 
@@ -3164,7 +3621,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     }, [
         initialSmtpSettings,
         initialCustomerApprovalSettings,
-        initialAppSettingsUpdatedAt,
+        loaderSettingsRevision,
         actionData,
         applyApprovalSettingsFromLoader,
     ]);
@@ -3189,24 +3646,21 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             settingsUpdatedAt?: string | null;
             translationsSaved?: boolean;
             formTranslations?: Record<string, Record<string, string>>;
+            translationsRevision?: string | null;
+            settingsRevision?: string | null;
+            settingsSectionRevisions?: Record<SettingsSectionId, string> | null;
         } | undefined;
         if (data?.success) {
             const at = data.settingsUpdatedAt ?? null;
             if (at) setLastSavedAtDisplay(at);
+            if (data.translationsRevision) setTranslationsRevision(data.translationsRevision);
+            if (data.settingsRevision) setSettingsRevision(data.settingsRevision);
+            if (data.settingsSectionRevisions) setSettingsSectionRevisions(data.settingsSectionRevisions);
 
             let translationsForBaseline = translations;
             if (data.translationsSaved && data.formTranslations) {
-                const init: Record<string, Record<string, string>> = {};
                 const langs = new Set(["en", ...Object.keys(data.formTranslations)]);
-                langs.forEach((lang) => {
-                    init[lang] = getLangTranslations(
-                        data.formTranslations!,
-                        lang,
-                        defaultTranslationsEn,
-                        defaultTranslationsByLang,
-                    );
-                });
-                translationsForBaseline = init;
+                translationsForBaseline = hydrateMerchantTranslationState(data.formTranslations, langs);
             }
 
             lastSavedBaselineRef.current = {
@@ -3229,13 +3683,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             };
             setBaselineVersion((v) => v + 1);
             // Mark loader revision synced so revalidation cannot clobber the just-saved UI.
-            syncedServerRevisionRef.current = at ?? "__none__";
-            lastSyncedTranslationsRevisionRef.current = at ?? "__none__";
+            syncedServerRevisionRef.current = data.settingsRevision ?? loaderSettingsRevision ?? "__none__";
+            lastSyncedTranslationsRevisionRef.current =
+                (data.translationsSaved && data.translationsRevision) || at || "__none__";
             skipSyncAfterSaveRef.current = true;
             // Password is only for “pending change”; after full settings save it is persisted and must be cleared
             // so hasUnsavedChanges does not stay true. (Skip when only translations were saved — user may still be editing SMTP.)
             if (!data.translationsSaved) {
                 setSmtpPassword("");
+                setSavedEmailProvider(emailProvider);
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only on actionData so Reset doesn't overwrite baseline
@@ -3276,6 +3732,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if ((smtpFromEmail || "").trim() !== (initialSmtp.fromEmail || "").trim()) return true;
         if ((smtpFromName || "").trim() !== (initialSmtp.fromName || "").trim()) return true;
         if ((smtpPassword || "").trim() !== "") return true;
+        if (emailProvider !== savedEmailProvider) return true;
         return false;
     // baselineVersion: re-run after save so we read updated lastSavedBaselineRef
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3291,6 +3748,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpFromEmail,
         smtpFromName,
         smtpPassword,
+        emailProvider,
+        savedEmailProvider,
         initialApprovalForCompare,
         defaultLanguage,
         languageOptions,
@@ -3318,6 +3777,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             setSmtpPassword("");
             setSmtpFromEmail(base.smtp.fromEmail);
             setSmtpFromName(base.smtp.fromName);
+            setEmailProvider(savedEmailProvider);
             setLastSavedAtDisplay(base.appSettingsUpdatedAt);
         } else {
             setCustomerApprovalSettings(initialApprovalForCompare);
@@ -3334,11 +3794,18 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 setSmtpFromEmail(initialSmtpSettings.fromEmail ?? "");
                 setSmtpFromName(initialSmtpSettings.fromName ?? "");
             }
+            setEmailProvider(savedEmailProvider);
             setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
         }
+        discardedAutoTranslateRef.current = true;
+        pendingAutoTranslateRequestRef.current = null;
+        setAutoTranslateNotice(null);
         setBaselineVersion((v) => v + 1);
         // Align translation sync revision so discard is not immediately overwritten by loader.
         lastSyncedTranslationsRevisionRef.current = initialAppSettingsUpdatedAt ?? "__none__";
+        discardedAutoTranslateRef.current = true;
+        pendingAutoTranslateRequestRef.current = null;
+        setAutoTranslateNotice(null);
     }, [
         initialApprovalForCompare,
         defaultLanguage,
@@ -3346,6 +3813,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         buildTranslationsFromLoader,
         initialSmtpSettings,
         initialAppSettingsUpdatedAt,
+        savedEmailProvider,
     ]);
 
     const handleSave = useCallback(async () => {
@@ -3358,13 +3826,18 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                 ...customerApprovalSettings,
             })
         );
-        formData.set("smtpHost", smtpHost);
-        formData.set("smtpPort", smtpPort);
-        formData.set("smtpSecure", smtpSecure ? "true" : "false");
-        formData.set("smtpUser", smtpUser);
-        formData.set("smtpPassword", smtpPassword);
-        formData.set("smtpFromEmail", smtpFromEmail);
-        formData.set("smtpFromName", smtpFromName);
+        if (!smtpLoaded) {
+            formData.set("smtpDeferred", "1");
+        } else {
+            formData.set("smtpHost", smtpHost);
+            formData.set("smtpPort", smtpPort);
+            formData.set("smtpSecure", smtpSecure ? "true" : "false");
+            formData.set("smtpUser", smtpUser);
+            formData.set("smtpPassword", smtpPassword);
+            formData.set("smtpFromEmail", smtpFromEmail);
+            formData.set("smtpFromName", smtpFromName);
+            formData.set("emailProvider", emailProvider);
+        }
         enabledCodes.forEach((code) => formData.append("languageEnabled[]", code));
         customLanguages.filter((l) => enabledCodes.has(l.code)).forEach((l) => {
             formData.append("customLangCode[]", l.code);
@@ -3374,6 +3847,55 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             formData.append("languageEnabled[]", "en");
         }
         formData.set("formTranslations", JSON.stringify(translations));
+        if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
+        if (settingsRevision) formData.set("settingsRevision", settingsRevision);
+        formData.set("settingsSectionRevisions", JSON.stringify(settingsSectionRevisions));
+        if (translationsRevision) formData.set("translationsRevision", translationsRevision);
+        const baseline = lastSavedBaselineRef.current;
+        const baselineCas = baseline?.customerApprovalSettings ?? initialApprovalForCompare;
+        const translationsDirty = !serializedSettingsEqual(
+            translations,
+            baseline?.translations ?? initialTranslations,
+        );
+        const dirtySections = computeDirtySettingsSections({
+            baselineCas,
+            currentCas: customerApprovalSettings,
+            baselineLanguage: {
+                defaultLanguage: baseline?.selectedDefault ?? resolveDefaultLanguageForForm(defaultLanguage, languageOptions),
+                enabledCodes: baseline?.enabledCodes ?? languageOptions.map((l) => l.code),
+                customLanguages: baseline?.customLanguages ?? [],
+            },
+            currentLanguage: {
+                defaultLanguage: selectedDefault,
+                enabledCodes: [...enabledCodes],
+                customLanguages,
+            },
+            baselineSmtp: {
+                ...(baseline?.smtp ?? {
+                    host: initialSmtpSettings?.host ?? "",
+                    port: initialSmtpSettings?.port ?? 587,
+                    secure: initialSmtpSettings?.secure ?? false,
+                    user: initialSmtpSettings?.user ?? "",
+                    fromEmail: initialSmtpSettings?.fromEmail ?? "",
+                    fromName: initialSmtpSettings?.fromName ?? "",
+                }),
+                password: "",
+                provider: savedEmailProvider,
+            },
+            currentSmtp: {
+                host: smtpHost,
+                port: parseInt(smtpPort, 10) || 587,
+                secure: smtpSecure,
+                user: smtpUser,
+                fromEmail: smtpFromEmail,
+                fromName: smtpFromName,
+                password: smtpPassword,
+                provider: emailProvider,
+            },
+            translationsDirty,
+        });
+        formData.set("dirtySettingsSections", dirtySections.join(","));
+        formData.set("translationsDirty", translationsDirty ? "1" : "0");
         submit(formData, { method: "POST" });
     }, [
         customerApprovalSettings,
@@ -3387,8 +3909,20 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpPort,
         smtpSecure,
         smtpUser,
+        smtpLoaded,
+        emailProvider,
         submit,
         translations,
+        lastSavedAtDisplay,
+        settingsRevision,
+        settingsSectionRevisions,
+        translationsRevision,
+        initialApprovalForCompare,
+        initialTranslations,
+        defaultLanguage,
+        languageOptions,
+        initialSmtpSettings,
+        savedEmailProvider,
     ]);
 
     const handleSaveBarSubmit = useCallback(
@@ -3437,6 +3971,116 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         [location.search],
     );
 
+    useEffect(() => {
+        const part =
+            activeMainSectionId === "email-setting"
+                ? "email"
+                : activeMainSectionId === "checkout-protection"
+                  ? "checkout"
+                  : activeMainSectionId === "language"
+                    ? "language"
+                    : activeMainSectionId === "store-setting"
+                      ? "store"
+                      : null;
+        if (!part) return;
+        const params = new URLSearchParams({ part });
+        const tf =
+            part === "language"
+                ? sanitizeSettingsSectionFormId(new URLSearchParams(location.search).get("tf"))
+                : "";
+        const rid = String(++sectionRequestSeqRef.current);
+        expectedSectionRequestRef.current = { rid, part, tf };
+        params.set("rid", rid);
+        if (part === "language" && tf) params.set("tf", tf);
+        sectionFetcher.load(`/app/api/settings-section?${params.toString()}`);
+        // Load Shopify/SMTP/translation diagnostics only for the visible section.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeMainSectionId, location.search]);
+
+    useEffect(() => {
+        const payload = sectionFetcher.data;
+        if (!payload?.ok || !payload.part) return;
+        const expected = expectedSectionRequestRef.current;
+        if (
+            !shouldApplySettingsSectionPayload({
+                payloadRid: payload.rid,
+                payloadPart: payload.part,
+                payloadTf: payload.tf,
+                expectedRid: expected.rid,
+                expectedPart: expected.part,
+                expectedTf: expected.tf,
+            })
+        ) {
+            return;
+        }
+        if (payload.part === "email") {
+            const smtp = payload.smtpSettings ?? null;
+            setInitialSmtpSettings(smtp);
+            setSmtpLoaded(true);
+            if (payload.emailDelivery) {
+                setEmailDelivery(payload.emailDelivery);
+            }
+            if (!hasUnsavedChangesRef.current) {
+                setSmtpHost(smtp?.host ?? "");
+                setSmtpPort(String(smtp?.port ?? 587));
+                setSmtpSecure(smtp?.secure ?? false);
+                setSmtpUser(smtp?.user ?? "");
+                setSmtpFromEmail(smtp?.fromEmail ?? "");
+                setSmtpFromName(smtp?.fromName ?? "");
+                const nextProvider = payload.emailDelivery?.provider
+                    ?? (smtp?.host && smtp?.fromEmail ? "smtp" : "approvefy");
+                setEmailProvider(nextProvider);
+                setSavedEmailProvider(nextProvider);
+            }
+        }
+        if (payload.part === "checkout" && payload.checkoutProtection) {
+            setCheckoutProtection(payload.checkoutProtection);
+            setCheckoutSectionReady(true);
+        }
+        if (payload.part === "store") {
+            if (payload.registrationPageDestination) {
+                setRegistrationPageDestination(payload.registrationPageDestination);
+            }
+            setAppEmbedEnabled(payload.appEmbedEnabled === true);
+            setThemeSetupCheckAvailable(payload.themeSetupCheckAvailable === true);
+            setPublishedThemeName(
+                typeof payload.publishedThemeName === "string" ? payload.publishedThemeName : null,
+            );
+            setCustomerAccountMenuIntegration(payload.customerAccountMenuIntegration ?? null);
+            setCheckoutProtection((current) => ({
+                ...current,
+                capabilities: payload.checkoutProtection?.capabilities ?? current.capabilities,
+                authSettings: {
+                    postLoginRedirectPath:
+                        current.authSettings?.postLoginRedirectPath || "/",
+                    showAuthTabsOnRegistration:
+                        current.authSettings?.showAuthTabsOnRegistration !== false,
+                    destinationWarning: payload.destinationWarning ?? null,
+                    destinationOk: payload.destinationOk !== false,
+                },
+            }));
+        }
+        if (payload.part === "language") {
+            if (payload.formTranslations && !hasUnsavedChangesRef.current) {
+                setFormTranslations(payload.formTranslations);
+            }
+            if (payload.defaultTranslationsEn) setDefaultTranslationsEn(payload.defaultTranslationsEn);
+            if (payload.translationEntries) setTranslationEntries(payload.translationEntries);
+            if (payload.translationSections) setTranslationSections(payload.translationSections);
+            if (payload.translationForms) setTranslationForms(payload.translationForms);
+            if (payload.selectedTranslationFormId !== undefined) {
+                setSelectedTranslationFormId(payload.selectedTranslationFormId);
+            }
+            if (payload.translationIdentityIssues) {
+                setInitialIdentityIssues(payload.translationIdentityIssues);
+            }
+            if (payload.translationsRevision && !hasUnsavedChangesRef.current) {
+                setTranslationsRevision(payload.translationsRevision);
+            }
+            setLanguageSectionReady(true);
+        }
+    }, [sectionFetcher.data]);
+
     // Legacy Email → Branding bookmarks open the unified notification editor Branding tab.
     useEffect(() => {
         const redirect = legacyEmailBrandingRedirectPath(location.search);
@@ -3465,10 +4109,18 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         checkoutProtection.capabilities.customerAccountsVersion || "unknown";
 
     const handleSaveTranslations = () => {
+        if (isSaving) return;
         const formData = new FormData();
         formData.set("intent", "saveTranslations");
         formData.set("formTranslations", JSON.stringify(translations));
         formData.set("customerAccountsVersion", customerAccountsVersionForTranslate);
+        formData.set("targetLang", selectedLangTab);
+        if (translationsRevision) formData.set("translationsRevision", translationsRevision);
+        if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
+        if (settingsRevision) formData.set("settingsRevision", settingsRevision);
+        if (reviewedTranslationKeysRef.current.length > 0) {
+            formData.set("reviewedKeys", reviewedTranslationKeysRef.current.join(","));
+        }
         if (selectedTranslationFormId) {
             formData.set("translationFormId", selectedTranslationFormId);
         }
@@ -3491,12 +4143,50 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         const targetLang = normalizeLangCode(selectedLangTab);
         if (!targetLang) return;
         const shopDefault = normalizeLangCode(selectedDefault) || "en";
-        if (targetLang === "en" && shopDefault === "en") return;
+        if (targetLang === shopDefault) return;
+        if (autoTranslateFetcher.state !== "idle") return;
+        discardedAutoTranslateRef.current = false;
+        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        pendingAutoTranslateRequestRef.current = requestId;
+        pendingAutoTranslateOriginalRef.current = { ...(translations[targetLang] || {}) };
         setAutoTranslateError(null);
         setAutoTranslateNotice("Translating missing fields…");
         const formData = new FormData();
         formData.set("intent", "autoTranslate");
         formData.set("targetLang", targetLang);
+        formData.set("translateMode", "missing");
+        formData.set("requestId", requestId);
+        formData.set("editorTranslations", JSON.stringify(translations));
+        formData.set("customerAccountsVersion", customerAccountsVersionForTranslate);
+        if (selectedTranslationFormId) {
+            formData.set("translationFormId", selectedTranslationFormId);
+        }
+        autoTranslateFetcher.submit(formData, { method: "POST" });
+    };
+
+    const handleReviewOutdated = () => {
+        if (planLanguageLocked || isAutoTranslating || isResettingLanguage) return;
+        if (!translationProvider.configured) {
+            setAutoTranslateError(translationProvider.message);
+            return;
+        }
+        const targetLang = normalizeLangCode(selectedLangTab);
+        if (!targetLang) return;
+        const shopDefault = normalizeLangCode(selectedDefault) || "en";
+        if (targetLang === shopDefault) return;
+        if (autoTranslateFetcher.state !== "idle") return;
+        discardedAutoTranslateRef.current = false;
+        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        pendingAutoTranslateRequestRef.current = requestId;
+        pendingAutoTranslateOriginalRef.current = { ...(translations[targetLang] || {}) };
+        setAutoTranslateError(null);
+        setAutoTranslateNotice("Updating outdated translations for review…");
+        const formData = new FormData();
+        formData.set("intent", "autoTranslate");
+        formData.set("targetLang", targetLang);
+        formData.set("translateMode", "outdated");
+        formData.set("requestId", requestId);
+        formData.set("editorTranslations", JSON.stringify(translations));
         formData.set("customerAccountsVersion", customerAccountsVersionForTranslate);
         if (selectedTranslationFormId) {
             formData.set("translationFormId", selectedTranslationFormId);
@@ -3512,6 +4202,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         const formData = new FormData();
         formData.set("intent", "resetLanguageTranslations");
         formData.set("targetLang", targetLang);
+        formData.set("customerAccountsVersion", customerAccountsVersionForTranslate);
+        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        pendingResetRequestRef.current = requestId;
+        formData.set("requestId", requestId);
         if (selectedTranslationFormId) {
             formData.set("translationFormId", selectedTranslationFormId);
         }
@@ -3526,6 +4220,29 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         formData.set("intent", "repairFormTranslationIdentities");
         formData.set("translationFormId", selectedTranslationFormId);
         identityRepairFetcher.submit(formData, { method: "POST" });
+    };
+
+    const handleMarkReviewed = () => {
+        const targetLang = normalizeLangCode(selectedLangTab) || "en";
+        const keys = editorEntries
+            .filter((e) =>
+                isTranslationOutdated({
+                    key: e.key,
+                    lang: targetLang,
+                    sourceText: e.sourceText,
+                    formTranslations: translations,
+                }),
+            )
+            .map((e) => e.key);
+        reviewedTranslationKeysRef.current = keys;
+        setTranslations((prev) =>
+            writeLanguageReviewSnapshots(
+                prev,
+                targetLang,
+                Object.fromEntries(editorEntries.map((e) => [e.key, e.sourceText])),
+            ),
+        );
+        setAutoTranslateNotice("Marked current source text as reviewed for this language. Save when ready.");
     };
 
     const updateTranslation = (lang: string, key: string, value: string) => {
@@ -3559,6 +4276,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     );
     const storeUi = useMemo(() => getSettingsStoreUiStrings(adminUiLanguage), [adminUiLanguage]);
     const navUi = useMemo(() => getSettingsNavUiStrings(adminUiLanguage), [adminUiLanguage]);
+    const emailDeliveryUi = useMemo(() => getEmailDeliveryUiStrings(adminUiLanguage), [adminUiLanguage]);
 
     useEffect(() => {
         // Don't clobber "Last saved" from a stale loader revalidation after a successful save.
@@ -3575,18 +4293,13 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             }
         }
         setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
-    }, [initialAppSettingsUpdatedAt]);
+        if (loaderSettingsRevision) setSettingsRevision(loaderSettingsRevision);
+        if (loaderSettingsSectionRevisions) setSettingsSectionRevisions(loaderSettingsSectionRevisions);
+    }, [initialAppSettingsUpdatedAt, loaderSettingsRevision, loaderSettingsSectionRevisions]);
 
+    const lastSavedAt = formatDateForRender(lastSavedAtDisplay, hydrated, DATE_TIME_MEDIUM);
     const lastSavedSubtitle =
-        lastSavedAtDisplay != null
-            ? adminUi.lastSaved.replace(
-                  "{datetime}",
-                  new Date(lastSavedAtDisplay).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                  }),
-              )
-            : undefined;
+        lastSavedAt != null ? adminUi.lastSaved.replace("{datetime}", lastSavedAt) : undefined;
 
     return (
         <>
@@ -3600,10 +4313,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     });
                 }}
             />
-            <s-page heading={adminUi.settings} inlineSize="base">
-                <s-button slot="breadcrumb-actions" onClick={handleBack}>
-                    {adminUi.back}
-                </s-button>
                 <form
                     id={SETTINGS_FORM_ID}
                     ref={settingsFormRef}
@@ -3653,15 +4362,41 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 />
                             </s-box>
                             <s-box>
-                        {activeMainSectionId === "checkout-protection" && (
+                        {activeMainSectionId === "checkout-protection" &&
+                            (checkoutSectionReady ? (
                             <CheckoutProtectionSection
                                 initialData={checkoutProtection}
                                 settings={customerApprovalSettings}
                                 setSettings={setCustomerApprovalSettings}
                                 adminUiLanguage={adminUiLanguage}
+                                merchantPlan={merchantPlan}
+                                onSettingsLockSync={(lock) => {
+                                    if (lock.settingsUpdatedAt) setLastSavedAtDisplay(lock.settingsUpdatedAt);
+                                    if (lock.settingsRevision) setSettingsRevision(lock.settingsRevision);
+                                    if (lock.settingsSectionRevisions) {
+                                        setSettingsSectionRevisions(
+                                            lock.settingsSectionRevisions as Record<SettingsSectionId, string>,
+                                        );
+                                    }
+                                }}
                             />
+                            ) : (
+                            <s-section>
+                                <s-stack direction="inline" gap="small" alignItems="center">
+                                    <s-spinner accessibilityLabel="Loading checkout protection" />
+                                    <s-text color="subdued">Loading checkout protection...</s-text>
+                                </s-stack>
+                            </s-section>
+                            ))}
+                        {activeMainSectionId === "language" && !languageSectionReady && (
+                            <s-section>
+                                <s-stack direction="inline" gap="small" alignItems="center">
+                                    <s-spinner accessibilityLabel="Loading translations" />
+                                    <s-text color="subdued">Loading translations...</s-text>
+                                </s-stack>
+                            </s-section>
                         )}
-                        {activeMainSectionId === "language" && (
+                        {activeMainSectionId === "language" && languageSectionReady && (
                             <s-stack gap="base">
                                 {planLanguageLocked && (
                                     <PlanUpgradeBanner
@@ -3744,8 +4479,10 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                                                     ),
                                                                                 );
                                                                                 selectedValues.forEach((c) => next.add(c));
+                                                                                const keepDefault = normalizeLangCode(selectedDefault) || "en";
+                                                                                next.add(keepDefault);
                                                                                 setEnabledCodes(
-                                                                                    next.size > 0 ? next : new Set(["en"]),
+                                                                                    next.size > 0 ? next : new Set([keepDefault]),
                                                                                 );
                                                                             }}
                                                                         >
@@ -3866,6 +4603,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                 code,
                                         }))}
                                         translations={translations}
+                                        sourceLanguage={selectedDefault}
+                                        defaultLanguage={selectedDefault}
                                         defaultTranslationsEn={defaultTranslationsEn}
                                         defaultTranslationsByLang={defaultTranslationsByLang}
                                         onUpdateTranslation={updateTranslation}
@@ -3880,12 +4619,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                         isResettingLanguage={isResettingLanguage}
                                         planLanguageLocked={planLanguageLocked}
                                         onAutoTranslate={handleAutoTranslate}
+                                        onReviewOutdated={handleReviewOutdated}
+                                        onMarkReviewed={handleMarkReviewed}
+                                        adminLanguage={adminUiLanguage}
                                         onOpenReset={() => setResetLanguageModalOpen(true)}
                                         onSaveTranslations={handleSaveTranslations}
                                         isSavingTranslations={isSaving}
                                         showAutoTranslateButton={
-                                            selectedLangTab !== "en" ||
-                                            (normalizeLangCode(selectedDefault) || "en") !== "en"
+                                            normalizeLangCode(selectedLangTab) !==
+                                            (normalizeLangCode(selectedDefault) || "en")
                                         }
                                         identityIssues={identityIssues}
                                         onRepairIdentities={handleRepairIdentities}
@@ -3902,21 +4644,24 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                   })
                                                 | null;
                                         }}
-                                        heading="Reset language translations?"
+                                        heading={getTranslationPanelUiStrings(adminUiLanguage).resetHeading}
                                         onHide={() => {
                                             if (!isResettingLanguage) setResetLanguageModalOpen(false);
                                         }}
                                     >
                                         <s-paragraph>
-                                            This replaces all{" "}
-                                            <s-text type="strong">
-                                                {[...allLanguages, ...customLanguages].find(
-                                                    (l) => l.code === selectedLangTab,
-                                                )?.name || selectedLangTab}
-                                            </s-text>{" "}
-                                            form translations with the built-in defaults for that language
-                                            (for example French → Prénom, Mot de passe). Custom edits on this
-                                            tab will be lost until you Discard. Continue?
+                                            {getTranslationPanelUiStrings(adminUiLanguage)
+                                                .resetBody.replace(
+                                                    "{language}",
+                                                    [...allLanguages, ...customLanguages].find(
+                                                        (l) => l.code === selectedLangTab,
+                                                    )?.name || selectedLangTab,
+                                                )
+                                                .replace(
+                                                    "{form}",
+                                                    translationForms.find((f) => f.id === selectedTranslationFormId)
+                                                        ?.name || "this form",
+                                                )}
                                         </s-paragraph>
                                         <s-button
                                             slot="secondary-actions"
@@ -4003,9 +4748,55 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 ) : (
                                     <fieldset disabled={planSmtpLocked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
                                         <s-stack gap="base">
-                                            <s-paragraph color="subdued">
-                                                Connect your email server to send approval and rejection emails.
-                                            </s-paragraph>
+                                            <s-choice-list
+                                                label={emailDeliveryUi.deliveryMethodLabel}
+                                                name="emailProvider"
+                                                values={[emailProvider]}
+                                                onChange={(e) => {
+                                                    const selected = Array.from((e.currentTarget.values ?? []) as string[])[0];
+                                                    setEmailProvider(selected === "smtp" ? "smtp" : "approvefy");
+                                                }}
+                                            >
+                                                <s-choice value="approvefy">
+                                                    {emailDeliveryUi.approvefyEmail}
+                                                    <s-text slot="details">
+                                                        {emailDeliveryUi.approvefyEmailDefault}. {emailDeliveryUi.approvefyEmailHelp}
+                                                    </s-text>
+                                                </s-choice>
+                                                <s-choice value="smtp">
+                                                    {emailDeliveryUi.customSmtp}
+                                                    <s-text slot="details">{emailDeliveryUi.customSmtpHelp}</s-text>
+                                                </s-choice>
+                                            </s-choice-list>
+                                            {emailProvider === "approvefy" ? (
+                                                <s-stack gap="small">
+                                                    <s-stack direction="inline" gap="small" alignItems="center">
+                                                        <s-badge tone={emailDelivery?.resendEnabled && emailDelivery?.resendConfigured && !emailDelivery?.usageLimited ? "success" : undefined}>
+                                                            {emailDelivery?.usageLimited
+                                                                ? emailDeliveryUi.statusLimitReached
+                                                                : emailDelivery?.resendEnabled && emailDelivery?.resendConfigured
+                                                                  ? emailDeliveryUi.statusReady
+                                                                  : emailDelivery?.resendEnabled
+                                                                    ? emailDeliveryUi.statusResendUnavailable
+                                                                    : emailDeliveryUi.statusResendDisabled}
+                                                        </s-badge>
+                                                    </s-stack>
+                                                    <s-paragraph color="subdued">
+                                                        {emailDeliveryUi.defaultSenderLabel}: {(initialStoreName || "Store").trim()} &lt;{emailDelivery?.defaultFromEmail || "notifications@approvefy.xloxi.com"}&gt;
+                                                    </s-paragraph>
+                                                    <s-paragraph color="subdued">{emailDeliveryUi.replyToNote}</s-paragraph>
+                                                    {smtpHost && smtpFromEmail ? (
+                                                        <s-paragraph color="subdued">{emailDeliveryUi.savedSmtpPreserved}</s-paragraph>
+                                                    ) : null}
+                                                </s-stack>
+                                            ) : (
+                                                <>
+                                            <s-paragraph color="subdued">{emailDeliveryUi.customSmtpHelp}</s-paragraph>
+                                            {emailDelivery?.smtpConfigured ? (
+                                                <s-badge tone="success">{emailDeliveryUi.statusSmtpActive}</s-badge>
+                                            ) : (
+                                                <s-banner tone="warning">{emailDeliveryUi.statusSmtpIncomplete}</s-banner>
+                                            )}
                                             <SmtpSetupNotice />
                                             <s-stack direction="inline" gap="small" alignItems="center">
                                                 <s-button
@@ -4090,6 +4881,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                                     onInput={(e) => setSmtpPassword(e.currentTarget.value)}
                                                 />
                                             </s-grid>
+                                                </>
+                                            )}
                                         </s-stack>
                                     </fieldset>
                                 )}
@@ -4111,6 +4904,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 }
                                 appEmbedEnabled={appEmbedEnabled}
                                 themeSetupCheckAvailable={themeSetupCheckAvailable}
+                                publishedThemeName={publishedThemeName}
                                 customerAccountMenuIntegration={customerAccountMenuIntegration}
                                 registerMenuLabel={
                                     (formTranslations[defaultLanguage] || {})
@@ -4127,8 +4921,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 shop={legalDpa?.shop || initialStoreDomain || ""}
                                 dpa={legalDpa}
                                 deliveries={legalDeliveries}
-                                policyLinks={policyLinks}
-                                dpaReviewUrl={dpaReviewUrl}
+                                documents={legalDocuments}
+                                acceptedDpaDocument={acceptedDpaDocument}
                                 actionFlash={actionData as SettingsLegalActionFlash | null}
                             />
                         )}
@@ -4138,7 +4932,6 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                     </s-query-container>
                 </s-stack>
                 </form>
-            </s-page>
         </>
     );
 }

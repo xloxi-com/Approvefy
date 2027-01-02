@@ -16,6 +16,7 @@ import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prism
 import type { PrismaClient } from "@prisma/client";
 import prisma from "../db.server";
 import { scheduleBackgroundTask } from "./background-task.server";
+import { timeAsync } from "./request-timing.server";
 import {
   OFFLINE_TOKEN_REFRESH_WAIT_BUDGET_MS,
   OFFLINE_TOKEN_REFRESH_WAIT_POLL_MS,
@@ -99,15 +100,17 @@ export class FencedPrismaSessionStorage implements SessionStorage {
   }
 
   async loadSession(id: string): Promise<Session | undefined> {
-    const session = await this.inner.loadSession(id);
-    if (!session) return undefined;
-    if (!isOfflineRefreshCoordinatorEnabled() || !isOfflineSessionId(id)) {
-      return session;
-    }
-    if (!sessionNeedsCoordinatedRefresh(session)) {
-      return session;
-    }
-    return this.coordinateOfflineRefreshOnLoad(session);
+    return timeAsync("sessionMs", async () => {
+      const session = await this.inner.loadSession(id);
+      if (!session) return undefined;
+      if (!isOfflineRefreshCoordinatorEnabled() || !isOfflineSessionId(id)) {
+        return session;
+      }
+      if (!sessionNeedsCoordinatedRefresh(session)) {
+        return session;
+      }
+      return this.coordinateOfflineRefreshOnLoad(session);
+    });
   }
 
   async deleteSession(id: string): Promise<boolean> {

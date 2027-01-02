@@ -5,6 +5,7 @@
 
 import prisma from "../db.server";
 import { invalidateAnalyticsCache } from "./registration-analytics.server";
+import { deleteShopRegistrations } from "../lib/registration-delete.server";
 import { deleteSupabaseFilesFromCustomData } from "../lib/supabase.server";
 import { formatNoteForShopify, isFileUploadValue, shouldOmitFromShopifyCustomerNote } from "../lib/format-note";
 import {
@@ -26,13 +27,15 @@ import {
 } from "../lib/customer-approval-settings.server";
 import { CACHE_TTL, getCache, setCache, shopKey, invalidateCache } from "../lib/cache.server";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
+import { syncCustomerPriceAccessBestEffort } from "../lib/price-visibility.server";
+import { dedupeRequestInflight } from "../lib/request-inflight.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
   extractFormCustomerTagsFromCustomData,
   extractFormTypeFromCustomData,
   mergeUniqueCustomerTags,
 } from "../lib/form-customer-tags";
-import { resolveCountryCode } from "../lib/country-code";
+import { normalizeAddressRegionForShopify } from "../lib/international-address";
 import {
   getMarketingOptIns,
   WHATSAPP_MARKETING_TAG,
@@ -43,6 +46,7 @@ import {
   normalizeShopifyCustomerIdentifiers,
   readRegistrationCompanyIds,
   readRegistrationType,
+  shopifyCustomerIdsMatch,
 } from "../lib/b2b-persistence.server";
 import {
   applyRegistrationListFilters,
@@ -53,6 +57,33 @@ import {
   executeRejectionOrRevocation,
   reconcileCompanyRegistration,
 } from "../lib/b2b-approval-engine.server";
+import { resolveClassicCustomerActivation } from "../lib/classic-account-activation.server";
+import {
+  activateNewClassicCustomerWithStoredPassword,
+  assertStoredRegistrationPasswordUsable,
+  deleteStoredRegistrationPassword,
+  markCreatedCustomerForPasswordActivation,
+  registrationCreatedCustomerForPasswordActivation,
+} from "../lib/legacy-password-approval.server";
+import { isStoredRegistrationPassword } from "../lib/legacy-password-workflow";
+
+/** Stops approval with an explanation when a stored password meets a pre-existing customer. */
+async function rejectStoredPasswordForExistingCustomer(
+  admin: AdminGraphQL,
+  shop: string,
+  registrationId: string,
+  customerGid: string,
+  storedPassword: unknown,
+): Promise<void> {
+  if (!isStoredRegistrationPassword(storedPassword)) return;
+  await activateNewClassicCustomerWithStoredPassword({
+    admin,
+    shop,
+    registrationId,
+    customerGid,
+    createdNewCustomer: false,
+  });
+}
 import type { AuditActorType } from "../lib/approval-audit.server";
 import { getValidOfflineAccessTokenForShop } from "../lib/offline-admin.server";
 
@@ -218,6 +249,7 @@ function readRegistrationCustomDataString(
 
 type RegistrationAddressFields = {
   address1: string;
+  address2: string;
   city: string;
   province: string;
   zip: string;
@@ -228,7 +260,7 @@ type RegistrationAddressFields = {
   last_name: string;
 };
 
-function extractRegistrationAddressFields(reg: {
+export function extractRegistrationAddressFields(reg: {
   firstName: string;
   lastName: string;
   phone: string | null;
@@ -240,17 +272,19 @@ function extractRegistrationAddressFields(reg: {
       ? (reg.customData as Record<string, unknown>)
       : {};
   const address1 = readRegistrationCustomDataString(cd, ["address", "address1"]);
+  const address2 = readRegistrationCustomDataString(cd, ["address2", "address_2", "addressLine2", "address_line_2"]);
   const city = readRegistrationCustomDataString(cd, ["city"]);
   const province = readRegistrationCustomDataString(cd, ["state", "province", "region"]);
   const zip = readRegistrationCustomDataString(cd, ["zipCode", "zip_code", "zip", "postalCode", "postal_code"]);
-  const country = readRegistrationCustomDataString(cd, ["country"]);
+  const country = readRegistrationCustomDataString(cd, ["country", "countryCode"]);
   const company = (reg.company?.trim() || readRegistrationCustomDataString(cd, ["company"])) || "";
   const phone = reg.phone?.trim() || readRegistrationCustomDataString(cd, ["phone"]) || "";
-  const hasStreetOrLocation = Boolean(address1 || city || province || zip || country);
+  const hasStreetOrLocation = Boolean(address1 || address2 || city || province || zip || country);
   const hasAny = hasStreetOrLocation || company || phone;
   if (!hasAny) return null;
   return {
     address1,
+    address2,
     city,
     province,
     zip,
@@ -264,38 +298,56 @@ function extractRegistrationAddressFields(reg: {
 
 /**
  * Build Admin GraphQL MailingAddressInput from registration fields.
- * Schema (2026-04+): provinceCode + countryCode only — never send legacy `province` / `country`.
+ * Schema (2026-04+): MailingAddressInput accepts provinceCode only + countryCode — never send legacy `province` / `country`.
+ * Returns `null` when an explicit country cannot be represented in Shopify's `CountryCode` enum (`AQ` or invalid)
+ * so we never silently assign the store's home country or retain a stale country on `customerAddressUpdate`.
  */
-function buildMailingAddressInputFromRegistrationFields(
+export function buildMailingAddressInputFromRegistrationFields(
   fields: RegistrationAddressFields,
-): Record<string, string> {
-  const countryCode = resolveCountryCode(fields.country);
-  const province = fields.province.trim();
+): Record<string, string> | null {
+  const region = normalizeAddressRegionForShopify(
+    fields.country,
+    fields.province,
+  );
+  if (region.unsupportedCountry) {
+    return null;
+  }
+  const { countryCode, provinceCode, isUsTerritory } = region;
+  const effectiveCity =
+    fields.city ||
+    (isUsTerritory && fields.province && fields.province.trim().toUpperCase() !== provinceCode
+      ? fields.province.trim()
+      : "");
   const addressInput: Record<string, string> = {
     firstName: fields.first_name,
     lastName: fields.last_name,
     ...(fields.address1 && { address1: fields.address1 }),
-    ...(fields.city && { city: fields.city }),
+    ...(fields.address2 && { address2: fields.address2 }),
+    ...(effectiveCity && { city: effectiveCity }),
     ...(fields.zip && { zip: fields.zip }),
     ...(countryCode && { countryCode }),
     ...(fields.company && { company: fields.company }),
     ...(fields.phone && { phone: fields.phone }),
+    ...(provinceCode && { provinceCode }),
   };
-  // MailingAddressInput accepts provinceCode only. Short codes (e.g. CA, TN) map cleanly;
-  // free-text province names are omitted so Shopify does not reject the address write.
-  if (province && province.length <= 3 && /^[A-Za-z0-9]+$/.test(province)) {
-    addressInput.provinceCode = province.toUpperCase();
-  }
   return addressInput;
 }
 
-function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
+export function buildAddressSyncVariants(addressInput: Record<string, string>): Record<string, string>[] {
   const hasStreetData = Boolean(
-    addressInput.address1 || addressInput.city || addressInput.zip || addressInput.provinceCode,
+    addressInput.address1 || addressInput.address2 || addressInput.city || addressInput.zip || addressInput.provinceCode,
   );
   const variants: Record<string, string>[] = [addressInput];
 
-  if (addressInput.provinceCode) {
+  // Never strip provinceCode when it encodes a US territory (PR, GU, VI, AS, MP, FM, MH, PW),
+  // otherwise a territory address would silently degrade into a mainland US address.
+  const isTerritorySubdivision =
+    addressInput.countryCode === "US" &&
+    Boolean(
+      addressInput.provinceCode &&
+        /^(?:AS|FM|GU|MH|MP|PR|PW|VI)$/.test(addressInput.provinceCode),
+    );
+  if (addressInput.provinceCode && !isTerritorySubdivision) {
     const withoutProvince = { ...addressInput };
     delete withoutProvince.provinceCode;
     variants.push(withoutProvince);
@@ -756,9 +808,16 @@ async function tagOnlyApproveLinkedRegistration(
   registrationId: string,
   tagsToApply: string[]
 ): Promise<void> {
-  await mutateCustomerTags(admin, customerGid, ["status:pending", "status:denied"], tagsToApply);
-  await prisma.registration.updateMany({
+  const current = await prisma.registration.findFirst({
     where: { id: registrationId, shop },
+    select: { status: true },
+  });
+  // Background list reconcile must never overwrite a newer merchant decision.
+  if (!current || current.status !== "pending") return;
+
+  await mutateCustomerTags(admin, customerGid, ["status:pending", "status:denied"], tagsToApply);
+  const written = await prisma.registration.updateMany({
+    where: { id: registrationId, shop, status: "pending" },
     data: {
       status: "approved",
       reviewedAt: new Date(),
@@ -766,6 +825,15 @@ async function tagOnlyApproveLinkedRegistration(
       customerId: customerGid,
     },
   });
+  if (written.count > 0) return;
+
+  const latest = await prisma.registration.findFirst({
+    where: { id: registrationId, shop },
+    select: { status: true },
+  });
+  if (latest?.status === "denied") {
+    await mutateCustomerTags(admin, customerGid, tagsToApply, ["status:denied"]).catch(() => {});
+  }
 }
 
 /** Turn Shopify REST/GraphQL customer errors into a short, user-friendly message */
@@ -986,6 +1054,11 @@ async function syncExistingCustomerAndApproveRegistration(
       status: "approved",
     },
   });
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: reg.shop,
+    registrationId,
+    customerGid,
+  });
 }
 
 /** Phase 07: GraphQL-only customer email lookup (deprecated REST /customers/search.json removed). */
@@ -1084,6 +1157,39 @@ export async function getCustomers(
   cursor?: string | null,
   direction: "forward" | "backward" = "forward",
   formType?: string | null,
+  options?: { skipCount?: boolean; knownTotal?: number },
+): Promise<CustomersResponse> {
+  const inflightKey = [
+    shop,
+    query,
+    status,
+    from || "",
+    to || "",
+    String(limit),
+    String(page),
+    cursor || "",
+    direction,
+    formType || "",
+    options?.skipCount ? "1" : "0",
+    options?.knownTotal ?? "",
+  ].join("|");
+  return dedupeRequestInflight("customers-list", inflightKey, () =>
+    getCustomersOnce(shop, query, status, from, to, limit, page, cursor, direction, formType, options),
+  );
+}
+
+async function getCustomersOnce(
+  shop: string,
+  query: string,
+  status: string,
+  from?: string | null,
+  to?: string | null,
+  limit = DEFAULT_PAGE_SIZE,
+  page = 1,
+  cursor?: string | null,
+  direction: "forward" | "backward" = "forward",
+  formType?: string | null,
+  options?: { skipCount?: boolean; knownTotal?: number },
 ): Promise<CustomersResponse> {
   try {
     const where: Record<string, unknown> = { shop };
@@ -1139,12 +1245,19 @@ export async function getCustomers(
 
     let dbCustomers: Awaited<typeof findManyPromise>;
     let totalCount: number;
-    if (!cursorId && effectivePage === 1) {
+    if (typeof options?.knownTotal === "number" && Number.isFinite(options.knownTotal)) {
       dbCustomers = await findManyPromise;
-      totalCount =
-        dbCustomers.length < take
-          ? dbCustomers.length
-          : await prisma.registration.count({ where });
+      totalCount = Math.max(0, Math.floor(options.knownTotal));
+    } else if (options?.skipCount) {
+      dbCustomers = await findManyPromise;
+      totalCount = dbCustomers.length;
+    } else if (!cursorId && effectivePage === 1) {
+      const [rows, count] = await Promise.all([
+        findManyPromise,
+        prisma.registration.count({ where }),
+      ]);
+      dbCustomers = rows;
+      totalCount = rows.length < take ? rows.length : count;
     } else {
       const [rows, count] = await Promise.all([
         findManyPromise,
@@ -1325,6 +1438,8 @@ export async function reconcileRegistrationApprovalFromShopify(
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    // A stored password needs the full approval path to activate the account.
+    if (isStoredRegistrationPassword(reg.passwordHash)) return false;
     // Never auto-reconcile B2B company registrations purely via email/tag lookup (must run full company approval).
     if (extractFormTypeFromCustomData(reg.customData) === "company") {
       await reconcileCompanyRegistration(admin, {
@@ -1372,11 +1487,13 @@ export async function reconcileLinkedPendingRegistrationFromShopifyTags(
         note: true,
         company: true,
         customData: true,
+        passwordHash: true,
       },
     });
     if (!reg || reg.shop.trim().toLowerCase() !== shop.trim().toLowerCase()) return false;
     if (reg.status === "approved") return true;
     if (reg.status !== "pending") return false;
+    if (isStoredRegistrationPassword(reg.passwordHash)) return false;
     // Never auto-reconcile B2B company registrations purely via customer tag check.
     if (extractFormTypeFromCustomData(reg.customData) === "company") return false;
 
@@ -1538,7 +1655,7 @@ export async function approveCustomer(
   const baseTags = opts?.approvedTags ?? (await getApprovedTags(shopDomain || ""));
   let tagsToApply = baseTags.length > 0 ? baseTags : ["status:approved"];
   const labelMap = opts?.customDataLabels ?? null;
-  let shopifyCustomerId: string;
+  let shopifyCustomerId = "";
 
   const normalizedShopDomain = (shopDomain || "").trim();
   if (!normalizedShopDomain) {
@@ -1658,15 +1775,30 @@ export async function approveCustomer(
           companyResolution: opts?.companyResolution,
         },
       );
-      // Phase 07: Deprecated REST PUT /customers/{id}.json password mutation removed.
-      // Classic customers set passwords directly via Shopify's account activation / login flow.
+      // Phase 07: Admin GraphQL customerCreate cannot set a password.
+      // Classic customers activate the Shopify account, then use native login.
+      // Do not regenerate after the company engine already emailed an activation URL:
+      // Shopify invalidates the previous URL when a new one is generated.
+      const companyActivation =
+        !companyResult.notificationHandled && companyResult.customerGid
+          ? await resolveClassicCustomerActivation(admin, companyResult.customerGid, {
+              shop: normalizedShopDomain,
+              registrationStatus: "approved",
+            })
+          : { activationUrl: null };
       await emitApprovedFlow({
         registrationId,
         previousStatus: reg.status,
         customerGidOrId: companyResult.customerGid,
         customData: effectiveCustomData,
       });
+      syncCustomerPriceAccessBestEffort(admin, {
+        shop: normalizedShopDomain,
+        registrationId,
+        customerGid: companyResult.customerGid,
+      });
       return {
+        activationUrl: companyActivation.activationUrl,
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
         shopifyCustomerId: companyResult.customerGid,
@@ -1697,7 +1829,48 @@ export async function approveCustomer(
       const verifyData = await verifyRes.json();
       const vc = verifyData.data?.customer as { id?: string } | undefined;
       if (vc?.id) {
+        const resumeCreated = await registrationCreatedCustomerForPasswordActivation(
+          normalizedShopDomain,
+          registrationId,
+          linkedCid,
+        );
+        if (!resumeCreated) {
+          await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, linkedCid, reg.passwordHash);
+          shopifyCustomerId = linkedCid;
+          await syncExistingCustomerAndApproveRegistration(
+            admin,
+            registrationId,
+            shopifyCustomerId,
+            effectiveReg,
+            tagsToApply,
+            labelMap,
+          );
+          await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
+          console.log(`Approved existing linked customer (fields + tags): ${shopifyCustomerId}`);
+          await emitApprovedFlow({
+            registrationId,
+            previousStatus: reg.status,
+            customerGidOrId: shopifyCustomerId,
+            customData: effectiveCustomData,
+          });
+          return { shopifyCustomerId };
+        }
         shopifyCustomerId = linkedCid;
+      }
+    }
+
+    const emailResolvedGid = shopifyCustomerId
+      ? null
+      : await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
+    if (emailResolvedGid) {
+      const resumeCreated = await registrationCreatedCustomerForPasswordActivation(
+        normalizedShopDomain,
+        registrationId,
+        emailResolvedGid,
+      );
+      if (!resumeCreated) {
+        await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, emailResolvedGid, reg.passwordHash);
+        shopifyCustomerId = emailResolvedGid;
         await syncExistingCustomerAndApproveRegistration(
           admin,
           registrationId,
@@ -1706,7 +1879,8 @@ export async function approveCustomer(
           tagsToApply,
           labelMap,
         );
-        console.log(`Approved existing linked customer (fields + tags): ${shopifyCustomerId}`);
+        await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
+        console.log(`Approved existing customer by registration email (fields + tags): ${shopifyCustomerId}`);
         await emitApprovedFlow({
           registrationId,
           previousStatus: reg.status,
@@ -1715,35 +1889,19 @@ export async function approveCustomer(
         });
         return { shopifyCustomerId };
       }
-    }
-
-    const emailResolvedGid = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
-    if (emailResolvedGid) {
       shopifyCustomerId = emailResolvedGid;
-      await syncExistingCustomerAndApproveRegistration(
-        admin,
-        registrationId,
-        shopifyCustomerId,
-        effectiveReg,
-        tagsToApply,
-        labelMap,
-      );
-      console.log(`Approved existing customer by registration email (fields + tags): ${shopifyCustomerId}`);
-      await emitApprovedFlow({
-        registrationId,
-        previousStatus: reg.status,
-        customerGidOrId: shopifyCustomerId,
-        customData: effectiveCustomData,
-      });
-      return { shopifyCustomerId };
     }
 
     let activationUrl: string | null = null;
+    const resumeCreatedCustomer = Boolean(shopifyCustomerId);
 
     // Phase 07: Create customers exclusively via official Admin GraphQL `customerCreate` (2026-10).
     // Deprecated REST `POST /customers.json` and reversible password writes have been removed;
     // Classic accounts receive an official Shopify `customerGenerateAccountActivationUrl`.
-    {
+    if (!resumeCreatedCustomer) {
+      if (isStoredRegistrationPassword(reg.passwordHash)) {
+        await assertStoredRegistrationPasswordUsable(admin, normalizedShopDomain, registrationId);
+      }
       const noteForShopify =
         (await getNoteForShopifyCustomer(effectiveReg, shopDomain || reg.shop, labelMap)) || undefined;
       const input: Record<string, unknown> = {
@@ -1774,18 +1932,29 @@ export async function approveCustomer(
         if (containsEmailTakenMessage(createResult?.userErrors)) {
           const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
           if (existingByEmail) {
-            shopifyCustomerId = existingByEmail;
-            await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
-            console.log(`Approved existing customer after GraphQL email conflict: ${shopifyCustomerId}`);
-            await emitApprovedFlow({
+            const resumeCreated = await registrationCreatedCustomerForPasswordActivation(
+              normalizedShopDomain,
               registrationId,
-              previousStatus: reg.status,
-              customerGidOrId: shopifyCustomerId,
-              customData: effectiveCustomData,
-            });
-            return { shopifyCustomerId };
+              existingByEmail,
+            );
+            if (!resumeCreated) {
+              await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, existingByEmail, reg.passwordHash);
+              shopifyCustomerId = existingByEmail;
+              await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
+              await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
+              console.log(`Approved existing customer after GraphQL email conflict: ${shopifyCustomerId}`);
+              await emitApprovedFlow({
+                registrationId,
+                previousStatus: reg.status,
+                customerGidOrId: shopifyCustomerId,
+                customData: effectiveCustomData,
+              });
+              return { shopifyCustomerId };
+            }
+            shopifyCustomerId = existingByEmail;
           }
         }
+        if (!shopifyCustomerId) {
         const raw =
           createResult?.userErrors?.map((e: { field?: string[]; message: string }) => e.message).join(", ") ?? "";
         if (isProtectedCustomerDataError(createResult?.userErrors ?? raw)) {
@@ -1799,18 +1968,29 @@ export async function approveCustomer(
           } else if (containsEmailTakenMessage(retryResult?.userErrors)) {
             const existingByEmail = await resolveExistingCustomerGidByEmail(admin, reg.email, shopDomain, accessToken);
             if (existingByEmail) {
-              shopifyCustomerId = existingByEmail;
-              await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
-              console.log(`Approved existing customer after GraphQL PCD-retry email conflict: ${shopifyCustomerId}`);
-              await emitApprovedFlow({
+              const resumeCreated = await registrationCreatedCustomerForPasswordActivation(
+                normalizedShopDomain,
                 registrationId,
-                previousStatus: reg.status,
-                customerGidOrId: shopifyCustomerId,
-                customData: effectiveCustomData,
-              });
-              return { shopifyCustomerId };
-            }
+                existingByEmail,
+              );
+              if (!resumeCreated) {
+                await rejectStoredPasswordForExistingCustomer(admin, normalizedShopDomain, registrationId, existingByEmail, reg.passwordHash);
+                shopifyCustomerId = existingByEmail;
+                await syncExistingCustomerAndApproveRegistration(admin, registrationId, shopifyCustomerId, effectiveReg, tagsToApply, labelMap);
+                await deleteStoredRegistrationPassword(normalizedShopDomain, registrationId);
+                console.log(`Approved existing customer after GraphQL PCD-retry email conflict: ${shopifyCustomerId}`);
+                await emitApprovedFlow({
+                  registrationId,
+                  previousStatus: reg.status,
+                  customerGidOrId: shopifyCustomerId,
+                  customData: effectiveCustomData,
+                });
+                return { shopifyCustomerId };
+              }
+              shopifyCustomerId = existingByEmail;
+            } else {
             throw new Error("This email is already in use by another customer.");
+            }
           } else {
             const retryRaw =
               retryResult?.userErrors?.map((e: { field?: string[]; message: string }) => e.message).join(", ") ??
@@ -1829,28 +2009,44 @@ export async function approveCustomer(
             : raw;
           throw new Error(friendly || "Could not create customer in Shopify. Please try again.");
         }
+        }
       } else {
         shopifyCustomerId = createResult.customer.id;
       }
-
-      // Generate activation URL so customer can set their password
-      try {
-        const activationRes = await admin.graphql(
-          `#graphql
-          mutation generateActivation($customerId: ID!) {
-            customerGenerateAccountActivationUrl(customerId: $customerId) {
-              accountActivationUrl
-              userErrors { field message }
-            }
-          }`,
-          { variables: { customerId: shopifyCustomerId } }
-        );
-        const activationData = await activationRes.json();
-        activationUrl = activationData.data?.customerGenerateAccountActivationUrl?.accountActivationUrl || null;
-      } catch (e) {
-        console.error("Could not generate activation URL:", e);
-      }
     }
+
+      const hasStoredPassword = isStoredRegistrationPassword(reg.passwordHash);
+      if (hasStoredPassword) {
+        await markCreatedCustomerForPasswordActivation(
+          normalizedShopDomain,
+          registrationId,
+          shopifyCustomerId,
+        );
+      }
+
+      try {
+        const passwordActivation = hasStoredPassword
+          ? await activateNewClassicCustomerWithStoredPassword({
+              admin,
+              shop: normalizedShopDomain,
+              registrationId,
+              customerGid: shopifyCustomerId,
+              createdNewCustomer: true,
+            })
+          : { usedPasswordWorkflow: false };
+        if (passwordActivation.usedPasswordWorkflow) {
+          activationUrl = null;
+        } else {
+          const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
+            shop: normalizedShopDomain,
+            registrationStatus: "approved",
+          });
+          activationUrl = activation.activationUrl;
+        }
+      } catch (e) {
+        console.error("Could not activate Classic customer account:", e);
+        throw e instanceof Error ? e : new Error("Could not activate Classic customer account.");
+      }
 
     // Always push full registration profile (name, phone, company, address, notes) after create.
     // Covers REST address-retry, minimal/PCD creates, and any fields omitted on create.
@@ -1908,6 +2104,11 @@ export async function approveCustomer(
       customerGidOrId: shopifyCustomerId,
       customData: effectiveCustomData,
     });
+    syncCustomerPriceAccessBestEffort(admin, {
+      shop: normalizedShopDomain,
+      registrationId,
+      customerGid: shopifyCustomerId,
+    });
     return { activationUrl, shopifyCustomerId };
   }
 
@@ -1933,9 +2134,18 @@ export async function approveCustomer(
       registrationType: true,
       shop: true,
       customerId: true,
+      status: true,
+      passwordHash: true,
     },
   });
   if (linkedReg) {
+    if (
+      linkedReg.status === "pending" &&
+      isStoredRegistrationPassword(linkedReg.passwordHash) &&
+      readRegistrationType(linkedReg) !== "company"
+    ) {
+      return approveCustomer(admin, `db-${linkedReg.id}`, shopDomain, accessToken, opts);
+    }
     // Phase 04 unification: NEVER allow existing Shopify customer GID approval to bypass verified B2B company approval!
     const linkedType = readRegistrationType(linkedReg);
     if (linkedType === "company") {
@@ -1978,10 +2188,24 @@ export async function approveCustomer(
         customerGidOrId: companyResult.customerGid ?? shopifyCustomerId,
         customData: effectiveCustomData,
       });
+      syncCustomerPriceAccessBestEffort(admin, {
+        shop: normalizedShopDomain,
+        registrationId: linkedReg.id,
+        customerGid: companyResult.customerGid ?? shopifyCustomerId,
+      });
+      const linkedCompanyGid = companyResult.customerGid ?? shopifyCustomerId;
+      const linkedCompanyActivation =
+        !companyResult.notificationHandled && linkedCompanyGid
+          ? await resolveClassicCustomerActivation(admin, linkedCompanyGid, {
+              shop: normalizedShopDomain,
+              registrationStatus: "approved",
+            })
+          : { activationUrl: null };
       return {
+        activationUrl: linkedCompanyActivation.activationUrl,
         shopifyCompanyId: companyResult.companyGid,
         shopifyCompanyLocationId: companyResult.locationGid,
-        shopifyCustomerId: companyResult.customerGid ?? shopifyCustomerId,
+        shopifyCustomerId: linkedCompanyGid,
         shopifyCompanyContactId: companyResult.companyContactGid,
         operationId: companyResult.operationId,
         approvalState: companyResult.approvalState,
@@ -2032,19 +2256,11 @@ export async function approveCustomer(
 
   let activationUrl: string | null = null;
   try {
-    const activationRes = await admin.graphql(
-      `#graphql
-      mutation generateActivation($customerId: ID!) {
-        customerGenerateAccountActivationUrl(customerId: $customerId) {
-          accountActivationUrl
-          userErrors { field message }
-        }
-      }`,
-      { variables: { customerId: shopifyCustomerId } }
-    );
-    const activationData = await activationRes.json();
-    activationUrl =
-      activationData.data?.customerGenerateAccountActivationUrl?.accountActivationUrl || null;
+    const activation = await resolveClassicCustomerActivation(admin, shopifyCustomerId, {
+      shop: normalizedShopDomain,
+      registrationStatus: "approved",
+    });
+    activationUrl = activation.activationUrl;
   } catch (e) {
     console.warn("Could not generate activation URL for existing customer:", e);
   }
@@ -2072,6 +2288,11 @@ export async function approveCustomer(
       customData: linkedReg.customData,
     });
   }
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: normalizedShopDomain,
+    registrationId: linkedReg?.id,
+    customerGid: shopifyCustomerId,
+  });
   return { activationUrl, shopifyCustomerId };
 }
 
@@ -2173,6 +2394,11 @@ export async function denyCustomer(
         console.warn("[FlowOutbox] rejected enqueue skipped:", flowErr);
       }
     }
+    syncCustomerPriceAccessBestEffort(admin, {
+      shop: normalizedShop,
+      registrationId: targetRegistrationId,
+      customerGid: previousCustomerId,
+    });
     return {
       independentPermissionsRemaining: result.independentPermissionsRemaining,
       independentRoleCount: result.independentRoleCount,
@@ -2190,6 +2416,10 @@ export async function denyCustomer(
     ["status:denied"],
   );
   console.log(`Customer ${customerId} denied (Shopify-only fallback)`);
+  syncCustomerPriceAccessBestEffort(admin, {
+    shop: normalizedShop,
+    customerGid: customerId,
+  });
   return { notificationHandled: false };
 }
 
@@ -2334,7 +2564,7 @@ export async function checkEmailExists(
     // Logged-in/verified owner: allow only if all claimed rows belong to same owner.
     for (const r of dbRecords) {
       const cid = r.customerId?.trim() || null;
-      if (cid && cid !== owning) return true;
+      if (cid && !shopifyCustomerIdsMatch(cid, owning)) return true;
     }
     // Unclaimed rows (customerId null) for this email: guests still conflict with each other above.
     // A verified Shopify owner for this email may claim/update those rows — not a duplicate.
@@ -2361,7 +2591,7 @@ export async function checkEmailExists(
     const data = await res.json();
     const edges: Array<{ node: { id: string } }> = data.data?.customers?.edges ?? [];
     if (edges.length === 0) return false;
-    return edges.some((e) => e.node.id !== owning);
+    return edges.some((e) => !shopifyCustomerIdsMatch(e.node.id, owning));
   } catch {
     return false;
   }
@@ -2396,7 +2626,7 @@ export async function checkPhoneExists(
     }
     for (const r of dbRecords) {
       const cid = r.customerId?.trim() || null;
-      if (cid && cid !== owning) return true;
+      if (cid && !shopifyCustomerIdsMatch(cid, owning)) return true;
     }
     return false;
   }
@@ -2416,7 +2646,7 @@ export async function checkPhoneExists(
     const edges: Array<{ node: { id: string } }> = data.data?.customers?.edges ?? [];
     if (edges.length === 0) return false;
     if (owning) {
-      return edges.some((e) => e.node.id !== owning);
+      return edges.some((e) => !shopifyCustomerIdsMatch(e.node.id, owning));
     }
     if (edges.length === 1) return false;
     return true;
@@ -2589,6 +2819,7 @@ function buildAddressInputFromData(data: {
   });
   if (!fields) return null;
   const addressInput = buildMailingAddressInputFromRegistrationFields(fields);
+  if (!addressInput) return null;
   return Object.keys(addressInput).length > 2 ? addressInput : null;
 }
 
@@ -2960,7 +3191,7 @@ export async function deleteCustomer(
   id: string,
   deleteMode: "shopify" | "app" | "both" = "both",
   shop?: string
-): Promise<void> {
+): Promise<{ dbDeleted: number }> {
   const normalizedShop = (shop || "").trim();
   if (!normalizedShop) {
     throw new Error("Shop tenant is required to delete a customer.");
@@ -3031,47 +3262,46 @@ export async function deleteCustomer(
   }
 
   // Delete from app DB (strictly tenant-scoped, plus owned Storage files)
+  let dbDeleted = 0;
   if (deleteMode === "app" || deleteMode === "both") {
-    try {
-      await Promise.all(
-        regs.map(async (reg) => {
-          if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
-            await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>, {
-              shop: normalizedShop,
-              registrationId: reg.id,
-            });
-          }
-        }),
-      );
-      if (regs.length > 0) {
-        const regIds = regs.map((r) => r.id);
-        const fileRows = await prisma.registrationFile.findMany({
-          where: { shop: normalizedShop, registrationId: { in: regIds } },
-          select: { id: true, registrationId: true, bucket: true, objectPath: true },
-        });
-        await Promise.all(
-          fileRows.map((f) =>
-            deleteSupabaseFilesFromCustomData(
-              { _file: `storage://${f.bucket}/${f.objectPath}` },
-              { shop: normalizedShop, registrationId: f.registrationId },
-            ).catch(() => {}),
-          ),
-        );
-        if (fileRows.length > 0) {
-          await prisma.registrationFile.deleteMany({
-            where: { shop: normalizedShop, id: { in: fileRows.map((f) => f.id) } },
+    await Promise.all(
+      regs.map(async (reg) => {
+        if (reg.customData && typeof reg.customData === "object" && !Array.isArray(reg.customData)) {
+          await deleteSupabaseFilesFromCustomData(reg.customData as Record<string, unknown>, {
+            shop: normalizedShop,
+            registrationId: reg.id,
           });
         }
-        await prisma.registration.deleteMany({
-          where: { shop: normalizedShop, id: { in: regIds } },
-        });
+      }),
+    );
+    if (regs.length > 0) {
+      const regIds = regs.map((r) => r.id);
+      const fileRows = await prisma.registrationFile.findMany({
+        where: { shop: normalizedShop, registrationId: { in: regIds } },
+        select: { id: true, registrationId: true, bucket: true, objectPath: true },
+      });
+      await Promise.all(
+        fileRows.map((f) =>
+          deleteSupabaseFilesFromCustomData(
+            { _file: `storage://${f.bucket}/${f.objectPath}` },
+            { shop: normalizedShop, registrationId: f.registrationId },
+          ).catch(() => {}),
+        ),
+      );
+      const erased = await deleteShopRegistrations({
+        shop: normalizedShop,
+        registrationIds: regIds,
+      });
+      dbDeleted = erased.deleted;
+      if (erased.remaining > 0) {
+        throw new Error("Customer registration could not be deleted.");
       }
-      console.log(`Customer ${id} deleted from app DB for shop ${normalizedShop}`);
-      invalidateAnalyticsCache(shopForAnalyticsInvalidation);
-    } catch {
-      /* registration may not exist in DB */
     }
+    console.log(`Customer ${id} deleted from app DB for shop ${normalizedShop}`);
+    invalidateAnalyticsCache(shopForAnalyticsInvalidation);
   }
+
+  return { dbDeleted };
 }
 
 export { getAnalytics } from "./registration-analytics.server";

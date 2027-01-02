@@ -15,6 +15,11 @@ import path from "node:path";
 import prisma from "../db.server";
 import { isCloudflareWorkersRuntime } from "./runtime.server";
 import {
+  PRODUCTION_APP_PROXY_BASE,
+  appProxyLeafPath,
+  normalizeAppProxyBase,
+} from "./app-proxy-path.server";
+import {
   ALLOWED_UPLOAD_MIMES,
   MAX_UPLOAD_BYTES,
   type AllowedUploadMime,
@@ -374,6 +379,8 @@ export type AuthorizeUploadInput = {
   fieldMaxBytes?: number;
   /** Soft check: field currently enabled/visible (claim revalidates). */
   fieldEnabled?: boolean;
+  /** Authenticated Shopify App Proxy path_prefix, when present. */
+  appProxyBase?: string;
 };
 
 export type AuthorizeUploadResult =
@@ -513,7 +520,10 @@ export async function authorizeDirectUpload(
       ok: true,
       intentId,
       transport,
-      uploadPath: `/apps/customer-approval/upload-put`,
+      uploadPath: appProxyLeafPath(
+        normalizeAppProxyBase(input.appProxyBase || PRODUCTION_APP_PROXY_BASE),
+        "upload-put",
+      ),
       path: objectPath,
       expiresAt: expiresAt.toISOString(),
       tokenValidUntil: tokenValidUntil.toISOString(),

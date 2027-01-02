@@ -22,6 +22,15 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import {
+  inviteClassicCustomerIfNotEnabled,
+  resolveClassicCustomerActivation,
+} from "./classic-account-activation.server";
+import {
+  activateNewClassicCustomerWithStoredPassword,
+  assertStoredRegistrationPasswordUsable,
+} from "./legacy-password-approval.server";
+import { isStoredRegistrationPassword } from "./legacy-password-workflow";
+import {
   advanceFencedApprovalOperation,
   claimApprovalOperationLease,
   getB2bAccessSettingsForShop,
@@ -37,6 +46,8 @@ import {
   normalizeApprovalState,
   readWorkflowMeta,
   sanitizeDiagnosticMessage,
+  shopifyCompanyExternalIdsEqual,
+  toShopifyCompanyExternalId,
   writeWorkflowMeta,
   type ApprovalErrorCode,
   type ApprovalState,
@@ -63,6 +74,8 @@ import { sendRejectionEmail } from "./rejection-email.server";
 import { getShopNameAndEmail } from "./shop-meta.server";
 import { getRegistrationFormFieldsForRegistration } from "./form-config-labels.server";
 import { syncCompanyTaxInformationToShopify } from "./company-tax-information.server";
+import { applyCatalogAssignment } from "./b2b-catalog-assignment.server";
+import { writeCatalogAssignmentRecord } from "./b2b-catalog-assignment";
 import {
   publishVerifiedCheckoutApprovalGrant,
   revokeCheckoutApprovalGrantInShopify,
@@ -85,6 +98,7 @@ export interface NotificationAdapter {
     shopEmail: string;
     activationUrl?: string | null;
     locale?: string | null;
+    eventKey?: string | null;
   }) => Promise<{ sent: boolean; reason?: string }>;
   sendRejection: (params: {
     shop: string;
@@ -93,25 +107,28 @@ export interface NotificationAdapter {
     shopName: string;
     shopEmail: string;
     locale?: string | null;
+    eventKey?: string | null;
   }) => Promise<{ sent: boolean; reason?: string }>;
 }
 
 const DEFAULT_NOTIFICATION_ADAPTER: NotificationAdapter = {
-  async sendApproval({ shop, email, firstName, shopName, shopEmail, activationUrl, locale }) {
+  async sendApproval({ shop, email, firstName, shopName, shopEmail, activationUrl, locale, eventKey }) {
     return sendApprovalEmail(shop, email, {
       shopName,
       shopEmail,
       customerFirstName: firstName || "Customer",
       activationUrl: activationUrl ?? undefined,
       locale: locale ?? undefined,
+      eventKey: eventKey ?? undefined,
     });
   },
-  async sendRejection({ shop, email, firstName, shopName, shopEmail, locale }) {
+  async sendRejection({ shop, email, firstName, shopName, shopEmail, locale, eventKey }) {
     return sendRejectionEmail(shop, email, {
       shopName,
       shopEmail,
       customerFirstName: firstName || "Customer",
       locale: locale ?? undefined,
+      eventKey: eventKey ?? undefined,
     });
   },
 };
@@ -251,6 +268,14 @@ function isEmailTakenUserError(
 ): boolean {
   const text = (userErrors ?? []).map((e) => e.message ?? "").join(" ").toLowerCase();
   return text.includes("email") && (text.includes("already been taken") || text.includes("already in use"));
+}
+
+function writeCatalogFailure(customData: Record<string, unknown>, err: unknown): void {
+  writeCatalogAssignmentRecord(customData, {
+    syncStatus: "failed",
+    lastError: err instanceof Error ? err.message : "Catalog assignment failed.",
+    verifiedAt: null,
+  });
 }
 
 function cloneCustomData(raw: unknown): Record<string, unknown> {
@@ -1047,6 +1072,7 @@ export async function dispatchRegistrationNotification(
       status: true,
       approvalState: true,
       customData: true,
+      customerId: true,
     },
   });
   if (!reg) {
@@ -1116,6 +1142,18 @@ export async function dispatchRegistrationNotification(
   const registrationLanguage =
     typeof customData.language === "string" ? customData.language.trim() : "";
 
+  let activationUrl = input.activationUrl ?? null;
+  let classicInviteSent = false;
+  if (input.kind === "approval" && !activationUrl && reg.customerId) {
+    const activation = await resolveClassicCustomerActivation(admin, String(reg.customerId), {
+      shop,
+      sendInviteIfActivationUnavailable: true,
+      registrationStatus: reg.status,
+    });
+    activationUrl = activation.activationUrl;
+    classicInviteSent = activation.inviteSent;
+  }
+
   let result: { sent: boolean; reason?: string };
   try {
     result =
@@ -1126,8 +1164,11 @@ export async function dispatchRegistrationNotification(
             firstName: reg.firstName?.trim() || "Customer",
             shopName,
             shopEmail,
-            activationUrl: input.activationUrl,
+            activationUrl,
             locale: registrationLanguage || null,
+            eventKey: input.isManualResend
+              ? `approval:${input.registrationId}:manual:${input.operationId}`
+              : `approval:${input.registrationId}`,
           })
         : await adapter.sendRejection({
             shop,
@@ -1136,6 +1177,9 @@ export async function dispatchRegistrationNotification(
             shopName,
             shopEmail,
             locale: registrationLanguage || null,
+            eventKey: input.isManualResend
+              ? `rejection:${input.registrationId}:manual:${input.operationId}`
+              : `rejection:${input.registrationId}`,
           });
   } catch (err) {
     result = {
@@ -1152,6 +1196,18 @@ export async function dispatchRegistrationNotification(
     deliveryStatus = "suppressed";
   } else if (lowerReason.includes("disabled in settings")) {
     deliveryStatus = "disabled";
+  }
+
+  if (
+    input.kind === "approval" &&
+    !result.sent &&
+    deliveryStatus !== "suppressed" &&
+    !classicInviteSent &&
+    reg.customerId
+  ) {
+    await inviteClassicCustomerIfNotEnabled(admin, shop, String(reg.customerId), {
+      registrationStatus: reg.status,
+    });
   }
 
   const nowIso = new Date().toISOString();
@@ -1264,6 +1320,8 @@ export interface VerifiedCompanyApprovalResult {
   safeError?: string;
   candidateCompanies?: CandidateCompanySummary[];
   notification?: DispatchNotificationResult;
+  /** Sanitized per-step durations in milliseconds. Names only; no PII. */
+  stepTimings?: Record<string, number>;
 }
 
 export async function executeVerifiedCompanyApproval(
@@ -1297,6 +1355,7 @@ export async function executeVerifiedCompanyApproval(
       approvalOperationId: true,
       approvalVersion: true,
       approvalLeaseExpiresAt: true,
+      passwordHash: true,
     },
   });
 
@@ -1323,10 +1382,11 @@ export async function executeVerifiedCompanyApproval(
     reg.company ??
     (typeof baseCustomData.company === "string" ? baseCustomData.company : "")
   ).trim();
-  const companyExternalId =
+  const rawCompanyExternalId =
     (typeof baseCustomData.companyId === "string" ? baseCustomData.companyId.trim() : "") ||
     (typeof baseCustomData.company_id === "string" ? baseCustomData.company_id.trim() : "") ||
     null;
+  const companyExternalId = toShopifyCompanyExternalId(rawCompanyExternalId);
 
   // Step 2: Validate registration eligibility
   const regType = readRegistrationType({
@@ -1387,6 +1447,14 @@ export async function executeVerifiedCompanyApproval(
   }
 
   let lease: ApprovalOperationLease = claim.lease;
+  const stepTimings: Record<string, number> = {};
+  let lastStepAt = performance.now();
+  const recordApprovalStep = (name: string) => {
+    const now = performance.now();
+    stepTimings[name] = Math.round((now - lastStepAt) * 10) / 10;
+    lastStepAt = now;
+  };
+  recordApprovalStep("lease_claimed");
   const customData: Record<string, unknown> = { ...baseCustomData };
   customData[FORM_TYPE_CUSTOM_DATA_KEY] = "company";
 
@@ -1493,6 +1561,7 @@ export async function executeVerifiedCompanyApproval(
       });
     }
     lease = adv.lease;
+    recordApprovalStep(stepName);
     if (input.hooks?.afterStep) {
       await input.hooks.afterStep(stepName, lease);
     }
@@ -1504,6 +1573,23 @@ export async function executeVerifiedCompanyApproval(
 
     // ─── Step 4: Resolve or safely create Shopify customer ───
     let customerSnapshot: ShopifyCustomerSnapshot | null = null;
+    let createdNewCustomer = false;
+    const hasStoredPassword = isStoredRegistrationPassword(reg.passwordHash);
+    const runPasswordStep = async (step: () => Promise<unknown>) => {
+      try {
+        await step();
+      } catch (err) {
+        if (err instanceof Error && err.name === "LegacyPasswordApprovalError") {
+          throw new B2bApprovalEngineError({
+            code: "VERIFICATION_FAILED",
+            targetState: "recoverable_failure",
+            retryable: true,
+            safeMessage: err.message,
+          });
+        }
+        throw err;
+      }
+    };
     if (customerGid) {
       customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       if (!customerSnapshot) {
@@ -1527,8 +1613,15 @@ export async function executeVerifiedCompanyApproval(
       }
     }
     if (!customerSnapshot) {
+      if (hasStoredPassword) {
+        await runPasswordStep(() => assertStoredRegistrationPasswordUsable(admin, shop, reg.id));
+      }
+      const pendingBeforeCustomerCreate = readWorkflowMeta(customData).pendingRemoteCreateStep;
       await persistProgressFenced("before_customer_create", {
-        workflowPatch: { pendingRemoteCreateStep: "customer" },
+        workflowPatch:
+          !pendingBeforeCustomerCreate || pendingBeforeCustomerCreate === "customer"
+            ? { pendingRemoteCreateStep: "customer" }
+            : undefined,
       });
 
       const createCustomerMutation = `#graphql
@@ -1635,6 +1728,11 @@ export async function executeVerifiedCompanyApproval(
           throw new Error("Shopify customerCreate did not return a customer ID.");
         }
         customerGid = createdId;
+        createdNewCustomer = true;
+        // Remember ownership before any later step can fail.
+        if (hasStoredPassword) {
+          writeWorkflowMeta(customData, { legacyPasswordCreatedCustomerId: createdId });
+        }
         customerSnapshot = await fetchCustomerWithCompanyProfiles(admin, customerGid);
       }
 
@@ -1643,12 +1741,32 @@ export async function executeVerifiedCompanyApproval(
       }
     }
 
+    const resumeCreatedCustomer =
+      Boolean(customerGid) &&
+      String(readWorkflowMeta(customData).legacyPasswordCreatedCustomerId || "") === String(customerGid);
     await persistProgressFenced("customer_resolved", {
-      workflowPatch:
-        readWorkflowMeta(customData).pendingRemoteCreateStep === "customer"
+      workflowPatch: {
+        ...(readWorkflowMeta(customData).pendingRemoteCreateStep === "customer"
           ? { pendingRemoteCreateStep: null }
-          : undefined,
+          : {}),
+        ...(hasStoredPassword && createdNewCustomer && customerGid
+          ? { legacyPasswordCreatedCustomerId: customerGid }
+          : {}),
+      },
     });
+
+    if (customerGid && hasStoredPassword) {
+      const passwordCustomerGid = customerGid;
+      await runPasswordStep(() =>
+        activateNewClassicCustomerWithStoredPassword({
+          admin,
+          shop,
+          registrationId: reg.id,
+          customerGid: passwordCustomerGid,
+          createdNewCustomer: createdNewCustomer || resumeCreatedCustomer,
+        }),
+      );
+    }
 
     // ─── Step 5: Safe Existing Company Matching or Creation ───
     let companySnapshot: ShopifyCompanyFullSnapshot | null = null;
@@ -1700,7 +1818,8 @@ export async function executeVerifiedCompanyApproval(
         const extConflicts =
           Boolean(companyExternalId) &&
           Boolean(only.company.externalId) &&
-          only.company.externalId!.toLowerCase() !== companyExternalId!.toLowerCase();
+          !shopifyCompanyExternalIdsEqual(only.company.externalId, companyExternalId) &&
+          !shopifyCompanyExternalIdsEqual(only.company.externalId, rawCompanyExternalId);
 
         if (!nameMatches || extConflicts) {
           writeWorkflowMeta(customData, { candidateCompanies: candidates });
@@ -1725,25 +1844,36 @@ export async function executeVerifiedCompanyApproval(
           `external_id:"${escapeShopifySearchLiteral(companyExternalId)}"`,
         );
         const exactExt = byExt.filter(
-          (c) => (c.externalId || "").toLowerCase() === companyExternalId.toLowerCase(),
+          (c) =>
+            shopifyCompanyExternalIdsEqual(c.externalId, companyExternalId) ||
+            shopifyCompanyExternalIdsEqual(c.externalId, rawCompanyExternalId),
         );
         if (exactExt.length === 1) {
           const match = exactExt[0];
-          const wasPendingOurCreate =
-            workflowMetaNow.pendingRemoteCreateStep === "company" &&
+          const nameMatches =
             normalizeNameForMatch(match.name) === normalizeNameForMatch(effectiveCompanyName);
+          const wasPendingOurCreate =
+            workflowMetaNow.pendingRemoteCreateStep === "company" && nameMatches;
           const alreadyHasCustomer = match.contacts.some((ct) => ct.customerId === customerGid);
           const hasOtherContacts = match.contacts.some(
             (ct) => ct.customerId && ct.customerId !== customerGid,
           );
+          const contactCount = match.contactCount ?? match.contacts.length;
+          const occupiedByOthers = hasOtherContacts || (contactCount > 0 && !alreadyHasCustomer);
+          // Sanitized External ID alone is never ownership proof. Auto-reuse only when the
+          // remote ID is the original Company ID and this registration has additional evidence.
+          const originalExternalIdMatch = shopifyCompanyExternalIdsEqual(
+            match.externalId,
+            rawCompanyExternalId,
+          );
 
-          if (wasPendingOurCreate && !hasOtherContacts) {
+          if (alreadyHasCustomer && nameMatches) {
+            companyGid = match.id;
+            companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
+          } else if (wasPendingOurCreate && originalExternalIdMatch && !occupiedByOthers) {
             companyGid = match.id;
             companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
             writeWorkflowMeta(customData, { companyCreatedByApprovefy: true });
-          } else if (alreadyHasCustomer) {
-            companyGid = match.id;
-            companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
           } else {
             writeWorkflowMeta(customData, {
               candidateCompanies: [
@@ -1791,10 +1921,15 @@ export async function executeVerifiedCompanyApproval(
             (ct) => ct.customerId && ct.customerId !== customerGid,
           );
           const hasOurContact = candidate.contacts.some((ct) => ct.customerId === customerGid);
-          if (!hasOtherContact && (hasOurContact || (candidate.contactCount ?? 0) === 0)) {
+          const extConflicts =
+            Boolean(companyExternalId) &&
+            Boolean(candidate.externalId) &&
+            !shopifyCompanyExternalIdsEqual(candidate.externalId, companyExternalId) &&
+            !shopifyCompanyExternalIdsEqual(candidate.externalId, rawCompanyExternalId);
+          // Matching company name alone is never sufficient proof of ownership.
+          if (hasOurContact && !hasOtherContact && !extConflicts) {
             companyGid = candidate.id;
             companySnapshot = await fetchCompanyFullSnapshot(admin, companyGid);
-            writeWorkflowMeta(customData, { companyCreatedByApprovefy: true });
           } else {
             writeWorkflowMeta(customData, {
               candidateCompanies: [
@@ -1812,7 +1947,7 @@ export async function executeVerifiedCompanyApproval(
               targetState: "manual_review_required",
               retryable: false,
               safeMessage:
-                "A previous company creation timed out and a matching company already belongs to another contact. Manual review is required.",
+                "A previous company creation may have completed. Matching company name alone is not enough to confirm ownership. Review the company association before retrying.",
             });
           }
         } else if (exactMatches.length > 1) {
@@ -1946,6 +2081,13 @@ export async function executeVerifiedCompanyApproval(
       }
     }
     if (!locationGid) {
+      if (
+        companySnapshot.locations.length === 0 ||
+        readWorkflowMeta(customData).pendingRemoteCreateStep === "location"
+      ) {
+        const refreshedCompany = await fetchCompanyFullSnapshot(admin, companySnapshot.id);
+        if (refreshedCompany) companySnapshot = refreshedCompany;
+      }
       if (companySnapshot.locations.length === 1) {
         locationGid = companySnapshot.locations[0].id;
       } else if (companySnapshot.locations.length > 1) {
@@ -1991,20 +2133,32 @@ export async function executeVerifiedCompanyApproval(
             },
           },
         );
-        assertNoTopLevelErrors(locCreateRes.errors, "Could not create company location.");
-        assertNoUserErrors(
-          locCreateRes.data?.companyLocationCreate?.userErrors,
-          "Could not create company location.",
-        );
-        const newLocId = locCreateRes.data?.companyLocationCreate?.companyLocation?.id?.trim();
-        if (!newLocId) {
-          throw new Error("Shopify companyLocationCreate did not return a location ID.");
+        const createdLocIdFromMutation =
+          locCreateRes.data?.companyLocationCreate?.companyLocation?.id?.trim() || "";
+        if (
+          locCreateRes.errors?.length ||
+          (locCreateRes.data?.companyLocationCreate?.userErrors ?? []).length > 0 ||
+          !createdLocIdFromMutation
+        ) {
+          const recoveredCompany = await fetchCompanyFullSnapshot(admin, companySnapshot.id);
+          if (recoveredCompany?.locations.length === 1) {
+            companySnapshot = recoveredCompany;
+            locationGid = recoveredCompany.locations[0].id;
+          } else {
+            assertNoTopLevelErrors(locCreateRes.errors, "Could not create company location.");
+            assertNoUserErrors(
+              locCreateRes.data?.companyLocationCreate?.userErrors,
+              "Could not create company location.",
+            );
+            throw new Error("Shopify companyLocationCreate did not return a location ID.");
+          }
+        } else {
+          locationGid = createdLocIdFromMutation;
+          writeWorkflowMeta(customData, {
+            locationCreatedByApprovefy: true,
+            pendingRemoteCreateStep: null,
+          });
         }
-        locationGid = newLocId;
-        writeWorkflowMeta(customData, {
-          locationCreatedByApprovefy: true,
-          pendingRemoteCreateStep: null,
-        });
       }
     }
 
@@ -2225,6 +2379,7 @@ export async function executeVerifiedCompanyApproval(
     }
     assignedRoleId = verifiedOrderingRole.roleId || assignedRoleId;
     assignedRoleName = verifiedOrderingRole.roleName || assignedRoleName;
+    recordApprovalStep("verification_completed");
 
     // ─── Step 11: Apply required payment terms, tax settings, address & buyer experience ───
     // Invalid registration phones must not block approval after company/contact/role succeeded.
@@ -2341,46 +2496,44 @@ export async function executeVerifiedCompanyApproval(
       });
     }
 
-    // Optional additive CTI address/metafields sync (best-effort if form has CTI fields)
-    try {
-      if (
-        typeof getRegistrationFormFieldsForRegistration === "function" &&
-        typeof syncCompanyTaxInformationToShopify === "function"
-      ) {
-        const formFields = await getRegistrationFormFieldsForRegistration(
-          shop,
-          customData,
-          admin as never,
-        );
-        if (formFields.length > 0) {
+    // Optional additive CTI + customer metafield mapping. Both are best-effort,
+    // independent Shopify writes, and share one form-field read.
+    let approvalFormFieldsPromise: Promise<
+      Awaited<ReturnType<typeof getRegistrationFormFieldsForRegistration>>
+    > | null = null;
+    const loadApprovalFormFields = () => {
+      if (!approvalFormFieldsPromise) {
+        approvalFormFieldsPromise =
+          typeof getRegistrationFormFieldsForRegistration === "function"
+            ? getRegistrationFormFieldsForRegistration(shop, customData, admin as never)
+            : Promise.resolve([]);
+      }
+      return approvalFormFieldsPromise;
+    };
+
+    await Promise.all([
+      (async () => {
+        try {
+          if (typeof syncCompanyTaxInformationToShopify !== "function") return;
+          const formFields = await loadApprovalFormFields();
           await syncCompanyTaxInformationToShopify(admin as never, {
             companyId: companySnapshot.id,
             companyLocationId: locationGid,
             customData,
             formFields,
           });
+        } catch (ctiErr) {
+          console.warn("[Approvefy V2] Additive CTI sync warning:", ctiErr);
         }
-      }
-    } catch (ctiErr) {
-      console.warn("[Approvefy V2] Additive CTI sync warning:", ctiErr);
-    }
-
-    // Phase 06: Customer metafield mapping (best-effort; independent of approval/grant status).
-    // Runs after customer GID exists; Flow approved may still enqueue before this returns on other paths.
-    if (customerGid) {
-      try {
-        const metafieldSyncMod = await import("./customer-metafield-sync.server");
-        const syncCustomerMetafieldsAfterApprovalBestEffort =
-          metafieldSyncMod.syncCustomerMetafieldsAfterApprovalBestEffort;
-        if (
-          typeof syncCustomerMetafieldsAfterApprovalBestEffort === "function" &&
-          typeof getRegistrationFormFieldsForRegistration === "function"
-        ) {
-          const formFieldsForMap = await getRegistrationFormFieldsForRegistration(
-            shop,
-            customData,
-            admin as never,
-          );
+      })(),
+      (async () => {
+        if (!customerGid) return;
+        try {
+          const metafieldSyncMod = await import("./customer-metafield-sync.server");
+          const syncCustomerMetafieldsAfterApprovalBestEffort =
+            metafieldSyncMod.syncCustomerMetafieldsAfterApprovalBestEffort;
+          if (typeof syncCustomerMetafieldsAfterApprovalBestEffort !== "function") return;
+          const formFieldsForMap = await loadApprovalFormFields();
           await syncCustomerMetafieldsAfterApprovalBestEffort(admin as never, {
             shop,
             registrationId: reg.id,
@@ -2402,11 +2555,28 @@ export async function executeVerifiedCompanyApproval(
               Record<string, unknown>
             >,
           });
+        } catch (cmfErr) {
+          console.warn("[Approvefy V2] Customer metafield sync warning:", cmfErr);
         }
-      } catch (cmfErr) {
-        console.warn("[Approvefy V2] Customer metafield sync warning:", cmfErr);
-      }
+      })(),
+    ]);
+    recordApprovalStep("location_settings_and_best_effort_sync");
+
+    // Catalog assignment runs after the company location exists and before checkout
+    // grant publish. Failure is recorded and retryable; it must never be reported as
+    // Synchronized, and it must not activate a still-pending customer by itself.
+    try {
+      await applyCatalogAssignment({
+        admin: admin as never,
+        shop,
+        customData,
+        companyLocationId: locationGid || "",
+        assignAddressFromRegistration: true,
+      });
+    } catch (catalogErr) {
+      writeCatalogFailure(customData, catalogErr);
     }
+    await persistProgressFenced("catalog_assignment");
 
     // ─── Step 12 (Phase 07 COMMIT-BEFORE-GRANT): Durably commit approval prerequisites & grant outbox
     // in PostgreSQL FIRST — BEFORE publishing any active checkout grant to Shopify! ───
@@ -2559,6 +2729,7 @@ export async function executeVerifiedCompanyApproval(
       checkoutGrantRevision = grantRes.revision ?? nextGrantRevision;
       checkoutGrantVerifiedAt = nowFn().toISOString();
     }
+    recordApprovalStep("checkout_grant_verified");
 
     // ─── Step 13B: Apply authorized approval tags ONLY AFTER verified grant publication ───
     await updateShopifyCustomerTagsStrict(
@@ -2710,8 +2881,10 @@ export async function executeVerifiedCompanyApproval(
         errorCode: "STALE_WORKER_FENCED",
         safeError:
           "Approval commit was blocked because a newer operation claimed this registration.",
+        stepTimings,
       };
     }
+    recordApprovalStep("verified_commit");
 
     // ─── Step 14: Trigger approval notification ONLY AFTER successful commit ───
     let notification: DispatchNotificationResult | undefined;
@@ -2728,6 +2901,17 @@ export async function executeVerifiedCompanyApproval(
         notificationAdapter: input.notificationAdapter,
         db,
       });
+    }
+    recordApprovalStep("notification");
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] verified approval sync skipped:", priceAccessErr);
     }
 
     // ─── Step 15: Append sanitized approval audit event ───
@@ -2765,6 +2949,7 @@ export async function executeVerifiedCompanyApproval(
       assignedRoleId,
       assignedRoleName,
       notification,
+      stepTimings,
     };
   } catch (err) {
     const classified = classifyAndSanitizeShopifyError(err);
@@ -2794,6 +2979,7 @@ export async function executeVerifiedCompanyApproval(
         status: "pending",
         errorCode: "STALE_WORKER_FENCED",
         safeError: classified.safeMessage,
+        stepTimings,
       };
     }
 
@@ -2888,6 +3074,7 @@ export async function executeVerifiedCompanyApproval(
       errorCode: classified.code,
       safeError: classified.safeMessage,
       candidateCompanies: readWorkflowMeta(customData).candidateCompanies,
+      stepTimings,
     };
   }
 }
@@ -3251,6 +3438,7 @@ export async function executeRejectionOrRevocation(
       shopifyCompanyContactId: true,
       registrationType: true,
       approvalState: true,
+      passwordHash: true,
     },
   });
 
@@ -3524,6 +3712,8 @@ export async function executeRejectionOrRevocation(
         approvalState: "revocation_completed",
         approvalError: diagnosticNotice,
         reviewedAt: completedAt,
+        // Historical credential values predate this workflow and stay untouched.
+        ...(isStoredRegistrationPassword(reg.passwordHash) ? { passwordHash: null } : {}),
         customData,
         releaseLease: true,
         now: completedAt,
@@ -3584,6 +3774,17 @@ export async function executeRejectionOrRevocation(
       },
       db,
     ).catch(() => {});
+
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid: reg.customerId,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] revocation sync skipped:", priceAccessErr);
+    }
 
     return {
       ok: true,
@@ -3909,6 +4110,17 @@ export async function syncPendingCheckoutGrantOutbox(
       },
       db,
     ).catch(() => {});
+
+    try {
+      const { syncCustomerPriceAccessBestEffort } = await import("./price-visibility.server");
+      syncCustomerPriceAccessBestEffort(admin as never, {
+        shop,
+        registrationId: reg.id,
+        customerGid: outbox.customerGid,
+      });
+    } catch (priceAccessErr) {
+      console.warn("[PriceVisibility] recovered approval sync skipped:", priceAccessErr);
+    }
 
     return {
       ok: true,

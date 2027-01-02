@@ -5,6 +5,13 @@
  */
 
 import { normalizeLangCode } from "./locale-normalize";
+import {
+  FORM_SCOPED_CATALOG_KEYS,
+  applyTranslationKeyAliases,
+  canonicalTranslationKey,
+  formScopedTranslationKey,
+  readPackValue,
+} from "./translation-keys";
 
 export type TranslationPacks = Record<string, Record<string, string>>;
 
@@ -14,7 +21,7 @@ function trimStr(v: unknown): string {
 
 /**
  * Resolve one language pack for storefront / Settings preview.
- * Never returns empty strings for keys that have a fallback.
+ * Stored blank merchant overrides stay empty and do not fall back.
  */
 export function resolveLanguagePack(opts: {
   formTranslations: TranslationPacks;
@@ -22,6 +29,7 @@ export function resolveLanguagePack(opts: {
   sourceLang?: string;
   catalogByLang?: Record<string, Record<string, string>>;
   catalogEn: Record<string, string>;
+  formId?: string | null;
 }): Record<string, string> {
   const lang = normalizeLangCode(opts.lang) || "en";
   const sourceLang = normalizeLangCode(opts.sourceLang) || "en";
@@ -43,31 +51,76 @@ export function resolveLanguagePack(opts: {
     if (!trimStr(out[k]) && trimStr(v)) out[k] = v;
   }
 
-  const merchant = opts.formTranslations[lang] || {};
-  for (const [key, val] of Object.entries(merchant)) {
-    const trimmed = trimStr(val);
-    if (!trimmed) continue;
-    if (lang !== "en") {
-      const enDefault = trimStr(catalogEn[key]);
-      if (enDefault && trimmed === enDefault) continue;
+  const overlayMerchant = (
+    pack: Record<string, string> | undefined,
+    fillOnly: boolean,
+  ) => {
+    if (!pack) return;
+    const canonicalMerchant: Record<string, { key: string; value: string }> = {};
+    for (const [rawKey, val] of Object.entries(pack)) {
+      if (typeof val !== "string") continue;
+      const trimmed = val.trim();
+      const canonical = canonicalTranslationKey(rawKey) || rawKey;
+      const existing = canonicalMerchant[canonical];
+      if (existing && existing.key === canonical && rawKey !== canonical) continue;
+      canonicalMerchant[canonical] = { key: rawKey, value: trimmed };
     }
-    out[key] = trimmed;
-  }
+    for (const [canonical, entry] of Object.entries(canonicalMerchant)) {
+      if (fillOnly && (trimStr(out[canonical]) || trimStr(readPackValue(out, canonical)))) {
+        continue;
+      }
+      // Explicit merchant values always win, including intentional matches with English or source copy.
+      // A stored blank is an intentional empty override and must not fall back.
+      out[canonical] = entry.value;
+      if (entry.key !== canonical) out[entry.key] = entry.value;
+    }
+  };
+
+  overlayMerchant(opts.formTranslations[lang], false);
 
   if (sourceLang !== lang) {
-    const sourceMerchant = opts.formTranslations[sourceLang] || {};
-    for (const [key, val] of Object.entries(sourceMerchant)) {
-      if (trimStr(out[key])) continue;
-      const trimmed = trimStr(val);
-      if (trimmed) out[key] = trimmed;
-    }
+    const sourceMerchant = opts.formTranslations[sourceLang];
+    overlayMerchant(sourceMerchant, true);
   }
 
-  return out;
+  applyFormScopedMerchantOverlay(out, opts.formTranslations[lang], opts.formId);
+
+  return applyTranslationKeyAliases(out);
+}
+
+function applyFormScopedMerchantOverlay(
+  out: Record<string, string>,
+  pack: Record<string, string> | undefined,
+  formId?: string | null,
+) {
+  if (!pack || !formId) return;
+  const identities = new Set<string>(FORM_SCOPED_CATALOG_KEYS);
+  for (const key of FORM_SCOPED_CATALOG_KEYS) {
+    identities.add(`${key}_help`);
+    identities.add(`${key}_placeholder`);
+  }
+  for (const identity of identities) {
+    const scoped = formScopedTranslationKey(formId, identity);
+    if (!Object.prototype.hasOwnProperty.call(pack, scoped) && pack[scoped] == null) {
+      const aliased = readPackValue(pack, scoped);
+      if (!aliased) continue;
+      out[identity] = aliased;
+      const canonical = canonicalTranslationKey(identity) || identity;
+      out[canonical] = aliased;
+      continue;
+    }
+    if (typeof pack[scoped] !== "string") continue;
+    const value = pack[scoped].trim();
+    out[identity] = value;
+    const canonical = canonicalTranslationKey(identity) || identity;
+    out[canonical] = value;
+  }
 }
 
 /**
- * Non-destructive in-memory repair of English packs polluted with default-language copy.
+ * Settings-load English pack repair.
+ * Explicit empty English overrides are intentional and must survive load.
+ * Legitimate merchant overrides are never replaced by catalog copy.
  */
 export function repairEnglishPackInMemory(
   formTranslations: TranslationPacks,
@@ -76,35 +129,8 @@ export function repairEnglishPackInMemory(
     catalogEn: Record<string, string>;
   },
 ): { formTranslations: TranslationPacks; changed: boolean } {
-  const sourceLang = normalizeLangCode(opts.defaultLanguage) || "en";
-  const catalogEn = opts.catalogEn;
-  const enBlock = { ...(formTranslations.en || {}) };
-  const sourceBlock =
-    sourceLang !== "en" && formTranslations[sourceLang]
-      ? formTranslations[sourceLang]
-      : null;
-
-  let changed = false;
-  for (const [k, v] of Object.entries(enBlock)) {
-    const val = trimStr(v);
-    if (!val) {
-      delete enBlock[k];
-      changed = true;
-      continue;
-    }
-    const srcVal = sourceBlock ? trimStr(sourceBlock[k]) : "";
-    const builtinEn = trimStr(catalogEn[k]);
-    if (srcVal && val === srcVal && builtinEn && builtinEn !== val) {
-      enBlock[k] = builtinEn;
-      changed = true;
-    }
-  }
-
-  if (!changed) return { formTranslations, changed: false };
-  return {
-    formTranslations: { ...formTranslations, en: enBlock },
-    changed: true,
-  };
+  void opts;
+  return { formTranslations, changed: false };
 }
 
 /** Built-in defaults for reset of a language tab (catalog only). */

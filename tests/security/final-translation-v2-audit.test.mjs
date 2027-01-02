@@ -136,7 +136,9 @@ test("1. Architecture: single DeepL provider, no legacy engines", () => {
   assert.match(provider, /\[redacted\]/);
 
   const settings = read("app/routes/app.settings.tsx");
-  assert.match(settings, /In-memory only — persist migrations on Save/);
+  const languageSection = read("app/lib/settings-section-diagnostics.server.ts");
+  assert.match(settings, /formTranslations,/);
+  assert.match(languageSection, /In-memory only — persist migrations on Save/);
   assert.match(settings, /autoTranslateDraft: true/);
   assert.match(settings, /languageResetDraft: true/);
 });

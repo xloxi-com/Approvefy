@@ -11,8 +11,10 @@ import { fileURLToPath } from "node:url";
 import {
   ASSETS,
   CSS_ASSET,
+  PRIVATE_FORM_PROPS,
   buildAsset,
   buildStorefrontCss,
+  packCountryPhones,
 } from "../../scripts/build-storefront-assets.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -24,8 +26,14 @@ const UPLOAD_JS = "extensions/registration-form/assets/registration-form-upload.
 const MAIN_CSS = "extensions/registration-form/assets/registration-form.css";
 
 /** Raised for appearance parity card-layout sync + theme CSS refresh helpers. */
-const JS_RAW_CEILING = 187_000;
-const JS_GZIP_CEILING = 53_500;
+/** Raised for the storefront registration state controller and identity-safe revalidation. */
+/** Raised for the environment-aware App Proxy base resolver. */
+/** Raised for register-page visibility reconcile so a form stays on screen until a replacement exists. */
+/** Raised so leftover Classic registration password fields can be stripped after first paint. */
+/** Raised for the padded phone country list that replaces the native select popup. */
+/** Raised for the optional lazy address-autocomplete loader. Autocomplete UI stays in a separate asset. */
+const JS_RAW_CEILING = 195_000;
+const JS_GZIP_CEILING = 56_900;
 /** Raised for appearance accent/focus/border-width token wiring in base CSS. */
 const CSS_RAW_CEILING = 51_000;
 
@@ -128,6 +136,34 @@ test("COUNTRY_PHONES compact shape and ISO lookup map present", () => {
   const phonesBlock = src.slice(src.indexOf("var COUNTRY_PHONES"), src.indexOf("var COUNTRY_PHONES") + 8000);
   assert.doesNotMatch(phonesBlock, /\bn:/, "English name field `n` must not be inlined in COUNTRY_PHONES");
   assert.match(src, /\{c:'[A-Z]{2}',d:'\+/);
+});
+
+test("packed COUNTRY_PHONES table expands to the same entries in the same order", () => {
+  const src = read("extensions-src/registration-form/registration-form.js");
+  const original = src.match(/var COUNTRY_PHONES = \[[^\n;]+\];/)[0];
+  const packed = packCountryPhones(original);
+  assert.notEqual(packed, original);
+  const evaluate = (decl) => new Function(`${decl} return COUNTRY_PHONES;`)();
+  assert.deepEqual(evaluate(packed), evaluate(original));
+  assert.ok(read(MAIN_JS).includes(packed.match(/'([^']+)'/)[1]));
+});
+
+test("shortened private properties are used only inside registration-form.js", () => {
+  const src = read("extensions-src/registration-form/registration-form.js");
+  const built = read(MAIN_JS);
+  const others = ["extensions-src/registration-form", "extensions/registration-form/blocks", "extensions/registration-form/snippets"]
+    .flatMap((dir) => fs.readdirSync(path.join(root, dir)).map((f) => `${dir}/${f}`))
+    .filter((rel) => /\.(js|liquid)$/.test(rel) && !rel.endsWith("/registration-form.js"))
+    .map(read)
+    .join("\n");
+  for (const name of PRIVATE_FORM_PROPS) {
+    const word = new RegExp(`\\b${name}\\b`, "g");
+    const uses = src.match(word) || [];
+    assert.ok(uses.length > 0, `${name} is unused`);
+    assert.equal((src.match(new RegExp(`\\.${name}\\b`, "g")) || []).length, uses.length, `${name} must be dot access only`);
+    assert.doesNotMatch(others, new RegExp(`\\b${name}\\b`), `${name} is shared`);
+    assert.doesNotMatch(built, new RegExp(`\\b${name}\\b`));
+  }
 });
 
 test("singleton document/window dropdown listeners for multi-form safety", () => {

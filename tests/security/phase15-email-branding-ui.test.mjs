@@ -1,3 +1,4 @@
+/* eslint-env node */
 /**
  * Phase 15 — Email branding controls (now embedded in unified notification editor).
  */
@@ -38,6 +39,11 @@ test("exactly five layout options via accessible s-select dropdown", () => {
   assert.doesNotMatch(brandingUi, /<s-clickable/);
   assert.doesNotMatch(brandingUi, /borderColor=\{selected/);
   assert.doesNotMatch(brandingUi, /LAYOUT_DESCRIPTION/);
+  assert.doesNotMatch(brandingUi, /layoutPreviewHeading/);
+  assert.doesNotMatch(brandingUi, /renderEmailHtml/);
+  assert.doesNotMatch(brandingUi, /srcDoc=/);
+  assert.doesNotMatch(brandingUi, /<iframe/);
+  assert.doesNotMatch(brandingUi, /copy\.select/);
   assert.doesNotMatch(brandingUi, /repeat\(5, minmax\(0, 1fr\)\)/);
 });
 
@@ -80,8 +86,13 @@ test("single live preview updates from draft with desktop and mobile modes", () 
     workspace,
     /icon="mobile"[\s\S]*?>[\s\S]*?\{copy\.mobile\}[\s\S]*?<\/s-button>/,
   );
-  assert.match(workspace, /background="subdued"[\s\S]*padding="base"/);
+  assert.match(workspace, /background="subdued"[\s\S]*padding="small"/);
   assert.match(workspace, /EmailLivePreview/);
+  assert.match(workspace, /email-customizer-preview-sticky/);
+  assert.match(workspace, /position:\s*sticky/);
+  assert.match(workspace, /@container \(inline-size > 800px\)/);
+  assert.match(workspace, /z-index:\s*1/);
+  assert.match(workspace, /gridTemplateColumns="@container \(inline-size > 800px\) 1fr 1fr, 1fr"/);
   assert.doesNotMatch(brandingUi, /EmailLivePreview|previewFullSize/);
   assert.doesNotMatch(brandingUi, /logoHeading|<s-drop-zone|logoMode|logoUpload|logoUseUrl/);
   const inlinePreviews = workspace.match(/<EmailLivePreview[\s\S]*?\/>/g) || [];
@@ -98,17 +109,24 @@ test("layout selection updates draft only; save bar and no auto-send preserved",
   assert.match(workspace, /AppSaveBar|ui-save-bar|SaveBar/);
 });
 
-test("branding fields have no logo upload/URL UI; colors remain; no more-branding disclosure", () => {
+test("branding fields have no logo upload/URL UI; colors remain in an expanded disclosure", () => {
   assert.doesNotMatch(brandingUi, /<s-drop-zone/);
   assert.doesNotMatch(brandingUi, /logoMode|logoUpload|logoUseUrl|logoRemove|logoHeading/);
   assert.doesNotMatch(brandingUi, /\/app\/api\/email-branding-logo/);
   assert.match(brandingUi, /backgroundColor/);
   assert.match(brandingUi, /buttonTextColor/);
   assert.match(brandingUi, /brandName/);
+  assert.match(brandingUi, /footerText/);
+  assert.match(brandingUi, /resetBranding/);
+  assert.match(brandingUi, /<details open>/);
+  assert.match(brandingUi, /brandingColorsHeading/);
+  assert.match(brandingUi, /gridTemplateColumns="@container \(inline-size > 360px\) 1fr 1fr, 1fr"/);
+  assert.match(brandingUi, /rows=\{1\}/);
   assert.doesNotMatch(brandingUi, /moreBranding/);
-  assert.doesNotMatch(brandingUi, /<details>/);
+  assert.doesNotMatch(brandingUi, /colorBrandHeading|colorSurfaceHeading|colorButtonHeading/);
   // Saved logoUrl is still preserved on layout/reset paths.
   assert.match(brandingUi, /logoUrl:\s*branding\.logoUrl/);
+  assert.match(brandingUi, /brandingUsesSavedColors/);
 });
 
 const SAMPLE_PNG = Buffer.from(
@@ -216,10 +234,49 @@ test("safe logo URL validation, saved layout restoration, and renderer still sha
 test("storefront assets unchanged by branding UI work", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 186704);
-  assert.equal(css.length, 50276);
-  assert.equal(zlib.gzipSync(js).length, 52695);
-  assert.ok(zlib.gzipSync(css).length >= 8500);
+  // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
+  // +419 B: Liquid-first forms mount the Log in / Sign up tabs around the server-rendered form (180,190 B; 54,748 B gzip).
+  // Guest submit state lifecycle, auth tabs and upload accessibility.
+  // +428 B: field labels linked to their controls (label for / input id) for screen readers.
+  // Register-page visibility reconcile keeps a form visible until a replacement is on screen.
+  // Classic password hydration waits for customerAuth and keeps the configured field.
+  // CTI field group no longer injects duplicate section headings.
+  // Phone country list uses padded items instead of the native select popup.
+  // Register page enhances the Liquid block form in place instead of rebuilding it.
+  // Classic registration no longer collects a discarded password; leftover Liquid fields are stripped.
+  // Classic activation success copy and pending login restriction.
+  // Classic password rollout guard and stale-policy reconcile, offset by packing the country table (184128 B; 56475 B gzip).
+  // Translation first-paint label/option alias lookups (185842 B; 56953 B default gzip).
+  // Local country flag assets replace flagcdn URLs (185989 B; 57030 B default gzip).
+  // Status card renderer moved to a lazy module; unused English fallbacks removed (183646 B; 56382 B default gzip).
+  // Refresh restores the registration form for authenticated unregistered customers (183678 B; 56385 B default gzip).
+  // Pending flag still paints the status card when customerAuth.experienceState is missing (183749 B; 56399 B default gzip).
+  // JS-only country/phone selects resolve local flag assets from the registration-form.js URL (183956 B; 56454 B default gzip).
+  // Processing customers keep the processing card; return-to-store no longer falls back to continue shopping (184251 B; 56498 B default gzip).
+  // Dead header helper removed and chevron SVG path reused (183514 B; 56351 B default gzip).
+  // Account state machine replaces the verifying first-paint card and in-page My account tabs (186825 B; 57043 B default gzip).
+  // Field HTML builders moved to a lazy module; guest init no longer waits on status (176308 B; 54212 B default gzip).
+  // Registration reuses the boot config payload when the section Form ID matches (176916 B; 54404 B default gzip).
+  // Bottom account links reuse the in-page auth intent and reduce raw JS (175863 B; 54417 B default gzip).
+  assert.equal(js.length, 175863);
+  // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
+  // Native register hide now requires a visible page-level form or a non-hidden section block.
+  // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
+  // Phone country list padding.
+  // Mobile auth full-width selector matches suffixed login email ids (49705 B).
+  // Status card CSS compacted to stay under the 51,000 B ceiling (50404 B).
+  // Verifying status cards keep the reference left-aligned layout instead of the old loading flex center (50613 B).
+  // Premium status card layout stays under the 51,000 B CSS ceiling (50988 B).
+  // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
+  // Consecutive identical CSS bodies merged without changing cascade order (48799 B).
+  // Status-card details use a responsive two-line layout and clearer status hierarchy.
+  // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
+  // Bottom account links replace segmented tabs without changing status-card styles.
+  // Review step and account link refinement keeps storefront CSS under the 51,000 B ceiling (50952 B).
+  // Refined white footer and vertical status timeline (50212 B).
+  assert.equal(css.length, 50212);
+  assert.equal(zlib.gzipSync(js).length, 54417);
+  assert.ok(zlib.gzipSync(css).length >= 8200);
 });
 
 test("management i18n includes layout and preview strings", () => {

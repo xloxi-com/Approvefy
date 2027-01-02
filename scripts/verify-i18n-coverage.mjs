@@ -12,8 +12,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
 const LANGS = ["fr", "de", "es", "it", "nl", "pl", "pt"];
@@ -71,17 +69,23 @@ const ADMIN_GETTERS = [
   { file: "app/lib/home-admin-ui-i18n.ts", fn: "getHomeAdminUiStrings" },
   { file: "app/lib/customers-admin-ui-i18n.ts", fn: "getCustomersAdminUiStrings" },
   { file: "app/lib/customer-detail-admin-ui-i18n.ts", fn: "getCustomerDetailUiStrings" },
+  { file: "app/lib/b2b-catalog-ui-i18n.ts", fn: "getB2bCatalogUiStrings" },
   { file: "app/lib/customer-action-ui-i18n.ts", fn: "getCustomerActionUiStrings" },
   { file: "app/lib/form-config-ui-i18n.ts", fn: "getFormConfigUiStrings" },
   { file: "app/lib/email-customizer-ui-i18n.ts", fn: "getEmailCustomizerUiStrings" },
   { file: "app/lib/email-management-ui-i18n.ts", fn: "getEmailManagementUiStrings" },
   { file: "app/lib/pricing-ui-i18n.ts", fn: "getPricingUiStrings" },
+  { file: "app/lib/preview-test-billing-ui.ts", fn: "getPreviewTestBillingUiStrings" },
   { file: "app/lib/smtp-setup-ui-i18n.ts", fn: "getSmtpSetupUiStrings" },
+  { file: "app/lib/email-delivery-ui-i18n.ts", fn: "getEmailDeliveryUiStrings" },
   { file: "app/lib/settings-ui-i18n.ts", fn: "getSettingsStoreUiStrings" },
   { file: "app/lib/settings-nav-ui-i18n.ts", fn: "getSettingsNavUiStrings" },
   { file: "app/lib/settings-app-nav-ui-i18n.ts", fn: "getSettingsAppNavUiStrings" },
   { file: "app/lib/settings-checkout-ui-i18n.ts", fn: "getSettingsCheckoutUiStrings" },
+  { file: "app/lib/feature-permissions-ui-i18n.ts", fn: "getFeaturePermissionsUiStrings" },
+  { file: "app/lib/settings-legal-ui-i18n.ts", fn: "getSettingsLegalUiStrings" },
   { file: "app/lib/registration-form-template-ui-i18n.ts", fn: "getTemplateGalleryUiStrings" },
+  { file: "app/lib/test-registration-ui-i18n.ts", fn: "getTestRegistrationUiStrings" },
 ];
 
 async function loadGetter(rel, fnName) {

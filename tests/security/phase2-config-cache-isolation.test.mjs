@@ -73,9 +73,24 @@ async function loadCompiledApiConfigRoute() {
               export async function getCachedFormConfig(shop) {
                 return globalThis.__p2ConfigMock.getForm(shop);
               }
+              export async function getStorefrontAppSettings(shop) {
+                return globalThis.__p2ConfigMock.getSettings(shop);
+              }
+              export async function getStorefrontFormConfig(shop) {
+                return globalThis.__p2ConfigMock.getForm(shop);
+              }
             `,
             "app-subscription.server": `
               export async function shopHasActiveAppSubscription() { return true; }
+              export async function resolveStorefrontBillingAccess() { return "active"; }
+            `,
+            "shopify-customer-accounts.server": `
+              export async function detectShopifyCustomerAccountsVersion() {
+                return { version: "unknown" };
+              }
+              export async function resolveStorefrontCustomerAccountsVersion() {
+                return "unknown";
+              }
             `,
             "merchant-plan.server": `
               export async function getMerchantPlanForShop(shop) {
@@ -86,7 +101,7 @@ async function loadCompiledApiConfigRoute() {
             `,
             "plan-limits.server": `
               export async function buildPlanLimitsPayload(shop, plan) {
-                const closed = Boolean(globalThis.__p2ConfigMock.isQuotaExceeded(shop));
+                const closed = Boolean(await globalThis.__p2ConfigMock.isQuotaExceeded(shop));
                 return {
                   plan,
                   registrationClosed: closed,
@@ -106,7 +121,9 @@ async function loadCompiledApiConfigRoute() {
               }
             `,
             "shopify-market-countries.server": `
-              export async function fetchActiveMarketCountryCodes() { return null; }
+              export async function fetchActiveMarketCountryCodes(admin, shop) {
+                return globalThis.__p2ConfigMock.getMarketCountries?.(shop) ?? null;
+              }
             `,
             "rate-limit-durable.server": `
               export async function checkConfigShopRateLimit() {
@@ -326,13 +343,30 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
         return {
           session: { shop },
           admin: {
-            graphql: async () =>
-              new Response(
+            graphql: async (query, options) => {
+              const source = String(query || "");
+              if (source.includes("ApprovefyRegistrationIdentity") || source.includes("defaultEmailAddress")) {
+                const id = String(options?.variables?.id || "");
+                const digits = id.replace(/^gid:\/\/shopify\/Customer\//, "");
+                return new Response(
+                  JSON.stringify({
+                    data: {
+                      customer: {
+                        id: `gid://shopify/Customer/${digits}`,
+                        defaultEmailAddress: { emailAddress: `customer-${digits}@example.test` },
+                      },
+                    },
+                  }),
+                  { status: 200, headers: { "Content-Type": "application/json" } },
+                );
+              }
+              return new Response(
                 JSON.stringify({
                   data: { shop: { billingAddress: { countryCodeV2: "US" } } },
                 }),
                 { status: 200, headers: { "Content-Type": "application/json" } },
-              ),
+              );
+            },
           },
         };
       },
@@ -372,7 +406,12 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       isQuotaExceeded: (shop) => Boolean(state.quotaExceededByShop[shop]),
       getCustomerTags: (shop, digits) => state.tagsByCustomerDigits[`${shop}::${digits}`] ?? [],
       findRegistration: (where) => {
-        const candidateIds = (where?.OR || []).map((c) => c.customerId);
+        const candidateIds = [
+          ...(where?.OR || []).map((c) => c.customerId),
+          ...((where?.customerId && typeof where.customerId === "object" && Array.isArray(where.customerId.in))
+            ? where.customerId.in
+            : []),
+        ];
         return (
           state.registrations.find(
             (r) => r.shop === where.shop && candidateIds.includes(r.customerId),
@@ -460,6 +499,115 @@ describe("Phase 2 — Customer-Specific API Caching & CDN Isolation", () => {
       const unregBody = await unregRes.json();
       assert.equal(unregBody.customerAuth.experienceState, "authenticated_unregistered");
       assert.equal(unregBody.customerAuth.hasApprovedTag, false);
+
+      // Cold signed-in config: independent reads must start while slow I/O is
+      // pending, but the response must still wait for live authorization and quota.
+      const mock = globalThis.__p2ConfigMock;
+      const originalPlan = mock.getPlan;
+      const originalTags = mock.getCustomerTags;
+      const originalQuota = mock.isQuotaExceeded;
+      let releaseTags;
+      let releaseQuota;
+      const tagsGate = new Promise((resolve) => { releaseTags = resolve; });
+      const quotaGate = new Promise((resolve) => { releaseQuota = resolve; });
+      let planStarted = false;
+      let marketsStarted = false;
+      let quotaStarted = false;
+      let completed = false;
+      mock.getPlan = (shop) => { planStarted = true; return originalPlan(shop); };
+      mock.getCustomerTags = () => tagsGate;
+      mock.isQuotaExceeded = () => { quotaStarted = true; return quotaGate; };
+      mock.getMarketCountries = () => { marketsStarted = true; return ["FR"]; };
+      const parallelRead = apiConfig.loader({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      }).then((response) => { completed = true; return response; });
+      try {
+        await new Promise(setImmediate);
+        assert.equal(planStarted, true, "plan lookup must overlap live tags");
+        assert.equal(marketsStarted, true, "Markets must start before live tags resolve");
+        assert.equal(quotaStarted, true, "quota must start before live tags resolve");
+        assert.equal(completed, false, "must not expose config before live tags");
+        releaseTags([]);
+        await new Promise(setImmediate);
+        assert.equal(marketsStarted, true, "Markets must overlap quota lookup");
+        assert.equal(completed, false, "must still await registration quota");
+        releaseQuota(false);
+        const res = await parallelRead;
+        assertPrivateNoStoreHeaders(res);
+        const body = await res.json();
+        assert.equal(body.customerAuth.experienceState, "authenticated_unregistered");
+        assert.deepEqual(body.marketCountryCodes, ["FR"]);
+        assert.match(res.headers.get("Server-Timing") || "", /cfg-auth;dur=\d+, cfg-gate;dur=\d+, cfg-lookup;dur=\d+, cfg-enrich;dur=\d+/);
+      } finally {
+        releaseTags([]);
+        releaseQuota(false);
+        await parallelRead;
+        mock.getPlan = originalPlan;
+        mock.getCustomerTags = originalTags;
+        mock.isQuotaExceeded = originalQuota;
+        delete mock.getMarketCountries;
+      }
+
+      // Registered customers and checkout guard requests must not start the
+      // Markets enrichment, even when they share the parallel config path.
+      let unusedMarketsCalls = 0;
+      mock.getMarketCountries = () => { unusedMarketsCalls++; return ["FR"]; };
+      try {
+        const pending = await apiConfig.loader({
+          request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=202"),
+        });
+        assert.equal((await pending.json()).customerAuth.experienceState, "registration_pending");
+        const guard = await apiConfig.loader({
+          request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404&guardOnly=1"),
+        });
+        assert.equal((await guard.json()).customerAuth.experienceState, "authenticated_unregistered");
+        assert.equal(unusedMarketsCalls, 0);
+      } finally {
+        delete mock.getMarketCountries;
+      }
+
+      // A failed registration DB read must never masquerade as "no registration".
+      // A failed Shopify tag read must likewise never grant eligibility.
+      const originalRegistrationLookup = mock.findRegistration;
+      const originalCustomerTags = mock.getCustomerTags;
+      const signedRequest = () => ({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      });
+      try {
+        mock.findRegistration = () => { throw new Error("temporary DB failure"); };
+        const failedRegistration = await apiConfig.loader(signedRequest());
+        assertPrivateNoStoreHeaders(failedRegistration);
+        assert.equal((await failedRegistration.json()).customerAuth.experienceState, "");
+        mock.findRegistration = originalRegistrationLookup;
+        mock.getCustomerTags = () => null;
+        const failedTags = await apiConfig.loader(signedRequest());
+        assertPrivateNoStoreHeaders(failedTags);
+        assert.equal((await failedTags.json()).customerAuth.experienceState, "");
+      } finally {
+        mock.findRegistration = originalRegistrationLookup;
+        mock.getCustomerTags = originalCustomerTags;
+      }
+      // The same merchant-selected appearance must survive a temporary
+      // settings lookup failure without the API inventing a card layout.
+      const originalSettings = mock.getSettings;
+      const appearanceRequest = () => apiConfig.loader({
+        request: new Request("https://app.example/api/config?shop=shop-a.myshopify.com&logged_in_customer_id=404"),
+      });
+      try {
+        mock.getSettings = (shop) => ({
+          ...originalSettings(shop),
+          themeSettings: { appearanceMode: "custom", cardLayout: "borderless", inputBorder: "#d1d5db" },
+        });
+        const styled = await (await appearanceRequest()).json();
+        assert.equal(styled.cardLayout, "borderless");
+        assert.match(styled.customCss, /--approvefy-card-border-width:\s*0px/);
+        mock.getSettings = () => null;
+        const missing = await (await appearanceRequest()).json();
+        assert.equal(Object.hasOwn(missing, "cardLayout"), false);
+        assert.equal(Object.hasOwn(missing, "customCss"), false);
+      } finally {
+        mock.getSettings = originalSettings;
+      }
 
       // 6. Rejected customer (303) on same shop-a -> private no-store, isolated from 101 & 202
       const rejectedRes = await apiConfig.loader({

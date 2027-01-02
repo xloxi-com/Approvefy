@@ -210,13 +210,28 @@ test("7. Multiple types (text/textarea/number/dropdown/checkbox) all get unique 
   assert.equal(new Set(keys).size, 7);
 });
 
-test("8. Discovery + auto-translate still keyed by custom_field_ (not type/label)", () => {
+test("8. Discovery + auto-translate still keyed by custom_field_ (not type/label)", async () => {
   const discovery = read("app/lib/translation-content-discovery.server.ts");
   // Discovery is read-only — must not mint ephemeral keys (Form Builder Save owns identity).
   assert.doesNotMatch(discovery, /ensureUniqueFieldTranslationKeys|ensureFieldTranslationKey/);
   assert.match(discovery, /never mint ephemeral translationKeys|do not invent one on read/i);
   assert.match(discovery, /optionTranslationKey/);
   assert.match(discovery, /isCustomFieldTranslationKey/);
-  const auto = read("app/lib/translation-auto.server.ts");
-  assert.match(auto, /custom_field_/);
+  const { loadTsModule } = await import("../lib/load-ts.mjs");
+  const auto = await loadTsModule("app/lib/translation-auto.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const translations = await loadTsModule("app/lib/translations.server.ts", {
+    keepServerModules: ["translations.server"],
+  });
+  const missing = auto.selectKeysForAutoTranslate({
+    keys: ["custom_field_abc123xyz", "email"],
+    targetLang: "fr",
+    sourceLang: "en",
+    formTranslations: { fr: {} },
+    sourceStrings: { custom_field_abc123xyz: "Vehicle plate", email: "Email" },
+    inheritedDefaults: translations.DEFAULT_TRANSLATIONS_BY_LANG.fr,
+  });
+  assert.equal(missing.custom_field_abc123xyz, "Vehicle plate");
+  assert.equal(missing.email, undefined);
 });

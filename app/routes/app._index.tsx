@@ -25,6 +25,7 @@ import {
 } from "../lib/theme-extension-setup-status";
 import { openThemeEditorUrl } from "../lib/open-theme-editor.client";
 import { mergeEmbedParamsForAppPath } from "../lib/shopify-embed-navigation";
+import type { HomeSetupDiagnostics } from "../lib/home-route.server";
 
 export async function loader(args: LoaderFunctionArgs) {
   const { loader: homeLoader } = await import("../lib/home-route.server");
@@ -82,6 +83,9 @@ function countsFromAnalytics(analytics: HomeAnalytics) {
   return { pending, approved, total };
 }
 
+const HOME_METRICS_GRID =
+  "@container (inline-size <= 400px) 1fr, 1fr auto 1fr auto 1fr";
+
 function MetricCell({
   label,
   value,
@@ -94,17 +98,21 @@ function MetricCell({
   badge?: ReactNode;
 }) {
   return (
-    <s-section padding="none" accessibilityLabel={label}>
-      <s-clickable href={href} padding="base" borderRadius="base">
-        <s-stack gap="small-300">
-          <s-heading>{label}</s-heading>
-          <s-stack direction="inline" gap="small-200" alignItems="center">
-            <s-text type="strong">{value}</s-text>
-            {badge}
-          </s-stack>
+    <s-clickable
+      href={href}
+      paddingBlock="small-400"
+      paddingInline="small-100"
+      borderRadius="base"
+      accessibilityLabel={label}
+    >
+      <s-grid gap="small-300">
+        <s-heading>{label}</s-heading>
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          <s-text type="strong">{value}</s-text>
+          {badge}
         </s-stack>
-      </s-clickable>
-    </s-section>
+      </s-grid>
+    </s-clickable>
   );
 }
 
@@ -123,26 +131,70 @@ function MetricsSection({
   const loading = analytics == null;
   const v = (n: number) => (loading ? "—" : n);
 
+  const pendingHref = customersHref.includes("?")
+    ? `${customersHref}&status=pending`
+    : `${customersHref}?status=pending`;
+  const approvedHref = customersHref.includes("?")
+    ? `${customersHref}&status=approved`
+    : `${customersHref}?status=approved`;
+
   return (
-    <s-grid
-      gap="base"
-      gridTemplateColumns="@container (inline-size <= 480px) 1fr, 1fr 1fr 1fr"
-    >
-      <MetricCell label={ui.registrations} value={v(total)} href={customersHref} />
-      <MetricCell
-        label={ui.pending}
-        value={v(pending)}
-        href={customersHref}
-        badge={
-          !loading && pending > 0 ? (
-            <s-badge tone="warning" size="base" color="base">
-              {homeUi.reviewBadge}
-            </s-badge>
-          ) : undefined
-        }
-      />
-      <MetricCell label={ui.approved} value={v(approved)} href={customersHref} />
-    </s-grid>
+    <s-query-container>
+      <s-section padding="base" accessibilityLabel={ui.registrations}>
+        <s-grid gap="small" gridTemplateColumns={HOME_METRICS_GRID}>
+          <MetricCell label={ui.registrations} value={v(total)} href={customersHref} />
+          <s-divider direction="block" />
+          <MetricCell
+            label={ui.pending}
+            value={v(pending)}
+            href={pendingHref}
+            badge={
+              !loading && pending > 0 ? (
+                <s-badge tone="warning" size="base" color="base">
+                  {homeUi.reviewBadge}
+                </s-badge>
+              ) : undefined
+            }
+          />
+          <s-divider direction="block" />
+          <MetricCell label={ui.approved} value={v(approved)} href={approvedHref} />
+        </s-grid>
+      </s-section>
+    </s-query-container>
+  );
+}
+
+function HomeBlock({
+  heading,
+  subheading,
+  action,
+  children,
+}: {
+  heading: string;
+  subheading?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const title = (
+    <s-stack gap="small-200">
+      <s-heading>{heading}</s-heading>
+      {subheading ? <s-text color="subdued">{subheading}</s-text> : null}
+    </s-stack>
+  );
+  return (
+    <s-section padding="base" accessibilityLabel={heading}>
+      <s-stack gap="base">
+        {action ? (
+          <s-grid gridTemplateColumns="1fr auto" gap="small" alignItems="start">
+            {title}
+            {action}
+          </s-grid>
+        ) : (
+          title
+        )}
+        {children}
+      </s-stack>
+    </s-section>
   );
 }
 
@@ -191,17 +243,104 @@ function StepRow({
 }
 
 export default function Index() {
+  const data = useLoaderData<typeof loader>();
+  const adminUi = useAdminUiStrings();
+  const adminUiLanguage = useAdminUiLanguage();
+  const homeUi = useMemo(
+    () => getHomeAdminUiStrings(adminUiLanguage),
+    [adminUiLanguage],
+  );
+  const [searchParams] = useSearchParams();
+  const nav = useCallback(
+    (path: string) => mergeEmbedParamsForAppPath(path, searchParams),
+    [searchParams],
+  );
+  const customersHref = nav("/app/customers");
+  const formsHref = nav("/app/form-config");
+  const settingsHref = nav("/app/settings");
+
+  return (
+    <s-page heading={adminUi.home} inlineSize="base">
+      <s-button slot="primary-action" variant="primary" href={customersHref}>
+        {adminUi.customers}
+      </s-button>
+      <s-button slot="secondary-actions" href={formsHref}>
+        {adminUi.formBuilder}
+      </s-button>
+      <s-button slot="secondary-actions" href={settingsHref}>
+        {adminUi.settings}
+      </s-button>
+      <s-query-container>
+        <s-stack gap="base">
+          <Suspense
+            fallback={
+              <s-section padding="base" accessibilityLabel={adminUi.loading}>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-spinner accessibilityLabel={adminUi.loading} />
+                  <s-text color="subdued">{adminUi.loadingEllipsis}</s-text>
+                </s-stack>
+              </s-section>
+            }
+          >
+            <Await
+              resolve={data.analytics}
+              errorElement={
+                <MetricsSection
+                  analytics={null}
+                  customersHref={customersHref}
+                  ui={adminUi}
+                  homeUi={homeUi}
+                />
+              }
+            >
+              {(resolved) => (
+                <MetricsSection
+                  analytics={resolved}
+                  customersHref={customersHref}
+                  ui={adminUi}
+                  homeUi={homeUi}
+                />
+              )}
+            </Await>
+          </Suspense>
+          <Suspense
+            fallback={
+              <s-section padding="base" accessibilityLabel={adminUi.loading}>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-spinner accessibilityLabel={adminUi.loading} />
+                  <s-text color="subdued">{adminUi.loadingEllipsis}</s-text>
+                </s-stack>
+              </s-section>
+            }
+          >
+            <Await resolve={data.setupDiagnostics}>
+              {(setup) => <IndexReady data={data} setup={setup} />}
+            </Await>
+          </Suspense>
+        </s-stack>
+      </s-query-container>
+    </s-page>
+  );
+}
+
+function IndexReady({
+  data,
+  setup,
+}: {
+  data: ReturnType<typeof useLoaderData<typeof loader>>;
+  setup: HomeSetupDiagnostics;
+}) {
   const {
     themeEditorUrl,
     formReviewed,
     settingsSaved,
     dbUnavailable,
     setupTasksTotal,
-    analytics,
     billingPending,
     dpaAccepted,
-    dpaVersion,
     registrationPagePath,
+  } = data;
+  const {
     registrationPageThemeEditorUrl,
     registrationPageStorefrontUrl,
     registrationPageExists,
@@ -213,7 +352,7 @@ export default function Index() {
     registrationFormBlockOnPage,
     themeSetupCheckAvailable,
     themeSupportsJsonTemplates,
-  } = useLoaderData<typeof loader>();
+  } = setup;
 
   const adminUi = useAdminUiStrings();
   const adminUiLanguage = useAdminUiLanguage();
@@ -224,6 +363,11 @@ export default function Index() {
 
   const revalidator = useRevalidator();
   const [searchParams] = useSearchParams();
+  const legalHref = (() => {
+    const legalParams = new URLSearchParams(searchParams);
+    legalParams.set("section", "legal");
+    return mergeEmbedParamsForAppPath("/app/settings", legalParams);
+  })();
   const appEmbedFetcher = useFetcher<typeof action>();
   const registrationFetcher = useFetcher<typeof action>();
   const setupRefreshFetcher = useFetcher<typeof action>();
@@ -263,7 +407,6 @@ export default function Index() {
     (path: string) => mergeEmbedParamsForAppPath(path, searchParams),
     [searchParams],
   );
-  const customersHref = nav("/app/customers");
   const formsHref = nav("/app/form-config");
   const settingsHref = nav("/app/settings");
 
@@ -593,24 +736,6 @@ export default function Index() {
         </s-banner>
       );
     }
-    if (dpaAccepted === false) {
-      return (
-        <s-banner tone="warning" heading="Merchant data processing agreement">
-          Please review and accept the Merchant Data Processing Agreement (version{" "}
-          {dpaVersion || "current"}) under Settings → Legal. Acceptance is recorded for your shop
-          only and is never applied automatically.{" "}
-          <s-link
-            href={(() => {
-              const legalParams = new URLSearchParams(searchParams);
-              legalParams.set("section", "legal");
-              return mergeEmbedParamsForAppPath("/app/settings", legalParams);
-            })()}
-          >
-            Open Settings → Legal
-          </s-link>
-        </s-banner>
-      );
-    }
     if (effectiveThemeSetupCheckAvailable && !effectiveThemeSupportsJsonTemplates) {
       return (
         <s-banner tone="warning" heading={adminUi.incompatibleTheme}>
@@ -664,80 +789,39 @@ export default function Index() {
   })();
 
   return (
-    <s-page heading={adminUi.home} inlineSize="base">
-      <s-button slot="primary-action" variant="primary" href={customersHref}>
-        {adminUi.customers}
-      </s-button>
-      <s-button slot="secondary-actions" href={formsHref}>
-        {adminUi.formBuilder}
-      </s-button>
-      <s-button slot="secondary-actions" href={settingsHref}>
-        {adminUi.settings}
-      </s-button>
-
+    <s-stack gap="base">
       {banner}
 
-      <Suspense
-        fallback={
-          <s-section padding="base" accessibilityLabel={adminUi.loading}>
-            <s-stack direction="inline" gap="base" alignItems="center">
-              <s-spinner accessibilityLabel={adminUi.loading} />
-              <s-text color="subdued">{adminUi.loadingEllipsis}</s-text>
-            </s-stack>
-          </s-section>
-        }
-      >
-        <Await
-          resolve={analytics}
-          errorElement={
-            <MetricsSection
-              analytics={null}
-              customersHref={customersHref}
-              ui={adminUi}
-              homeUi={homeUi}
-            />
-          }
-        >
-          {(resolved) => (
-            <MetricsSection
-              analytics={resolved}
-              customersHref={customersHref}
-              ui={adminUi}
-              homeUi={homeUi}
-            />
-          )}
-        </Await>
-      </Suspense>
-
-      <s-section
+      <HomeBlock
         heading={adminUi.getStarted}
         subheading={
           setupComplete ? homeUi.getStartedComplete : homeUi.getStartedIncomplete
         }
+        action={
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-badge
+              tone={setupComplete ? "success" : "info"}
+              size="base"
+              color="base"
+            >
+              {formatHomeUiString(homeUi.setupProgress, {
+                done: setupTasksComplete,
+                total: setupTasksTotal,
+              })}
+            </s-badge>
+            <s-button
+              type="button"
+              accessibilityLabel={homeUi.refreshStatusAria}
+              variant="tertiary"
+              tone="neutral"
+              icon="refresh"
+              loading={setupRefreshing}
+              disabled={setupRefreshing}
+              onClick={reloadSetupStatus}
+            />
+          </s-stack>
+        }
       >
-        <s-badge
-          slot="supplemental"
-          tone={setupComplete ? "success" : "info"}
-          size="base"
-          color="base"
-        >
-          {formatHomeUiString(homeUi.setupProgress, {
-            done: setupTasksComplete,
-            total: setupTasksTotal,
-          })}
-        </s-badge>
-        <s-button
-          slot="secondary-actions"
-          type="button"
-          accessibilityLabel={homeUi.refreshStatusAria}
-          variant="tertiary"
-          tone="neutral"
-          icon="refresh"
-          loading={setupRefreshing}
-          disabled={setupRefreshing}
-          onClick={reloadSetupStatus}
-        />
-
         <s-stack gap="base">
           <StepRow
             title={homeUi.step1Title}
@@ -826,72 +910,84 @@ export default function Index() {
             }
           />
         </s-stack>
-      </s-section>
+      </HomeBlock>
 
       {(() => {
         const visibleApps = FEATURED_APPS.filter((app) => !dismissedApps.includes(app.name));
         if (visibleApps.length === 0) return null;
         return (
-          <s-stack gap="small-200">
-            <s-heading>{homeUi.recommendedApps}</s-heading>
+          <HomeBlock heading={homeUi.recommendedApps}>
             <s-grid
               gridTemplateColumns={
                 visibleApps.length === 1
                   ? "1fr"
-                  : "@container (inline-size <= 600px) 1fr, 1fr 1fr"
+                  : "repeat(auto-fit, minmax(240px, 1fr))"
               }
               gap="base"
             >
               {visibleApps.map((app) => (
-                <s-section key={app.href} padding="base">
-                  <s-stack gap="base">
-                    <s-grid
-                      gridTemplateColumns="auto 1fr auto"
-                      gap="small-200"
-                      alignItems="start"
+                <s-box
+                  key={app.href}
+                  border="base"
+                  borderRadius="base"
+                  padding="base"
+                >
+                  <s-grid
+                    gridTemplateColumns="1fr auto"
+                    gap="small-200"
+                    alignItems="start"
+                  >
+                    <s-clickable
+                      href={app.href}
+                      target="_blank"
+                      accessibilityLabel={`${homeUi.viewApp}: ${app.name}`}
                     >
-                      <s-thumbnail
-                        size="small"
-                        src={app.icon}
-                        alt={`${app.name} icon`}
-                      />
-                      <s-stack gap="none">
-                        <s-heading>{app.name}</s-heading>
-                        <s-text color="subdued">{app.price}</s-text>
-                      </s-stack>
-                      <s-button
-                        type="button"
-                        accessibilityLabel={formatHomeUiString(homeUi.dismissApp, {
-                          name: app.name,
-                        })}
-                        variant="tertiary"
-                        tone="neutral"
-                        icon="x"
-                        onClick={() =>
-                          setDismissedApps((prev) => [...prev, app.name])
-                        }
-                      />
-                    </s-grid>
-                    <s-paragraph color="subdued">{app.description}</s-paragraph>
-                    <s-stack direction="inline">
-                      <s-button
-                        href={app.href}
-                        target="_blank"
-                        variant="secondary"
+                      <s-grid
+                        gridTemplateColumns="auto 1fr auto"
+                        gap="base"
+                        alignItems="start"
                       >
-                        {homeUi.viewApp}
-                      </s-button>
-                    </s-stack>
-                  </s-stack>
-                </s-section>
+                        <s-thumbnail
+                          size="small"
+                          src={app.icon}
+                          alt={`${app.name} icon`}
+                        />
+                        <s-box>
+                          <s-heading>{app.name}</s-heading>
+                          <s-paragraph color="subdued">{app.price}</s-paragraph>
+                          <s-paragraph color="subdued">{app.description}</s-paragraph>
+                        </s-box>
+                        <s-icon type="external" color="subdued" />
+                      </s-grid>
+                    </s-clickable>
+                    <s-button
+                      type="button"
+                      accessibilityLabel={formatHomeUiString(homeUi.dismissApp, {
+                        name: app.name,
+                      })}
+                      variant="tertiary"
+                      tone="neutral"
+                      icon="x"
+                      onClick={() =>
+                        setDismissedApps((prev) => [...prev, app.name])
+                      }
+                    />
+                  </s-grid>
+                </s-box>
               ))}
             </s-grid>
-          </s-stack>
+          </HomeBlock>
         );
       })()}
 
-      <s-stack alignItems="center" paddingBlock="base">
-        <s-paragraph color="subdued">
+      <s-stack alignItems="center" paddingBlock="large" gap="small-200">
+        {dpaAccepted === false ? (
+          <s-text color="subdued" fontSize="small">
+            {homeUi.dpaFooter}{" "}
+            <s-link href={legalHref}>Settings → Legal</s-link>
+          </s-text>
+        ) : null}
+        <s-text color="subdued">
           {homeUi.needHelp}{" "}
           <s-link href={SETUP_TUTORIAL_URL} target="_blank">
             {homeUi.watchSetupVideo}
@@ -901,8 +997,8 @@ export default function Index() {
             {homeUi.contactSupport}
           </s-link>
           .
-        </s-paragraph>
+        </s-text>
       </s-stack>
-    </s-page>
+    </s-stack>
   );
 }

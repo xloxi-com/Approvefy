@@ -236,7 +236,7 @@ export async function sendMailViaSmtp(
     return { success: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error("[SMTP] Send failed:", err);
+    console.error("[SMTP] Send failed:", message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]"));
     return { success: false, error: message };
   }
 }

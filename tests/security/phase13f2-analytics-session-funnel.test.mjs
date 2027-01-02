@@ -43,6 +43,14 @@ const prisma = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_U
 const SHOP_A = "analytics-funnel-a.myshopify.com";
 const SHOP_B = "analytics-funnel-b.myshopify.com";
 
+async function resetAnalyticsRateLimits() {
+  await prisma.rateLimitBucket.deleteMany({
+    where: { shop: { in: [SHOP_A, SHOP_B] } },
+  });
+}
+
+await resetAnalyticsRateLimits();
+
 async function ensureForm(shop, formId, name) {
   await prisma.formConfig.upsert({
     where: { id: formId },
@@ -336,29 +344,38 @@ test("12. DB: concurrent duplicate view ingest remains single viewedAt", async (
 });
 
 test("13. DB: retention cleanup deletes expired rows only", async () => {
+  // Own shop, rows seeded directly: ingest schedules a random shop-scoped
+  // background cleanup that could otherwise delete the expired row first.
+  const shop = `analytics-funnel-exp-${randomBytes(4).toString("hex")}.myshopify.com`;
   const formId = `f_analytics_exp_${randomBytes(4).toString("hex")}`;
-  await ensureForm(SHOP_A, formId, "Expired");
-  const key = sessionKey();
-  const ok = await sessionServer.ingestAnalyticsEvent({
-    shop: SHOP_A,
+  await ensureForm(shop, formId, "Expired");
+  const seed = (id, expiresSql) => prisma.$executeRawUnsafe(
+    `INSERT INTO "RegistrationAnalyticsSession"
+       ("id", "shop", "formId", "sessionKeyHash", "viewedAt", "expiresAt", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, NOW(), ${expiresSql}, NOW(), NOW())`,
+    id,
+    shop,
     formId,
-    event: "form_view",
-    sessionKey: key,
-    db: prisma,
-  });
-  assert.equal(ok.ok, true);
-  await prisma.$executeRaw`
-    UPDATE "RegistrationAnalyticsSession"
-    SET "expiresAt" = NOW() - INTERVAL '1 day'
-    WHERE shop = ${SHOP_A} AND "formId" = ${formId}
-  `;
-  const cleaned = await sessionServer.runAnalyticsSessionCleanup({
-    shop: SHOP_A,
-    batchSize: 50,
-    db: prisma,
-  });
-  assert.ok(cleaned.deleted >= 1);
-  await prisma.formConfig.deleteMany({ where: { id: formId } });
+    randomBytes(32).toString("hex"),
+  );
+  const liveId = `ras_live_${randomBytes(8).toString("hex")}`;
+  await seed(`ras_old_${randomBytes(8).toString("hex")}`, "NOW() - INTERVAL '1 day'");
+  await seed(liveId, "NOW() + INTERVAL '1 day'");
+  try {
+    const cleaned = await sessionServer.runAnalyticsSessionCleanup({
+      shop,
+      batchSize: 50,
+      db: prisma,
+    });
+    assert.equal(cleaned.deleted, 1);
+    const left = await prisma.$queryRaw`
+      SELECT id FROM "RegistrationAnalyticsSession" WHERE shop = ${shop} ORDER BY id
+    `;
+    assert.deepEqual(left.map((r) => r.id), [liveId]);
+  } finally {
+    await sessionServer.deleteAnalyticsSessionsForShop(shop, prisma);
+    await prisma.formConfig.deleteMany({ where: { id: formId } });
+  }
 });
 
 test("14. Collection disabled does not write", async () => {
@@ -392,6 +409,7 @@ test("16. CSV still sanitizes formulas and includes tracked metrics", () => {
 });
 
 test("cleanup prisma", async () => {
+  await resetAnalyticsRateLimits();
   await prisma.$disconnect();
   Object.keys(process.env).forEach((k) => {
     if (!(k in PREV_ENV)) delete process.env[k];

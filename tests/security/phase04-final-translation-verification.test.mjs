@@ -75,8 +75,10 @@ test("6. Settings load still does not write formTranslations", () => {
     settings.indexOf("export const loader"),
     settings.indexOf("export const action"),
   );
-  assert.match(loader, /migrateLegacyOptionKeysInPacks/);
+  const languageSection = read("app/lib/settings-section-diagnostics.server.ts");
+  assert.match(languageSection, /migrateLegacyOptionKeysInPacks/);
   assert.doesNotMatch(loader, /formTranslations[\s\S]{0,120}prisma\.appSettings\.upsert/);
+  assert.doesNotMatch(languageSection, /prisma\.appSettings\.(upsert|update)/);
 });
 
 test("7. Feature flags still hide auth / checkout / password sections", () => {

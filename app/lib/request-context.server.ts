@@ -9,6 +9,9 @@ export type WorkersRequestStore = {
   prisma?: PrismaClient;
   waitUntil?: (promise: Promise<unknown>) => void;
   pendingTasks: Promise<unknown>[];
+  sessionStorage?: unknown;
+  inflightMaps?: Map<string, Map<string, Promise<unknown>>>;
+  billingActiveMemo?: Map<string, unknown>;
 };
 
 export const workersRequestAls = new AsyncLocalStorage<WorkersRequestStore>();

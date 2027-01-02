@@ -148,7 +148,44 @@ test("workspace and preview do not send approval/rejection lifecycle", () => {
 test("storefront assets unchanged", () => {
   const js = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.js"));
   const css = fs.readFileSync(path.join(root, "extensions/registration-form/assets/registration-form.css"));
-  assert.equal(js.length, 186704);
-  assert.equal(css.length, 50276);
-  assert.equal(zlib.gzipSync(js).length, 52695);
+  // Final audit optimization: removed prohibited Nominatim client autocomplete + deduplicated storefront helpers while preserving 252-ISO countries, Liquid-first hydration, Eircode/address rules & a11y (181,683 B raw; 54,607 B default gzip; 54,462 B gzip-9).
+  // +419 B: Liquid-first forms mount the Log in / Sign up tabs around the server-rendered form (180,190 B; 54,748 B gzip).
+  // Guest submit state lifecycle, auth tabs and upload accessibility.
+  // +428 B: field labels linked to their controls (label for / input id) for screen readers.
+  // Register-page visibility reconcile keeps a form visible until a replacement is on screen.
+  // Classic password hydration waits for customerAuth and keeps the configured field.
+  // Phone country list uses padded items instead of the native select popup.
+  // Classic registration no longer collects a discarded password; leftover Liquid fields are stripped.
+  // Classic activation success copy and pending login restriction.
+  // Classic password rollout guard and stale-policy reconcile, offset by packing the country table (184128 B; 56475 B gzip).
+  // Translation first-paint label/option alias lookups (185842 B; 56953 B default gzip).
+  // Local country flag assets replace flagcdn URLs (185989 B; 57030 B default gzip).
+  // Status card renderer moved to a lazy module; unused English fallbacks removed (183646 B; 56382 B default gzip).
+  // Refresh restores the registration form for authenticated unregistered customers (183678 B; 56385 B default gzip).
+  // Pending flag still paints the status card when customerAuth.experienceState is missing (183749 B; 56399 B default gzip).
+  // JS-only country/phone selects resolve local flag assets from the registration-form.js URL (183956 B; 56454 B default gzip).
+  // Processing customers keep the processing card; return-to-store no longer falls back to continue shopping (184251 B; 56498 B default gzip).
+  // Dead header helper removed and chevron SVG path reused (183514 B; 56351 B default gzip).
+  // Account state machine replaces the verifying first-paint card and in-page My account tabs (186825 B; 57043 B default gzip).
+  // Field HTML builders moved to a lazy module; guest init no longer waits on status (176308 B; 54212 B default gzip).
+  // Registration reuses the boot config payload when the section Form ID matches (176916 B; 54404 B default gzip).
+  // Bottom account links reuse the in-page auth intent and reduce raw JS (175863 B; 54417 B default gzip).
+  assert.equal(js.length, 175863);
+  // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
+  // Native register hide now requires a visible page-level form or a non-hidden section block.
+  // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
+  // Phone country list padding.
+  // Mobile auth full-width selector matches suffixed login email ids (49705 B).
+  // Status card CSS compacted to stay under the 51,000 B ceiling (50404 B).
+  // Verifying status cards keep the reference left-aligned layout instead of the old loading flex center (50613 B).
+  // Premium status card layout stays under the 51,000 B CSS ceiling (50988 B).
+  // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
+  // Consecutive identical CSS bodies merged without changing cascade order (48799 B).
+  // Status-card details use a responsive two-line layout and clearer status hierarchy.
+  // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
+  // Bottom account links replace segmented tabs without changing status-card styles.
+  // Review step and account link refinement keeps storefront CSS under the 51,000 B ceiling (50952 B).
+  // Refined white footer and vertical status timeline (50212 B).
+  assert.equal(css.length, 50212);
+  assert.equal(zlib.gzipSync(js).length, 54417);
 });

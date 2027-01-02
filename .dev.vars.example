@@ -14,6 +14,18 @@ SUPABASE_URL=
 SUPABASE_SECRET_KEY=
 SUPABASE_UPLOAD_BUCKET=b2b-uploads
 APPROVEFY_DISABLE_OUTBOUND_EMAIL=1
+APPROVEFY_RESEND_ENABLED=0
+RESEND_FROM_EMAIL=notifications@approvefy.xloxi.com
+RESEND_FROM_NAME=Approvefy
+# Do not copy a production RESEND_API_KEY into Local Preview or Hosted Preview.
 APPROVEFY_PREVIEW_ALLOWED_SHOP=test-kqnmlfaz.myshopify.com
 APPROVEFY_DURABLE_RATE_LIMIT=1
 # APPROVEFY_RATE_LIMIT_PEPPER=
+# Legacy Classic password workflow stays off unless flag, dedicated preview-only key,
+# Classic accounts, and unauthenticated_write_customers are all present.
+# When enabled, it applies to every eligible Classic store.
+# Use a Hosted Preview key that is distinct from Local Preview and production.
+# APPROVEFY_LEGACY_PASSWORD_WORKFLOW=1
+# APPROVEFY_REGISTRATION_PASSWORD_KEY=
+# Optional storefront autocomplete uses the public Géoplateforme BAN API. No key.
+# APPROVEFY_ADDRESS_AUTOCOMPLETE_MOCK=0

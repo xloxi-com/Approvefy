@@ -86,6 +86,12 @@ describe("Development safety guard (fail-closed)", () => {
       env: { ...MOCK_LOCAL_ENV, SHOPIFY_APP_URL: "https://approvefy.vercel.app/app" },
     });
     assert.equal(prodUrlRes.ok, false);
+
+    const workerProdUrlRes = guard.evaluateDevSafety({
+      mode: "localhost",
+      env: { ...MOCK_LOCAL_ENV, SHOPIFY_APP_URL: "https://approvefy-production.nirojannirojan68.workers.dev/app" },
+    });
+    assert.equal(workerProdUrlRes.ok, false);
   });
 
   test("blocks shopify-dev when --config is omitted (defaults to production shopify.app.toml) or names a prod TOML", () => {
@@ -234,6 +240,25 @@ describe("Development safety guard (fail-closed)", () => {
     } finally {
       fs.rmSync(tmpBackup, { force: true });
     }
+  });
+
+  test("db:migrate passes only Prisma options through after the production guard", () => {
+    const { toPrismaMigrateArgs } = require("../../scripts/safe-db-migrate.cjs");
+    const sha = "a".repeat(64);
+    assert.deepEqual(
+      toPrismaMigrateArgs([
+        "--confirm-production-migration",
+        "--backup-file=D:\\backups\\prod db\\approvefy-public.dump.afyenc",
+        `--backup-checksum=${sha}`,
+        "--schema",
+        "prisma/schema.prisma",
+      ]),
+      ["--schema", "prisma/schema.prisma"],
+    );
+    assert.deepEqual(
+      toPrismaMigrateArgs(["--backup-file", "D:\\backups\\x.dump.afyenc", "--backup-checksum", sha, "--confirm-production-migration"]),
+      [],
+    );
   });
 
   test("rejects denylisted prod hosts, wildcard allowlists, split DATABASE_URL/DIRECT_URL, and SSH-tunnel db-reset", () => {

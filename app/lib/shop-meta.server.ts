@@ -9,6 +9,7 @@
 
 import { getShopDisplayName, parseShopFromGraphqlResponse } from "./liquid-placeholders";
 import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { dedupeRequestInflight } from "./request-inflight.server";
 
 export type ShopNameAndEmail = {
     shopName: string;
@@ -18,8 +19,6 @@ export type ShopNameAndEmail = {
 interface AdminGraphQL {
     graphql: (query: string) => Promise<Response>;
 }
-
-const inflight = new Map<string, Promise<ShopNameAndEmail>>();
 
 /**
  * Resolve {storeName, contactEmail} for a shop. Caches per-shop; falls back to a derived
@@ -38,8 +37,6 @@ export async function getShopNameAndEmail(
     if (cached) {
         return { shopName: cached.shopName, shopEmail: cached.shopEmail };
     }
-    const existing = inflight.get(key);
-    if (existing) return existing;
 
     const fallback: ShopNameAndEmail = {
         shopName: getShopDisplayName(shop, "Store"),
@@ -50,7 +47,7 @@ export async function getShopNameAndEmail(
         return fallback;
     }
 
-    const promise = (async () => {
+    return dedupeRequestInflight("shop-meta", key, async () => {
         try {
             const res = await admin.graphql(
                 `#graphql
@@ -69,10 +66,6 @@ export async function getShopNameAndEmail(
                 e instanceof Error ? e.message : String(e)
             );
             return fallback;
-        } finally {
-            inflight.delete(key);
         }
-    })();
-    inflight.set(key, promise);
-    return promise;
+    });
 }

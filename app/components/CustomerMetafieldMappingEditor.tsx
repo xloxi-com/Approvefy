@@ -17,6 +17,7 @@ import {
   readPolarisFieldValue as readSelectValue,
   readPolarisFieldValue as readInputValue,
 } from "../lib/polaris-field-events";
+import { FieldSettingsInfo } from "./FieldSettingsAccordion";
 
 type DefinitionRow = {
   id: string;
@@ -46,6 +47,9 @@ type Props = {
   b2bCompaniesAccessible?: boolean;
   /** Prefer company destinations on company forms (still optional). */
   formType?: string;
+  syncHeading?: string;
+  syncHelp?: string;
+  infoLabel?: string;
 };
 
 const OWNER_LABELS: Record<MetafieldMappingOwner, string> = {
@@ -62,6 +66,9 @@ export function CustomerMetafieldMappingEditor({
   fieldKey = "",
   b2bCompaniesAccessible = false,
   formType = "wholesale",
+  syncHeading = "Optional metafield synchronization",
+  syncHelp = "Optional. Values sync after approval only when a Shopify metafield is selected. Choosing Approvefy only disables metafield sync and does not change native Shopify field mapping.",
+  infoLabel = "Metafield synchronization help",
 }: Props) {
   const eligible = canMapFieldType(fieldType);
   const mapping = useMemo(() => sanitizeCustomerMetafieldMapping(value), [value]);
@@ -211,6 +218,15 @@ export function CustomerMetafieldMappingEditor({
 
   return (
     <s-stack gap="small-300">
+      <s-stack direction="inline" gap="small-200" alignItems="center">
+        <s-text type="strong">{syncHeading}</s-text>
+        <FieldSettingsInfo
+          id={`metafield-sync-help-${fieldKey || fieldType}`}
+          label={infoLabel}
+        >
+          <s-paragraph>{syncHelp}</s-paragraph>
+        </FieldSettingsInfo>
+      </s-stack>
       <s-select
         label="Shopify sync destination"
         value={destinationMode}
@@ -239,11 +255,9 @@ export function CustomerMetafieldMappingEditor({
 
       {enabled && (
         <>
-          <s-paragraph color="subdued">
-            Values sync to the selected Shopify {OWNER_LABELS[owner].toLowerCase()} after approval.
-            Empty answers are never written. Default overwrite policy keeps existing metafield
-            values. Merchant-owned definition types are never changed automatically.
-          </s-paragraph>
+          <s-text color="subdued">
+            Syncs after approval. Empty answers are never written.
+          </s-text>
 
           <s-stack direction="inline" gap="small-200" alignItems="end">
             <s-text-field

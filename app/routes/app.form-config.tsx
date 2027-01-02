@@ -6,13 +6,17 @@ import {
     getFormConfigUiStrings,
 } from "../lib/form-config-ui-i18n";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation } from "react-router";
+import { Await, useLoaderData, useNavigate, useSubmit, useRevalidator, useActionData, useNavigation, useFetcher, useSearchParams } from "react-router";
+import { mergeEmbedParamsForAppHref } from "../lib/shopify-embed-navigation";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { resolveMerchantPlanForAdmin, type MerchantPlanId } from "../lib/merchant-plan.server";
 import { planAllowsMultipleForms } from "../lib/plan-limits";
-import { enforceFormPlanLimitsForShop } from "../lib/enforce-plan-limits.server";
+import {
+    enforceFormPlanLimitsForShop,
+    invalidateFormConfigCaches,
+} from "../lib/enforce-plan-limits.server";
 import { ensureRegistrationStorefrontPage } from "../lib/registration-page.server";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
 import { DEFAULT_COMPANY_B2B_FORM_NAME, readShowProgressBarForForm } from "../lib/default-form-config";
@@ -34,12 +38,11 @@ import { getFormConfigIoUiStrings } from "../lib/form-config-io-ui-i18n";
 import {
     evaluateTemplatePlanAccess,
     getTemplateCatalogSummaries,
-    getTemplatePreviewPayload,
-    listRegistrationFormTemplates,
 } from "../lib/registration-form-templates";
 import { getTemplateGalleryUiStrings } from "../lib/registration-form-template-ui-i18n";
 import { RegistrationFormTemplateGallery } from "../components/RegistrationFormTemplateGallery";
 import { ImportFormModal } from "../components/ImportFormModal";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import type { ImportPreviewSummary } from "../lib/form-config-portable";
 
 type OverlayModalElement = HTMLElement & {
@@ -127,11 +130,6 @@ export type FormConfigLoaderData = {
     forms: Promise<FormConfigItem[]>;
     /** Built-in template catalog summaries (no merchant data). */
     templateCatalog: ReturnType<typeof getTemplateCatalogSummaries>;
-    /** Side-effect-free preview payloads keyed by template id. */
-    templatePreviews: Record<
-        string,
-        NonNullable<ReturnType<typeof getTemplatePreviewPayload>>
-    >;
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfigLoaderData> => {
@@ -149,11 +147,6 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
         : await enforceFormPlanLimitsForShop(shop, merchantPlan);
 
     const templateCatalog = getTemplateCatalogSummaries();
-    const templatePreviews: FormConfigLoaderData["templatePreviews"] = {};
-    for (const t of listRegistrationFormTemplates()) {
-        const preview = getTemplatePreviewPayload(t.id);
-        if (preview) templatePreviews[t.id] = preview;
-    }
 
     return {
         themeEditorUrl,
@@ -162,7 +155,6 @@ export const loader = async ({ request }: LoaderFunctionArgs): Promise<FormConfi
         formCount,
         forms: fetchFormsForShop(shop, allowedFormId),
         templateCatalog,
-        templatePreviews,
     };
 };
 
@@ -238,6 +230,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 });
                 if (persist.ok && !persist.unchanged) updatedCount += 1;
             }
+            invalidateFormConfigCaches(shop, rows.map((row) => row.id));
 
             const snapshotPublish = await publishStorefrontFormSnapshotSafe(admin, shop, {});
             if (!snapshotPublish.ok) {
@@ -282,6 +275,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (result.count === 0) {
                 return { success: false, error: "Form not found" };
             }
+            invalidateFormConfigCaches(shop, formIds);
             try {
                 const { deleteAnalyticsSessionsForForm } = await import(
                     "../lib/registration-analytics-session.server"
@@ -487,6 +481,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return { success: false };
 };
 
+function formBuilderPath(formId: string, searchParams: URLSearchParams): string {
+    return mergeEmbedParamsForAppHref(
+        `/app/form-builder?formId=${encodeURIComponent(formId)}`,
+        searchParams,
+    );
+}
+
 function FormUpgradeBanner({
     requiredPlan,
     message,
@@ -566,6 +567,11 @@ function FormConfigDataView({
     ui,
     ioUi,
 }: FormConfigDataViewProps) {
+    const [searchParams] = useSearchParams();
+    const formBuilderHref = useCallback(
+        (formId: string) => formBuilderPath(formId, searchParams),
+        [searchParams],
+    );
     const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
     const selectableIds = useMemo(
         () => forms.filter((f) => !f.lockedByPlan).map((f) => f.id),
@@ -777,12 +783,10 @@ function FormConfigDataView({
                                                     <s-text>{form.name}</s-text>
                                                 ) : (
                                                     <s-link
-                                                        href={`/app/form-builder?formId=${encodeURIComponent(form.id)}`}
+                                                        href={formBuilderHref(form.id)}
                                                         onClick={(e) => {
                                                             e.preventDefault();
-                                                            navigate(
-                                                                `/app/form-builder?formId=${encodeURIComponent(form.id)}`,
-                                                            );
+                                                            navigate(formBuilderHref(form.id));
                                                         }}
                                                     >
                                                         {form.name}
@@ -842,11 +846,7 @@ function FormConfigDataView({
                                                             : ui.editFormAria
                                                     }
                                                     disabled={form.lockedByPlan}
-                                                    onClick={() =>
-                                                        navigate(
-                                                            `/app/form-builder?formId=${encodeURIComponent(form.id)}`,
-                                                        )
-                                                    }
+                                                    onClick={() => navigate(formBuilderHref(form.id))}
                                                 />
                                                 <s-button
                                                     variant="tertiary"
@@ -892,8 +892,22 @@ export default function FormConfig() {
     const fcUi = getFormConfigUiStrings(adminUiLanguage);
     const templateUi = getTemplateGalleryUiStrings(adminUiLanguage);
     const ioUi = getFormConfigIoUiStrings(adminUiLanguage);
-    const { forms, themeEditorUrl, merchantPlan, formCount, templateCatalog, templatePreviews } =
+    const { forms, themeEditorUrl, merchantPlan, formCount, templateCatalog } =
         useLoaderData<FormConfigLoaderData>();
+    const previewFetcher = useFetcher<{ ok?: boolean; id?: string; fields?: Array<{
+        key: string;
+        type: string;
+        label: string;
+        required: boolean;
+        step: number;
+        hasValidation: boolean;
+        hasConditional: boolean;
+        options?: string[];
+        placeholder?: string;
+        helpText?: string;
+        width?: "30" | "50" | "100";
+    }> }>();
+    const [templatePreviews, setTemplatePreviews] = useState<Record<string, { fields: NonNullable<typeof previewFetcher.data>["fields"] }>>({});
     const actionData = useActionData<{
         success?: boolean;
         clonedFormId?: string;
@@ -916,6 +930,9 @@ export default function FormConfig() {
         code?: string;
     }>();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const searchParamsRef = useRef(searchParams);
+    searchParamsRef.current = searchParams;
     const submit = useSubmit();
     const navigation = useNavigation();
     const revalidator = useRevalidator();
@@ -924,6 +941,20 @@ export default function FormConfig() {
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>("blank");
     const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(null);
+    useEffect(() => {
+        if (!previewTemplateId || previewTemplateId === "blank") return;
+        if (templatePreviews[previewTemplateId]) return;
+        previewFetcher.load(`/app/api/form-template-preview?id=${encodeURIComponent(previewTemplateId)}`);
+        // Fetch the selected template preview only when the merchant opens it.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [previewTemplateId]);
+    useEffect(() => {
+        const payload = previewFetcher.data;
+        if (!payload?.ok || !payload.id || !payload.fields) return;
+        setTemplatePreviews((current) =>
+            current[payload.id!] ? current : { ...current, [payload.id!]: { fields: payload.fields } },
+        );
+    }, [previewFetcher.data]);
     const [formSelectionResetKey, setFormSelectionResetKey] = useState(0);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -964,14 +995,6 @@ export default function FormConfig() {
         if (deleteModalOpen) el.showOverlay?.();
         else el.hideOverlay?.();
     }, [deleteModalOpen]);
-
-    const handleBack = useCallback(() => {
-        if (window.history.length > 1) {
-            navigate(-1);
-        } else {
-            navigate("/app/customers");
-        }
-    }, [navigate]);
 
     const handleCopyFormId = useCallback(
         (formId: string) => {
@@ -1046,7 +1069,7 @@ export default function FormConfig() {
             setSelectedTemplateId("blank");
             setPreviewTemplateId(null);
             shopify.toast.show(templateUi.formCreatedToast);
-            navigate(`/app/form-builder?formId=${encodeURIComponent(actionData.createdFormId)}`);
+            navigate(formBuilderPath(actionData.createdFormId, searchParamsRef.current));
         } else if (actionData?.success && actionData?.importedFormId) {
             importInFlightRef.current = false;
             lastImportIdempotencyKeyRef.current = null;
@@ -1057,7 +1080,7 @@ export default function FormConfig() {
             setImportFileSizeBytes(null);
             setImportErrors([]);
             shopify.toast.show(ioUi.importSuccessToast);
-            navigate(`/app/form-builder?formId=${encodeURIComponent(actionData.importedFormId)}`);
+            navigate(formBuilderPath(actionData.importedFormId, searchParamsRef.current));
         } else if (actionData?.success && actionData?.exported && actionData.exportJson) {
             try {
                 const blob = new Blob([actionData.exportJson], { type: "application/json" });
@@ -1257,9 +1280,7 @@ export default function FormConfig() {
 
     return (
         <s-page heading={fcUi.pageTitle} inlineSize="base">
-            <s-button slot="breadcrumb-actions" onClick={handleBack}>
-                {adminUi.back}
-            </s-button>
+            <PageBreadcrumbLink to="/app">{adminUi.home}</PageBreadcrumbLink>
             <s-button
                 slot="secondary-actions"
                 variant="secondary"
@@ -1411,7 +1432,7 @@ export default function FormConfig() {
                     previews={Object.fromEntries(
                         Object.entries(templatePreviews).map(([id, payload]) => [
                             id,
-                            { fields: payload.fields },
+                            { fields: payload.fields || [] },
                         ]),
                     )}
                     merchantPlan={merchantPlan}

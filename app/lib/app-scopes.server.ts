@@ -11,14 +11,19 @@
  * - App proxy (config/register): write_app_proxy
  * - Products (legacy metafield owner helpers): write_products
  *
- * OPTIONAL (not in APP_OAUTH_SCOPES — staging TOML / explicit env only):
+ * OPTIONAL (not in APP_OAUTH_SCOPES — requested on demand, see optional-feature-scopes.ts):
  * - Checkout Validation Function lifecycle: read_validations, write_validations
- *   Declared in shopify.app.staging-dev.toml. Production shopify.app.toml omits them until
- *   an owner-authorized scope expansion + merchant re-auth. Admin UI reports missing_permission
+ *   Production shopify.app.toml declares write_validations in optional_scopes. Preview
+ *   configs keep both as required scopes. Admin UI reports missing_permission
  *   when Checkout Protection is enabled without these scopes.
  * - Native customer-account menu Register link (menuUpdate): read_online_store_navigation,
- *   write_online_store_navigation. Never auto-added; Admin shows manual menu setup + required
- *   permissions until an owner-authorized scope expansion.
+ *   write_online_store_navigation. Never auto-added; write_online_store_navigation is in
+ *   optional_scopes and the merchant grants it from Store settings.
+ * - Classic password activation (customerActivateByUrl): unauthenticated_write_customers
+ *   plus Storefront access-token create/list. Requested in production Shopify/Worker
+ *   scopes after owner-authorized expansion. Collection stays off for any shop that has
+ *   not granted this permission, even if the workflow flag and dedicated key are present.
+ *   Every Classic shop that granted it is eligible.
  */
 export const APP_OAUTH_SCOPES = [
   "read_customers",
@@ -43,11 +48,20 @@ export const OPTIONAL_CHECKOUT_VALIDATION_SCOPES = [
 
 /**
  * Optional scopes for Admin menus / menuUpdate (native shopify-account Register link).
- * Keep out of APP_OAUTH_SCOPES until owner-authorized — UI reports missing permissions.
+ * Keep out of APP_OAUTH_SCOPES — merchants grant them on demand.
  */
 export const OPTIONAL_ONLINE_STORE_NAVIGATION_SCOPES = [
   "read_online_store_navigation",
   "write_online_store_navigation",
+] as const;
+
+/**
+ * Optional Storefront scope for Classic password activation.
+ * Requested through production Shopify toml and Worker SCOPES after owner-authorized
+ * expansion. Keep out of APP_OAUTH_SCOPES so merchants without the grant stay functional.
+ */
+export const OPTIONAL_CLASSIC_PASSWORD_ACTIVATION_SCOPES = [
+  "unauthenticated_write_customers",
 ] as const;
 
 export const WRITE_THEMES_SCOPE = "write_themes";
@@ -70,7 +84,7 @@ export function envRequestsCheckoutValidationScopes(scopesCsv?: string | null): 
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  return OPTIONAL_CHECKOUT_VALIDATION_SCOPES.every((s) => granted.has(s));
+  return granted.has("write_validations");
 }
 
 export function sessionHasWriteThemesScope(scope: string | null | undefined): boolean {

@@ -22,6 +22,15 @@ export type PricingUiStrings = {
   compareIntro: string;
   featureColumn: string;
   currentBadge: string;
+  selectedBadge: string;
+  startTrialCta: string;
+  subscribeCta: string;
+  monthlyAfterTrial: string;
+  trialEndsOn: string;
+  currentPeriodEndsOn: string;
+  pendingBanner: string;
+  pendingBannerBody: string;
+  trialUnavailableNote: string;
 };
 
 const EN: PricingUiStrings = {
@@ -48,6 +57,16 @@ const EN: PricingUiStrings = {
   compareIntro: "What's included in each plan.",
   featureColumn: "Feature",
   currentBadge: "Current",
+  selectedBadge: "Selected",
+  startTrialCta: "Start 7-day free trial",
+  subscribeCta: "Subscribe",
+  monthlyAfterTrial: "Then {price} per month",
+  trialEndsOn: "Trial ends on {date}",
+  currentPeriodEndsOn: "Current period ends on {date}",
+  pendingBanner: "Subscription approval pending",
+  pendingBannerBody:
+    "Shopify is waiting for subscription approval. Features stay locked until the subscription is approved.",
+  trialUnavailableNote: "Billed monthly after approval. A free trial is offered only when Shopify eligibility allows it.",
 };
 
 type Lang = "fr" | "de" | "es" | "it" | "nl" | "pl" | "pt";
@@ -78,6 +97,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Ce qui est inclus dans chaque forfait.",
     featureColumn: "Fonctionnalité",
     currentBadge: "Actuel",
+    selectedBadge: "Sélectionné",
+    startTrialCta: "Commencer l’essai gratuit de 7 jours",
+    subscribeCta: "S’abonner",
+    monthlyAfterTrial: "Puis {price} par mois",
+    trialEndsOn: "L’essai se termine le {date}",
+    currentPeriodEndsOn: "La période en cours se termine le {date}",
+    pendingBanner: "Approbation d’abonnement en attente",
+    pendingBannerBody:
+      "Shopify attend l’approbation de l’abonnement. Les fonctions restent verrouillées jusqu’à l’approbation.",
+    trialUnavailableNote:
+      "Facturé mensuellement après approbation. L’essai gratuit n’est proposé que si Shopify le permet.",
   },
   de: {
     ...EN,
@@ -104,6 +134,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Das ist in jedem Plan enthalten.",
     featureColumn: "Funktion",
     currentBadge: "Aktuell",
+    selectedBadge: "Ausgewählt",
+    startTrialCta: "7-tägige kostenlose Testphase starten",
+    subscribeCta: "Abonnieren",
+    monthlyAfterTrial: "Danach {price} pro Monat",
+    trialEndsOn: "Testphase endet am {date}",
+    currentPeriodEndsOn: "Aktueller Zeitraum endet am {date}",
+    pendingBanner: "Abonnementgenehmigung ausstehend",
+    pendingBannerBody:
+      "Shopify wartet auf die Genehmigung des Abonnements. Funktionen bleiben bis zur Genehmigung gesperrt.",
+    trialUnavailableNote:
+      "Nach der Genehmigung monatliche Abrechnung. Eine kostenlose Testphase gibt es nur, wenn Shopify sie zulässt.",
   },
   es: {
     ...EN,
@@ -130,6 +171,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Qué incluye cada plan.",
     featureColumn: "Función",
     currentBadge: "Actual",
+    selectedBadge: "Seleccionado",
+    startTrialCta: "Empezar prueba gratis de 7 días",
+    subscribeCta: "Suscribirse",
+    monthlyAfterTrial: "Luego {price} al mes",
+    trialEndsOn: "La prueba termina el {date}",
+    currentPeriodEndsOn: "El periodo actual termina el {date}",
+    pendingBanner: "Aprobación de suscripción pendiente",
+    pendingBannerBody:
+      "Shopify está esperando la aprobación de la suscripción. Las funciones permanecen bloqueadas hasta la aprobación.",
+    trialUnavailableNote:
+      "Se factura mensualmente tras la aprobación. La prueba gratis solo se ofrece cuando Shopify lo permite.",
   },
   it: {
     ...EN,
@@ -156,6 +208,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Cosa è incluso in ogni piano.",
     featureColumn: "Funzionalità",
     currentBadge: "Attuale",
+    selectedBadge: "Selezionato",
+    startTrialCta: "Inizia la prova gratuita di 7 giorni",
+    subscribeCta: "Abbonati",
+    monthlyAfterTrial: "Poi {price} al mese",
+    trialEndsOn: "La prova termina il {date}",
+    currentPeriodEndsOn: "Il periodo corrente termina il {date}",
+    pendingBanner: "Approvazione abbonamento in sospeso",
+    pendingBannerBody:
+      "Shopify è in attesa dell’approvazione dell’abbonamento. Le funzioni restano bloccate fino all’approvazione.",
+    trialUnavailableNote:
+      "Fatturazione mensile dopo l’approvazione. La prova gratuita è offerta solo se Shopify lo consente.",
   },
   nl: {
     ...EN,
@@ -182,6 +245,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Wat in elk abonnement zit.",
     featureColumn: "Functie",
     currentBadge: "Huidig",
+    selectedBadge: "Geselecteerd",
+    startTrialCta: "Start 7 dagen gratis proberen",
+    subscribeCta: "Abonneren",
+    monthlyAfterTrial: "Daarna {price} per maand",
+    trialEndsOn: "Proefperiode eindigt op {date}",
+    currentPeriodEndsOn: "Huidige periode eindigt op {date}",
+    pendingBanner: "Goedkeuring van abonnement in behandeling",
+    pendingBannerBody:
+      "Shopify wacht op goedkeuring van het abonnement. Functies blijven vergrendeld tot goedkeuring.",
+    trialUnavailableNote:
+      "Na goedkeuring maandelijks gefactureerd. Een gratis proefperiode geldt alleen als Shopify dat toestaat.",
   },
   pl: {
     ...EN,
@@ -208,6 +282,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "Co zawiera każdy plan.",
     featureColumn: "Funkcja",
     currentBadge: "Bieżący",
+    selectedBadge: "Wybrany",
+    startTrialCta: "Rozpocznij 7-dniowy bezpłatny okres próbny",
+    subscribeCta: "Subskrybuj",
+    monthlyAfterTrial: "Potem {price} miesięcznie",
+    trialEndsOn: "Okres próbny kończy się {date}",
+    currentPeriodEndsOn: "Bieżący okres kończy się {date}",
+    pendingBanner: "Oczekiwanie na zatwierdzenie subskrypcji",
+    pendingBannerBody:
+      "Shopify oczekuje na zatwierdzenie subskrypcji. Funkcje pozostają zablokowane do czasu zatwierdzenia.",
+    trialUnavailableNote:
+      "Po zatwierdzeniu rozliczenie miesięczne. Bezpłatny okres próbny jest dostępny tylko wtedy, gdy Shopify na to pozwala.",
   },
   pt: {
     ...EN,
@@ -234,6 +319,17 @@ const BY_LANG: Record<Lang, PricingUiStrings> = {
     compareIntro: "O que está incluído em cada plano.",
     featureColumn: "Funcionalidade",
     currentBadge: "Atual",
+    selectedBadge: "Selecionado",
+    startTrialCta: "Começar teste grátis de 7 dias",
+    subscribeCta: "Subscrever",
+    monthlyAfterTrial: "Depois {price} por mês",
+    trialEndsOn: "O teste termina em {date}",
+    currentPeriodEndsOn: "O período atual termina em {date}",
+    pendingBanner: "Aprovação da subscrição pendente",
+    pendingBannerBody:
+      "A Shopify está a aguardar a aprovação da subscrição. As funcionalidades permanecem bloqueadas até à aprovação.",
+    trialUnavailableNote:
+      "Faturado mensalmente após aprovação. O teste grátis só é oferecido quando a Shopify o permite.",
   },
 };
 

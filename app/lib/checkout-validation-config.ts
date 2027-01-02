@@ -92,6 +92,82 @@ export interface CheckoutValidationRemoteSnapshot {
   activationStatus: CheckoutValidationActivationStatus;
   lastVerifiedAt: string | null;
   lastError: string | null;
+  /**
+   * Set when Shopify could not be read (revoked permission or failed lookup)
+   * and the last confirmed rule was on. Never counts as active.
+   */
+  unverifiedRemoteRule?: boolean;
+}
+
+export type ShopifyFunctionDistribution = "public" | "custom";
+
+export type NativeValidationCompatibility =
+  | "supported"
+  | "requires_shopify_plus"
+  | "unknown";
+
+/**
+ * Whether the merchant's Shopify plan can run native checkout validation.
+ * Public App Store apps work on any plan; custom apps need Shopify Plus.
+ * https://shopify.dev/docs/apps/build/functions
+ * Approvefy subscription tiers play no part here.
+ */
+export function evaluateNativeValidationCompatibility(input: {
+  distribution: ShopifyFunctionDistribution;
+  shopifyPlus: boolean;
+  planDisplayName: string | null;
+}): NativeValidationCompatibility {
+  if (!input.planDisplayName && !input.shopifyPlus) return "unknown";
+  if (input.distribution === "public" || input.shopifyPlus) {
+    return "supported";
+  }
+  return "requires_shopify_plus";
+}
+
+export type MerchantProtectionStatus =
+  | "active"
+  | "pending"
+  | "inactive"
+  | "permission"
+  | "unsupported"
+  | "error";
+
+/** Merchant-facing status. Active requires a live, confirmed Shopify rule. */
+export function resolveCheckoutProtectionView(input: {
+  desiredMode: CheckoutProtectionMode;
+  selectedMode: CheckoutProtectionMode;
+  remote: Pick<
+    CheckoutValidationRemoteSnapshot,
+    "activationStatus" | "remoteEnabled" | "unverifiedRemoteRule"
+  >;
+  hasRequiredScopes: boolean;
+  /** False when `remote` is a stored snapshot rather than a live Shopify read. */
+  verifiedLive: boolean;
+}): { status: MerchantProtectionStatus; showPermissionRequest: boolean } {
+  const { activationStatus, remoteEnabled } = input.remote;
+  const ruleMayBeOn = remoteEnabled === true || input.remote.unverifiedRemoteRule === true;
+  const showPermissionRequest =
+    input.verifiedLive &&
+    !input.hasRequiredScopes &&
+    (input.selectedMode !== "off" || input.desiredMode !== "off" || ruleMayBeOn);
+
+  let status: MerchantProtectionStatus;
+  if (input.desiredMode === "off" && !ruleMayBeOn) {
+    status = "inactive";
+  } else if (!input.verifiedLive) {
+    status = "error";
+  } else if (activationStatus === "active_verified" && remoteEnabled === true) {
+    status = "active";
+  } else if (activationStatus === "pending_activation") {
+    status = "pending";
+  } else if (activationStatus === "missing_permission") {
+    status = "permission";
+  } else if (activationStatus === "unsupported_merchant_config") {
+    status = "unsupported";
+  } else {
+    status = "error";
+  }
+  return { status, showPermissionRequest };
 }
 
 export const DEFAULT_CHECKOUT_MESSAGES = Object.freeze({
@@ -522,7 +598,7 @@ export function describeCheckoutProtectionStatusForAdmin(input: {
         status: "missing_permission",
         badgeLabel: "Permission needed",
         badgeTone: "warning",
-        summary: "Re-authorize Approvefy to enable checkout protection.",
+        summary: "Grant Approvefy permission to manage checkout protection.",
         canRetrySync: false,
         canDisable: input.remoteEnabled,
       };

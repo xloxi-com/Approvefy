@@ -63,6 +63,7 @@ type Props = {
   defaultLanguage: string;
   deeplConfigured: boolean;
   planLanguageLocked?: boolean;
+  classicCustomerAccounts?: boolean;
 };
 
 const FIELD_SUFFIX: Record<EmailTranslatableField, string> = {
@@ -106,6 +107,7 @@ export function EmailCustomizerWorkspace({
   defaultLanguage,
   deeplConfigured,
   planLanguageLocked = false,
+  classicCustomerAccounts = false,
 }: Props) {
   const adminUi = useAdminUiStrings();
   const adminUiLanguage = useAdminUiLanguage();
@@ -118,6 +120,7 @@ export function EmailCustomizerWorkspace({
     error?: string;
     conflict?: boolean;
     updatedAt?: string | null;
+    emailSectionRevision?: string | null;
     testSent?: boolean;
     renderOnly?: boolean;
     message?: string;
@@ -165,8 +168,9 @@ export function EmailCustomizerWorkspace({
       resolveEffectiveEmailContent(kind, draft, {
         locale: editLang,
         defaultLanguage: defaultLanguage || "en",
+        classicActivation: classicCustomerAccounts && kind === "approval",
       }),
-    [draft, defaultLanguage, editLang, kind],
+    [classicCustomerAccounts, draft, defaultLanguage, editLang, kind],
   );
 
   useEffect(() => {
@@ -176,7 +180,8 @@ export function EmailCustomizerWorkspace({
   useEffect(() => {
     if (fetcher.data?.ok && fetcher.formData?.get("intent") === "save") {
       setBaseline(JSON.stringify(draft));
-      if (fetcher.data.updatedAt) setRevision(fetcher.data.updatedAt);
+      if (fetcher.data.emailSectionRevision) setRevision(fetcher.data.emailSectionRevision);
+      else if (fetcher.data.updatedAt) setRevision(fetcher.data.updatedAt);
     }
   }, [draft, fetcher.data, fetcher.formData]);
 
@@ -351,7 +356,10 @@ export function EmailCustomizerWorkspace({
     const fd = new FormData();
     fd.set("intent", "save");
     fd.set("casDraft", JSON.stringify(draft));
-    if (revision) fd.set("expectedUpdatedAt", revision);
+    if (revision) {
+      fd.set("expectedUpdatedAt", revision);
+      fd.set("expectedEmailRevision", revision);
+    }
     fetcher.submit(fd, { method: "POST" });
   }, [draft, fetcher, revision]);
 
@@ -375,6 +383,7 @@ export function EmailCustomizerWorkspace({
 
   const contentEditor = (
     <s-stack gap="base">
+      <s-paragraph color="subdued">{copy.contentIntro}</s-paragraph>
       <s-select
         label={ecUi.emailLanguage}
         value={editLang}
@@ -617,7 +626,7 @@ export function EmailCustomizerWorkspace({
   );
 
   const editor = (
-    <s-stack gap="base">
+    <s-stack gap="small">
       <s-stack direction="inline" gap="small">
         <s-button
           type="button"
@@ -659,9 +668,9 @@ export function EmailCustomizerWorkspace({
   );
 
   const preview = (
-    <s-section padding="base" accessibilityLabel={copy.preview}>
-      <s-stack gap="base">
-        <s-stack direction="inline" gap="base" justifyContent="space-between" alignItems="center">
+    <s-section padding="none" accessibilityLabel={copy.preview}>
+      <s-stack gap="small">
+        <s-stack direction="inline" gap="small" justifyContent="space-between" alignItems="center">
           <s-stack direction="inline" gap="small-200" alignItems="center" accessibilityLabel={copy.preview}>
             <s-button
               type="button"
@@ -693,7 +702,7 @@ export function EmailCustomizerWorkspace({
             }}
           />
         </s-stack>
-        <s-box background="subdued" padding="base" borderRadius="base">
+        <s-box background="subdued" padding="small" borderRadius="base">
           <EmailLivePreview
             kind={kind}
             casDraft={draft}
@@ -703,6 +712,8 @@ export function EmailCustomizerWorkspace({
             storeDomain={storeDomain}
             locale={editLang}
             defaultLanguage={defaultLanguage}
+            includeActivation={classicCustomerAccounts && kind === "approval"}
+            classicActivation={classicCustomerAccounts && kind === "approval"}
           />
         </s-box>
       </s-stack>
@@ -717,9 +728,32 @@ export function EmailCustomizerWorkspace({
       <AppSaveBar id={SAVE_BAR_ID} isSaving={isSaving} onSave={handleSave} onDiscard={handleDiscard} />
       {planLocked ? <s-banner tone="warning">{ecUi.upgradeSmtpRequired}</s-banner> : null}
       <s-query-container>
-        <s-grid gridTemplateColumns="@container (inline-size > 800px) 1fr 1fr, 1fr" gap="base" alignItems="start">
+        {/* Polaris has no sticky prop. Keep the live preview in view on wide layouts. */}
+        <style dangerouslySetInnerHTML={{ __html: `
+          .email-customizer-preview-sticky {
+            min-width: 0;
+            max-width: 100%;
+          }
+          @container (inline-size > 800px) {
+            .email-customizer-preview-sticky {
+              position: sticky;
+              top: 1rem;
+              z-index: 1;
+              align-self: start;
+            }
+          }
+          @media (min-width: 900px) {
+            .email-customizer-preview-sticky {
+              position: sticky;
+              top: 1rem;
+              z-index: 1;
+              align-self: start;
+            }
+          }
+        ` }} />
+        <s-grid gridTemplateColumns="@container (inline-size > 800px) 1fr 1fr, 1fr" gap="small" alignItems="start">
           {editor}
-          {preview}
+          <div className="email-customizer-preview-sticky">{preview}</div>
         </s-grid>
       </s-query-container>
 

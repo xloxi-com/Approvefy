@@ -108,22 +108,6 @@ export function buildPreviewFrameStyle(
     minWidth: 0,
     transform: safeScale < 0.999 ? `scale(${safeScale})` : undefined,
     transformOrigin: "top center",
-    // Reserve layout space after CSS scale so following content does not overlap.
-    marginBottom: safeScale < 0.999 ? undefined : undefined,
-  };
-}
-
-/**
- * Outer shell that measures available width and clips overflow while the inner
- * canvas keeps the authoritative device width.
- */
-export function buildPreviewShellStyle(): CSSProperties {
-  return {
-    width: "100%",
-    maxWidth: "100%",
-    minWidth: 0,
-    overflowX: "auto",
-    overflowY: "visible",
   };
 }
 
@@ -137,16 +121,19 @@ export function buildPreviewShellStyle(): CSSProperties {
  */
 export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
 /* Phase 13E: mirror storefront @media (max-width: 749px) */
-[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-title,
-[data-fb-preview-mode="mobile"] #custom-registration-container h2.approvefy-form-title,
-[data-fb-preview-mode="mobile"] #custom-registration-container h2 {
-  text-align: var(--approvefy-title-text-align-mobile, left) !important;
+[data-fb-preview-mode="mobile"] #custom-registration-container :is(h2, .approvefy-form-title, .approvefy-form-description, .form-description, .approvefy-login-panel__desc, .approvefy-status-panel__body) {
+  text-align: left !important;
 }
-[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-description,
-[data-fb-preview-mode="mobile"] #custom-registration-container .form-description {
-  text-align: var(--approvefy-desc-text-align-mobile, left) !important;
+[data-fb-preview-mode="mobile"] #custom-registration-container {
+  width: 100%;
+  max-width: 100% !important;
+  margin-inline: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
-
 /* Phase 13E: mirror storefront @media (max-width: 640px) field stacking */
 [data-fb-preview-mode="mobile"] #custom-registration-form .form-fields-grid {
   column-gap: var(--approvefy-field-stack-gap, 16px);
@@ -156,7 +143,7 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   grid-column: span 12;
 }
 [data-fb-preview-mode="mobile"] #custom-registration-form .company-tax-information-block {
-  padding: 14px;
+  padding: 0;
 }
 [data-fb-preview-mode="mobile"] #custom-registration-form .custom-form-field :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea),
 [data-fb-preview-mode="mobile"] #custom-registration-form .custom-select-trigger,
@@ -168,7 +155,7 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   min-height: calc(var(--approvefy-choice-control-size, 16px) + 8px);
   padding: 2px 0;
 }
-[data-fb-preview-mode="mobile"] #custom-registration-form :is(.custom-file-upload-zone, .custom-file-dropzone) {
+[data-fb-preview-mode="mobile"] #custom-registration-form .custom-file-upload-zone {
   min-height: 112px;
   padding: 22px 14px;
 }

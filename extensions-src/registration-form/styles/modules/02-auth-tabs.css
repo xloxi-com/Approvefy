@@ -1,0 +1,82 @@
+[data-approvefy-registration-root] .approvefy-auth-tabs {
+display: flex;
+width: 100%;
+margin: 20px 0 0;
+padding: 8px 0 0;
+background: transparent;
+border-top: 1px solid var(--approvefy-input-border, #e2e8f0);
+}
+[data-approvefy-registration-root] .approvefy-auth-tab {
+min-width: 0;
+width: 100%;
+margin: 0;
+padding: 8px 0 0;
+border: 0;
+border-radius: 4px;
+background: transparent !important;
+color: var(--approvefy-secondary-text, #64748b);
+font-family: inherit;
+font-size: 13px;
+font-weight: 400;
+line-height: 1.5;
+min-height: 44px;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+gap: 0;
+cursor: pointer;
+text-align: center;
+white-space: normal;
+overflow-wrap: anywhere;
+-webkit-tap-highlight-color: transparent;
+}
+[data-approvefy-registration-root] .approvefy-auth-tab strong {
+font-weight: 600;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+min-height: 44px;
+gap: 4px;
+text-align: center;
+color: var(--approvefy-heading-color, #2b3791);
+}
+[data-approvefy-registration-root] .approvefy-auth-tab strong::after { content: " →"; }
+[data-approvefy-registration-root] .approvefy-auth-tab:hover strong { text-decoration: underline; }
+[data-approvefy-registration-root] .approvefy-auth-tab:focus-visible { outline: 2px solid var(--approvefy-accent-color, #0f172a); outline-offset: 2px; }
+[data-approvefy-registration-root] .approvefy-auth-tab--active { display: none; }
+[data-approvefy-registration-root] .approvefy-login-panel {
+display: flex;
+flex-direction: column;
+gap: 14px;
+padding: 4px 0 8px 0;
+}
+[data-approvefy-registration-root] .approvefy-login-panel[hidden],
+[data-approvefy-registration-root] [id^="approvefy-panel-login"][hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] #approvefy-panel-register[hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden],
+html:not([data-afy-reg]) [data-approvefy-registration-root] [data-approvefy-scoped-id="approvefy-panel-register"][hidden] {
+display: none !important;
+}
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-login"] {
+display: none !important;
+}
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"],
+html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden] {
+display: block !important;
+}
+html[data-afy-reg] [data-approvefy-tab="login"] { display: flex; }
+html[data-afy-reg] [data-approvefy-tab="register"] { display: none; }
+[data-approvefy-registration-root] .approvefy-login-panel__title {
+margin: 0;
+text-align: left !important;
+}
+[data-approvefy-registration-root] .approvefy-login-panel__desc {
+margin: 0;
+}
+[data-approvefy-registration-root] .approvefy-login-panel__cta {
+text-decoration: none;
+box-sizing: border-box;
+-webkit-tap-highlight-color: transparent;
+}
+[data-approvefy-registration-root] .approvefy-login-panel__cta[aria-busy="true"] { opacity: 0.8; cursor: progress; }

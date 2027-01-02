@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../lib/load-ts.mjs";
+import { readFormFieldsLiquid } from "../lib/read-form-fields.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -76,9 +77,7 @@ test("JS submit/message lookup works with block-suffixed ids", () => {
 });
 
 test("phone Liquid reserves flag geometry without lazy-loading the selected flag", () => {
-  const fields = read(
-    "extensions/registration-form/snippets/approvefy-storefront-form-fields.liquid",
-  );
+  const fields = readFormFieldsLiquid(root);
   assert.match(fields, /data-approvefy-phone-flag/);
   assert.match(fields, /loading="eager"/);
   assert.doesNotMatch(
@@ -124,6 +123,21 @@ test("multiple block IDs still uniquify field and honeypot ids", () => {
   assert.match(form, /field_id_prefix/);
 });
 
+test("guest Liquid first paint shows Login and hides the registration form", () => {
+  const liquid = read(
+    "extensions/registration-form/snippets/approvefy-storefront-form.liquid",
+  );
+  assert.match(liquid, /data-approvefy-guest-auth/);
+  assert.match(liquid, /id="approvefy-panel-login\{\{ id_sfx \}\}"/);
+  assert.match(liquid, /id="approvefy-panel-register\{\{ id_sfx \}\}"[^>]*hidden/);
+  assert.match(liquid, /data-approvefy-tab="login"/);
+  assert.match(liquid, /Welcome back/);
+  assert.match(liquid, /approvefy-otp-login-form/);
+  const loginIdx = liquid.indexOf('id="approvefy-panel-login');
+  const formIdx = liquid.indexOf("data-approvefy-liquid-form");
+  assert.ok(loginIdx >= 0 && formIdx > loginIdx, "Login panel must paint before the registration form");
+});
+
 test("Liquid TAE remains under 100 KB", () => {
   const dir = path.join(root, "extensions/registration-form");
   const files = walkLiquid(dir);
@@ -142,11 +156,12 @@ test("storefront asset budgets stay near baseline", () => {
   const css = fs.statSync(
     path.join(root, "extensions/registration-form/assets/registration-form.css"),
   ).size;
-  assert.equal(upload, 5377);
+  assert.equal(upload, 5843);
   // First-paint markers + professional default spacing tokens; keep growth bounded.
   // Status UI redesign adds refresh + unified panel; keep growth bounded.
   // Appearance parity: card-layout sync + theme CSS refresh helpers.
-  assert.ok(main <= 187000, `main JS ${main}`);
+  // Registration state controller plus JS-failure fallback and identity-safe revalidation.
+  assert.ok(main <= 194481, `main JS ${main}`);
   // Appearance accent/focus/border-width token wiring; keep growth bounded.
   assert.ok(css <= 51000, `css ${css}`);
   assert.ok(css >= 44157, `css unexpectedly shrunk below pre-fix baseline: ${css}`);

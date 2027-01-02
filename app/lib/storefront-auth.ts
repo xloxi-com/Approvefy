@@ -6,7 +6,8 @@
  *
  * Security Invariants:
  * 1. NEVER collects, transmits, stores, or verifies Shopify OTP codes.
- * 2. NEVER requests customer passwords for New Customer Accounts, Disabled, or Unknown configs.
+ * 2. Collects a Classic registration password only when the gated Legacy password
+ *    workflow is enabled. New Customer Accounts stay passwordless.
  * 3. NEVER trusts arbitrary client-submitted return_to URLs — strictly allows validated relative
  *    storefront paths and blocks external hosts, protocol-relative URLs, encoded bypasses,
  *    executable schemes, and login redirect loops.
@@ -216,14 +217,27 @@ export function buildOfficialShopifyLoginUrl(input: {
 }
 
 /**
- * Policy: NEVER collect customer passwords on storefront registration unless the merchant is
- * explicitly verified to be on Classic Customer Accounts (`"classic"`).
- * When `"new"`, `"disabled"`, or `"unknown"`, password collection is strictly disabled.
+ * Classic accounts stay detectable for Shopify activation, independently of
+ * whether the registration form collects a password.
+ */
+export function isClassicCustomerAccounts(
+  accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
+): boolean {
+  return accountVersion === "classic";
+}
+
+/**
+ * Collect a registration password only for Classic stores when the gated
+ * Legacy password workflow is enabled. Server collection also requires the
+ * shop to have granted unauthenticated_write_customers. New Customer Accounts
+ * stay passwordless.
  */
 export function shouldCollectRegistrationPassword(
   accountVersion: ExtendedCustomerAccountsVersion | null | undefined,
 ): boolean {
-  return accountVersion === "classic";
+  const flag = String(process.env.APPROVEFY_LEGACY_PASSWORD_WORKFLOW || "").trim() === "1";
+  const key = String(process.env.APPROVEFY_REGISTRATION_PASSWORD_KEY || "").trim();
+  return flag && key.length >= 32 && isClassicCustomerAccounts(accountVersion);
 }
 
 /**

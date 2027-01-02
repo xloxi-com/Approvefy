@@ -5,6 +5,10 @@
  */
 
 import { getShopDisplayName } from "../liquid-placeholders";
+import {
+  clearRequestInflight,
+  dedupeRequestInflight,
+} from "../request-inflight.server";
 import type { StoreBrandSnapshot } from "./types";
 import { safeHex } from "./sanitize";
 
@@ -19,7 +23,6 @@ type CacheEntry = {
 
 const TTL_MS = 5 * 60 * 1000;
 const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<StoreBrandSnapshot>>();
 
 /** Stable Admin 2026-10 — no shop.brand. */
 const SHOP_META_QUERY = `#graphql
@@ -166,13 +169,10 @@ export async function fetchStoreBrandSnapshot(
   const hit = cache.get(key);
   if (hit && hit.expiresAt > now) return hit.value;
 
-  const pending = inflight.get(key);
-  if (pending) return pending;
-
   const fallback = emptySnapshot(shop);
   if (!admin) return fallback;
 
-  const promise = (async () => {
+  return dedupeRequestInflight("email-branding", key, async () => {
     try {
       const res = await admin.graphql(SHOP_META_QUERY);
       const json = (await res.json()) as unknown;
@@ -186,18 +186,13 @@ export async function fetchStoreBrandSnapshot(
         e instanceof Error ? e.message : String(e),
       );
       return fallback;
-    } finally {
-      inflight.delete(key);
     }
-  })();
-
-  inflight.set(key, promise);
-  return promise;
+  });
 }
 
 export function invalidateStoreBrandCache(shop: string): void {
   const key = shopKey(shop);
   if (!key) return;
   cache.delete(key);
-  inflight.delete(key);
+  clearRequestInflight("email-branding", key);
 }

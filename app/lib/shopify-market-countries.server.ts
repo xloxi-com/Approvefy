@@ -37,6 +37,7 @@ export async function fetchActiveMarketCountryCodes(
         const codes = new Set<string>();
         let marketsCursor: string | null = null;
         let hasMoreMarkets = true;
+        const seenCursors = new Set<string>();
 
         while (hasMoreMarkets) {
             const res = await admin.graphql(
@@ -94,6 +95,12 @@ export async function fetchActiveMarketCountryCodes(
 
             hasMoreMarkets = markets.pageInfo?.hasNextPage === true;
             marketsCursor = markets.pageInfo?.endCursor ?? null;
+            // A malformed/non-advancing page must not keep the storefront config
+            // request in an endless GraphQL loop. Do not cache partial coverage.
+            if (hasMoreMarkets) {
+                if (!marketsCursor || seenCursors.has(marketsCursor)) return null;
+                seenCursors.add(marketsCursor);
+            }
         }
 
         const result = [...codes].sort();

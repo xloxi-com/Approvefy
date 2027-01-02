@@ -1,0 +1,19 @@
+{% doc %}
+  @param {string} selector
+{% enddoc %}{% liquid
+assign s = selector | default: '' | strip
+assign ok = true
+if s == blank or s == '*' or s == 'html' or s == 'body'
+assign ok = false
+endif
+if s contains '{' or s contains '}' or s contains '<' or s contains '@'
+assign ok = false
+endif
+assign l = s | downcase
+if l contains 'url(' or l contains 'expression(' or l contains 'javascript:'
+assign ok = false
+endif
+if ok == false
+assign s = ''
+endif
+%} {{- s -}}

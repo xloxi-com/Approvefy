@@ -123,11 +123,29 @@ function looksLikeProviderWarning(text: string): boolean {
  * Translate a map of key → source text. Rejects warnings/empty results.
  * Never persists — caller reviews then saves.
  */
+export type TranslateTextsResult = {
+  texts: Record<string, string>;
+  failedKeys: string[];
+  error: string | null;
+};
+
 export async function translateTextsWithOfficialProvider(
   texts: Record<string, string>,
   targetLang: string,
   sourceLang = "en",
 ): Promise<Record<string, string>> {
+  const result = await translateTextsWithOfficialProviderDetailed(texts, targetLang, sourceLang, {
+    allowPartial: false,
+  });
+  return result.texts;
+}
+
+export async function translateTextsWithOfficialProviderDetailed(
+  texts: Record<string, string>,
+  targetLang: string,
+  sourceLang = "en",
+  opts?: { allowPartial?: boolean },
+): Promise<TranslateTextsResult> {
   const status = getTranslationProviderStatus();
   if (!status.configured) {
     throw new TranslationProviderError("not_configured", status.message);
@@ -149,9 +167,12 @@ export async function translateTextsWithOfficialProvider(
   }
 
   const entries = Object.entries(texts).filter(([, v]) => typeof v === "string" && v.trim());
-  if (entries.length === 0) return {};
+  if (entries.length === 0) return { texts: {}, failedKeys: [], error: null };
 
   const result: Record<string, string> = {};
+  const failedKeys: string[] = [];
+  let partialError: string | null = null;
+  const allowPartial = opts?.allowPartial === true;
   const endpoint = deeplTranslateUrl();
 
   for (let i = 0; i < entries.length; i += BATCH_SIZE) {
@@ -253,10 +274,21 @@ export async function translateTextsWithOfficialProvider(
       }
     }
 
-    if (lastError) throw lastError;
+    if (lastError) {
+      if (!allowPartial) throw lastError;
+      partialError = lastError.message;
+      for (const [key] of chunk) failedKeys.push(key);
+    }
   }
 
-  return result;
+  if (!allowPartial && failedKeys.length > 0) {
+    throw new TranslationProviderError(
+      "provider_error",
+      partialError || "Translation request failed.",
+    );
+  }
+
+  return { texts: result, failedKeys, error: partialError };
 }
 
 export type DeepLUsage = {

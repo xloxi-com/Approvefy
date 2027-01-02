@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -204,6 +205,28 @@ async function waitForDurableWindowRoom(db, windowSeconds, minRemainingMs) {
   }
 }
 
+/**
+ * Durable checks sample `Math.random()` to schedule an un-awaited, shop-scoped cleanup of expired
+ * buckets (~2% of calls). Pin the sample so that background delete cannot race explicit cleanup
+ * assertions: 0 forces the cleanup in, 0.999 keeps it out.
+ */
+async function withOpportunisticCleanupSample(sample, fn) {
+  const realRandom = Math.random;
+  Math.random = () => sample;
+  try {
+    return await fn();
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+async function countExpiredBuckets(db, shop) {
+  const rows = await db.$queryRaw`
+    SELECT count(*)::int AS n FROM "RateLimitBucket" WHERE shop = ${shop} AND "expiresAt" < NOW()
+  `;
+  return Number(rows[0].n);
+}
+
 test(
   "isolated staging PG: atomic concurrent increments, threshold, cleanup, tenant isolation",
   { skip: !stagingReady },
@@ -300,7 +323,9 @@ test(
       `;
       assert.ok(Number(updatedToLimit) >= 1, `expected seeded bucket update, got ${updatedToLimit}`);
 
-      const shopCheck = await durable.checkRegisterShopRateLimit({ shop: shopA, db });
+      const shopCheck = await withOpportunisticCleanupSample(0.999, () =>
+        durable.checkRegisterShopRateLimit({ shop: shopA, db }),
+      );
       assert.equal(shopCheck.allowed, false);
       assert.equal(shopCheck.reason, "limited");
       assert.ok(shopCheck.retryAfterSeconds >= 1);
@@ -311,17 +336,25 @@ test(
         WHERE shop = ${shopA}
       `;
       assert.ok(Number(expired) >= 1, `expected expired rows for cleanup, got ${expired}`);
+      assert.equal(await countExpiredBuckets(db, shopA), Number(expired));
       const cleaned = await durable.runRateLimitBucketCleanup({ shop: shopA, batchSize: 500, db });
-      assert.ok(cleaned.deleted >= 1, `expected cleanup deletes, got ${cleaned.deleted}`);
+      assert.equal(
+        cleaned.deleted,
+        Number(expired),
+        `expected cleanup to delete all ${expired} expired rows, got ${cleaned.deleted}`,
+      );
+      assert.equal(await countExpiredBuckets(db, shopA), 0);
 
       await durable.deleteRateLimitBucketsForShop(shopA, db);
       await durable.deleteRateLimitBucketsForShop(shopB, db);
 
-      const em = await durable.checkRegisterEmailRateLimit({
-        shop: emailShop,
-        email: "Unique.Buyer+tag@Synthetic.TEST",
-        db,
-      });
+      const em = await withOpportunisticCleanupSample(0.999, () =>
+        durable.checkRegisterEmailRateLimit({
+          shop: emailShop,
+          email: "Unique.Buyer+tag@Synthetic.TEST",
+          db,
+        }),
+      );
       assert.equal(em.allowed, true);
       const rows = await db.$queryRaw`SELECT "keyHash" FROM "RateLimitBucket" WHERE shop = ${emailShop}`;
       for (const row of rows) {
@@ -334,6 +367,191 @@ test(
       await durable.deleteRateLimitBucketsForShop(shopB, db).catch(() => {});
       await durable.deleteRateLimitBucketsForShop(emailShop, db).catch(() => {});
       await db.$disconnect();
+    }
+  },
+);
+
+test(
+  "isolated staging PG: sampled opportunistic cleanup deletes only the checked shop's expired buckets in the background",
+  { skip: !stagingReady },
+  async () => {
+    process.env.APPROVEFY_DURABLE_RATE_LIMIT = "1";
+    process.env.APPROVEFY_RATE_LIMIT_PEPPER = "local-test-rate-limit-pepper-0123456789abcdef";
+    process.env.APPROVEFY_DEV_ENV = "local";
+    process.env.NODE_ENV = "development";
+
+    const db = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const runId = `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const shop = `rl-bg-${runId}.myshopify.com`.toLowerCase();
+    const otherShop = `rl-bg-other-${runId}.myshopify.com`.toLowerCase();
+    try {
+      const pepper = durable.resolveRateLimitPepper(process.env);
+      for (const s of [shop, otherShop]) {
+        const keyHash = durable.hmacRateLimitKey({ pepper: pepper.pepper, shop: s, scope: "register_shop", material: "old" });
+        const r = await durable.incrementDurableRateLimits(
+          [{ scope: "register_shop", keyHash, limit: 60, windowSeconds: 60 }],
+          { shop: s, db },
+        );
+        assert.equal(r.ok, true);
+      }
+      await db.$executeRaw`
+        UPDATE "RateLimitBucket" SET "expiresAt" = NOW() - interval '1 minute'
+        WHERE shop IN (${shop}, ${otherShop})
+      `;
+      assert.equal(await countExpiredBuckets(db, shop), 1);
+
+      // Sampled in: the check returns before its cleanup settles, so the delete races later queries.
+      const check = await withOpportunisticCleanupSample(0, () =>
+        durable.checkRegisterShopRateLimit({ shop, db }),
+      );
+      assert.equal(check.allowed, true);
+      const deadline = Date.now() + 10_000;
+      while ((await countExpiredBuckets(db, shop)) > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(await countExpiredBuckets(db, shop), 0, "background cleanup must remove expired buckets");
+      assert.equal(await countExpiredBuckets(db, otherShop), 1, "cleanup must stay shop-scoped");
+
+      // A later explicit cleanup therefore finds nothing — the race the main test now pins out.
+      const cleaned = await durable.runRateLimitBucketCleanup({ shop, batchSize: 500, db });
+      assert.equal(cleaned.deleted, 0);
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await durable.deleteRateLimitBucketsForShop(otherShop, db).catch(() => {});
+      await db.$disconnect();
+    }
+  },
+);
+
+/** TCP proxy adding one-way latency per chunk, emulating a slower runner or a remote database. */
+function startLatencyProxy(targetUrl, delayMs) {
+  const target = new URL(targetUrl);
+  const server = net.createServer((client) => {
+    const upstream = net.connect(Number(target.port || 5432), target.hostname);
+    const pipe = (from, to) =>
+      from.on("data", (buf) => setTimeout(() => to.writable && to.write(buf), delayMs));
+    pipe(client, upstream);
+    pipe(upstream, client);
+    const end = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    for (const socket of [client, upstream]) {
+      socket.on("error", end);
+      socket.on("close", end);
+    }
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      const proxied = new URL(targetUrl);
+      proxied.hostname = "127.0.0.1";
+      proxied.port = String(server.address().port);
+      resolve({ url: proxied.toString(), close: () => server.close() });
+    }),
+  );
+}
+
+test(
+  "isolated staging PG: hot-key bursts stay exact when every database round trip is slow",
+  { skip: !stagingReady },
+  async () => {
+    // Holding the row lock across client round trips made the last waiters hit the lock
+    // timeout and fail closed on slow links; the increment must not depend on client latency.
+    const proxy = await startLatencyProxy(staging.STAGING_DB_URL, 10);
+    const db = new PrismaClient({ datasources: { db: { url: proxy.url } } });
+    const shop = `rl-lat-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.myshopify.com`;
+    try {
+      await waitForDurableWindowRoom(db, 60, 15_000);
+      for (let burst = 0; burst < 3; burst++) {
+        const keyHash = `v1:latency-burst-${burst}`;
+        const settled = await Promise.all(
+          Array.from({ length: 12 }, () =>
+            durable.incrementDurableRateLimits(
+              [{ scope: "register_shop", keyHash, limit: 5, windowSeconds: 60 }],
+              { shop, db },
+            ),
+          ),
+        );
+        assert.deepEqual(
+          settled.map((r) => r.ok),
+          Array(12).fill(true),
+          `burst ${burst}: every increment must be counted, not failed closed`,
+        );
+        assert.deepEqual(
+          settled.map((r) => r.results[0].count).sort((a, b) => a - b),
+          Array.from({ length: 12 }, (_, i) => i + 1),
+        );
+      }
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await db.$disconnect();
+      proxy.close();
+    }
+  },
+);
+
+test(
+  "isolated staging PG: a held bucket lock fails closed within the bound and rolls back every dimension",
+  { skip: !stagingReady },
+  async () => {
+    const db = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const holder = new PrismaClient({ datasources: { db: { url: staging.STAGING_DB_URL } } });
+    const shop = `rl-lock-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.myshopify.com`;
+    const shopDim = { scope: "check_phone_shop", keyHash: "v1:lock-shop", limit: 60, windowSeconds: 60 };
+    const phoneDim = { scope: "check_phone_hash", keyHash: "v1:lock-phone", limit: 10, windowSeconds: 60 };
+    const countFor = async (scope) => {
+      const rows = await db.$queryRaw`
+        SELECT COALESCE(SUM("count"), 0)::int AS n FROM "RateLimitBucket" WHERE shop = ${shop} AND scope = ${scope}
+      `;
+      return Number(rows[0].n);
+    };
+    try {
+      await waitForDurableWindowRoom(db, 60, 15_000);
+      assert.deepEqual(
+        await durable.incrementDurableRateLimits([shopDim, shopDim], { shop, db }),
+        { ok: false, error: "invalid_scope" },
+      );
+      const seeded = await durable.incrementDurableRateLimits([shopDim], { shop, db });
+      assert.equal(seeded.ok, true);
+      assert.equal(seeded.results[0].count, 1);
+
+      let locked;
+      let release;
+      const lockTaken = new Promise((resolve) => (locked = resolve));
+      const released = new Promise((resolve) => (release = resolve));
+      const holding = holder.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT 1 FROM "RateLimitBucket" WHERE shop = ${shop} AND scope = 'check_phone_shop' FOR UPDATE`;
+          locked();
+          await released;
+        },
+        { timeout: 15_000, maxWait: 5_000 },
+      );
+      await lockTaken;
+      const started = Date.now();
+      // check_phone_hash sorts first, so it is inserted before the statement blocks on the held row.
+      const blocked = await durable.incrementDurableRateLimits([shopDim, phoneDim], { shop, db, timeoutMs: 200 });
+      const elapsed = Date.now() - started;
+      release();
+      await holding;
+      assert.deepEqual(blocked, { ok: false, error: "db" });
+      assert.ok(elapsed < 1_000, `lock wait must stay bounded, took ${elapsed} ms`);
+      assert.equal(await countFor("check_phone_hash"), 0, "failed statement must not keep partial dimensions");
+      assert.equal(await countFor("check_phone_shop"), 1);
+
+      const after = await durable.incrementDurableRateLimits([shopDim, phoneDim], { shop, db });
+      assert.equal(after.ok, true);
+      assert.deepEqual(
+        after.results.map((r) => [r.scope, r.count]),
+        [
+          ["check_phone_hash", 1],
+          ["check_phone_shop", 2],
+        ],
+      );
+    } finally {
+      await durable.deleteRateLimitBucketsForShop(shop, db).catch(() => {});
+      await db.$disconnect();
+      await holder.$disconnect();
     }
   },
 );

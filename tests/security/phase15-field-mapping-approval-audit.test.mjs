@@ -77,22 +77,27 @@ test("snapshot omits password when collectRegistrationPassword is false (NCA)", 
   const types = built.snapshot.fields.map((f) => f.type);
   assert.ok(!types.includes("password"), "password must be omitted for NCA");
   assert.ok(types.includes("email"));
+  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, false);
 });
 
-test("snapshot keeps password enabled for Classic when collectRegistrationPassword true", () => {
-  const built = buildPublicStorefrontFormSnapshot(
-    baseSnapshotInput({ collectRegistrationPassword: true }),
-  );
+test("snapshot keeps a visible Classic password when collectRegistrationPassword is true", () => {
+  const input = baseSnapshotInput({ collectRegistrationPassword: true, accountVersion: "classic" });
+  const hidden = buildPublicStorefrontFormSnapshot(input);
+  assert.ok(!("error" in hidden), hidden.error);
+  assert.equal(hidden.snapshot.fields.some((f) => f.type === "password"), false);
+  input.fields = input.fields.map((f) => (f.type === "password" ? { ...f, enabled: true } : f));
+  const built = buildPublicStorefrontFormSnapshot(input);
   assert.ok(!("error" in built), built.error);
   const pw = built.snapshot.fields.find((f) => f.type === "password");
   assert.ok(pw);
-  assert.equal(pw.enabled, true);
+  assert.equal(built.snapshot.customerAuth?.collectRegistrationPassword, true);
+  assert.equal(built.snapshot.customerAuth?.accountVersion, "classic");
 });
 
 test("snapshot publisher wires account-version password policy", () => {
   const src = read("app/lib/storefront-form-snapshot.server.ts");
-  assert.match(src, /readPersistedCustomerAccountsVersion/);
-  assert.match(src, /shouldCollectRegistrationPassword/);
+  assert.match(src, /resolveStorefrontCustomerAccountsVersion/);
+  assert.match(src, /resolveRegistrationPasswordEligibility/);
   assert.match(src, /collectRegistrationPassword/);
 });
 
@@ -113,18 +118,19 @@ test("api.register never persists passwords and keeps companyId/taxId on all for
   );
 });
 
-test("storefront JS gates password on customerAuth.collectRegistrationPassword", () => {
+test("storefront JS collects a Classic password only when customerAuth enables it", () => {
   const src = read("extensions-src/registration-form/registration-form.js");
   assert.match(src, /shouldCollectPasswordFromConfig/);
-  assert.match(src, /collectRegistrationPassword/);
+  assert.match(src, /accountVersion \|\| ''\)\.toLowerCase\(\) !== 'classic'/);
+  assert.match(src, /stripRegistrationPasswordFields/);
 });
 
 test("Form Builder hides Add-field password when NCA and shows native destinations", () => {
   const src = read("app/routes/app.form-builder.tsx");
   assert.match(src, /getNativeShopifyDestinationDescription/);
   assert.match(src, /collectRegistrationPassword/);
-  assert.match(src, /requestedType === "password" && !collectRegistrationPassword/);
-  assert.match(src, /New Customer Accounts/);
+  assert.match(src, /requestedType === "password"/);
+  assert.match(src, /New Customer Accounts stay passwordless/);
 });
 
 test("customer metafield mapping excludes password and file_upload", async () => {

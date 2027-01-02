@@ -13,6 +13,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
 const settingsRoute = read("app/routes/app.settings.tsx");
 const legalUi = read("app/components/SettingsLegalSection.tsx");
+const legalI18n = read("app/lib/settings-legal-ui-i18n.ts");
 const privacyRoute = read("app/routes/app.privacy.tsx");
 const privacySettings = await loadTsModule("app/lib/privacy-settings.ts");
 const policyLinks = await loadTsModule("app/lib/privacy-policy-links.ts");
@@ -49,7 +50,8 @@ describe("Privacy UI — defaults and save contract preserved (server)", () => {
 describe("Privacy UI — DPA and DSAR protections unchanged", () => {
   test("DPA requires explicit confirm and never auto-accepts", () => {
     assert.match(legalUi, /acceptDpa|confirmDpa/);
-    assert.match(legalUi, /I am authorized for/);
+    assert.match(legalUi, /confirmDpaLabel|confirmDpa/);
+    assert.match(legalI18n, /I am authorized for/);
     assert.match(settingsRoute, /recordMerchantDpaAcceptance/);
     assert.doesNotMatch(legalUi, /auto-accept|autoAccept|acceptOnLoad/i);
     assert.match(privacyRoute, /acceptDpa/);
@@ -58,7 +60,8 @@ describe("Privacy UI — DPA and DSAR protections unchanged", () => {
   test("DSAR download remains authenticated package path", () => {
     assert.match(legalUi, /downloadDsar/);
     assert.match(settingsRoute, /downloadDsarPackageForMerchant/);
-    assert.match(legalUi, /Download secure package/);
+    assert.match(legalUi, /downloadPackageLabel|downloadDsar/);
+    assert.match(legalI18n, /Download secure package/);
     assert.match(legalUi, /s-empty-state/);
   });
 });
@@ -115,7 +118,12 @@ describe("Privacy UI — Settings Legal layout", () => {
   test("Settings hosts Legal section component", () => {
     assert.match(settingsRoute, /SettingsLegalSection/);
     assert.match(settingsRoute, /activeMainSectionId === "legal"/);
-    assert.match(legalUi, /Merchant Data Processing Agreement/);
-    assert.match(legalUi, /Customer data requests/);
+    assert.match(legalI18n, /Merchant Data Processing Agreement/);
+    assert.match(legalI18n, /Customer data requests/);
+    assert.match(legalUi, /ui\.documentsHeading/);
+    assert.match(legalUi, /ui\.viewLabel/);
+    assert.match(legalUi, /s-modal/);
+    assert.doesNotMatch(legalUi, /target="_blank"/);
+    assert.doesNotMatch(legalUi, /href=\{dpaReviewUrl\}|href=\{link\.url\}/);
   });
 });

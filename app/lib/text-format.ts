@@ -121,8 +121,6 @@ function getEnabledFormFields(fields: unknown[]): unknown[] {
     return fields.filter((field) => {
         if (!field || typeof field !== "object") return false;
         const obj = field as Record<string, unknown>;
-        const type = normalizeFieldType(obj.type);
-        if (type === "password") return true;
         return fieldStorefrontEnabled(obj.enabled);
     });
 }

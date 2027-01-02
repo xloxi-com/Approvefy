@@ -1,0 +1,159 @@
+.custom-date-input-wrap {
+position: relative;
+display: block;
+width: 100%;
+box-sizing: border-box;
+height: var(--approvefy-control-height, var(--approvefy-input-height, 44px));
+min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px));
+border-style: solid;
+border-width: var(--approvefy-input-border-width, 1px);
+border-color: var(--approvefy-input-border, #e2e8f0);
+border-radius: var(--approvefy-input-radius, 8px);
+background: var(--approvefy-input-bg, #ffffff);
+transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.custom-date-input-wrap:focus-within {
+border-color: var(--approvefy-accent-color, var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)));
+box-shadow: 0 0 0 3px var(--approvefy-focus-ring, rgba(15, 23, 42, 0.08));
+}
+.custom-date-input-wrap input {
+display: block;
+width: 100%;
+box-sizing: border-box;
+height: var(--approvefy-control-height, var(--approvefy-input-height, 44px));
+min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px));
+padding: 0 40px 0 12px;
+border: none !important;
+background: transparent;
+box-shadow: none !important;
+outline: none !important;
+}
+.custom-date-picker-btn {
+position: absolute;
+inset: 0 0 0 auto;
+width: 40px;
+display: flex;
+align-items: center;
+justify-content: center;
+padding: 0;
+border: none;
+background: transparent;
+color: var(--approvefy-secondary-text, #64748b);
+cursor: pointer;
+transition: color 150ms ease;
+}
+.custom-date-picker-btn:is(:hover, :focus) { color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); outline: none; }
+.custom-date-picker {
+position: absolute;
+top: calc(100% + 6px);
+left: 0;
+z-index: 100;
+padding: 12px;
+width: 280px;
+max-width: calc(100vw - 32px);
+background: var(--approvefy-input-bg, #ffffff);
+border: 1px solid var(--approvefy-input-border, #e2e8f0);
+border-radius: 10px;
+box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 10px -4px rgba(15, 23, 42, 0.06);
+}
+.custom-date-picker-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.custom-date-picker-title { font-size: 13.5px; font-weight: 600; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); }
+:is(.custom-date-picker-prev, .custom-date-picker-next) {
+display: flex; align-items: center; justify-content: center;
+width: 30px; height: 30px; padding: 0;
+border: 1px solid var(--approvefy-input-border, #e2e8f0); border-radius: 6px; background: var(--approvefy-input-bg, #ffffff); color: #475569; font-size: 16px; cursor: pointer;
+transition: background-color 150ms ease, color 150ms ease;
+}
+:is(.custom-date-picker-prev, .custom-date-picker-next):hover { background: var(--approvefy-muted-bg, #f1f5f9); color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); }
+.custom-date-picker-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.custom-date-picker-table th { padding: 4px 0 6px; font-size: 11.5px; font-weight: 500; color: var(--approvefy-secondary-text, #64748b); text-align: center; }
+.custom-date-picker-day button { width: 100%; height: 32px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); font-size: 13px; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.custom-date-picker-day button:hover { background: #0f172a; color: #ffffff; }
+.custom-date-picker-day.other-month button { color: #94a3b8; }
+.custom-options-group { display: flex; flex-direction: column; gap: 8px; }
+.custom-radio-item,
+.custom-checkbox-item {
+display: grid;
+grid-template-columns: auto 1fr;
+align-items: center;
+column-gap: var(--approvefy-choice-gap, 8px);
+cursor: pointer;
+font-weight: 400;
+font-size: var(--approvefy-input-font-size, 14px);
+line-height: 1.4;
+color: #334155;
+}
+:is(.custom-radio-item, .custom-checkbox-item) .custom-option-label-text { min-width: 0; }
+.custom-radio-item input[type="radio"],
+.custom-checkbox-item input[type="checkbox"] {
+appearance: none;
+-webkit-appearance: none;
+width: var(--approvefy-choice-control-size, 16px);
+height: var(--approvefy-choice-control-size, 16px);
+min-width: var(--approvefy-choice-control-size, 16px);
+flex-shrink: 0;
+margin: 0;
+cursor: pointer;
+border: 1.5px solid #cbd5e1;
+background: var(--approvefy-input-bg, #ffffff);
+transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+.custom-radio-item input[type="radio"] { border-radius: 50%; }
+.custom-checkbox-item input[type="checkbox"] { border-radius: 4px; }
+:is(.custom-radio-item input[type="radio"], .custom-checkbox-item input[type="checkbox"]):hover {
+border-color: var(--approvefy-accent-color, var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)));
+}
+:is(.custom-radio-item input[type="radio"], .custom-checkbox-item input[type="checkbox"]):focus {
+outline: none;
+box-shadow: 0 0 0 3px var(--approvefy-focus-ring, rgba(15, 23, 42, 0.12));
+}
+.custom-radio-item input[type="radio"]:checked {
+border-color: var(--approvefy-accent-color, var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)));
+background: var(--approvefy-input-bg, #ffffff);
+background-image: radial-gradient(
+circle at center,
+var(--approvefy-accent-color, #0f172a) 38%,
+transparent 40%
+);
+}
+.custom-checkbox-item input[type="checkbox"]:checked {
+border-color: var(--approvefy-accent-color, var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)));
+background-color: var(--approvefy-accent-color, var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)));
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10l4 4 8-8'/%3E%3C/svg%3E");
+}
+.custom-registration-form-el .custom-radio-item input[type="radio"]::before,
+.custom-registration-form-el .custom-radio-item input[type="radio"]::after { content: none !important; display: none !important; }
+.custom-file-upload-zone {
+position: relative;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+width: 100%;
+min-height: 132px;
+padding: 28px 20px;
+border: 1.5px dashed #cbd5e1;
+border-radius: 10px;
+background: #f8fafc;
+cursor: pointer;
+transition: border-color 150ms ease, background-color 150ms ease;
+}
+.custom-file-upload-zone:is(:hover, .dragover) { border-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); background: var(--approvefy-muted-bg, #f1f5f9); }
+.custom-file-upload-zone.has-file { border-style: solid; border-color: var(--approvefy-input-border, #e2e8f0); background: var(--approvefy-input-bg, #ffffff); min-height: 0; padding: 12px 14px; }
+.custom-file-upload-prompt { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.custom-file-upload-zone.has-file .custom-file-upload-prompt { display: none; }
+.custom-file-upload-icon { color: var(--approvefy-secondary-text, #64748b); }
+.custom-file-upload-icon svg { width: 32px; height: 32px; display: block; }
+.custom-file-upload-text { font-size: 13.5px; font-weight: 500; color: #334155; }
+.custom-file-upload-hint { font-size: 12.5px; color: #94a3b8; }
+.custom-file-upload-progress { margin-top: 10px; width: 100%; display: flex; align-items: center; gap: 10px; }
+.custom-file-upload-spinner { width: 16px; height: 16px; flex-shrink: 0; border: 2px solid #e2e8f0; border-top-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); border-radius: 50%; animation: custom-spin 0.65s linear infinite; }
+.custom-file-upload-progress-track { flex: 1; height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.custom-file-upload-progress-bar { height: 100%; width: 0%; border-radius: 999px; background: #0f172a; transition: width 200ms ease-out; }
+.custom-file-upload-progress-text { font-size: 12.5px; font-weight: 500; color: #475569; white-space: nowrap; }
+.custom-file-upload-list { margin-top: 8px; width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.custom-file-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border: 1px solid var(--approvefy-input-border, #e2e8f0); border-radius: 7px; background: var(--approvefy-muted-bg, #f8fafc); }
+.custom-file-item-name { min-width: 0; font-size: 13px; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-file-item-remove { border: none; background: transparent; color: var(--approvefy-secondary-text, #64748b); cursor: pointer; font-size: 16px; line-height: 1; flex: 0 0 36px; min-height: 36px; padding: 6px; border-radius: 4px; }
+.custom-file-item-remove:focus-visible { outline: 2px solid var(--approvefy-accent-color, #0f172a); outline-offset: 2px; }
+.custom-file-item-remove:hover { color: #dc2626; background: #fee2e2; }

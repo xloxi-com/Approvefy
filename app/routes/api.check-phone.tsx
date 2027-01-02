@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
+import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
 import { checkPhoneExists } from "../models/approval.server";
 import { normalizeRegistrationPhone } from "../lib/registration-phone";
 import { checkPhoneRateLimits } from "../lib/rate-limit-durable.server";
@@ -17,7 +18,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     "Vercel-CDN-Cache-Control": "no-store",
   };
   try {
-    const { admin, session } = await authenticate.public.appProxy(request);
+    const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+      const rejected = appProxyAuthFailure(
+        error,
+        {
+          unauthorized: { taken: false, error: "Unauthorized" },
+          unavailable: { taken: false, error: "Temporarily unavailable" },
+        },
+        noCacheHeaders,
+      );
+      if (rejected) return rejected;
+      throw error;
+    });
+    if (auth instanceof Response) return auth;
+    const { admin, session } = auth;
     if (!admin || !session?.shop) {
       return new Response(
         JSON.stringify({ taken: false, error: "Unauthorized" }),
@@ -52,11 +66,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       );
     }
 
-    if (!(await shopHasActiveAppSubscription(admin, session.shop))) {
-      return new Response(JSON.stringify({ taken: false, subscriptionRequired: true }), {
-        status: 403,
-        headers: noCacheHeaders,
-      });
+    const billingAccess = await resolveStorefrontBillingAccess(admin, session.shop);
+    if (billingAccess !== "active") {
+      const unverified = billingAccess === "unverified";
+      return new Response(
+        JSON.stringify({
+          taken: false,
+          subscriptionRequired: !unverified,
+          billingLookupFailed: unverified,
+        }),
+        {
+          status: unverified ? 503 : 403,
+          headers: noCacheHeaders,
+        },
+      );
     }
 
     if (!phone) {
@@ -66,7 +89,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       });
     }
 
-    const taken = await checkPhoneExists(session.shop, phone, admin);
+    // Identity comes only from the signed App Proxy customer id — never from client fields.
+    const signedLoggedInCustomerId = (url.searchParams.get("logged_in_customer_id") || "").trim();
+    const owningCustomerGid = /^\d{1,20}$/.test(signedLoggedInCustomerId)
+      ? `gid://shopify/Customer/${signedLoggedInCustomerId}`
+      : null;
+
+    const taken = await checkPhoneExists(session.shop, phone, admin, {
+      owningCustomerGid,
+    });
     return new Response(JSON.stringify({ taken }), {
       status: 200,
       headers: noCacheHeaders,

@@ -321,7 +321,7 @@ describe("One-Click Registration Page Setup", () => {
                 type: "apps",
                 blocks: {
                   b1: {
-                    type: "shopify://apps/registration-form/blocks/registration-form/1",
+                    type: "shopify://apps/d915bdc3b1b08393f68636970989c5e8/blocks/registration-form/1",
                     disabled: false,
                   },
                 },
@@ -458,7 +458,7 @@ describe("One-Click Registration Page Setup", () => {
                 type: "apps",
                 blocks: {
                   b1: {
-                    type: "shopify://apps/registration-form/blocks/registration-form/1",
+                    type: "shopify://apps/d915bdc3b1b08393f68636970989c5e8/blocks/registration-form/1",
                     disabled: false,
                   },
                 },

@@ -132,8 +132,8 @@ test("base CSS consumes merchant tokens (no slate hover; control-height 44px fal
     css,
     /custom-checkbox-item input\[type="checkbox"\]:checked[\s\S]*?var\(--approvefy-accent-color/,
   );
-  /* Status mode stays independently forced borderless */
-  assert.match(css, /\.approvefy-status-mode[\s\S]*?box-shadow:\s*none\s*!important/);
+  /* Status card uses merchant card tokens rather than stripped chrome */
+  assert.match(css, /\.approvefy-status-mode[\s\S]*?--approvefy-card-bg/);
 });
 
 test("shared preview/storefront CSS path keeps width, spacing, colours, buttons", () => {

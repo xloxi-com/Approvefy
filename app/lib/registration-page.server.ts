@@ -693,6 +693,7 @@ export async function ensureRegistrationStorefrontPage(
     registrationPageTemplateExists: false,
     themeSupportsJsonTemplates: true,
     mainThemeId: null,
+    mainThemeName: null,
     themeCheckAvailable: false,
   };
   try {

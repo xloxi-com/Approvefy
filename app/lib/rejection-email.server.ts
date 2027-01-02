@@ -1,10 +1,10 @@
 /**
- * Send rejection email via Custom SMTP using the centralized email v2 renderer.
+ * Send rejection email via the centralized shop delivery service.
  */
 
 import prisma from "../db.server";
 import { getEmailTemplateBySlug } from "../models/email-template.server";
-import { getSmtpRowForSend, sendMailViaSmtp } from "./smtp.server";
+import { sendShopTransactionalEmail } from "./email-delivery.server";
 import { isOutboundEmailDisabled } from "./security.server";
 import { type LiquidReplacementVars } from "./liquid-placeholders";
 import { withEmailSendTimeout } from "./email-timeout.server";
@@ -12,6 +12,7 @@ import { fetchStoreBrandSnapshot } from "./email-v2/branding.server";
 import { buildOutboundEmailPayload } from "./email-v2/outbound-render.server";
 import { resolveEmailLocale } from "./email-v2/email-translations";
 import { normalizeLangCode } from "./locale-normalize";
+import { redactEmailAddress } from "./email-delivery-routing";
 
 export type SendRejectionEmailResult = { sent: boolean; reason?: string };
 
@@ -24,6 +25,7 @@ export type SendRejectionEmailOptions = {
   customerFirstName?: string;
   /** Registration / preferred language — never sent to DeepL. */
   locale?: string | null;
+  eventKey?: string | null;
 };
 
 function readLanguageOptions(raw: unknown): string[] {
@@ -49,7 +51,7 @@ export async function sendRejectionEmail(
   if (!email) return { sent: false, reason: "No email address." };
 
   try {
-    const [settings, template, smtpRow, brand] = await Promise.all([
+    const [settings, template, brand] = await Promise.all([
       prisma.appSettings.findUnique({
         where: { shop },
         select: {
@@ -59,7 +61,6 @@ export async function sendRejectionEmail(
         },
       }),
       getEmailTemplateBySlug(shop, "rejection"),
-      getSmtpRowForSend(shop),
       fetchStoreBrandSnapshot(null, shop),
     ]);
     const cas = (settings as { customerApprovalSettings?: unknown })?.customerApprovalSettings;
@@ -80,10 +81,12 @@ export async function sendRejectionEmail(
 
     const shopDomain = shop.replace(/\.myshopify\.com$/i, "") || shop;
     const shopUrl = `https://${shop}`;
+    const shopName = opts?.shopName ?? brand.shopName ?? "Store";
+    const shopEmail = opts?.shopEmail ?? brand.contactEmail ?? "";
     const replVars: LiquidReplacementVars = {
       email,
-      shopName: opts?.shopName ?? brand.shopName ?? "Store",
-      shopEmail: opts?.shopEmail ?? brand.contactEmail ?? "",
+      shopName,
+      shopEmail,
       shopDomain: opts?.shopDomain ?? shopDomain,
       shopUrl,
       customerFirstName: opts?.customerFirstName ?? "Customer",
@@ -105,17 +108,19 @@ export async function sendRejectionEmail(
     );
 
     const result = await withEmailSendTimeout(
-      sendMailViaSmtp(shop, {
+      sendShopTransactionalEmail(shop, {
         to: email,
         subject,
         html,
         text,
-        smtpRow,
+        replyTo: shopEmail,
+        shopName,
+        eventKey: opts?.eventKey,
       }),
     );
 
     if (result.success) {
-      console.log(`[Rejection Email] Sent to ${email} via SMTP (locale=${locale})`);
+      console.log(`[Rejection Email] Accepted for ${redactEmailAddress(email)} (locale=${locale})`);
       return { sent: true };
     }
     return { sent: false, reason: result.error ?? "Send failed" };

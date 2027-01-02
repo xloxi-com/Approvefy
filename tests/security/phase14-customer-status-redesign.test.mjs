@@ -12,10 +12,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const authMod = await loadTsModule("app/lib/storefront-auth.ts");
 const translations = await loadTsModule("app/lib/translations.server.ts");
 const presentation = await loadTsModule("app/lib/customer-status-presentation.ts");
-const jsSrc = fs.readFileSync(
-  path.join(repoRoot, "extensions-src", "registration-form", "registration-form.js"),
-  "utf8",
-);
+const jsSrc = [
+  fs.readFileSync(path.join(repoRoot, "extensions-src", "registration-form", "registration-form.js"), "utf8"),
+  fs.readFileSync(path.join(repoRoot, "extensions-src", "registration-form", "registration-form-status.js"), "utf8"),
+].join("\n");
 const cssSrc = fs.readFileSync(
   path.join(repoRoot, "extensions-src", "registration-form", "styles", "registration-form.css"),
   "utf8",
@@ -56,26 +56,31 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.doesNotMatch(cssSrc, /approvefy-status-card--warning/);
   });
 
-  test("Status-mode strips card chrome and centers layout with state icon washes", () => {
+  test("Status card uses merchant tokens, compact inline icon, badge, and progress steps", () => {
     assert.match(jsSrc, /approvefy-status-mode/);
     assert.match(jsSrc, /data-approvefy-status-mode="1"/);
+    assert.match(jsSrc, /approvefy-status-panel__/);
+    assert.match(jsSrc, /badge">/);
+    assert.match(jsSrc, /steps">/);
+    assert.match(jsSrc, /data-approvefy-status-logout/);
     assert.match(cssSrc, /approvefy-status-mode/);
-    assert.match(cssSrc, /background:\s*transparent\s*!important/);
-    assert.match(cssSrc, /box-shadow:\s*none\s*!important/);
-    assert.match(cssSrc, /border:\s*0\s*!important/);
-    assert.match(cssSrc, /text-align:\s*center\s*!important/);
-    assert.match(cssSrc, /width:\s*56px/);
-    assert.match(cssSrc, /height:\s*56px/);
-    assert.match(cssSrc, /max-width:\s*440px/);
-    assert.match(cssSrc, /approvefy-status-panel--approved.*approvefy-status-panel__icon|#e7f6ec/s);
+    assert.match(cssSrc, /--approvefy-card-bg/);
+    assert.match(cssSrc, /--approvefy-heading-color/);
+    assert.match(cssSrc, /--approvefy-success-color/);
+    assert.match(cssSrc, /\.approvefy-status-panel__icon\s*\{[^}]*width:\s*30px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__icon \.approvefy-status-panel__svg\s*\{[^}]*height:\s*16px/);
+    assert.match(cssSrc, /border-radius:\s*6px 0 0 6px/);
+    assert.match(cssSrc, /max-width:\s*min\(100%,\s*560px/);
     assert.match(cssSrc, /#f8efd9/);
     assert.match(cssSrc, /#fde8e8/);
-    assert.match(cssSrc, /#e8eef7/);
-    // Form title left-align must not win over status heading.
+    assert.match(cssSrc, /#b66d12/);
     assert.match(
       cssSrc,
-      /h2\.approvefy-status-panel__title[\s\S]*text-align:\s*center\s*!important/,
+      /\.approvefy-status-panel__title[\s\S]*text-align:\s*left/,
     );
+    assert.match(cssSrc, /max-width:\s*749px/);
+    assert.match(cssSrc, /approvefy-status-panel__info/);
+    assert.match(cssSrc, /border-radius:\s*var\(--approvefy-card-radius,\s*16px\)/);
   });
 
   test("recoverable_failure maps to approval_processing (never approved)", () => {
@@ -131,7 +136,9 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
       successMessage: pendingSuccess,
     });
     assert.equal(pending.heading, "Application under review");
-    assert.match(pending.body, /currently under review/i);
+    assert.match(pending.body, /reviewing your business information/i);
+    assert.equal(pending.primaryLabel, "Return to store");
+    assert.equal(pending.secondaryLabel, "Refresh status");
     assert.equal(approved.heading, "Your account is approved");
     assert.match(approved.body, /has been approved/i);
     assert.notEqual(pending.body, approved.body);
@@ -168,7 +175,9 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
     });
     assert.equal(rejected.heading, "Application not approved");
     assert.equal(rejected.body, "Merchant rejection notice");
-    assert.equal(rejected.primaryAction, "contact");
+    assert.equal(rejected.primaryAction, "home");
+    assert.equal(rejected.primaryLabel, "Return to store");
+    assert.equal(rejected.secondaryAction, "refresh");
 
     const processing = presentation.resolveCustomerStatusPresentation({
       state: "processing",
@@ -211,6 +220,15 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
       "approved_account_message",
       "continue_shopping",
       "check_application_status",
+      "return_to_store",
+      "refresh_status",
+      "account_logout",
+      "status_badge_pending",
+      "status_step_signed_in",
+      "status_step_submitted",
+      "status_step_validation",
+      "status_account_label",
+      "status_b2b_restricted",
       "application_processing_heading",
       "application_processing_message",
       "application_rejected_heading",
@@ -242,6 +260,16 @@ describe("Phase 14 — Authoritative status presentation resolver", () => {
       );
     }
     assert.equal(langs.en.registration_pending_heading, "Application under review");
+    assert.equal(langs.fr.registration_pending_heading, "Demande en cours d'examen");
+    assert.equal(langs.fr.status_badge_pending, "En cours d'examen");
+    assert.equal(langs.en.status_badge_pending, "Under review");
+    assert.match(langs.en.registration_pending_message, /refresh this page/);
+    assert.doesNotMatch(langs.en.registration_pending_message, /will be notified/i);
+    assert.equal(langs.fr.return_to_store, "Retour à la boutique");
+    assert.equal(langs.fr.refresh_status, "Actualiser le statut");
+    assert.equal(langs.fr.account_logout, "Se déconnecter");
+    assert.match(langs.fr.registration_pending_message, /Merci pour votre inscription/);
+    assert.doesNotMatch(langs.fr.registration_pending_message, /informé lorsque votre compte sera approuvé/);
     assert.equal(langs.en.approved_account_heading, "Your account is approved");
     assert.equal(
       langs.en.approved_account_message,

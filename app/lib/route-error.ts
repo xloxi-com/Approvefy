@@ -330,13 +330,31 @@ export function logAppRouteError(scope: string, error: unknown): void {
 }
 
 /** App Bridge bounce / exit-iframe pages are thrown as HTML document responses (status 200). */
-function isShopifyAppBridgeDocumentError(error: unknown): boolean {
+export function isShopifyAppBridgeDocumentError(error: unknown): boolean {
   if (!isRouteErrorResponse(error) || error.status !== 200) return false;
   const data = error.data;
   return (
     typeof data === "string" &&
     (data.includes("app-bridge") || data.includes("data-api-key"))
   );
+}
+
+/**
+ * HTML for Shopify auth responses caught by a route boundary.
+ * The library's `boundary.error` checks `constructor.name === "ErrorResponseImpl"`,
+ * which is mangled in minified client bundles, so it rethrows after hydration.
+ */
+export function shopifyBoundaryHtml(error: unknown): string {
+  if (isRouteErrorResponse(error)) {
+    return typeof error.data === "string" && error.data ? error.data : "Handling response";
+  }
+  return "Handling response";
+}
+
+/** Client must reload through Shopify's bounce flow to obtain a fresh session token. */
+export function needsEmbeddedSessionRecovery(error: unknown): boolean {
+  if (isShopifyAppBridgeDocumentError(error)) return true;
+  return isRouteErrorResponse(error) && error.status === 401;
 }
 
 /**

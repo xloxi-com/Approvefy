@@ -4,6 +4,7 @@
  */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
 import { assertContentLengthAllowed } from "../lib/registration-abuse";
 import {
   ANALYTICS_INGEST_MAX_BODY_BYTES,
@@ -36,7 +37,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   try {
-    const { session } = await authenticate.public.appProxy(request);
+    const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+      const rejected = appProxyAuthFailure(
+        error,
+        {
+          unauthorized: { ok: false, error: "unauthorized" },
+          unavailable: { ok: false, error: "unavailable" },
+        },
+        JSON_HEADERS,
+      );
+      if (rejected) return rejected;
+      throw error;
+    });
+    if (auth instanceof Response) return auth;
+    const { session } = auth;
     const shop = session?.shop ? String(session.shop).trim() : "";
     if (!shop) {
       return json(401, { ok: false, error: "unauthorized" });

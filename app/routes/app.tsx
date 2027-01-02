@@ -7,7 +7,7 @@ import {
   useRouteError,
   useSearchParams,
 } from "react-router";
-import { useCallback, memo, lazy, Suspense, useEffect } from "react";
+import { useCallback, lazy, Suspense, useEffect } from "react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -24,9 +24,11 @@ import {
 import { loadPolarisStyles } from "../lib/polaris-styles";
 import { POLARIS_URL } from "../polaris";
 import { authenticate } from "../shopify.server";
+import { timeAsync } from "../lib/request-timing.server";
 
 import { AppErrorPage } from "../components/AppErrorPage";
-import { CrispChatWidget } from "../components/CrispChatWidget";
+import { ShopifyAuthBoundary } from "../components/ShopifyAuthBoundary";
+import { TawkChatWidget } from "../components/TawkChatWidget";
 import { shouldUseShopifyBoundary } from "../lib/route-error";
 import { getCachedAppSettings } from "../lib/cached-settings.server";
 import { resolveAdminUiLanguage } from "../lib/admin-locale.server";
@@ -40,12 +42,10 @@ const PolarisReactShell = lazy(() =>
   })),
 );
 
-/** Default Crisp site; override with `CRISP_WEBSITE_ID` in `.env` for staging / white-label. */
-const DEFAULT_CRISP_WEBSITE_ID = "37838a46-8fb5-457f-8976-f8ebfca547b1";
+export const loader = async ({ request }: LoaderFunctionArgs) =>
+  timeAsync("loaderMs", () => loadAppLayout(request));
 
-const CrispChatWidgetMemo = memo(CrispChatWidget);
-
-export const loader = async ({ request }: LoaderFunctionArgs) => {
+async function loadAppLayout(request: Request) {
   const { admin, session } = await authenticate.admin(request);
 
   const hasActiveSubscription = await resolveHasActiveAppSubscription(
@@ -63,9 +63,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   );
   // Independent of installSetupDone — existing stores get a public Liquid snapshot without a Form Builder save.
   scheduleStorefrontFormSnapshotEnsure(admin, session.shop);
-
-  const crispWebsiteId =
-    (process.env.CRISP_WEBSITE_ID || "").trim() || DEFAULT_CRISP_WEBSITE_ID;
 
   const settingsRow = await getCachedAppSettings(session.shop);
   // Optional merchant override (themeSettings.adminUiLanguage) — independent of storefront defaultLanguage.
@@ -87,12 +84,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   return {
     apiKey: process.env.SHOPIFY_API_KEY || "",
-    crispWebsiteId,
     hasActiveSubscription,
     adminUiLanguage: adminLocale.language,
     adminUiLanguageSource: adminLocale.source,
   };
-};
+}
 
 /** Revalidate layout only when billing state may have changed (subscription reads are LRU-cached). */
 export function shouldRevalidate({
@@ -154,7 +150,7 @@ function sectionNavHref(
 }
 
 export default function App() {
-  const { apiKey, crispWebsiteId, hasActiveSubscription, adminUiLanguage } =
+  const { apiKey, hasActiveSubscription, adminUiLanguage } =
     useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -226,7 +222,7 @@ export default function App() {
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
-      <CrispChatWidgetMemo websiteId={crispWebsiteId} />
+      <TawkChatWidget />
       {isWebComponentsPage ? (
         <>
           {appNav}
@@ -248,7 +244,7 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    return boundary.error(error);
+    return <ShopifyAuthBoundary error={error} />;
   }
 
   return <AppErrorPage error={error} />;

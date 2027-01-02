@@ -32,6 +32,7 @@ import {
   scheduleFlowOutboxDrainBestEffort,
 } from "./shopify-flow-outbox.server";
 import { sanitizeErrorForLog } from "./security.server";
+import { shopifyCustomerIdsMatch } from "./b2b-persistence.server";
 
 export const REGISTRATION_PERSIST_LOCK_NAMESPACE = "afy-reg-persist:v1";
 
@@ -115,6 +116,8 @@ export interface PersistNewRegistrationInput {
   now?: Date;
   /** Optional DB client override for isolated integration/unit harnesses. */
   db?: DbClient;
+  /** Runs inside the transaction after insert. Throwing rolls back the whole registration. */
+  afterCreateInTx?: (tx: TxClient, registrationId: string) => Promise<void>;
   /** Optional test-only hook invoked inside the transaction after Registration insert (for rollback verification). */
   afterCreateInTxForTest?: (tx: TxClient, registrationId: string) => Promise<void>;
 }
@@ -207,8 +210,9 @@ export async function persistNewRegistrationAtomically(
     const txOutcome = await withShopRegistrationPersistLock(
       normalizedShop,
       async (tx): Promise<PersistNewRegistrationResult> => {
-        // 1. Re-verify email duplicate invariant inside the shop advisory lock for guest submissions.
-        if (input.hasUserEmail && trimmedUserEmail && !input.ownerForWrite) {
+        // 1. Re-verify duplicates inside the lock for guests AND authenticated submissions.
+        // Existing owner reapplications are updates before this insert path, not new rows.
+        if (input.hasUserEmail && trimmedUserEmail) {
           const existingByEmail = await tx.registration.findMany({
             where: {
               shop: normalizedShop,
@@ -224,23 +228,30 @@ export async function persistNewRegistrationAtomically(
             };
           }
         }
+        if (input.ownerForWrite) {
+          const digits = input.ownerForWrite.replace(/^gid:\/\/shopify\/Customer\//, "");
+          if (!/^\d{1,20}$/.test(digits)) return { ok: false, reason: "persistence_failed", error: "invalid_customer_id" };
+          const existingByCustomer = await tx.registration.findMany({
+            where: { shop: normalizedShop, customerId: { in: [digits, `gid://shopify/Customer/${digits}`] } },
+            select: { id: true, status: true },
+          });
+          if (existingByCustomer.length) return { ok: false, reason: "duplicate_email", errorCode: classifyExistingGuestEmailRows(existingByCustomer) };
+        }
 
         // 2. Re-verify phone duplicate invariant inside the shop advisory lock.
         if (normalizedPhone) {
-          const phoneConflict = await tx.registration.findFirst({
-            where: input.ownerForWrite
-              ? {
-                  shop: normalizedShop,
-                  phone: normalizedPhone,
-                  NOT: {
-                    OR: [{ customerId: input.ownerForWrite }, { customerId: null }],
-                  },
-                }
-              : {
-                  shop: normalizedShop,
-                  phone: normalizedPhone,
-                },
-            select: { id: true },
+          const phoneRows = await tx.registration.findMany({
+            where: {
+              shop: normalizedShop,
+              phone: normalizedPhone,
+            },
+            select: { id: true, customerId: true },
+          });
+          const phoneConflict = phoneRows.some((row) => {
+            const cid = row.customerId?.trim() || null;
+            if (!input.ownerForWrite) return true;
+            if (!cid) return false;
+            return !shopifyCustomerIdsMatch(cid, input.ownerForWrite);
           });
           if (phoneConflict) {
             return {
@@ -290,6 +301,10 @@ export async function persistNewRegistrationAtomically(
             ...(input.now ? { createdAt: input.now } : {}),
           },
         });
+
+        if (input.afterCreateInTx) {
+          await input.afterCreateInTx(tx, created.id);
+        }
 
         // 5. Queue durable FlowOutbox submitted event behind a SAVEPOINT so non-fatal Flow issues
         //    cannot abort the enclosing PostgreSQL transaction while genuine rollback errors still abort.
@@ -393,3 +408,4 @@ export async function persistNewRegistrationAtomically(
     };
   }
 }
+

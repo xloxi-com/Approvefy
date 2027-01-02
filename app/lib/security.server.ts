@@ -517,6 +517,7 @@ export function sanitizeErrorForLog(err: unknown): string {
     .replace(/https?:\/\/[^\s'"]*\/storage\/v1\/object\/(?:sign|upload\/sign)\/[^\s'"]+/gi, "[SIGNED_STORAGE_URL_REDACTED]")
     .replace(/([?&](?:token|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token)=)[^&\s'"]+/gi, "$1[REDACTED]")
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/\bre_[A-Za-z0-9_-]+/g, "re_[REDACTED]")
     .replace(/shp(?:at|ca|ss|ua)_[A-Za-z0-9_-]+/g, "shp_[REDACTED]")
     .replace(/sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g, "sb_[REDACTED]")
     .replace(/sbp_[A-Za-z0-9_-]+/g, "sbp_[REDACTED]")

@@ -63,20 +63,109 @@ export function parseThemeExtensionSetupStatus(extensions: unknown[]): ThemeExte
   return result;
 }
 
-export function blockTypeMatchesApprovefyBlock(type: unknown, blockHandle: string): boolean {
-  if (typeof type !== "string") return false;
-  const t = type.toLowerCase();
-  const handle = blockHandle.toLowerCase();
-  const ext = THEME_EXTENSION_HANDLE.toLowerCase();
+/**
+ * Theme JSON stores app blocks as `shopify://apps/{app-handle}/blocks/{block-handle}/{extension-uid}`.
+ * Several Approvefy apps (production/local `approvefy`, hosted `approvefy-preview`) can be installed
+ * on one store with identical block handles, so only the app segment identifies the owner.
+ */
+export type ThemeAppIdentity = {
+  appHandle?: string | null;
+  apiKey?: string | null;
+};
 
-  if (t.includes(`apps/${ext}/blocks/${handle}`)) return true;
+export type ParsedAppBlockType = {
+  appSegment: string;
+  blockHandle: string;
+  extensionUid: string | null;
+};
 
-  const apiKey = (typeof process !== "undefined" ? process.env.SHOPIFY_API_KEY : "") || "";
-  if (apiKey && t.includes(`apps/${apiKey.toLowerCase()}/blocks/${handle}`)) return true;
+const APP_BLOCK_TYPE_RE = /^shopify:\/\/apps\/([^/]+)\/blocks\/([^/]+)(?:\/([^/]+))?\/?$/i;
 
-  if (t.startsWith("shopify://apps/") && t.includes(`/blocks/${handle}`)) return true;
+export function parseAppBlockType(type: unknown): ParsedAppBlockType | null {
+  if (typeof type !== "string") return null;
+  const match = APP_BLOCK_TYPE_RE.exec(type.trim());
+  if (!match) return null;
+  return {
+    appSegment: match[1].toLowerCase(),
+    blockHandle: match[2].toLowerCase(),
+    extensionUid: match[3] ? match[3].toLowerCase() : null,
+  };
+}
 
+let resolvedAppHandle: string | null = null;
+
+/** Records `currentAppInstallation.app.handle` (constant for a deployment's API key). */
+export function setResolvedThemeAppHandle(handle: unknown): void {
+  const normalized = normalizeHandle(handle);
+  if (normalized) resolvedAppHandle = normalized;
+}
+
+export function resetResolvedThemeAppHandleForTests(): void {
+  resolvedAppHandle = null;
+}
+
+export function currentThemeAppIdentity(): ThemeAppIdentity {
+  const env = typeof process !== "undefined" ? process.env : undefined;
+  return {
+    appHandle: resolvedAppHandle || normalizeHandle(env?.SHOPIFY_APP_HANDLE) || null,
+    apiKey: normalizeHandle(env?.SHOPIFY_API_KEY) || null,
+  };
+}
+
+export function blockTypeMatchesApprovefyBlock(
+  type: unknown,
+  blockHandle: string,
+  identity: ThemeAppIdentity = currentThemeAppIdentity(),
+): boolean {
+  const parsed = parseAppBlockType(type);
+  if (!parsed || parsed.blockHandle !== blockHandle.toLowerCase()) return false;
+  const appHandle = normalizeHandle(identity.appHandle);
+  const apiKey = normalizeHandle(identity.apiKey);
+  if (appHandle && parsed.appSegment === appHandle) return true;
+  if (apiKey && parsed.appSegment === apiKey) return true;
   return false;
+}
+
+export type RegistrationTemplateBlockScan = {
+  /** Enabled Registration Form blocks of this app in enabled sections. */
+  activeBlocks: number;
+  inAppsSection: boolean;
+  /** e.g. Horizon `main-page`, which accepts `@app` blocks. */
+  inOtherSection: boolean;
+};
+
+/**
+ * Shopify validates template JSON on save, so an app block stored in any section is one the
+ * section accepts — not only dedicated `apps` sections.
+ */
+export function scanRegistrationTemplateBlocks(
+  template: unknown,
+  identity: ThemeAppIdentity = currentThemeAppIdentity(),
+): RegistrationTemplateBlockScan {
+  const scan: RegistrationTemplateBlockScan = {
+    activeBlocks: 0,
+    inAppsSection: false,
+    inOtherSection: false,
+  };
+  if (!template || typeof template !== "object") return scan;
+  const sections = (template as { sections?: unknown }).sections;
+  if (!sections || typeof sections !== "object") return scan;
+
+  for (const section of Object.values(sections as Record<string, unknown>)) {
+    if (!section || typeof section !== "object") continue;
+    const s = section as { type?: unknown; disabled?: unknown; blocks?: unknown };
+    if (s.disabled === true || !s.blocks || typeof s.blocks !== "object") continue;
+    for (const block of Object.values(s.blocks as Record<string, unknown>)) {
+      if (!block || typeof block !== "object") continue;
+      const b = block as { type?: unknown; disabled?: unknown };
+      if (b.disabled === true) continue;
+      if (!blockTypeMatchesApprovefyBlock(b.type, REGISTRATION_FORM_BLOCK_HANDLE, identity)) continue;
+      scan.activeBlocks += 1;
+      if (s.type === "apps") scan.inAppsSection = true;
+      else scan.inOtherSection = true;
+    }
+  }
+  return scan;
 }
 
 export type RegistrationPageSetupVerificationInput = {

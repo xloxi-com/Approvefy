@@ -29,34 +29,34 @@ function json(data: unknown, status = 200) {
   });
 }
 
-export const loader = async () => json({ error: "Method not allowed" }, 405);
+export const loader = async () => json({ error: "Method not allowed", code: "methodNotAllowed" }, 405);
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "POST") return json({ error: "Method not allowed", code: "methodNotAllowed" }, 405);
 
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
 
   const contentType = request.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
-    return json({ error: "Expected application/json body." }, 400);
+    return json({ error: "Expected application/json body.", code: "invalidRequest" }, 400);
   }
 
   const rawText = await request.text();
   if (rawText.length > TEST_REGISTRATION_MAX_JSON_BYTES) {
-    return json({ error: "Request body too large." }, 413);
+    return json({ error: "Request body too large.", code: "invalidRequest" }, 413);
   }
 
   let body: Record<string, unknown>;
   try {
     body = JSON.parse(rawText) as Record<string, unknown>;
   } catch {
-    return json({ error: "Invalid JSON." }, 400);
+    return json({ error: "Invalid JSON.", code: "invalidRequest" }, 400);
   }
 
   // Reject forged control flags that could confuse with live registration.
   if (body.persist === true || body.createCustomer === true || body.emitFlow === true) {
-    return json({ error: "Invalid test request." }, 400);
+    return json({ error: "Invalid test request.", code: "invalidRequest" }, 400);
   }
 
   const formId = typeof body.formId === "string" ? body.formId.trim() : "";
@@ -73,7 +73,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (formId) {
     if (allowedFormId && !isFormIdAllowedForPlan(merchantPlan, formId, allowedFormId)) {
       return json(
-        { error: "This form is locked on Basic. Upgrade on Pricing to test additional forms." },
+        { error: "This form is locked on Basic. Upgrade on Pricing to test additional forms.", code: "formLocked" },
         403,
       );
     }
@@ -81,7 +81,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       where: { id: formId, shop },
       select: { id: true },
     });
-    if (!owned) return json({ error: "Form not found." }, 404);
+    if (!owned) return json({ error: "Form not found.", code: "formNotFound" }, 404);
   }
 
   let fields: unknown[] = [];
@@ -89,15 +89,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   let showProgressBar = true;
 
   if (source === "saved") {
-    if (!formId) return json({ error: "formId is required for saved configuration tests." }, 400);
+    if (!formId) return json({ error: "formId is required for saved configuration tests.", code: "formIdRequired" }, 400);
     const row = await prisma.formConfig.findFirst({ where: { id: formId, shop } });
-    if (!row) return json({ error: "Form not found." }, 404);
+    if (!row) return json({ error: "Form not found.", code: "formNotFound" }, 404);
     fields = Array.isArray(row.fields) ? (row.fields as unknown[]) : [];
     customerTags = row.customerTags;
     showProgressBar = row.showProgressBar !== false;
   } else {
     if (!Array.isArray(body.fields)) {
-      return json({ error: "Draft fields array is required." }, 400);
+      return json({ error: "Draft fields array is required.", code: "draftFieldsRequired" }, 400);
     }
     fields = body.fields;
     customerTags = body.customerTags;
@@ -128,6 +128,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       return json(
         {
           error: "Draft configuration has invalid conditional logic.",
+          code: "draftConditionalInvalid",
           issues: graph.issues,
         },
         400,
@@ -135,7 +136,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
     const valErrors = validateFieldValidationConfigs(planFiltered as never[]);
     if (valErrors.length) {
-      return json({ error: valErrors[0] }, 400);
+      return json({ error: valErrors[0], code: "draftValidationInvalid" }, 400);
     }
     fields = planFiltered;
   }
@@ -173,6 +174,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       companyId: typeof values.companyId === "string" ? values.companyId : "",
       taxId: typeof values.taxId === "string" ? values.taxId : "",
       address: typeof values.address === "string" ? values.address : "",
+      address2: typeof values.address2 === "string" ? values.address2 : "",
       city: typeof values.city === "string" ? values.city : "",
       state: typeof values.state === "string" ? values.state : "",
       zipCode: typeof values.zipCode === "string" ? values.zipCode : "",
@@ -187,9 +189,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             )
           : {},
     },
-    fileMeta: Array.isArray(body.fileMeta)
-      ? (body.fileMeta as TestRegistrationRunInputFileMeta)
-      : undefined,
+    fileMeta: sanitizeFileMeta(body.fileMeta),
   });
 
   // Never log raw values / full body.
@@ -211,3 +211,28 @@ type TestRegistrationRunInputFileMeta = Array<{
   fieldKey: string;
   files: Array<{ name: string; size: number; type: string }>;
 }>;
+
+function sanitizeFileMeta(raw: unknown): TestRegistrationRunInputFileMeta | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: TestRegistrationRunInputFileMeta = [];
+  for (const entry of raw.slice(0, 80)) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as { fieldKey?: unknown; files?: unknown };
+    if (typeof rec.fieldKey !== "string" || !rec.fieldKey.trim()) continue;
+    const files = Array.isArray(rec.files)
+      ? rec.files.slice(0, 20).flatMap((f) => {
+          if (!f || typeof f !== "object") return [];
+          const file = f as { name?: unknown; size?: unknown; type?: unknown };
+          return [
+            {
+              name: String(file.name ?? "").slice(0, 200),
+              size: Number.isFinite(Number(file.size)) ? Math.max(0, Number(file.size)) : 0,
+              type: String(file.type ?? "").slice(0, 100),
+            },
+          ];
+        })
+      : [];
+    out.push({ fieldKey: rec.fieldKey.trim(), files });
+  }
+  return out;
+}

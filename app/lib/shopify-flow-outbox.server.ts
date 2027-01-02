@@ -898,9 +898,27 @@ export async function deliverClaimedFlowOutboxEvent(
     return { ok: false, status: "queued", error: "NO_OFFLINE_SESSION" };
   }
 
+  const registrationBeforeFence = await db.registration.findFirst({
+    where: { id: row.registrationId, shop: row.shop },
+    select: { id: true },
+  });
+  if (!registrationBeforeFence) {
+    return { ok: false, status: "cancelled", error: "registration_deleted" };
+  }
+
   const fenced = await markDispatchStarted(row.id, row.claimGeneration, db);
   if (!fenced) {
     return { ok: false, status: "sending", error: "stale_claim" };
+  }
+
+  // Close the race where merchant/GDPR deletion removes the registration after
+  // the claim fence and before Shopify Flow is invoked.
+  const registrationStillPresent = await db.registration.findFirst({
+    where: { id: row.registrationId, shop: row.shop },
+    select: { id: true },
+  });
+  if (!registrationStillPresent) {
+    return { ok: false, status: "cancelled", error: "registration_deleted" };
   }
 
   const result = await sendFlowTriggerReceive(admin, row.handle, row.payload);

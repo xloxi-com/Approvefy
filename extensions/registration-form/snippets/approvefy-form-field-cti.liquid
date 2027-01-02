@@ -1,0 +1,40 @@
+{%- liquid
+assign cti = field.companyTaxInformation
+assign cti_cc = shop.address.country_code | default: '' | upcase
+assign cti_match = false
+if cti.countries != blank
+for cti_country in cti.countries
+assign cti_country_code = cti_country.countryCode | upcase
+if cti_country_code == cti_cc
+assign cti_match = true
+endif
+endfor
+unless cti_match
+assign cti_cc = cti.countries.first.countryCode | upcase
+endunless
+endif
+assign cti_company_label = 'Company'
+if pack.company != nil
+assign cti_company_label = pack.company
+endif
+assign cti_country_label = 'Country'
+if pack.country != nil
+assign cti_country_label = pack.country
+endif
+assign cti_address_label = 'Address'
+if pack.address != nil
+assign cti_address_label = pack.address
+endif
+assign cti_address2_label = 'Address Line 2'
+if pack.address_line_2 != nil
+assign cti_address2_label = pack.address_line_2
+endif
+assign cti_city_label = 'City'
+if pack.city != nil
+assign cti_city_label = pack.city
+endif
+assign cti_zip_label = 'Zip / Postal Code'
+if pack.zip_code != nil
+assign cti_zip_label = pack.zip_code
+endif
+-%}<div class="custom-form-field field-w-100 company-tax-information-block" data-field-key="{{ field_key | escape }}"{{ cond_attr }} data-field-type="company_tax_information">{%- if help_html != blank -%}<p class="custom-help-text">{{ help_html | escape }}</p>{%- endif -%}{%- unless cti.showCompany == false -%}<div class="custom-form-field field-w-100 company-tax-company-field"><label>{{ cti_company_label | escape }} <span class="required">*</span></label><input type="text" name="company" data-field-type="company" data-cti-company="1" placeholder="{{ cti_company_label | escape }}" autocomplete="organization" required><div class="custom-field-error" style="display:none;"></div></div>{%- endunless -%}{%- unless cti.address.enabled == false -%}<div class="company-tax-address-fields form-fields-grid"><div class="custom-form-field field-w-100"><label>{{ cti_address_label | escape }} <span class="required">*</span></label><input type="text" name="address" data-cti-address="1" aria-label="{{ cti_address_label | default: 'Address' | escape }}" placeholder="{{ cti_address_label | escape }}" required><div class="custom-field-error" style="display:none;"></div></div><div class="custom-form-field field-w-100"><label>{{ cti_address2_label | escape }}</label><input type="text" name="address2" data-cti-address="1" aria-label="{{ cti_address2_label | default: 'Address Line 2' | escape }}" placeholder="{{ cti_address2_label | escape }}"><div class="custom-field-error" style="display:none;"></div></div><div class="custom-form-field field-w-50"><label>{{ cti_city_label | escape }} <span class="required">*</span></label><input type="text" name="city" data-cti-address="1" aria-label="{{ cti_city_label | default: 'City' | escape }}" placeholder="{{ cti_city_label | escape }}" required><div class="custom-field-error" style="display:none;"></div></div><div class="custom-form-field field-w-50"><label>{{ cti_zip_label | escape }} <span class="required">*</span></label><input type="text" name="zipCode" data-cti-address="1" aria-label="{{ cti_zip_label | default: 'Zip / Postal Code' | escape }}" placeholder="{{ cti_zip_label | escape }}" required><div class="custom-field-error" style="display:none;"></div></div></div>{%- endunless -%}<div class="company-tax-country-field"><div class="custom-form-field field-w-100"><label>{{ cti_country_label | escape }} <span class="required">*</span></label><div class="custom-country-select-dropdown" data-field-name="country" data-field-type="country" data-default-country="{{ cti_cc | escape }}" data-show-all-countries="{% if cti.address.showAllCountries == true %}true{% else %}false{% endif %}" data-approvefy-country-enhance><div class="custom-country-select-trigger" tabindex="0" role="combobox" aria-expanded="false" aria-haspopup="listbox"><span class="custom-country-select-trigger-text placeholder">{% if pack.select_country != blank %}{{ pack.select_country | escape }}{% else %}{{ pack.selectCountry | default: 'Select country' | escape }}{% endif %}</span>{% render 'approvefy-chevron' %}</div><input type="hidden" name="country" value="{{ cti_cc | escape }}" required></div><div class="custom-field-error" style="display:none;"></div></div></div><div class="company-tax-dynamic-fields" data-cti-dynamic="true" data-cti-synced-country="{{ cti_cc | escape }}">{%- for cti_country in cti.countries -%}{%- assign cti_country_code = cti_country.countryCode | upcase -%}{%- if cti_country_code == cti_cc -%}{%- for cf in cti_country.fields -%}{%- assign cf_label = cf.label -%}{%- if cf.translationKey != blank and pack[cf.translationKey] != nil -%}{%- assign cf_label = pack[cf.translationKey] -%}{%- endif -%}{%- assign cf_aria = cf_label -%}{%- if cf_aria == blank -%}{%- assign cf_aria = cf.label | default: cf.key | default: 'Field' -%}{%- endif -%}{%- assign cf_ph = cf.placeholder -%}{%- if cf.placeholderEmpty == true -%}{%- assign cf_ph = '' -%}{%- elsif cf.translationKey != blank -%}{%- assign cf_phk = cf.translationKey | append: '_placeholder' -%}{%- if pack[cf_phk] != nil -%}{%- assign cf_ph = pack[cf_phk] -%}{%- endif -%}{%- endif -%}{%- assign cf_key = cf.key | default: 'field' | downcase -%}{%- assign cf_name = 'cti_' | append: cf_key | append: '_' | append: cti_cc | downcase -%}<div class="custom-form-field field-w-100" data-cti-field="true"><label>{{ cf_label | escape }}{% if cf.required == true %}<span class="required">*</span>{% endif %}</label>{%- if cf.type == 'textarea' -%}<textarea name="{{ cf_name | escape }}" rows="3" data-field-type="company_tax_field" data-cti-dynamic-input="true" aria-label="{{ cf_aria | escape }}" placeholder="{{ cf_ph | escape }}"{% if cf.required == true %} required{% endif %}></textarea>{%- else -%}<input type="{% if cf.type == 'number' %}number{% else %}text{% endif %}" name="{{ cf_name | escape }}" data-field-type="company_tax_field" data-cti-dynamic-input="true" aria-label="{{ cf_aria | escape }}" placeholder="{{ cf_ph | escape }}"{% if cf.required == true %} required{% endif %}>{%- endif -%}<div class="custom-field-error" style="display:none;"></div></div>{%- endfor -%}{%- endif -%}{%- endfor -%}</div><script type="application/json" class="company-tax-config-json">{{ cti | json }}</script></div>

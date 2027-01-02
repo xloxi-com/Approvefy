@@ -9,6 +9,10 @@ import {
   type CompanyTaxInformationConfig,
   type CompanyTaxCustomField,
 } from "../lib/company-tax-information";
+import {
+  isPostalCodeOptionalForCountry,
+  validateInternationalPostalCode,
+} from "../lib/international-address";
 import { getTextFormatPlaceholder } from "../lib/text-format";
 import {
   normalizeNewsletterChannelEnabled,
@@ -17,6 +21,7 @@ import {
   type MarketingChannel,
   type NewsletterChannelEnabled,
 } from "../lib/marketing-consent";
+import { readPolarisCheckboxChecked } from "../lib/polaris-field-events";
 
 export type LivePreviewOption =
   | string
@@ -28,9 +33,11 @@ export type LivePreviewFormField = {
   required?: boolean;
   helpText?: string;
   placeholder?: string;
+  placeholderEmpty?: boolean;
   width?: "30" | "50" | "100";
   phoneCountryCode?: string;
   showAllCountries?: boolean;
+  addressAutocomplete?: boolean;
   options?: LivePreviewOption[];
   headingLevel?: "h2" | "h3" | "h4";
   dateFormat?: string;
@@ -269,7 +276,9 @@ function PreviewFileUpload({
  */
 export const PREVIEW_PHONE_CSS = `
 .approvefy-preview-phone { display: block; width: 100%; min-width: 0; }
+.approvefy-preview-phone { position: relative; }
 .approvefy-preview-phone .custom-phone-wrapper { display: flex; flex-wrap: nowrap; align-items: stretch; width: 100%; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff; overflow: hidden; box-sizing: border-box; }
+.approvefy-preview-phone.is-open .custom-phone-wrapper { overflow: visible; }
 .approvefy-preview-phone .custom-phone-wrapper:focus-within { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08); }
 .approvefy-preview-phone .custom-phone-country { position: relative; flex: 0 0 auto; flex-shrink: 0; display: flex; align-items: stretch; min-width: fit-content; }
 .approvefy-preview-phone .custom-phone-country-face { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); padding: 0 10px 0 12px; border-right: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a; pointer-events: none; box-sizing: border-box; min-width: fit-content; max-width: none; }
@@ -279,6 +288,13 @@ export const PREVIEW_PHONE_CSS = `
 .approvefy-preview-phone .custom-phone-country-chevron { width: 14px; height: 14px; flex-shrink: 0; color: #64748b; opacity: 0.7; }
 .approvefy-preview-phone .custom-phone-country-select { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; padding: 0; min-width: 0; min-height: 0; max-width: none; border: none; background: transparent; color: transparent; opacity: 0; cursor: pointer; appearance: none; -webkit-appearance: none; font: inherit; box-sizing: border-box; box-shadow: none; outline: none; }
 .approvefy-preview-phone .custom-phone-wrapper input[type="tel"] { flex: 1 1 auto; min-width: 0; height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); min-height: var(--approvefy-control-height, var(--approvefy-input-height, 44px)); margin: 0; padding: 0 12px; border: none; outline: none; box-shadow: none; background: transparent; font: inherit; box-sizing: border-box; }
+.approvefy-preview-phone .custom-phone-country-list { display: none; position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12); }
+.approvefy-preview-phone.is-open .custom-phone-country-list { display: block; }
+.approvefy-preview-phone .custom-dropdown-list-inner { max-height: 240px; overflow-y: auto; padding: 8px; }
+.approvefy-preview-phone .custom-country-select-item { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13.5px; line-height: 1.4; color: #0f172a; text-align: left; cursor: pointer; box-sizing: border-box; }
+.approvefy-preview-phone .custom-country-select-item:hover, .approvefy-preview-phone .custom-country-select-item.active { background: #f1f5f9; }
+.approvefy-preview-phone .custom-country-select-flag { width: 20px; height: 15px; object-fit: cover; border-radius: 2px; display: block; }
+.approvefy-preview-phone .custom-country-select-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 function PreviewPhone({
@@ -306,11 +322,22 @@ function PreviewPhone({
 }) {
   const initial = (phoneCountryCode || shopCountryCode || "US").toUpperCase();
   const [code, setCode] = useState(initial);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const dial = phoneDialByCode[code] ?? "+1";
 
   useEffect(() => {
     setCode((phoneCountryCode || shopCountryCode || "US").toUpperCase());
   }, [phoneCountryCode, shopCountryCode]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
 
   const phoneCountries = useMemo(() => {
     const byLabel = (a: { label: string }, b: { label: string }) =>
@@ -331,8 +358,11 @@ function PreviewPhone({
   }, [phoneDialByCode, countryOptions]);
 
   return (
-    <div className="custom-phone-field approvefy-preview-phone">
-      <style>{PREVIEW_PHONE_CSS}</style>
+    <div
+      ref={rootRef}
+      className={`custom-phone-field approvefy-preview-phone${open ? " is-open" : ""}`}
+    >
+      <style dangerouslySetInnerHTML={{ __html: PREVIEW_PHONE_CSS }} />
       <div className="custom-phone-wrapper" style={phoneWrapperStyle}>
         <div className="custom-phone-country">
           <div className="custom-phone-country-face" aria-hidden="true">
@@ -350,8 +380,20 @@ function PreviewPhone({
           <select
             className="custom-phone-country-select"
             aria-label={countrySelectAriaLabel}
+            aria-expanded={open}
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setOpen((v) => !v);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setOpen(false);
+              if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                e.preventDefault();
+                setOpen(true);
+              }
+            }}
           >
             {phoneCountries.map((c) => (
               <option key={c.value} value={c.value}>
@@ -369,6 +411,33 @@ function PreviewPhone({
           style={phoneInputStyle}
         />
       </div>
+      {open ? (
+        <div className="custom-phone-country-list" role="listbox">
+          <div className="custom-dropdown-list-inner">
+            {phoneCountries.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                className={`custom-country-select-item${c.value === code ? " active" : ""}`}
+                role="option"
+                aria-selected={c.value === code}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setCode(c.value);
+                  setOpen(false);
+                }}
+              >
+                <img
+                  className="custom-country-select-flag"
+                  src={`${phoneFlagCdn}${c.value.toLowerCase()}.png`}
+                  alt=""
+                />
+                <span className="custom-country-select-item-name">{c.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -381,7 +450,10 @@ function PreviewCtiDynamicField({
   theme: LivePreviewTheme;
 }) {
   const label = field.label || "Field";
-  const ph = field.placeholder?.trim() || label;
+  const ph =
+    field.placeholder === ""
+      ? ""
+      : field.placeholder?.trim() || label;
   return (
     <div className="custom-form-field field-w-100" data-cti-field="true">
       <FieldLabel label={label} required={field.required} theme={theme} />
@@ -395,6 +467,27 @@ function PreviewCtiDynamicField({
           style={theme.inputStyle}
         />
       )}
+    </div>
+  );
+}
+
+function PreviewCtiTextField({
+  label,
+  required,
+  placeholder,
+  theme,
+  className,
+}: {
+  label: string;
+  required?: boolean;
+  placeholder: string;
+  theme: LivePreviewTheme;
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      <FieldLabel label={label} required={required} theme={theme} />
+      <input type="text" placeholder={placeholder} style={theme.inputStyle} />
     </div>
   );
 }
@@ -458,69 +551,86 @@ function PreviewCompanyTaxInformation({
   }, [cfg.countries, country]);
 
   return (
-    <s-stack gap="base">
-      <s-stack gap="small-200">
-        <s-heading>{field.label || "Company Tax Information"}</s-heading>
-        <HelpText text={field.helpText} theme={theme} />
-      </s-stack>
+    <div
+      className="custom-form-field field-w-100 company-tax-information-block"
+      data-field-type="company_tax_information"
+      data-cti-address-enabled={cfg.address.enabled ? "true" : "false"}
+      data-cti-country-source={cfg.address.countrySource}
+      data-cti-show-company={cfg.showCompany ? "true" : "false"}
+    >
+      <HelpText text={field.helpText} theme={theme} />
 
       {cfg.showCompany ? (
-        <div>
-          <FieldLabel label="Company" required theme={theme} />
-          <input type="text" placeholder="Company" style={theme.inputStyle} />
-        </div>
+        <PreviewCtiTextField
+          className="custom-form-field field-w-100 company-tax-company-field"
+          label="Company"
+          required
+          placeholder="Company"
+          theme={theme}
+        />
       ) : null}
 
       {cfg.address.enabled ? (
-        <s-grid gridTemplateColumns="repeat(12, 1fr)" gap="base">
-          <s-grid-item gridColumn="span 12">
-            <FieldLabel label="Address Line 1" required theme={theme} />
-            <input type="text" placeholder="Address Line 1" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 12">
-            <FieldLabel label="Address Line 2" theme={theme} />
-            <input type="text" placeholder="Address Line 2" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 6">
-            <FieldLabel label="City" required theme={theme} />
-            <input type="text" placeholder="City" style={theme.inputStyle} />
-          </s-grid-item>
-          <s-grid-item gridColumn="span 6">
-            <FieldLabel label="Postal Code" required theme={theme} />
-            <input type="text" placeholder="Postal Code" style={theme.inputStyle} />
-          </s-grid-item>
-        </s-grid>
+        <div className="company-tax-address-fields form-fields-grid">
+          <PreviewCtiTextField
+            className="custom-form-field field-w-100"
+            label="Address Line 1"
+            required
+            placeholder="Address Line 1"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-100"
+            label="Address Line 2"
+            placeholder="Address Line 2"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-50"
+            label="City"
+            required
+            placeholder="City"
+            theme={theme}
+          />
+          <PreviewCtiTextField
+            className="custom-form-field field-w-50"
+            label="Postal Code"
+            required={!isPostalCodeOptionalForCountry(country, { compositeBlock: true })}
+            placeholder="Postal Code"
+            theme={theme}
+          />
+        </div>
       ) : null}
 
-      <div>
-        <FieldLabel label="Country" required theme={theme} />
-        <select
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          style={theme.inputStyle}
-        >
-          <option value="">Select country</option>
-          {selectOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+      <div className="company-tax-country-field">
+        <div className="custom-form-field field-w-100">
+          <FieldLabel label="Country" required theme={theme} />
+          <select
+            className="custom-country-select"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            style={theme.inputStyle}
+          >
+            <option value="">Select country</option>
+            {selectOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {country && matchFields.length > 0 ? (
-        <s-stack gap="base">
-          <s-heading>{field.label || "Company Tax Information"}</s-heading>
+        <div className="company-tax-dynamic-fields" data-cti-dynamic="true">
           {matchFields.map((f) => (
             <PreviewCtiDynamicField key={f.id || f.key || f.label} field={f} theme={theme} />
           ))}
-        </s-stack>
+        </div>
       ) : country && configuredCodes.length > 0 ? (
-        <s-paragraph color="subdued">
-          No tax fields configured for this country.
-        </s-paragraph>
+        <p className="custom-help-text">No tax fields configured for this country.</p>
       ) : null}
-    </s-stack>
+    </div>
   );
 }
 
@@ -541,6 +651,7 @@ function getInputType(fieldType: string) {
     textarea: "text",
     file_upload: "file",
     address: "text",
+    address1: "text",
     zip_code: "text",
     city: "text",
     state: "text",
@@ -550,31 +661,65 @@ function getInputType(fieldType: string) {
 }
 
 function getPreviewTextPlaceholder(field: LivePreviewFormField) {
+  if (field.placeholderEmpty === true || field.placeholder === "") return "";
   if (field.placeholder?.trim()) return field.placeholder.trim();
   const formatPh = getTextFormatPlaceholder(field.textFormat ?? "text");
   const type = (field.type || "").toLowerCase();
   if (formatPh && (type === "text" || type === "textarea")) return formatPh;
-  if (type === "address") return "Enter Address";
-  return `Enter ${field.label}`;
+  if (type === "address" || type === "address1") return "Enter Address";
+  return field.label ? `Enter ${field.label}` : "";
 }
 
 export function FormBuilderLivePreviewField({
   field,
   index,
   shopCountryCode,
-  countryOptions,
-  phoneDialByCode,
+  countryOptions = [],
+  phoneDialByCode = {},
   phoneFlagCdn = "https://flagcdn.com/24x18/",
   dateFormatPlaceholders = {},
   theme,
+  previewValue,
   fieldKey,
   onPreviewValueChange,
 }: Props) {
-  const type = (field.type || "").toLowerCase();
+  const rawType = (field.type || "").toLowerCase();
+  const type = rawType === "address1" || rawType === "address_1" ? "address" : rawType;
   const widthClass = `field-w-${field.width ?? "100"}`;
   const emitPreview = (value: string) => {
     if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, value);
   };
+  const preferredCountry = useMemo(() => {
+    const preferred = String(field.phoneCountryCode || shopCountryCode || "")
+      .trim()
+      .toUpperCase();
+    return countryOptions.some((o) => o.value === preferred) ? preferred : "";
+  }, [field.phoneCountryCode, shopCountryCode, countryOptions]);
+
+  useEffect(() => {
+    if (type === "country" && previewValue === undefined && preferredCountry) {
+      if (fieldKey && onPreviewValueChange) onPreviewValueChange(fieldKey, preferredCountry);
+    }
+  }, [type, previewValue, preferredCountry, fieldKey, onPreviewValueChange]);
+
+  const selectedCheckboxValues = useMemo(() => {
+    if (!previewValue || !previewValue.trim()) return [];
+    const trimmed = previewValue.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x ?? "").trim()).filter(Boolean);
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }, [previewValue]);
 
   if (type === "heading") {
     return (
@@ -618,7 +763,11 @@ export function FormBuilderLivePreviewField({
           shopCountryCode={shopCountryCode}
           phoneDialByCode={phoneDialByCode}
           phoneFlagCdn={phoneFlagCdn}
-          placeholder={field.placeholder || "Phone number"}
+          placeholder={
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder || "Phone number"
+          }
           phoneWrapperStyle={theme.phoneWrapperStyle}
           phoneInputStyle={theme.phoneInputStyle}
           countryOptions={countryOptions}
@@ -641,7 +790,8 @@ export function FormBuilderLivePreviewField({
       ) : type === "country" ? (
         <select
           className="custom-country-select"
-          defaultValue=""
+          key={`preview-country-${fieldKey || index}-${field.phoneCountryCode || shopCountryCode || "none"}`}
+          value={previewValue !== undefined ? previewValue : preferredCountry}
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
         >
@@ -661,8 +811,9 @@ export function FormBuilderLivePreviewField({
             <label key={j} className="custom-radio-item">
               <input
                 type="radio"
-                name={`preview-r-${index}`}
+                name={`preview-r-${fieldKey || index}`}
                 value={opt}
+                {...(previewValue !== undefined ? { checked: previewValue === opt } : {})}
                 onChange={() => emitPreview(opt)}
               />
               <span className="custom-option-label-text">{opt}</span>
@@ -674,9 +825,23 @@ export function FormBuilderLivePreviewField({
           {(livePreviewOptionLabels(field.options).length
             ? livePreviewOptionLabels(field.options)
             : ["Option 1", "Option 2"]
-          ).map((opt, j) => (
-            <s-checkbox key={j} label={opt} />
-          ))}
+          ).map((opt, j) => {
+            const isChecked = selectedCheckboxValues.includes(opt);
+            return (
+              <s-checkbox
+                key={j}
+                label={opt}
+                checked={isChecked}
+                onChange={(e: Event) => {
+                  const nextChecked = readPolarisCheckboxChecked(e);
+                  const next = nextChecked
+                    ? [...selectedCheckboxValues.filter((x) => x !== opt), opt]
+                    : selectedCheckboxValues.filter((x) => x !== opt);
+                  emitPreview(next.length ? JSON.stringify(next) : "");
+                }}
+              />
+            );
+          })}
         </s-stack>
       ) : type === "newsletter" ? (
         <s-stack gap="small-200">
@@ -701,16 +866,22 @@ export function FormBuilderLivePreviewField({
         <input
           type="password"
           autoComplete="new-password"
-          placeholder={field.placeholder || `Enter ${field.label}`}
+          placeholder={
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder || `Enter ${field.label}`
+          }
           style={theme.inputStyle}
         />
       ) : type === "date" && field.dateFormat ? (
         <input
           type="text"
           placeholder={
-            field.placeholder ||
-            dateFormatPlaceholders[field.dateFormat] ||
-            "YYYY-MM-DD"
+            field.placeholderEmpty === true || field.placeholder === ""
+              ? ""
+              : field.placeholder ||
+                dateFormatPlaceholders[field.dateFormat] ||
+                "YYYY-MM-DD"
           }
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
@@ -721,8 +892,21 @@ export function FormBuilderLivePreviewField({
           placeholder={getPreviewTextPlaceholder(field)}
           style={theme.inputStyle}
           onChange={(e) => emitPreview(e.target.value)}
+          onBlur={(e) => {
+            if (type !== "zip_code") return;
+            const zipCheck = validateInternationalPostalCode(
+              e.currentTarget.value,
+              shopCountryCode,
+            );
+            e.currentTarget.setCustomValidity(zipCheck.ok ? "" : zipCheck.message);
+          }}
         />
       )}
+      {type === "address" && field.addressAutocomplete === true ? (
+        <p className="custom-help-text">
+          Address suggestions appear on the storefront. Manual entry stays available.
+        </p>
+      ) : null}
     </div>
   );
 }

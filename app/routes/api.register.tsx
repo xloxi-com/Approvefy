@@ -3,10 +3,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { authenticate } from "../shopify.server";
 import { scheduleBackgroundTask } from "../lib/background-task.server";
+import { appProxyAuthFailure } from "../lib/app-proxy-rejection";
+import { formatUnknownThrown } from "../lib/unknown-thrown.server";
 import {
     REGISTRATION_ABUSE_GENERIC_ERROR,
     REGISTRATION_HONEYPOT_FIELD,
     REGISTRATION_RENDERED_AT_FIELD,
+    RegistrationContentTypeError,
     RequestBodyTooLargeError,
     assertContentLengthAllowed,
     evaluateRegistrationHoneypot,
@@ -17,10 +20,27 @@ import {
     checkRegisterEmailRateLimit,
     checkRegisterShopRateLimit,
 } from "../lib/rate-limit-durable.server";
-import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
-import { shouldCollectRegistrationPassword } from "../lib/storefront-auth";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { isClassicCustomerAccounts } from "../lib/storefront-auth";
+import { resolveRegistrationPasswordEligibility } from "../lib/legacy-password-permission.server";
+import {
+    persistEncryptedRegistrationPassword,
+    purgeExpiredRegistrationPasswords,
+} from "../lib/registration-password-persist.server";
+import {
+    consumeRegistrationPasswordRolloutGuard,
+    evaluateRegistrationPasswordSubmission,
+    formHasVisiblePasswordField,
+    isLegacyPasswordWorkflowEnabledForShop,
+    REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR,
+    REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR,
+    REGISTRATION_PASSWORD_RETRY_ERROR,
+    REGISTRATION_PASSWORD_STALE_FORM_ERROR,
+    type RegistrationPasswordEligibility,
+} from "../lib/legacy-password-workflow";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
+import { resolveCustomerRegistration } from "../lib/customer-registration-lookup.server";
 import {
     type saveRegistration,
     checkEmailExists,
@@ -36,6 +56,8 @@ import {
     shopifyCustomerHasAnyConfiguredApprovalTag,
 } from "../models/approval.server";
 import { persistNewRegistrationAtomically } from "../lib/registration-quota-concurrency.server";
+import { invalidateAnalyticsCache } from "../models/registration-analytics.server";
+import { shopifyCustomerIdsMatch } from "../lib/b2b-persistence.server";
 import { getRegistrationAfterSubmitSettings } from "../lib/customer-approval-settings.server";
 import {
     approvalDecisionAuditMeta,
@@ -56,6 +78,7 @@ import {
     type ClaimableIntent,
 } from "../lib/upload-intent.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
+import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sanitizeRegistrationRedirectForResponse } from "../lib/safe-registration-redirect";
 import {
@@ -63,7 +86,7 @@ import {
   normalizeRegistrationPhone,
   validateStoredRegistrationPhone,
 } from "../lib/registration-phone";
-import { shopHasActiveAppSubscription } from "../lib/app-subscription.server";
+import { resolveStorefrontBillingAccess } from "../lib/app-subscription.server";
 import { getMerchantPlanForShop } from "../lib/merchant-plan.server";
 import {
     basicPlanRegistrationLimitMessage,
@@ -113,9 +136,16 @@ import {
     fieldValidationForPersistence,
 } from "../lib/field-validation";
 import { getCustomFieldSubmitName } from "../lib/custom-field-translations";
+import { resolveCountryCode } from "../lib/country-code";
+import {
+    shouldRelaxAddressFieldRequired,
+    validateInternationalPostalCode,
+} from "../lib/international-address";
 import {
     asConditionalFields,
     getCoreFieldRequirementsFromConfig,
+    lookupRegistrationFieldValue,
+    resolveSubmitNameForRegistrationField,
     stripHiddenCustomFieldValues,
 } from "../lib/registration-validation";
 
@@ -132,7 +162,6 @@ function buildGeneratedRegistrationEmail(shop: string): string {
 
 const registerJsonHeaders = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
 } as const;
 
 /** App proxy may receive GET when the URL is opened directly; registration is POST-only. */
@@ -161,7 +190,31 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export const action = async ({ request }: ActionFunctionArgs) => {
     try {
         // Use appProxy auth - validates request came from Shopify proxy
-        const { admin, session } = await authenticate.public.appProxy(request);
+        const auth = await authenticate.public.appProxy(request).catch((error: unknown) => {
+            const rejected = appProxyAuthFailure(
+                error,
+                {
+                    unauthorized: { error: "Unauthorized" },
+                    unavailable: { error: "error_message" },
+                },
+                {
+                    "Content-Type": "application/json",
+                    "Cache-Control": "private, no-store",
+                },
+            );
+            if (rejected) {
+                if (error instanceof Response && error.status >= 500) {
+                    console.error(
+                        "Customer registration error: offline session refresh failed:",
+                        formatUnknownThrown(error),
+                    );
+                }
+                return rejected;
+            }
+            throw error;
+        });
+        if (auth instanceof Response) return auth;
+        const { admin, session } = auth;
 
         if (!admin) {
             return new Response(
@@ -170,7 +223,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*"
                     }
                 }
             );
@@ -225,20 +277,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             );
         }
 
-        if (shop && !(await shopHasActiveAppSubscription(admin, shop))) {
-            return new Response(
-                JSON.stringify({
-                    error: "subscription_required",
-                    message: "Choose a subscription plan in Approvefy admin (Pricing) before accepting registrations.",
-                }),
-                {
-                    status: 403,
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
+        if (shop) {
+            const billingAccess = await resolveStorefrontBillingAccess(admin, shop);
+            if (billingAccess !== "active") {
+                const unverified = billingAccess === "unverified";
+                return new Response(
+                    JSON.stringify({
+                        error: unverified ? "billing_lookup_failed" : "subscription_required",
+                        message: unverified
+                            ? "Registration is unavailable because the subscription could not be verified."
+                            : "Choose a subscription plan in Approvefy admin (Pricing) before accepting registrations.",
+                    }),
+                    {
+                        status: unverified ? 503 : 403,
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
                     },
-                },
-            );
+                );
+            }
         }
 
         let formData: FormData;
@@ -254,9 +311,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     },
                 });
             }
+            if (err instanceof RegistrationContentTypeError) {
+                return new Response(JSON.stringify({ error: err.message }), {
+                    status: 415,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Cache-Control": "private, no-store",
+                    },
+                });
+            }
             throw err;
         }
 
+        consumeRegistrationPasswordRolloutGuard(formData, REGISTRATION_HONEYPOT_FIELD);
         // Lightweight honeypot — filled trap means bot; no DB/Shopify/email/Flow side effects.
         const honeypot = evaluateRegistrationHoneypot(formData.get(REGISTRATION_HONEYPOT_FIELD));
         if (!honeypot.ok) {
@@ -284,6 +351,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 : Promise.resolve(null),
         ]);
 
+        if (formIdEarly && (!formConfigRow || formConfigRow.enabled === false)) {
+            return new Response(
+                JSON.stringify({
+                    error: "form_not_found",
+                    message: "This registration form is no longer available. Please refresh the page and try again.",
+                }),
+                {
+                    status: 404,
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                },
+            );
+        }
+
         const allowedFormId =
             shop && !planAllowsMultipleForms(merchantPlan)
                 ? await enforceFormPlanLimitsForShop(shop, merchantPlan)
@@ -305,7 +387,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -321,7 +402,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     status: 403,
                     headers: {
                         "Content-Type": "application/json",
-                        "Access-Control-Allow-Origin": "*",
                     },
                 },
             );
@@ -335,7 +415,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const firstName = typeof firstNameRaw === "string" ? firstNameRaw.trim() : "";
         const lastName = typeof lastNameRaw === "string" ? lastNameRaw.trim() : "";
         const passwordRaw = formData.get("password");
-        const password = typeof passwordRaw === "string" ? passwordRaw.trim() : "";
+        // Keep the exact value: the customer will type the same characters at login.
+        const password = typeof passwordRaw === "string" ? passwordRaw : "";
         const phone = ensureE164RegistrationPhone(
           normalizeRegistrationPhone((formData.get("phone") as string) || ""),
         );
@@ -344,11 +425,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const companyId = typeof companyIdRaw === "string" ? companyIdRaw.trim() : "";
         const taxIdRaw = formData.get("taxId");
         const taxId = typeof taxIdRaw === "string" ? taxIdRaw.trim() : "";
-        const address = (formData.get("address") as string) || "";
-        const city = (formData.get("city") as string) || "";
-        const state = (formData.get("state") as string) || "";
-        const zipCode = (formData.get("zipCode") as string) || "";
-        const country = (formData.get("country") as string) || "";
+        const address = ((formData.get("address") as string) || "").trim();
+        const address2RawTop = formData.get("address2");
+        const address2 = typeof address2RawTop === "string" ? address2RawTop.trim() : "";
+        const city = ((formData.get("city") as string) || "").trim();
+        const state = ((formData.get("state") as string) || "").trim();
+        const zipCode = ((formData.get("zipCode") as string) || "").trim();
+        const rawCountryInput = ((formData.get("country") as string) || "").trim();
+        const resolvedPrimaryCountry = rawCountryInput ? resolveCountryCode(rawCountryInput) : null;
+        if (rawCountryInput && !resolvedPrimaryCountry) {
+            return new Response(
+                JSON.stringify({
+                    error: "Select a valid country.",
+                    field: "country",
+                }),
+                {
+                    status: 400,
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                },
+            );
+        }
+        const country = resolvedPrimaryCountry || "";
         const language = (formData.get("language") as string) || "";
 
         // Per-email durable rate limit (HMAC) — only after shop limit passed.
@@ -382,12 +481,40 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : null;
         const resolvedFormType = (formConfig?.formType ?? "wholesale").trim().toLowerCase();
         const isCompanyRegistrationForm = resolvedFormType === "company";
-        // Phase 06 Password Policy: NEVER persist passwords for New Customer Accounts, Disabled,
-        // or Unknown account versions — discard unexpected password inputs silently without logging.
-        const customerAccountsVersion = await readPersistedCustomerAccountsVersion(shop);
-        const allowRegistrationPassword = shouldCollectRegistrationPassword(customerAccountsVersion);
-        // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
-        void password;
+        // Password policy: only eligible Classic stores store a password. Any submitted
+        // password that cannot be stored is rejected explicitly and never logged.
+        const customerAccountsVersion = await resolveStorefrontCustomerAccountsVersion(admin, shop);
+        const classicCustomerAccounts = isClassicCustomerAccounts(customerAccountsVersion);
+        const passwordFieldVisible = formHasVisiblePasswordField(
+            filterFieldsForFormType(Array.isArray(formConfig?.fields) ? formConfig.fields : [], resolvedFormType),
+        );
+        const passwordEligibility: RegistrationPasswordEligibility =
+            password || passwordFieldVisible
+                ? await resolveRegistrationPasswordEligibility(admin, shop, customerAccountsVersion)
+                : "workflow_disabled";
+        const allowRegistrationPassword = passwordEligibility === "eligible";
+        const signedInCustomer = /^\d{1,20}$/.test(
+            (new URL(request.url).searchParams.get("logged_in_customer_id") || "").trim(),
+        );
+        const passwordSubmission = evaluateRegistrationPasswordSubmission({
+            password,
+            eligibility: passwordEligibility,
+            fieldVisible: passwordFieldVisible,
+            existingCustomer: signedInCustomer,
+        });
+        if (!passwordSubmission.ok) {
+            return new Response(JSON.stringify({ error: passwordSubmission.error }), {
+                status: passwordSubmission.status,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
+        const storeRegistrationPassword = passwordSubmission.store;
+        if (storeRegistrationPassword && !email) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_EMAIL_REQUIRED_ERROR }), {
+                status: 400,
+                headers: { "Content-Type": "application/json" },
+            });
+        }
 
         const MAX_FILE_SIZE = 25 * 1024 * 1024;
         const ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
@@ -459,7 +586,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         status: 400,
                                         headers: {
                                             "Content-Type": "application/json",
-                                            "Access-Control-Allow-Origin": "*",
                                         },
                                     },
                                 );
@@ -482,7 +608,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -506,7 +631,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         status: 400,
                                         headers: {
                                             "Content-Type": "application/json",
-                                            "Access-Control-Allow-Origin": "*",
                                         },
                                     },
                                 );
@@ -526,7 +650,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -539,7 +662,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         error: `Invalid file type for "${file.name || key}". Only JPG, PNG, and PDF are allowed.`
                                     }), {
                                         status: 400,
-                                        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+                                        headers: { "Content-Type": "application/json" }
                                     });
                                 }
                                 if ((file.size ?? 0) > MAX_FILE_SIZE) {
@@ -547,7 +670,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                         error: `File "${file.name || key}" exceeds the 25 MB size limit.`
                                     }), {
                                         status: 400,
-                                        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+                                        headers: { "Content-Type": "application/json" }
                                     });
                                 }
                             }
@@ -574,7 +697,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                     status: 400,
                                     headers: {
                                         "Content-Type": "application/json",
-                                        "Access-Control-Allow-Origin": "*",
                                     },
                                 },
                             );
@@ -588,7 +710,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             },
                         );
@@ -603,7 +724,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 JSON.stringify({ error: "Direct upload is not enabled for this shop." }),
                 {
                     status: 403,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -612,7 +733,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 JSON.stringify({ error: "Missing registration attempt credential for file uploads." }),
                 {
                     status: 401,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -628,7 +749,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 }),
                 {
                     status: 403,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 },
             );
         }
@@ -646,7 +767,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (!loaded.ok) {
                 return new Response(JSON.stringify({ error: loaded.error }), {
                     status: loaded.status,
-                    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                    headers: { "Content-Type": "application/json" },
                 });
             }
             pendingClaimIntents = loaded.intents;
@@ -742,6 +863,33 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
         }
 
+        for (let fi = 0; fi < storefrontFields.length; fi++) {
+            const rf = storefrontFields[fi];
+            if (!rf || typeof rf !== "object") continue;
+            const fObj = rf as Record<string, unknown>;
+            if (normalizeFieldTypeKey(fObj.type) !== "country") continue;
+            const sn = resolveSubmitNameForRegistrationField(fObj, fi);
+            if (sn === "country") continue;
+            const rawSecondary = typeof customFields[sn] === "string" ? customFields[sn].trim() : "";
+            if (!rawSecondary) continue;
+            const normSecondary = resolveCountryCode(rawSecondary);
+            if (!normSecondary) {
+                return new Response(
+                    JSON.stringify({
+                        error: "Select a valid country.",
+                        field: sn,
+                    }),
+                    {
+                        status: 400,
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                    },
+                );
+            }
+            customFields[sn] = normSecondary;
+        }
+
         const payloadForConditions: Record<string, unknown> = {
             email,
             firstName,
@@ -752,6 +900,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             taxId,
             password,
             address,
+            address2,
             city,
             state,
             zipCode,
@@ -810,6 +959,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         );
         const formCustomerTags = normalizeFormCustomerTagsFromDb(formConfig?.customerTags);
         const coreReq = getCoreFieldRequirementsFromConfig(storefrontFields, conditionalValues);
+        if (coreReq.password && passwordEligibility === "unavailable" && !signedInCustomer) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_RETRY_ERROR }), {
+                status: 503,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
+        // The field was never rendered, so this form predates password collection.
+        if (coreReq.password && allowRegistrationPassword && !signedInCustomer && !formData.has("password")) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_STALE_FORM_ERROR }), {
+                status: 409,
+                headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+            });
+        }
         const missingRequired: string[] = [];
         if (coreReq.email && !email) missingRequired.push("email");
         if (coreReq.firstName && !firstName) missingRequired.push("firstName");
@@ -818,7 +980,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (coreReq.company && !company.trim()) missingRequired.push("company");
         if (coreReq.companyId && !companyId) missingRequired.push("companyId");
         if (coreReq.taxId && !taxId) missingRequired.push("taxId");
-        if (allowRegistrationPassword && coreReq.password && !password) missingRequired.push("password");
+        if (coreReq.password && allowRegistrationPassword && !password && !signedInCustomer) missingRequired.push("password");
 
         // Validate required core fields from storefront form config.
         if (missingRequired.length > 0) {
@@ -829,7 +991,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
             });
         }
@@ -847,15 +1008,24 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
             }
         }
 
-        // Phase 07: authoritative advanced field validation (ignore client rules / visibility).
+        // Phase 07 + Complete Field Audit: authoritative server-side required, type, and advanced validation.
         {
+            const CORE_VALIDATED_TYPES = new Set([
+                "email",
+                "first_name",
+                "last_name",
+                "phone",
+                "company",
+                "company_id",
+                "tax_id",
+                "password",
+            ]);
             const metas = asConditionalFields(storefrontFields);
             const visibility = evaluateAllVisibility(metas, conditionalValues);
             const builtinSubmit: Record<string, unknown> = {
@@ -867,17 +1037,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 companyId,
                 taxId,
                 address,
+                address2,
                 city,
                 state,
                 zipCode,
                 country,
                 ...customFields,
             };
+            const missingNonCoreRequired: string[] = [];
             for (let fi = 0; fi < storefrontFields.length; fi++) {
                 const rawField = storefrontFields[fi];
                 if (!rawField || typeof rawField !== "object") continue;
                 const field = rawField as Record<string, unknown>;
                 const type = normalizeFieldTypeKey(field.type);
+                if (!type || type === "heading" || type === "company_tax_information") continue;
                 const meta = metas.find((m) => resolveFieldKey(m) === resolveFieldKey({
                     type,
                     sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
@@ -889,49 +1062,177 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     : field.enabled !== false;
                 if (!applicable) continue;
 
+                const submitName = resolveSubmitNameForRegistrationField(field, fi);
+                const rawVal = lookupRegistrationFieldValue(field, fi, builtinSubmit);
+                const effectiveRequired =
+                    field.required === true &&
+                    !shouldRelaxAddressFieldRequired(field, type, country);
+
+                if (effectiveRequired && !CORE_VALIDATED_TYPES.has(type) && type !== "checkbox") {
+                    if (type === "file" || type === "file_upload") {
+                        const hasUploadedFile =
+                            pendingClaimIntents.some((i) => i.fieldKey === submitName) ||
+                            pendingServerUploadedFiles.some((f) => f.fieldKey === submitName) ||
+                            Boolean(typeof rawVal === "string" && rawVal.trim() && rawVal.trim() !== "[]");
+                        if (!hasUploadedFile) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    } else if (type === "newsletter") {
+                        const rawStr = typeof rawVal === "string" ? rawVal.trim() : "";
+                        let hasSelectedChannel = false;
+                        if (rawStr) {
+                            try {
+                                const parsed = JSON.parse(rawStr) as unknown;
+                                hasSelectedChannel = Array.isArray(parsed)
+                                    ? parsed.some((x) => String(x || "").trim() !== "")
+                                    : true;
+                            } catch {
+                                hasSelectedChannel = true;
+                            }
+                        }
+                        if (!hasSelectedChannel) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    } else {
+                        const isEmpty =
+                            rawVal == null ||
+                            (typeof rawVal === "string" && rawVal.trim() === "") ||
+                            (Array.isArray(rawVal) && rawVal.length === 0);
+                        if (isEmpty) {
+                            missingNonCoreRequired.push(submitName);
+                            continue;
+                        }
+                    }
+                }
+
+                // Authoritative built-in type sanity checks on non-empty values (preserve "0" and "false").
+                const trimmedScalar =
+                    typeof rawVal === "string"
+                        ? rawVal.trim()
+                        : typeof rawVal === "number" || typeof rawVal === "boolean"
+                          ? String(rawVal)
+                          : "";
+                if (trimmedScalar && type === "zip_code") {
+                    const zipCheck = validateInternationalPostalCode(trimmedScalar, country, language);
+                    if (!zipCheck.ok) {
+                        return new Response(
+                            JSON.stringify({ error: zipCheck.message, field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                }
+                if (trimmedScalar && type === "number") {
+                    if (!/^-?\d+(?:\.\d+)?$/.test(trimmedScalar) || !Number.isFinite(Number(trimmedScalar))) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid number.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                }
+                if (trimmedScalar && type === "date") {
+                    const isoMatch = trimmedScalar.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+                    if (!isoMatch) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid date (YYYY-MM-DD).", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                    const normalizedIso = `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
+                    const dt = new Date(`${normalizedIso}T00:00:00Z`);
+                    if (
+                        Number.isNaN(dt.getTime()) ||
+                        dt.toISOString().slice(0, 10) !== normalizedIso
+                    ) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid date (YYYY-MM-DD).", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                    if (customFields[submitName] && customFields[submitName] !== normalizedIso) {
+                        customFields[submitName] = normalizedIso;
+                    }
+                }
+                if (trimmedScalar && type === "url") {
+                    let validHttpUrl = false;
+                    try {
+                        const parsedUrl = new URL(trimmedScalar);
+                        const proto = parsedUrl.protocol.replace(/:$/, "").toLowerCase();
+                        validHttpUrl = proto === "http" || proto === "https";
+                    } catch {
+                        validHttpUrl = false;
+                    }
+                    if (!validHttpUrl) {
+                        return new Response(
+                            JSON.stringify({ error: "Enter a valid http:// or https:// URL.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                }
+
+                if (
+                    trimmedScalar &&
+                    (type === "dropdown" || type === "radio") &&
+                    Array.isArray(field.options) &&
+                    field.options.length > 0
+                ) {
+                    const allowedOpts = new Set<string>();
+                    for (const opt of field.options) {
+                        if (typeof opt === "string") allowedOpts.add(opt.trim());
+                        else if (opt && typeof opt === "object") {
+                            const rec = opt as Record<string, unknown>;
+                            for (const k of ["id", "value", "label", "text"]) {
+                                if (typeof rec[k] === "string" && rec[k].trim()) {
+                                    allowedOpts.add(rec[k].trim());
+                                }
+                            }
+                        }
+                    }
+                    if (allowedOpts.size > 0 && !allowedOpts.has(trimmedScalar)) {
+                        return new Response(
+                            JSON.stringify({ error: "Select a valid option.", field: submitName }),
+                            {
+                                status: 400,
+                                headers: {
+                                    "Content-Type": "application/json",
+                                },
+                            },
+                        );
+                    }
+                }
+
                 const validation = fieldValidationForPersistence(field.validation);
                 if (!validation && type !== "checkbox") continue;
 
-                const submitName =
-                    type === "email"
-                        ? "email"
-                        : type === "first_name"
-                          ? "firstName"
-                          : type === "last_name"
-                            ? "lastName"
-                            : type === "phone"
-                              ? "phone"
-                              : type === "company"
-                                ? "company"
-                                : type === "company_id"
-                                  ? "companyId"
-                                  : type === "tax_id"
-                                    ? "taxId"
-                                    : type === "address"
-                                      ? "address"
-                                      : type === "city"
-                                        ? "city"
-                                        : type === "state"
-                                          ? "state"
-                                          : type === "zip_code"
-                                            ? "zipCode"
-                                            : type === "country"
-                                              ? "country"
-                                              : getCustomFieldSubmitName(field, fi) ||
-                                                resolveFieldKey({
-                                                  type,
-                                                  sortKey: typeof field.sortKey === "string" ? field.sortKey : null,
-                                                  translationKey:
-                                                    typeof field.translationKey === "string"
-                                                      ? field.translationKey
-                                                      : null,
-                                                  label: typeof field.label === "string" ? field.label : null,
-                                                });
-
-                const rawVal = builtinSubmit[submitName];
                 const result = evaluateFieldValidation(validation, rawVal, {
                     fieldType: type,
-                    required: field.required === true,
+                    required: effectiveRequired,
                     textFormat: typeof field.textFormat === "string" ? field.textFormat : undefined,
                     minRequired:
                         typeof field.minRequired === "number" ? field.minRequired : undefined,
@@ -949,16 +1250,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
                 }
             }
+            if (missingNonCoreRequired.length > 0) {
+                return new Response(
+                    JSON.stringify({
+                        error: "Missing required fields",
+                        required: missingNonCoreRequired,
+                    }),
+                    {
+                        status: 400,
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                    },
+                );
+            }
         }
 
         // When any address field is filled, country is required
-        const hasAnyAddressField = [address, city, state, zipCode].some((v) => typeof v === "string" && v.trim() !== "");
+        const hasAnyAddressField = [address, address2, city, state, zipCode].some((v) => typeof v === "string" && v.trim() !== "");
         const countryTrimmed = typeof country === "string" ? country.trim() : "";
         if (hasAnyAddressField && !countryTrimmed) {
             return new Response(JSON.stringify({
@@ -967,7 +1281,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
             });
         }
@@ -988,6 +1301,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (loggedInIdStr && hasUserEmail) {
             verifiedShopifyOwnerGid = await verifyShopifyCustomerOwnsEmail(admin, loggedInIdStr, email);
         }
+        if (loggedInIdStr) {
+            try {
+                if (hasUserEmail && !verifiedShopifyOwnerGid) throw new Error("customer_identity_unverified");
+                const existing = await resolveCustomerRegistration(shop, loggedInIdStr, admin);
+                // Pending applications may not be overwritten by another storefront submit.
+                // Keep the previously supported reapplication path for denied registrations.
+                if (existing && existing.status !== "denied") {
+                    return new Response(JSON.stringify({ error: existing.status === "pending" ? "email_already_pending_registration" : "email_already_registered" }), {
+                        status: 409,
+                        headers: { "Content-Type": "application/json" },
+                    });
+                }
+            } catch {
+                return new Response(JSON.stringify({ error: "registration_save_failed" }), {
+                    status: 409,
+                    headers: { "Content-Type": "application/json" },
+                });
+            }
+        }
         // Fetch status alongside id/customerId so we don't re-query the same rows below.
         const existingRows = hasUserEmail
             ? await prisma.registration.findMany({
@@ -998,6 +1330,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : [];
         // Only a cryptographically verified Shopify customer owner may update an existing pending row.
         const ownerForWrite = verifiedShopifyOwnerGid;
+        if (storeRegistrationPassword && ownerForWrite) {
+            return new Response(JSON.stringify({ error: REGISTRATION_PASSWORD_EXISTING_ACCOUNT_ERROR }), {
+                status: 409,
+                headers: { "Content-Type": "application/json" },
+            });
+        }
 
         const registrationSettingsPromise = shop
             ? getRegistrationAfterSubmitSettings(shop)
@@ -1047,7 +1385,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             });
                         }
@@ -1056,7 +1393,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                 status: 400,
                                 headers: {
                                     "Content-Type": "application/json",
-                                    "Access-Control-Allow-Origin": "*",
                                 },
                             });
                         }
@@ -1088,7 +1424,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                                             status: 400,
                                             headers: {
                                                 "Content-Type": "application/json",
-                                                "Access-Control-Allow-Origin": "*",
                                             },
                                         },
                                     );
@@ -1105,7 +1440,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     }
                 );
@@ -1118,7 +1452,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*",
                 },
             });
         }
@@ -1126,13 +1459,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (phoneExists) {
                 return new Response(
                     JSON.stringify({
-                        error: "Unable to save your application. Please contact the store for help.",
+                        error: "phone_already_registered",
                     }),
                     {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     }
                 );
@@ -1140,7 +1472,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
 
         const mergedCustomData: Record<string, string> = { ...customFields };
+        delete mergedCustomData.password;
         if (address) mergedCustomData.address = address;
+        if (address2) mergedCustomData.address2 = address2;
         if (city) mergedCustomData.city = city;
         if (state) mergedCustomData.state = state;
         if (zipCode) mergedCustomData.zipCode = zipCode;
@@ -1151,11 +1485,43 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         if (companyId) mergedCustomData.companyId = companyId;
         if (taxId) mergedCustomData.taxId = taxId;
 
-        // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping.
-        const ctiConfig = findCompanyTaxConfigInFields(storefrontFields);
+        // Company Tax Information (additive): normalize CTI keys + optional taxRegistrationId mapping
+        // only when the CTI block is enabled AND applicable under conditional logic.
+        const ctiMetas = asConditionalFields(storefrontFields);
+        const ctiVisibility = evaluateAllVisibility(ctiMetas, conditionalValues);
+        const applicableCtiFields = storefrontFields.filter((rf) => {
+            if (!rf || typeof rf !== "object") return false;
+            const o = rf as Record<string, unknown>;
+            if (normalizeFieldTypeKey(o.type) !== "company_tax_information" || o.enabled === false) {
+                return false;
+            }
+            const ctiKey = resolveFieldKey({
+                type: "company_tax_information",
+                sortKey: typeof o.sortKey === "string" ? o.sortKey : null,
+                translationKey: typeof o.translationKey === "string" ? o.translationKey : null,
+                label: typeof o.label === "string" ? o.label : null,
+            });
+            const meta = ctiMetas.find((m) => resolveFieldKey(m) === ctiKey);
+            return meta
+                ? isFieldApplicable(meta, ctiMetas, conditionalValues, ctiVisibility)
+                : true;
+        });
+        const ctiConfig = findCompanyTaxConfigInFields(applicableCtiFields);
         if (ctiConfig) {
-            const address2Raw = formData.get("address2");
-            const address2 = typeof address2Raw === "string" ? address2Raw.trim() : "";
+            if (ctiConfig.address.enabled && zipCode) {
+                const zipCheck = validateInternationalPostalCode(zipCode, country, language);
+                if (!zipCheck.ok) {
+                    return new Response(
+                        JSON.stringify({ error: zipCheck.message, field: "zipCode" }),
+                        {
+                            status: 400,
+                            headers: {
+                                "Content-Type": "application/json",
+                            },
+                        },
+                    );
+                }
+            }
             const ctiValues: Record<string, string> = {};
             for (const [k, v] of Object.entries(customFields)) {
                 if (k.startsWith("cti_") && typeof v === "string") ctiValues[k] = v;
@@ -1192,7 +1558,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1354,20 +1719,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             });
             if (existingRow) {
                 const ecid = existingRow.customerId?.trim() || null;
-                if (ecid && ecid !== ownerForWrite) {
+                if (ecid && !shopifyCustomerIdsMatch(ecid, ownerForWrite)) {
                     return new Response(
                         JSON.stringify({
-                            error: "Unable to save your application. Please contact the store for help.",
+                            error: "registration_save_failed",
                         }),
                         {
                             status: 400,
-                            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+                            headers: { "Content-Type": "application/json" },
                         }
                     );
                 }
                 try {
                     const updatedExisting = await prisma.registration.updateMany({
-                        where: { id: existingRow.id, shop },
+                        where: { id: existingRow.id, shop, customerId: existingRow.customerId, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -1417,7 +1782,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             if (orphan) {
                 try {
                     const updatedOrphan = await prisma.registration.updateMany({
-                        where: { id: orphan.id, shop },
+                        where: { id: orphan.id, shop, customerId: null, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -1455,11 +1820,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             try {
                 const fallbackRow = existingRows.find((r) => {
                     const cid = (r.customerId || "").trim();
-                    return !cid || cid === ownerForWrite;
+                    return !cid || shopifyCustomerIdsMatch(cid, ownerForWrite);
                 });
                 if (fallbackRow) {
                     const updatedFallback = await prisma.registration.updateMany({
-                        where: { id: fallbackRow.id, shop },
+                        where: { id: fallbackRow.id, shop, customerId: fallbackRow.customerId, status: "denied" },
                         data: {
                             status: "pending",
                             reviewedAt: null,
@@ -1508,11 +1873,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     phone: phone || undefined,
                     note: customFieldsNote,
                     company: companyTrimmed || undefined,
-                    // Phase 07 Section 12: Never store reversible customer passwords on new registrations.
                     passwordHash: undefined,
                     customData: Object.keys(mergedCustomData).length > 0 ? mergedCustomData : undefined,
                     customerId: ownerForWrite || undefined,
                 },
+                // Stored in the same transaction, so a registration never exists without its password.
+                afterCreateInTx: storeRegistrationPassword
+                    ? async (tx, registrationId) => {
+                          const stored = await persistEncryptedRegistrationPassword({
+                              shop,
+                              registrationId,
+                              password,
+                              collect: allowRegistrationPassword,
+                              db: tx,
+                          });
+                          if (!stored.ok) throw new Error(stored.error);
+                      }
+                    : undefined,
                 // Auto-approve delivers submitted → approved in order via awaitPriorSubmitted.
                 flowEmitMode: approvalMode === "auto" ? "queue-only" : "schedule",
                 formContext: formConfigRow
@@ -1542,7 +1919,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 403,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1556,7 +1932,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1564,13 +1939,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 if (atomicPersist.reason === "duplicate_phone") {
                     return new Response(
                         JSON.stringify({
-                            error: "Unable to save your application. Please contact the store for help.",
+                            error: "phone_already_registered",
                         }),
                         {
                             status: 400,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1584,20 +1958,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 409,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
                 }
                 return new Response(
                     JSON.stringify({
-                        error: atomicPersist.error || "Failed to save registration. Please try again.",
+                        error: "registration_save_failed",
                     }),
                     {
                         status: 400,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -1609,13 +1981,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
         if (!registration) {
             return new Response(JSON.stringify({
-                error: "Failed to save registration. Please try again."
+                error: "registration_save_failed"
             }), {
                 status: 400,
                 headers: {
                     "Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"
                 }
+            });
+        }
+
+        // Counts and the Customers list always read the database, but any leftover
+        // isolate-local analytics key must be dropped after a durable commit.
+        invalidateAnalyticsCache(shop);
+
+        if (isLegacyPasswordWorkflowEnabledForShop(shop)) {
+            scheduleBackgroundTask(purgeExpiredRegistrationPasswords(shop), () => {
+                console.warn("[api.register] expired credential cleanup skipped");
             });
         }
 
@@ -1672,6 +2053,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 } catch {
                     /* best-effort compensation */
                 }
+                invalidateAnalyticsCache(shop);
                 return new Response(
                     JSON.stringify({
                         error: "Failed to attach uploaded documents. Please retry registration.",
@@ -1680,7 +2062,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                         status: 409,
                         headers: {
                             "Content-Type": "application/json",
-                            "Access-Control-Allow-Origin": "*",
                         },
                     },
                 );
@@ -1760,6 +2141,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             } catch (auditErr) {
                 console.warn("[api.register] automatic approval rules audit skipped:", auditErr);
             }
+        }
+
+        if (ownerForWrite) {
+            scheduleBackgroundTask(
+                import("../lib/price-visibility.server").then(({ syncCustomerPriceAccessFromRegistration }) =>
+                    syncCustomerPriceAccessFromRegistration(admin, {
+                        shop,
+                        registrationId: registration.id,
+                        customerGid: ownerForWrite,
+                    }),
+                ),
+                (e) => {
+                    console.warn("[api.register] price access sync failed:", e);
+                },
+            );
         }
 
         if (ownerForWrite && approvalMode !== "auto") {
@@ -1872,7 +2268,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                             status: 200,
                             headers: {
                                 "Content-Type": "application/json",
-                                "Access-Control-Allow-Origin": "*",
                             },
                         },
                     );
@@ -1938,12 +2333,27 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                 scheduleBackgroundTask((async () => {
                     try {
                         const { shopName, shopEmail } = await getShopNameAndEmail(admin, shop);
-                        await sendApprovalEmail(shop, email.trim(), {
+                        const emailed = await sendApprovalEmail(shop, email.trim(), {
                             shopName,
                             shopEmail,
                             customerFirstName: firstName?.trim() || "Customer",
                             activationUrl: activationUrl ?? undefined,
+                            eventKey: `approval:${registration.id}`,
                         });
+                        if (!emailed.sent && classicCustomerAccounts) {
+                            const approvedRow = await prisma.registration.findUnique({
+                                where: { id: registration.id },
+                                select: { customerId: true },
+                            });
+                            if (approvedRow?.customerId) {
+                                await inviteClassicCustomerIfNotEnabled(
+                                    admin!,
+                                    shop,
+                                    String(approvedRow.customerId),
+                                    { registrationStatus: "approved" },
+                                );
+                            }
+                        }
                     } catch (emailErr) {
                         console.error(
                             "Auto-approval: customer approved but approval email failed (non-fatal):",
@@ -1952,8 +2362,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
                     }
                 })());
             }
-            successMessage =
-                "Thank you for registering! Your account is ready. You can log in and start browsing and ordering products.";
+            successMessage = classicCustomerAccounts
+                ? storeRegistrationPassword
+                    ? "Thank you for registering! Your account is approved. You can log in with the email and password you registered with."
+                    : "Thank you for registering! Your account is approved. Check your email, select Activate Account & Set Password, then log in with the password you create."
+                : "Thank you for registering! Your account is ready. You can sign in and start browsing and ordering products.";
+        } else if (classicCustomerAccounts) {
+            const pendingCopy = successMessage.trim();
+            const stockPending =
+                !pendingCopy ||
+                /pending approval/i.test(pendingCopy) ||
+                /under review/i.test(pendingCopy) ||
+                /you will receive an email/i.test(pendingCopy);
+            if (stockPending) {
+                successMessage = storeRegistrationPassword
+                    ? "Thank you for registering. Your application is under review. You cannot log in until the store approves your account."
+                    : "Thank you for registering. Your application is under review. You cannot log in until the store approves your account. After approval, check your email and select Activate Account & Set Password, then log in with the password you create.";
+            }
         }
 
         const safeRedirect = sanitizeRegistrationRedirectForResponse(afterSubmit, redirectUrl);
@@ -1980,11 +2405,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
 
     } catch (error) {
-        console.error("Customer registration error:", error instanceof Error ? error.message : "Unknown error");
+        console.error("Customer registration error:", formatUnknownThrown(error));
+        const status = error instanceof Response && error.status >= 500 ? 503 : 400;
         return new Response(JSON.stringify({
-            error: "Registration failed. Please try again.",
+            error: "error_message",
         }), {
-            status: 400,
+            status,
             headers: {
                 "Content-Type": "application/json",
                 "Cache-Control": "private, no-store",
@@ -1992,3 +2418,4 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
     }
 };
+

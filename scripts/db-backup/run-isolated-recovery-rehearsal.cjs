@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { extractArgValue } = require("../dev-safety-guard.cjs");
-const { resolvePgToolBinary } = require("./backup-guard.cjs");
+const { resolvePgToolBinary, isPathInsideDir } = require("./backup-guard.cjs");
 const {
   verifyFileChecksum,
   inspectEncryptedFileHeader,
@@ -33,7 +33,10 @@ const {
   assertPathInsideRecoveryRoot,
   installLoopbackOnlyNetwork,
   isReparsePoint,
+  canonicalPath,
+  confineClusterUnixSockets,
   REPO_ROOT,
+  STAGING_ROOT,
 } = require("./recovery-workspace.cjs");
 const {
   DEFAULT_RECOVERY_PORT,
@@ -339,17 +342,176 @@ function localMigrationChecksums(repoRoot = REPO_ROOT) {
     .sort();
   return entries.map((name) => {
     const file = path.join(dir, name, "migration.sql");
-    return { name, sha256: sha256File(file) };
+    const lf = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    const hash = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+    return {
+      name,
+      sha256: sha256File(file),
+      lineEndingChecksums: [hash(lf), hash(lf.replace(/\n/g, "\r\n"))],
+    };
   });
+}
+
+// Prisma records the checksum of migration.sql as it was on disk and treats CRLF and LF forms
+// of the same script as unmodified; migrations first applied from a CRLF checkout before the
+// eol=lf policy are recorded with CRLF hashes. Any other difference is a modified migration.
+function compareMigrationChecksums(localMigrations, appliedMap) {
+  const mismatched = [];
+  let lineEndingOnly = 0;
+  for (const mig of localMigrations) {
+    const recorded = appliedMap.get(mig.name);
+    if (recorded === mig.sha256) continue;
+    if (recorded && mig.lineEndingChecksums.includes(recorded)) {
+      lineEndingOnly += 1;
+      continue;
+    }
+    mismatched.push(mig.name);
+  }
+  return { mismatched, lineEndingOnly };
 }
 
 function psql(psqlPath, env, port, database, sql) {
   const result = runNative(
     psqlPath,
-    ["-X", "-h", RECOVERY_CLIENT_HOST, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
+    ["-X", "-w", "-h", RECOVERY_CLIENT_HOST, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
     { env, timeout: 30000 }
   );
   return (result.stdout || "").trim();
+}
+
+const CLUSTER_AUTH_METHOD = "scram-sha-256";
+const CLUSTER_PASSWORD_PATTERN = /^[0-9a-f]{64}$/;
+const RECOVERY_HBA_RULE = `host all postgres ${RECOVERY_CLIENT_HOST}/32 ${CLUSTER_AUTH_METHOD}`;
+
+function generateClusterPassword() {
+  return crypto.randomBytes(32).toString("hex");
+}
+
+/** The superuser password reaches initdb only through --pwfile, never as an argument. */
+function buildInitdbArgs({ dataDir, pwFile, marker }) {
+  return [
+    "-D",
+    dataDir,
+    "-U",
+    "postgres",
+    `--pwfile=${pwFile}`,
+    `--auth-host=${CLUSTER_AUTH_METHOD}`,
+    `--auth-local=${CLUSTER_AUTH_METHOD}`,
+    "--encoding=UTF8",
+    "--no-locale",
+    "-c",
+    `${RECOVERY_MARKER_GUC}=${marker}`,
+    "-c",
+    `password_encryption=${CLUSTER_AUTH_METHOD}`,
+    "-c",
+    "log_statement=none",
+    "-c",
+    "log_min_error_statement=panic",
+    "-c",
+    "archive_mode=off",
+  ];
+}
+
+function pgpassLine(port, password) {
+  return `${RECOVERY_CLIENT_HOST}:${port}:*:postgres:${password}\n`;
+}
+
+function writeOwnerOnlyFile(filePath, content) {
+  fs.writeFileSync(filePath, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+}
+
+function recoveryHbaConf() {
+  return `# Isolated recovery rehearsal: SCRAM-SHA-256 password over IPv4 loopback only.\n${RECOVERY_HBA_RULE}\n`;
+}
+
+function evaluateRecoveryHba(text) {
+  const rules = String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*/, "").trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+  const trustRules = rules.filter((rule) => /\btrust\b/i.test(rule)).length;
+  const errors = [];
+  if (rules.length === 0) errors.push("Recovery pg_hba.conf has no active rules.");
+  if (trustRules > 0) errors.push("Recovery pg_hba.conf contains trust authentication.");
+  if (rules.some((rule) => rule !== RECOVERY_HBA_RULE)) {
+    errors.push("Recovery pg_hba.conf allows something other than loopback SCRAM-SHA-256 for postgres.");
+  }
+  return { ok: errors.length === 0, errors, ruleCount: rules.length, trustRules };
+}
+
+function writeRecoveryHba(dataDir) {
+  const hbaFile = path.join(dataDir, "pg_hba.conf");
+  if (!fs.existsSync(hbaFile) || isReparsePoint(hbaFile)) {
+    throw new Error("Recovery pg_hba.conf is missing or is a reparse point.");
+  }
+  fs.writeFileSync(hbaFile, recoveryHbaConf(), "utf8");
+  const verdict = evaluateRecoveryHba(fs.readFileSync(hbaFile, "utf8"));
+  if (!verdict.ok) throw new Error(verdict.errors.join(" "));
+  return verdict;
+}
+
+function probeRecoveryLogin(psqlPath, env, port, passFile) {
+  const probeEnv = { ...env, PGPASSFILE: passFile, PGCONNECT_TIMEOUT: "5" };
+  delete probeEnv.PGPASSWORD;
+  const result = spawnSync(
+    psqlPath,
+    ["-X", "-w", "-h", RECOVERY_CLIENT_HOST, "-p", String(port), "-U", "postgres", "-d", "postgres", "-t", "-A", "-c", "SELECT 1;"],
+    { encoding: "utf8", env: probeEnv, timeout: 15000 }
+  );
+  return { connected: result.status === 0 && (result.stdout || "").trim() === "1" };
+}
+
+/**
+ * Proves the running cluster refuses logins without the generated password
+ * before any backup data is decrypted into it.
+ */
+function verifyPasswordAuthenticationEnforced({ psqlPath, env, port, tempDir, dataDir }) {
+  const missingPassFile = path.join(tempDir, `absent-pgpass-${randomHex(4)}`);
+  const wrongPassFile = path.join(tempDir, `wrong-pgpass-${randomHex(4)}`);
+  const unauthenticated = probeRecoveryLogin(psqlPath, env, port, missingPassFile);
+  let wrongPassword;
+  writeOwnerOnlyFile(wrongPassFile, pgpassLine(port, generateClusterPassword()));
+  try {
+    wrongPassword = probeRecoveryLogin(psqlPath, env, port, wrongPassFile);
+  } finally {
+    fs.rmSync(wrongPassFile, { force: true });
+  }
+  const hba = evaluateRecoveryHba(fs.readFileSync(path.join(dataDir, "pg_hba.conf"), "utf8"));
+  const liveRules = psql(
+    psqlPath,
+    env,
+    port,
+    "postgres",
+    `SELECT count(*) || '|' || count(*) FILTER (WHERE error IS NOT NULL OR type <> 'host' OR auth_method <> '${CLUSTER_AUTH_METHOD}') FROM pg_hba_file_rules;`
+  );
+  const scramStored = psql(
+    psqlPath,
+    env,
+    port,
+    "postgres",
+    "SELECT COALESCE(bool_and(rolpassword LIKE 'SCRAM-SHA-256$%'), false) FROM pg_authid WHERE rolname = 'postgres';"
+  );
+  const result = {
+    method: CLUSTER_AUTH_METHOD,
+    unauthenticatedRejected: !unauthenticated.connected,
+    wrongPasswordRejected: !wrongPassword.connected,
+    trustRules: hba.trustRules,
+    activeRules: hba.ruleCount,
+    liveRulesAllScram: liveRules === "1|0",
+    passwordStoredAsScram: scramStored === "t",
+  };
+  result.ok =
+    hba.ok &&
+    result.unauthenticatedRejected &&
+    result.wrongPasswordRejected &&
+    result.liveRulesAllScram &&
+    result.passwordStoredAsScram;
+  return result;
+}
+
+function redactSecret(message, secret) {
+  if (!secret) return String(message);
+  return String(message).split(secret).join("[redacted]");
 }
 
 function provisionMarkerLocally(dataDir, marker) {
@@ -362,6 +524,7 @@ function provisionMarkerLocally(dataDir, marker) {
 }
 
 function startOwnedCluster({ pgCtl, dataDir, logFile, port }) {
+  confineClusterUnixSockets(dataDir);
   // On Windows, pg_ctl start can hang under spawnSync if the server inherits pipes.
   const result = spawnSync(
     pgCtl,
@@ -369,7 +532,13 @@ function startOwnedCluster({ pgCtl, dataDir, logFile, port }) {
     { encoding: "utf8", stdio: "ignore", timeout: 20000 }
   );
   if (result.error || result.status !== 0) {
-    throw new Error("Recovery PostgreSQL failed to start.");
+    let log = "";
+    try {
+      if (fs.existsSync(logFile)) log = fs.readFileSync(logFile, "utf8").trim();
+    } catch {
+      log = "";
+    }
+    throw new Error(log ? `Recovery PostgreSQL failed to start.\n${log}` : "Recovery PostgreSQL failed to start.");
   }
 }
 
@@ -548,25 +717,63 @@ function reconcileStorageOwnership(psqlPath, env, port, database, manifest) {
   return { ok: Number(dbCount) === expected, dbCount: Number(dbCount), expected };
 }
 
-function runPrismaMigrate(env, databaseUrl) {
+function runPrismaMigrate(env, databaseUrl, clusterPassword) {
   const prismaEntry = path.join(REPO_ROOT, "node_modules", "prisma", "build", "index.js");
+  if (!/^postgresql:\/\/postgres@127\.0\.0\.1:\d+\/approvefy_disposable_rehearsal_/.test(databaseUrl)) {
+    throw new Error("Prisma migrate refused a non-recovery database URL.");
+  }
+  if (!CLUSTER_PASSWORD_PATTERN.test(String(clusterPassword || ""))) {
+    throw new Error("Prisma migrate requires the generated recovery cluster password.");
+  }
+  // Prisma cannot read PGPASSFILE, so the password travels only in the child environment.
+  const authenticated = new URL(databaseUrl);
+  authenticated.password = clusterPassword;
   const childEnv = buildIsolatedRecoveryEnv(
     {
-      DATABASE_URL: databaseUrl,
-      DIRECT_URL: databaseUrl,
+      DATABASE_URL: authenticated.toString(),
+      DIRECT_URL: authenticated.toString(),
       APPROVEFY_ALLOW_DB_MIGRATE: "1",
     },
     env
   );
   const leak = assertNoProductionEnvLeak(childEnv);
   if (leak.length) throw new Error(leak.join(" "));
-  if (!/^postgresql:\/\/postgres@127\.0\.0\.1:\d+\/approvefy_disposable_rehearsal_/.test(databaseUrl)) {
-    throw new Error("Prisma migrate refused a non-recovery database URL.");
-  }
   runNative(process.execPath, ["-r", recoveryWorkspacePreload(), prismaEntry, "migrate", "deploy"], {
     env: childEnv,
     timeout: 180000,
   });
+}
+
+/**
+ * Chooses the directory that will hold the single-use rehearsal workspace.
+ * `--recovery-parent-dir` lets the owner point at a dedicated encrypted volume
+ * (for example a BitLocker VHDX drive letter); it only selects the location,
+ * and the same encryption-at-rest verification still runs against it.
+ */
+function resolveRecoveryParentDir(argv, options = {}, repoRoot = REPO_ROOT) {
+  if (options.parentDir) return { ok: true, parentDir: options.parentDir, errors: [] };
+  const requested = String(extractArgValue(argv, ["--recovery-parent-dir"]) || "").trim();
+  if (!requested) return { ok: true, parentDir: defaultRecoveryParentDir(repoRoot), errors: [] };
+
+  const errors = [];
+  if (!path.isAbsolute(requested)) {
+    errors.push("--recovery-parent-dir must be an absolute path (for example R:\\rehearsal).");
+  } else if (!fs.existsSync(requested) || !fs.statSync(requested).isDirectory()) {
+    errors.push("--recovery-parent-dir must be an existing directory.");
+  } else if (isReparsePoint(requested)) {
+    errors.push("--recovery-parent-dir must not be a symbolic link, junction, or mounted folder.");
+  } else {
+    const resolved = canonicalPath(requested);
+    const forbidden = [
+      ["the Git repository", repoRoot],
+      ["the shared staging directory", STAGING_ROOT],
+      ["the backup store", path.resolve(repoRoot, "..", "_approvefy-v2-backups")],
+    ];
+    for (const [label, dir] of forbidden) {
+      if (isPathInsideDir(resolved, dir)) errors.push(`--recovery-parent-dir must not be inside ${label}.`);
+    }
+  }
+  return { ok: errors.length === 0, parentDir: errors.length ? null : path.resolve(requested), errors };
 }
 
 function encryptionPathsFor(parentDir, root) {
@@ -604,7 +811,12 @@ function runIsolatedRecoveryRehearsal(options = {}) {
   const suffix = options.suffix || randomHex(4);
   const database = options.database || `approvefy_disposable_rehearsal_${stamp}_${suffix}`;
   const marker = options.marker || `approvefy_recovery_${randomHex(8)}`;
-  const parentDir = options.parentDir || defaultRecoveryParentDir(repoRoot);
+  const parent = resolveRecoveryParentDir(argv, options, repoRoot);
+  if (!parent.ok) {
+    report.errors.push(...parent.errors);
+    return report;
+  }
+  const parentDir = parent.parentDir;
   const recoveryUrl = `postgresql://postgres@${RECOVERY_CLIENT_HOST}:${port}/${database}`;
 
   if (!RECOVERY_DB_NAME_PATTERN.test(database) || !RECOVERY_MARKER_VALUE_PATTERN.test(marker)) {
@@ -699,6 +911,7 @@ function runIsolatedRecoveryRehearsal(options = {}) {
   installLoopbackOnlyNetwork();
 
   let root = null;
+  let clusterPassword = null;
   const isolatedEnv = buildIsolatedRecoveryEnv({}, env);
   const leak = assertNoProductionEnvLeak(isolatedEnv);
   if (leak.length) {
@@ -721,31 +934,25 @@ function runIsolatedRecoveryRehearsal(options = {}) {
     const logFile = path.join(root, "logs", "postgres.log");
     fs.rmSync(dataDir, { recursive: true, force: true });
 
-    runNative(
-      tools.initdb,
-      [
-        "-D",
-        dataDir,
-        "-U",
-        "postgres",
-        "-A",
-        "trust",
-        "--encoding=UTF8",
-        "--no-locale",
-        "-c",
-        `${RECOVERY_MARKER_GUC}=${marker}`,
-        "-c",
-        "log_statement=none",
-        "-c",
-        "log_min_error_statement=panic",
-        "-c",
-        "archive_mode=off",
-      ],
-      { env: isolatedEnv, timeout: 120000 }
-    );
+    clusterPassword = generateClusterPassword();
+    const pwFile = path.join(tempDir, "initdb-pwfile");
+    const passFile = path.join(tempDir, "pgpass");
+    for (const authFile of [pwFile, passFile]) {
+      const inside = assertPathInsideRecoveryRoot(authFile, root);
+      if (!inside.ok) throw new Error(inside.errors.join(" "));
+    }
+    writeOwnerOnlyFile(pwFile, `${clusterPassword}\n`);
+    try {
+      runNative(tools.initdb, buildInitdbArgs({ dataDir, pwFile, marker }), { env: isolatedEnv, timeout: 120000 });
+    } finally {
+      fs.rmSync(pwFile, { force: true });
+    }
+    writeRecoveryHba(dataDir);
     provisionMarkerLocally(dataDir, marker);
     const owned = verifyOwnedClusterFiles({ dataDir, recoveryRoot: root, expectedMarker: marker });
     if (!owned.ok) throw new Error(owned.errors.join(" "));
+    writeOwnerOnlyFile(passFile, pgpassLine(port, clusterPassword));
+    isolatedEnv.PGPASSFILE = passFile;
 
     assertRecoveryPortFreeSync(port);
     startOwnedCluster({ pgCtl: tools.pgCtl, dataDir, logFile, port });
@@ -759,6 +966,18 @@ function runIsolatedRecoveryRehearsal(options = {}) {
       dataDir,
       env: isolatedEnv,
     });
+
+    const authentication = verifyPasswordAuthenticationEnforced({
+      psqlPath: tools.psql,
+      env: isolatedEnv,
+      port,
+      tempDir,
+      dataDir,
+    });
+    report.authentication = authentication;
+    if (!authentication.ok) {
+      throw new Error("Recovery PostgreSQL did not enforce SCRAM-SHA-256 password authentication.");
+    }
 
     const dbExists = psql(tools.psql, isolatedEnv, port, "postgres", `SELECT datname FROM pg_database WHERE datname = '${database}';`);
     if (dbExists) throw new Error("Disposable recovery database already exists.");
@@ -811,6 +1030,7 @@ function runIsolatedRecoveryRehearsal(options = {}) {
       [
         "--no-owner",
         "--no-acl",
+        "--no-password",
         "--single-transaction",
         "--exit-on-error",
         "-h",
@@ -833,7 +1053,7 @@ function runIsolatedRecoveryRehearsal(options = {}) {
     applyMetadataAcl(tools.psql, isolatedEnv, port, database, metadata);
     const beforeCounts = tableCounts(tools.psql, isolatedEnv, port, database);
 
-    runPrismaMigrate(isolatedEnv, recoveryUrl);
+    runPrismaMigrate(isolatedEnv, recoveryUrl, clusterPassword);
 
     const applied = psql(
       tools.psql,
@@ -862,10 +1082,11 @@ function runIsolatedRecoveryRehearsal(options = {}) {
           return [row.slice(0, idx), row.slice(idx + 1)];
         })
     );
-    for (const mig of localMigrations) {
-      if (appliedMap.get(mig.name) !== mig.sha256) {
-        throw new Error("Restored migration checksum does not match the local migration file.");
-      }
+    const checksumCheck = compareMigrationChecksums(localMigrations, appliedMap);
+    if (checksumCheck.mismatched.length > 0) {
+      throw new Error(
+        `Restored migration checksum does not match the local migration file: ${checksumCheck.mismatched.join(", ")}.`
+      );
     }
 
     const roleCheck = restrictedRoleChecks(tools.psql, isolatedEnv, port, database, metadata);
@@ -881,7 +1102,11 @@ function runIsolatedRecoveryRehearsal(options = {}) {
 
     report.ok = roleCheck.ok && storage.ok;
     report.counts = { before: beforeCounts, after: afterCounts };
-    report.migrations = { applied: Number(applied), local: localMigrations.length };
+    report.migrations = {
+      applied: Number(applied),
+      local: localMigrations.length,
+      lineEndingOnlyChecksums: checksumCheck.lineEndingOnly,
+    };
     report.restrictedRoles = {
       ok: roleCheck.ok,
       failureCount: roleCheck.failures.length,
@@ -899,6 +1124,9 @@ function runIsolatedRecoveryRehearsal(options = {}) {
     if (root) {
       stopOwnedCluster(tools.pgCtl, path.join(root, "pgdata"), root);
       const released = waitForPortRelease(port);
+      for (const authFile of ["initdb-pwfile", "pgpass"]) {
+        fs.rmSync(path.join(root, "temp", authFile), { force: true });
+      }
       const cleaned = cleanupRecoveryWorkspace(root, repoRoot);
       report.cleanup = {
         ok: cleaned.ok && released,
@@ -910,6 +1138,12 @@ function runIsolatedRecoveryRehearsal(options = {}) {
         report.ok = false;
         report.errors.push("Recovery port was not released after cluster shutdown.");
       }
+    }
+    delete isolatedEnv.PGPASSFILE;
+    if (clusterPassword) {
+      const secret = clusterPassword;
+      report.errors = report.errors.map((e) => redactSecret(e, secret));
+      clusterPassword = null;
     }
   }
 }
@@ -925,7 +1159,18 @@ function main() {
   console.log("[APPROVEFY ISOLATED RECOVERY] Validation succeeded. No sensitive values were printed.");
   if (report.mode === "validate") {
     console.log("Dry-run complete. Re-run with explicit synthetic or owner-authorized flags to execute.");
+    return;
   }
+  const summary = {
+    rowCountsBeforeMigrate: report.counts && report.counts.before,
+    rowCountsAfterSanitize: report.counts && report.counts.after,
+    migrations: report.migrations,
+    authentication: report.authentication,
+    restrictedRoles: report.restrictedRoles,
+    storage: report.storage,
+    cleanup: report.cleanup,
+  };
+  console.log(JSON.stringify(summary, null, 2));
 }
 
 if (require.main === module) {
@@ -941,7 +1186,15 @@ module.exports = {
   evaluateRecoveryAuthorization,
   evaluateBackupBoundAuthorization,
   verifyBackupArtifacts,
+  resolveRecoveryParentDir,
+  buildInitdbArgs,
+  recoveryHbaConf,
+  evaluateRecoveryHba,
+  pgpassLine,
+  redactSecret,
+  verifyPasswordAuthenticationEnforced,
   localMigrationChecksums,
+  compareMigrationChecksums,
   runIsolatedRecoveryRehearsal,
   assertRecoveryPortFreeSync,
   DEFAULT_RECOVERY_PORT,

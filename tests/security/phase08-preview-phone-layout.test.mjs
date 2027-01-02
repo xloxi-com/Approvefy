@@ -17,8 +17,8 @@ function readPreviewCss() {
 
 test("1. Form Builder phone preview injects scoped unified phone stylesheet", () => {
   const { src } = readPreviewCss();
-  assert.match(src, /className="custom-phone-field approvefy-preview-phone"/);
-  assert.match(src, /<style>\{PREVIEW_PHONE_CSS\}<\/style>/);
+  assert.match(src, /custom-phone-field approvefy-preview-phone/);
+  assert.match(src, /<style dangerouslySetInnerHTML=\{\{ __html: PREVIEW_PHONE_CSS \}\} \/>/);
   assert.match(src, /custom-phone-country-face/);
   assert.match(src, /custom-phone-country-select/);
   assert.match(src, /data-approvefy-phone-dial-display|custom-phone-country-dial/);
@@ -71,4 +71,11 @@ test("6. Preview overlay select matches storefront transparency contract", () =>
   assert.match(css, /\.approvefy-preview-phone \.custom-phone-country-select \{[^}]*color: transparent;/);
   assert.match(css, /\.approvefy-preview-phone \.custom-phone-country-select \{[^}]*max-width: none;/);
   assert.match(css, /\.approvefy-preview-phone \.custom-phone-country-select \{[^}]*opacity: 0;/);
+});
+
+test("7. Preview phone country list uses padded items", () => {
+  const { src, css } = readPreviewCss();
+  assert.match(src, /custom-phone-country-list/);
+  assert.match(css, /\.approvefy-preview-phone \.custom-dropdown-list-inner \{[^}]*padding: 8px;/);
+  assert.match(css, /\.approvefy-preview-phone \.custom-country-select-item \{[^}]*padding: 10px 12px;/);
 });

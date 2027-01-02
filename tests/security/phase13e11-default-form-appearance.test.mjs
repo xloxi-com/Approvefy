@@ -77,7 +77,7 @@ test("defaults: storefront CSS fallbacks align with THEME_DEFAULTS", () => {
   assert.match(css, /\.form-description[\s\S]*?line-height:\s*1\.6/);
   assert.match(
     css,
-    /min\(var\(--approvefy-card-pad,\s*var\(--approvefy-card-padding,\s*32px\)\),\s*20px\)/,
+    /padding:\s*var\(--approvefy-card-pad,\s*var\(--approvefy-card-padding,\s*32px\)\)/,
   );
   assert.match(css, /margin-bottom:\s*var\(--approvefy-field-stack-gap,\s*16px\)/);
 });

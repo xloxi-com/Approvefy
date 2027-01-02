@@ -60,6 +60,7 @@ export interface ConfigEtagDimensions {
   checkoutProtectionMode?: string;
   strictB2bMode?: boolean;
   directUpload?: boolean;
+  collectRegistrationPassword?: boolean;
 }
 
 /**
@@ -92,6 +93,7 @@ export function buildConfigEtag(
     extra?.checkoutProtectionMode || "off",
     extra?.strictB2bMode === true ? "strict" : "std",
     extra?.directUpload === true ? "du1" : "du0",
+    ...(extra?.collectRegistrationPassword === true ? ["pw1"] : []),
   ]);
   const digest = createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 24);
   return `"${normalizedShop}-${normalizedLocale}-${digest}"`;

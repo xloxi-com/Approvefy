@@ -5,16 +5,18 @@
 import type { EmailTemplateRecord } from "../../models/email-template.server";
 import { APP_DISPLAY_NAME, APP_URL } from "../app-constants";
 import { resolveEmailBranding } from "./branding";
+import { builtinEmailStatusLabel } from "./default-copy";
 import { resolveEffectiveCopyField } from "./effective-content";
 import { isIntentionalEmptyEmailCopy } from "./empty-copy";
 import { resolveEmailBodyMode } from "./full-html";
-import { resolveLayoutId } from "./layouts";
+import { EMAIL_DEFAULT_PALETTE, isDefaultEmailBodyColor, resolveLayoutId } from "./layouts";
 import { escapeHtml, sanitizeMerchantHtml } from "./sanitize";
 import { sanitizeFullEmailHtml } from "./sanitize-full-email";
 import type { EmailKind, EmailRenderModel, StoreBrandSnapshot } from "./types";
 
 export type ResolveEmailOptions = {
   locale?: string | null;
+  classicActivation?: boolean;
 };
 
 function casRecord(cas: unknown): Record<string, unknown> {
@@ -111,15 +113,20 @@ export function resolveEmailRenderModel(
       showCta: false,
       showPoweredBy: false,
       emailBg: branding.backgroundColor,
-      contentBg: "#ffffff",
+      contentBg: EMAIL_DEFAULT_PALETTE.contentBg,
       textColor: branding.textColor,
-      headingColor: branding.textColor,
+      headingColor: isDefaultEmailBodyColor(branding.textColor)
+        ? EMAIL_DEFAULT_PALETTE.heading
+        : branding.textColor,
       accentColor: branding.primaryColor,
       poweredByAppName: APP_DISPLAY_NAME,
       poweredByAppUrl: APP_URL,
+      statusLabel: "",
+      statusTone: "",
     };
   }
 
+  const classicActivation = options?.classicActivation === true;
   const heading = resolveEffectiveCopyField(kind, "heading", readString(o, `${p}HeaderTitle`), locale).value;
   const message = resolveEffectiveCopyField(
     kind,
@@ -127,8 +134,16 @@ export function resolveEmailRenderModel(
     readString(o, `${p}Body`),
     locale,
     templateBody,
+    classicActivation,
   ).value;
-  const buttonText = resolveEffectiveCopyField(kind, "buttonText", readString(o, `${p}ButtonText`), locale).value;
+  const buttonText = resolveEffectiveCopyField(
+    kind,
+    "buttonText",
+    readString(o, `${p}ButtonText`),
+    locale,
+    "",
+    classicActivation,
+  ).value;
   const buttonUrl = resolveEffectiveCopyField(kind, "buttonUrl", readString(o, `${p}ButtonUrl`), locale).value;
   const notificationFooter = readString(o, `${p}FooterText`);
   const footerText = notificationFooter
@@ -158,12 +173,16 @@ export function resolveEmailRenderModel(
     showCta,
     showPoweredBy,
     emailBg: branding.backgroundColor,
-    contentBg: "#ffffff",
+    contentBg: EMAIL_DEFAULT_PALETTE.contentBg,
     textColor: branding.textColor,
-    headingColor: branding.textColor,
+    headingColor: isDefaultEmailBodyColor(branding.textColor)
+      ? EMAIL_DEFAULT_PALETTE.heading
+      : branding.textColor,
     accentColor: branding.primaryColor,
     poweredByAppName: APP_DISPLAY_NAME,
     poweredByAppUrl: APP_URL,
+    statusLabel: builtinEmailStatusLabel(kind, locale),
+    statusTone: kind === "approval" ? "approved" : "rejected",
   };
 }
 

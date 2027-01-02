@@ -7,6 +7,7 @@ const KNOWN_PROD_HOSTS = new Set([
   "approvefy.vercel.app",
   "approvefy-prod.vercel.app",
   "approvefy-app.vercel.app",
+  "approvefy-production.nirojannirojan68.workers.dev",
 ]);
 
 /**

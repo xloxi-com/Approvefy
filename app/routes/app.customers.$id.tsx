@@ -1,11 +1,13 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { useLoaderData, useActionData, useNavigation, useNavigate, Form, useFetcher, redirect, useRouteError } from "react-router";
 import { AppErrorPage } from "../components/AppErrorPage";
+import { ShopifyAuthBoundary } from "../components/ShopifyAuthBoundary";
 import { shouldUseShopifyBoundary } from "../lib/route-error";
-import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useAdminUiLanguage, useAdminUiStrings } from "../lib/use-admin-ui";
 import { getCustomerDetailUiStrings } from "../lib/customer-detail-admin-ui-i18n";
+import { canPreviewCustomerFile, fetchCustomerFilePreview } from "../lib/customer-file-preview";
+import { CustomerApprovalActivity } from "../components/CustomerApprovalActivity";
 import {
   customerActionErrorKeyFromEnglish,
   resolveCustomerActionMessage,
@@ -13,6 +15,8 @@ import {
 } from "../lib/customer-action-ui-i18n";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { DATE_TIME_DEFAULT, formatDateForRender, useHydrated } from "../lib/hydration-safe-date";
+import { PageBreadcrumbLink } from "../components/PageBreadcrumbLink";
 import { authenticate } from "../shopify.server";
 import {
   getRegistrationDetails,
@@ -26,6 +30,9 @@ import {
 import { getShopNameAndEmail } from "../lib/shop-meta.server";
 import { sendRejectionEmail } from "../lib/rejection-email.server";
 import { sendApprovalEmail } from "../lib/approval-email.server";
+import { inviteClassicCustomerIfNotEnabled } from "../lib/classic-account-activation.server";
+import { resolveStorefrontCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
+import { isClassicCustomerAccounts } from "../lib/storefront-auth";
 import {
   describeApprovalStatusForAdmin,
   readWorkflowMeta,
@@ -38,13 +45,13 @@ import {
   reconcileCompanyRegistration,
   syncPendingCheckoutGrantOutbox,
 } from "../lib/b2b-approval-engine.server";
-import { listApprovalAuditLogsForRegistration } from "../lib/approval-audit.server";
 import {
   buildCustomDataLabels,
   buildRegistrationAdminLayout,
   getRegistrationFormFieldsForRegistration,
   type RegistrationDetailLayoutItem,
 } from "../lib/form-config-labels.server";
+import { resolveCountryCode, COUNTRY_ENTRIES } from "../lib/country-code";
 import { hydrateCustomDataAliasesOntoCanonicalKeys } from "../lib/custom-field-key-compat";
 import {
   normalizeRegistrationPhone,
@@ -65,7 +72,22 @@ import {
   type B2bTaxSetting,
 } from "../lib/b2b-company-admin-settings";
 import {
-  fetchPaymentTermsTemplates,
+  parseShopCatalogAssignmentDefault,
+  readCatalogAssignmentRecord,
+  readRegistrationCountryCode,
+  resolveCatalogAssignmentSelection,
+  type CatalogAssignmentMethod,
+  type CatalogAssignmentRecord,
+} from "../lib/b2b-catalog-assignment";
+import {
+  applyCatalogAssignment,
+  inspectB2bCatalogCapabilities,
+  mergeCatalogAssignmentFromForm,
+  saveShopCatalogAssignmentDefault,
+} from "../lib/b2b-catalog-assignment.server";
+import { getB2bAccessSettingsForShop } from "../lib/b2b-persistence.server";
+import { B2bCatalogMarketSection } from "../components/B2bCatalogMarketSection";
+import {
   registrationIsCompanyForm,
   resolveShopifyCustomerIdForRegistration,
 } from "../lib/shopify-company.server";
@@ -124,10 +146,11 @@ type AuditLogItem = {
   errorCode: string | null;
   actorType: string;
   createdAt: string;
+  operationId: string | null;
 };
 
 type LoaderData =
-  | { error: string }
+  | { errorKey: "missingIdOrShop" | "customerNotFound" | "loadDetailsFailed" }
   | (Omit<RegistrationLite, "createdAt" | "reviewedAt" | "approvalVerifiedAt" | "approvalLeaseExpiresAt"> & {
       id: string;
       createdAt: string;
@@ -137,9 +160,16 @@ type LoaderData =
       customDataLabels: Record<string, string>;
       registrationLayout: RegistrationDetailLayoutItem[];
       merchantPlan: MerchantPlanId;
+      classicCustomerAccounts: boolean;
       isCompanyRegistration: boolean;
       paymentTermsOptions: { label: string; value: string }[];
       b2bCompanySettings: ReturnType<typeof readB2bCompanyAdminSettings> | null;
+      b2bCatalogAssignment: CatalogAssignmentRecord | null;
+      b2bCatalogCapabilities: {
+        planDisplayName: string | null;
+        b2bCompaniesAccessible: boolean;
+        directCatalogsSupported: boolean;
+      } | null;
       workflowMeta: ApprovefyV2WorkflowMeta;
       recentAuditLogs: AuditLogItem[];
     });
@@ -167,7 +197,13 @@ function mergeRegistrationCustomDataFromForm(
 
   for (const [key, value] of formData.entries()) {
     if (typeof key === "string" && key.startsWith("customData.") && typeof value === "string") {
-      merged[key.slice("customData.".length)] = value;
+      const subKey = key.slice("customData.".length);
+      if (subKey === "country") {
+        const trimmedCountry = value.trim();
+        merged[subKey] = trimmedCountry ? (resolveCountryCode(trimmedCountry) || trimmedCountry) : "";
+      } else {
+        merged[subKey] = value;
+      }
     }
   }
 
@@ -179,6 +215,7 @@ function mergeRegistrationCustomDataFromForm(
       taxSetting: String(formData.get("b2bTaxSetting") ?? "collect_unless_exemptions") as B2bTaxSetting,
       taxRegistrationId: String(formData.get("b2bTaxRegistrationId") ?? ""),
     });
+    mergeCatalogAssignmentFromForm(merged, formData);
     normalizeB2bInternalCustomDataKeys(merged);
   }
 
@@ -347,7 +384,7 @@ type RegistrationFormState = {
 };
 
 function buildCustomDataValuesFromLoader(
-  data: Exclude<LoaderData, { error: string }>,
+  data: Exclude<LoaderData, { errorKey: string }>,
 ): Record<string, string> {
   const cd =
     data.customData && typeof data.customData === "object" && !Array.isArray(data.customData)
@@ -395,7 +432,7 @@ function buildCustomDataValuesFromLoader(
 }
 
 function resolveNewsletterAdminField(
-  data: Exclude<LoaderData, { error: string }>,
+  data: Exclude<LoaderData, { errorKey: string }>,
 ): Extract<RegistrationDetailLayoutItem, { kind: "field" }> {
   const fromLayout = data.registrationLayout.find(
     (item) => item.kind === "field" && item.fieldType === "newsletter",
@@ -430,7 +467,7 @@ function resolveNewsletterAdminField(
 }
 
 function registrationFormStateFromLoader(data: LoaderData): RegistrationFormState {
-  if ("error" in data) {
+  if ("errorKey" in data) {
     return {
       firstName: "",
       lastName: "",
@@ -455,7 +492,7 @@ function registrationFormStateFromLoader(data: LoaderData): RegistrationFormStat
 }
 
 function registrationLoaderRevision(data: LoaderData): string {
-  if ("error" in data) return "";
+  if ("errorKey" in data) return "";
   return [
     data.id,
     data.firstName ?? "",
@@ -470,6 +507,7 @@ function registrationLoaderRevision(data: LoaderData): string {
     JSON.stringify(data.customData ?? null),
     String(data.registrationLayout.length),
     data.isCompanyRegistration ? JSON.stringify(data.b2bCompanySettings ?? null) : "",
+    data.isCompanyRegistration ? JSON.stringify(data.b2bCatalogAssignment ?? null) : "",
   ].join("\0");
 }
 
@@ -483,9 +521,10 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const id = decodeURIComponent(rawId);
 
   try {
-    const [details, merchantPlan] = await Promise.all([
+    const [details, merchantPlan, customerAccountsVersion] = await Promise.all([
       getRegistrationDetails(id, shop),
       resolveMerchantPlanForAdmin(admin, shop),
+      resolveStorefrontCustomerAccountsVersion(admin, shop),
     ]);
     if (!details) {
       await appendPersonalDataAccessLog({
@@ -540,29 +579,50 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     );
 
     const paymentTermsOptions = isCompanyRegistration
-      ? buildPaymentTermsSelectOptions(await fetchPaymentTermsTemplates(admin))
+      ? buildPaymentTermsSelectOptions([])
       : [];
 
     const b2bCompanySettings = isCompanyRegistration
       ? readB2bCompanyAdminSettings(details.customData)
       : null;
 
+    let b2bCatalogAssignment: CatalogAssignmentRecord | null = null;
+    let b2bCatalogCapabilities: {
+      planDisplayName: string | null;
+      b2bCompaniesAccessible: boolean;
+      directCatalogsSupported: boolean;
+    } | null = null;
+    if (isCompanyRegistration) {
+      const { settings } = await getB2bAccessSettingsForShop(shop);
+      const shopDefault = parseShopCatalogAssignmentDefault(settings.catalogAssignmentDefault);
+      const stored = readCatalogAssignmentRecord(details.customData);
+      const selection = resolveCatalogAssignmentSelection(details.customData, shopDefault);
+      b2bCatalogAssignment = {
+        ...stored,
+        ...selection,
+      };
+      if (
+        details.status !== "approved" &&
+        selection.method === "market" &&
+        !readRegistrationCountryCode(details.customData)
+      ) {
+        b2bCatalogAssignment.addressWarning =
+          b2bCatalogAssignment.addressWarning ||
+          "This B2B market matches company locations by country. Add a shipping or billing country before approval.";
+      }
+      try {
+        b2bCatalogCapabilities = await inspectB2bCatalogCapabilities(admin, shop);
+      } catch {
+        b2bCatalogCapabilities = {
+          planDisplayName: null,
+          b2bCompaniesAccessible: false,
+          directCatalogsSupported: false,
+        };
+      }
+    }
+
     const workflowMeta = readWorkflowMeta(details.customData);
-    const rawAuditLogs = await listApprovalAuditLogsForRegistration(
-      shop,
-      details.registrationId,
-      15,
-    ).catch(() => []);
-    const recentAuditLogs: AuditLogItem[] = rawAuditLogs.map((row) => ({
-      id: row.id,
-      eventType: row.eventType,
-      previousState: row.previousState ?? null,
-      newState: row.newState ?? null,
-      outcome: row.outcome,
-      errorCode: row.errorCode ?? null,
-      actorType: row.actorType,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const recentAuditLogs: AuditLogItem[] = [];
 
     return {
       id: params.id ?? "",
@@ -575,9 +635,12 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       customDataLabels: resolvedCustomDataLabels,
       registrationLayout: resolvedRegistrationLayout,
       merchantPlan,
+      classicCustomerAccounts: isClassicCustomerAccounts(customerAccountsVersion),
       isCompanyRegistration,
       paymentTermsOptions,
       b2bCompanySettings,
+      b2bCatalogAssignment,
+      b2bCatalogCapabilities,
       workflowMeta,
       recentAuditLogs,
     };
@@ -645,6 +708,13 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     }
 
     if (intent === "resendApproval") {
+      if (String(currentRegistration.status || "").toLowerCase() !== "approved") {
+        return {
+          success: false,
+          errorKey: "couldNotSendApproval" as const,
+          resendApproval: true,
+        };
+      }
       const merchantPlan = await resolveMerchantPlanForAdmin(admin, shop);
       if (!planAllowsResendApprovalEmail(merchantPlan)) {
         return {
@@ -703,6 +773,52 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           errorKey: "grantSyncFailed" as const,
           error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
           workflowAction: "retryGrantSync",
+        };
+      }
+    }
+
+    if (intent === "retryCatalogSync") {
+      try {
+        if (!registrationIsCompanyForm(currentRegistration.customData)) {
+          return { success: false, error: "Catalog assignment is only available for company registrations." };
+        }
+        const customData = {
+          ...((currentRegistration.customData as Record<string, unknown>) || {}),
+        };
+        const locationId =
+          currentRegistration.shopifyCompanyLocationId ||
+          readB2bCompanyAdminSettings(customData).shopifyCompanyLocationId;
+        if (currentRegistration.status !== "approved" || !locationId) {
+          return {
+            success: false,
+            error: "Approve this company customer before retrying catalog synchronization.",
+          };
+        }
+        const result = await applyCatalogAssignment({
+          admin,
+          shop,
+          customData,
+          companyLocationId: locationId,
+          assignAddressFromRegistration: true,
+        });
+        await updateRegistrationDetails(id, shop, { customData });
+        return {
+          success: result.syncStatus === "synchronized" || result.syncStatus === "skipped",
+          notice:
+            result.syncStatus === "synchronized" || result.syncStatus === "skipped"
+              ? "Catalog synchronization completed."
+              : undefined,
+          error:
+            result.syncStatus === "synchronized" || result.syncStatus === "skipped"
+              ? undefined
+              : result.lastError || "Catalog synchronization failed.",
+          workflowAction: "retryCatalogSync",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: sanitizeDiagnosticMessage(err instanceof Error ? err.message : ""),
+          workflowAction: "retryCatalogSync",
         };
       }
     }
@@ -907,6 +1023,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const finalCustomDataToSave: Record<string, unknown> = freshAfterEngine?.customData
       ? { ...mergedCustomData, _approvefyV2Workflow: readWorkflowMeta(freshAfterEngine.customData) }
       : mergedCustomData;
+    if (freshAfterEngine?.customData) {
+      finalCustomDataToSave._approvefyCatalogAssignment = readCatalogAssignmentRecord(
+        freshAfterEngine.customData,
+      );
+    }
 
     const result = await updateRegistrationDetails(id, shop, {
       firstName: formData.get("firstName") as string,
@@ -924,6 +1045,38 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
     if (result.error) return { success: false, error: result.error };
 
+    if (isCompanyForm) {
+      if (formData.get("b2bCatalogUseAsDefault") === "true") {
+        const selection = resolveCatalogAssignmentSelection(finalCustomDataToSave, null);
+        await saveShopCatalogAssignmentDefault(shop, {
+          method: selection.method,
+          marketId: selection.marketId,
+          catalogId: selection.catalogId,
+        });
+      }
+      if (isAlreadyApproved) {
+        const locationId =
+          currentRegistration.shopifyCompanyLocationId ||
+          readB2bCompanyAdminSettings(finalCustomDataToSave).shopifyCompanyLocationId;
+        if (locationId) {
+          const catalogResult = await applyCatalogAssignment({
+            admin,
+            shop,
+            customData: finalCustomDataToSave,
+            companyLocationId: locationId,
+            assignAddressFromRegistration: true,
+          });
+          await updateRegistrationDetails(id, shop, { customData: finalCustomDataToSave });
+          if (catalogResult.syncStatus !== "synchronized" && catalogResult.syncStatus !== "skipped") {
+            return {
+              success: true,
+              notice: catalogResult.lastError || "Customer saved. Catalog synchronization needs attention.",
+            };
+          }
+        }
+      }
+    }
+
     // Legacy non-company emails only (company & engine-handled notifications are already dispatched post-commit!)
     if (newStatus === "denied" && !notificationHandledByEngine) {
       const toEmail = currentRegistration.email?.trim();
@@ -932,7 +1085,12 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           (formData.get("firstName") as string)?.trim() || currentRegistration.firstName?.trim() || "Customer";
         getShopNameAndEmail(admin, shop)
           .then(({ shopName, shopEmail }) =>
-            sendRejectionEmail(shop, toEmail, { shopName, shopEmail, customerFirstName })
+            sendRejectionEmail(shop, toEmail, {
+              shopName,
+              shopEmail,
+              customerFirstName,
+              eventKey: `rejection:${currentRegistration.registrationId || id}`,
+            })
           )
           .catch((err) => console.error("[Deny] Email send failed:", err));
       }
@@ -946,14 +1104,22 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
         const customerFirstName =
           (formData.get("firstName") as string)?.trim() || currentRegistration.firstName?.trim() || "Customer";
         getShopNameAndEmail(admin, shop)
-          .then(({ shopName, shopEmail }) =>
-            sendApprovalEmail(shop, toEmail, {
+          .then(async ({ shopName, shopEmail }) => {
+            const emailed = await sendApprovalEmail(shop, toEmail, {
               shopName,
               shopEmail,
               customerFirstName,
               activationUrl: approvalActivationUrl ?? undefined,
-            })
-          )
+              eventKey: `approval:${currentRegistration.registrationId || id}`,
+            });
+            const customerGid =
+              approvedShopifyCustomerId || currentRegistration.customerId || "";
+            if (!emailed.sent && customerGid) {
+              await inviteClassicCustomerIfNotEnabled(admin, shop, String(customerGid), {
+                registrationStatus: "approved",
+              });
+            }
+          })
           .catch((err) => console.error("[Approve] Email send failed:", err));
       }
     }
@@ -1014,12 +1180,21 @@ export default function CustomerDetailPage() {
   const adminUiLanguage = useAdminUiLanguage();
   const cdUi = useMemo(() => getCustomerDetailUiStrings(adminUiLanguage), [adminUiLanguage]);
   const data = useLoaderData<LoaderData>();
+  const hydrated = useHydrated();
   const actionData = useActionData<Awaited<ReturnType<typeof action>>>();
   const navigation = useNavigation();
   const navigate = useNavigate();
   const fetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const workflowFetcher = useFetcher<Awaited<ReturnType<typeof action>>>();
   const deleteFetcher = useFetcher();
+  const activityFetcher = useFetcher<{ ok?: boolean; logs?: AuditLogItem[] }>();
+  const paymentTermsFetcher = useFetcher<{ ok?: boolean; options?: { label: string; value: string }[] }>();
+  const catalogOptionsFetcher = useFetcher<{
+    ok?: boolean;
+    markets?: Array<{ id: string; name: string; catalogs?: Array<{ title: string }> }>;
+    catalogs?: Array<{ id: string; title: string }>;
+    error?: string | null;
+  }>();
   const isSaving = navigation.state === "submitting";
   const isWorkflowBusy = workflowFetcher.state !== "idle";
   const resendResult =
@@ -1115,7 +1290,7 @@ export default function CustomerDetailPage() {
     const errMsg = mapActionMessage(actionData as Parameters<typeof mapActionMessage>[0]);
     if (errMsg) {
       setSaveBanner({ tone: "critical", message: errMsg });
-      if (!("error" in data)) {
+      if (!("errorKey" in data)) {
         setStatus(data.status ?? "pending");
       }
     }
@@ -1127,7 +1302,7 @@ export default function CustomerDetailPage() {
     return () => window.clearTimeout(timer);
   }, [saveBanner]);
 
-  const activeRegistrationParamId = !("error" in data) && typeof data.id === "string" ? data.id : "";
+  const activeRegistrationParamId = !("errorKey" in data) && typeof data.id === "string" ? data.id : "";
 
   const buildAuthenticatedFileProxyUrl = useCallback(
     (rawUrl: string, fileName: string, inline = false) => {
@@ -1161,6 +1336,54 @@ export default function CustomerDetailPage() {
     }
   }, [buildAuthenticatedFileProxyUrl, cdUi.downloadFailed]);
 
+  const [filePreview, setFilePreview] = useState<{
+    registrationId: string; name: string; source: string; url?: string; mime?: string; failed?: boolean;
+  } | null>(null);
+  const previewModalRef = useRef<OverlayModalElement | null>(null);
+  const previewRequestRef = useRef<{ controller: AbortController; url?: string } | null>(null);
+
+  const releasePreview = useCallback(() => {
+    const request = previewRequestRef.current;
+    previewRequestRef.current = null;
+    request?.controller.abort();
+    if (request?.url) URL.revokeObjectURL(request.url);
+  }, []);
+
+  useEffect(() => {
+    setFilePreview(null);
+    return releasePreview;
+  }, [activeRegistrationParamId, releasePreview]);
+
+  const closeFilePreview = useCallback(() => {
+    releasePreview();
+    setFilePreview(null);
+  }, [releasePreview]);
+
+  const activePreview = filePreview?.registrationId === activeRegistrationParamId ? filePreview : null;
+  const previewOpen = activePreview !== null;
+  useEffect(() => {
+    const modal = previewModalRef.current;
+    if (previewOpen) modal?.showOverlay?.();
+    else modal?.hideOverlay?.();
+  }, [previewOpen]);
+
+  const handleFileView = useCallback(async (source: string, name: string) => {
+    releasePreview();
+    const request: { controller: AbortController; url?: string } = { controller: new AbortController() };
+    previewRequestRef.current = request;
+    setFilePreview({ registrationId: activeRegistrationParamId, name, source });
+    try {
+      const blob = await fetchCustomerFilePreview(
+        buildAuthenticatedFileProxyUrl(source, name, true), request.controller.signal,
+      );
+      if (previewRequestRef.current !== request) return;
+      request.url = URL.createObjectURL(blob);
+      setFilePreview({ registrationId: activeRegistrationParamId, name, source, url: request.url, mime: blob.type });
+    } catch {
+      if (previewRequestRef.current === request) setFilePreview({ registrationId: activeRegistrationParamId, name, source, failed: true });
+    }
+  }, [activeRegistrationParamId, buildAuthenticatedFileProxyUrl, releasePreview]);
+
   const initialFormState = registrationFormStateFromLoader(data);
   const [firstName, setFirstName] = useState(initialFormState.firstName);
   const [lastName, setLastName] = useState(initialFormState.lastName);
@@ -1175,7 +1398,7 @@ export default function CustomerDetailPage() {
   const [customDataValues, setCustomDataValues] = useState<Record<string, string>>(
     initialFormState.customDataValues,
   );
-  const initialB2b = !("error" in data) && data.b2bCompanySettings ? data.b2bCompanySettings : null;
+  const initialB2b = !("errorKey" in data) && data.b2bCompanySettings ? data.b2bCompanySettings : null;
   const [b2bPaymentTerms, setB2bPaymentTerms] = useState(initialB2b?.paymentTermsTemplateId ?? "");
   const [b2bEditableShipping, setB2bEditableShipping] = useState(
     initialB2b?.editableShippingAddress ?? false,
@@ -1185,6 +1408,14 @@ export default function CustomerDetailPage() {
     initialB2b?.taxSetting ?? "collect_unless_exemptions",
   );
   const [b2bTaxId, setB2bTaxId] = useState(initialB2b?.taxRegistrationId ?? "");
+  const initialCatalog =
+    !("errorKey" in data) && data.b2bCatalogAssignment ? data.b2bCatalogAssignment : null;
+  const [b2bCatalogMethod, setB2bCatalogMethod] = useState<CatalogAssignmentMethod>(
+    initialCatalog?.method ?? "none",
+  );
+  const [b2bCatalogMarketId, setB2bCatalogMarketId] = useState(initialCatalog?.marketId ?? "");
+  const [b2bCatalogId, setB2bCatalogId] = useState(initialCatalog?.catalogId ?? "");
+  const [b2bCatalogUseAsDefault, setB2bCatalogUseAsDefault] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const deleteModalRef = useRef<OverlayModalElement | null>(null);
   const [showRevokeConfirmModal, setShowRevokeConfirmModal] = useState(false);
@@ -1194,9 +1425,42 @@ export default function CustomerDetailPage() {
   const [selectedCompanyOption, setSelectedCompanyOption] = useState<string>("create_separate");
   const [activeSubmitAction, setActiveSubmitAction] = useState<"save" | "approve" | "reject" | null>(null);
   const lastSyncedLoaderRevisionRef = useRef<string | null>(
-    "error" in data ? null : registrationLoaderRevision(data),
+    "errorKey" in data ? null : registrationLoaderRevision(data),
   );
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if ("errorKey" in data) return;
+    const registrationId = data.id;
+    if (!registrationId) return;
+    activityFetcher.load(`/app/api/customer-activity?id=${encodeURIComponent(registrationId)}`);
+    // Load audit history after the essential registration payload is on screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["errorKey" in data ? "" : data.id]);
+
+  useEffect(() => {
+    if ("errorKey" in data || !data.isCompanyRegistration) return;
+    paymentTermsFetcher.load("/app/api/payment-terms");
+    catalogOptionsFetcher.load("/app/api/b2b-catalog-options");
+    // Payment terms templates are only required for company registrations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, ["errorKey" in data ? false : data.isCompanyRegistration]);
+
+  const activityLogs =
+    "errorKey" in data
+      ? []
+      : activityFetcher.data?.ok
+        ? activityFetcher.data.logs || []
+        : data.recentAuditLogs || [];
+  const paymentTermsOptions = (() => {
+    if ("errorKey" in data) return [];
+    const loaded = paymentTermsFetcher.data?.ok ? paymentTermsFetcher.data.options || [] : data.paymentTermsOptions;
+    const saved = data.b2bCompanySettings?.paymentTermsTemplateId || "";
+    if (saved && !loaded.some((opt) => opt.value === saved)) {
+      return [...loaded, { label: "Saved payment terms", value: saved }];
+    }
+    return loaded;
+  })();
 
   useEffect(() => {
     const el = deleteModalRef.current;
@@ -1226,7 +1490,7 @@ export default function CustomerDetailPage() {
   }, [navigation.state]);
 
   useEffect(() => {
-    if ("error" in data) return;
+    if ("errorKey" in data) return;
 
     const revision = registrationLoaderRevision(data);
     if (lastSyncedLoaderRevisionRef.current === revision) return;
@@ -1249,10 +1513,15 @@ export default function CustomerDetailPage() {
       setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
       setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
     }
+    if (data.b2bCatalogAssignment) {
+      setB2bCatalogMethod(data.b2bCatalogAssignment.method);
+      setB2bCatalogMarketId(data.b2bCatalogAssignment.marketId);
+      setB2bCatalogId(data.b2bCatalogAssignment.catalogId);
+    }
   }, [data]);
 
   const hasUnsavedChanges = useMemo(() => {
-    if (!lastSyncedLoaderRevisionRef.current || "error" in data) return false;
+    if (!lastSyncedLoaderRevisionRef.current || "errorKey" in data) return false;
 
     const baseEqual =
       firstName === (data.firstName ?? "") &&
@@ -1291,6 +1560,13 @@ export default function CustomerDetailPage() {
       if (b2bTaxSetting !== saved.taxSetting) return true;
       if (b2bTaxId !== saved.taxRegistrationId) return true;
     }
+    if (data.isCompanyRegistration && data.b2bCatalogAssignment) {
+      const savedCatalog = data.b2bCatalogAssignment;
+      if (b2bCatalogMethod !== savedCatalog.method) return true;
+      if (b2bCatalogMarketId !== savedCatalog.marketId) return true;
+      if (b2bCatalogId !== savedCatalog.catalogId) return true;
+      if (b2bCatalogUseAsDefault) return true;
+    }
 
     return false;
   }, [
@@ -1308,10 +1584,14 @@ export default function CustomerDetailPage() {
     b2bCheckoutToDraft,
     b2bTaxSetting,
     b2bTaxId,
+    b2bCatalogMethod,
+    b2bCatalogMarketId,
+    b2bCatalogId,
+    b2bCatalogUseAsDefault,
   ]);
 
   const handleDiscard = useCallback(() => {
-    if ("error" in data) return;
+    if ("errorKey" in data) return;
     const next = registrationFormStateFromLoader(data);
     setFirstName(next.firstName);
     setLastName(next.lastName);
@@ -1329,6 +1609,12 @@ export default function CustomerDetailPage() {
       setB2bTaxSetting(data.b2bCompanySettings.taxSetting);
       setB2bTaxId(data.b2bCompanySettings.taxRegistrationId);
     }
+    if (data.b2bCatalogAssignment) {
+      setB2bCatalogMethod(data.b2bCatalogAssignment.method);
+      setB2bCatalogMarketId(data.b2bCatalogAssignment.marketId);
+      setB2bCatalogId(data.b2bCatalogAssignment.catalogId);
+      setB2bCatalogUseAsDefault(false);
+    }
   }, [data]);
 
   const handlePhoneChange = (value: string) => {
@@ -1338,7 +1624,7 @@ export default function CustomerDetailPage() {
   };
 
   const registrationValidationError = useMemo(() => {
-    if ("error" in data) return null;
+    if ("errorKey" in data) return null;
     return validateRegistrationFormFields({
       firstName,
       lastName,
@@ -1366,13 +1652,9 @@ export default function CustomerDetailPage() {
     [isSaving, registrationValidationError, phone],
   );
 
-  const handleBack = useCallback(() => {
-    navigate("/app/customers");
-  }, [navigate]);
-
-  const persistedStatus = "error" in data ? "pending" : (data.status ?? "pending");
+  const persistedStatus = "errorKey" in data ? "pending" : (data.status ?? "pending");
   const approvalStatusDesc = useMemo(() => {
-    if ("error" in data) {
+    if ("errorKey" in data) {
       return describeApprovalStatusForAdmin({
         status: "pending",
         approvalState: "pending",
@@ -1396,7 +1678,7 @@ export default function CustomerDetailPage() {
   );
   const isActionLocked = isSaving || isWorkflowBusy || approvalStatusDesc.isOperationActive;
   const detailRowActions = useMemo(() => {
-    if ("error" in data) return [];
+    if ("errorKey" in data) return [];
     return planCustomerListRowActions({
       canApprove: approvalStatusDesc.canApprove,
       canRejectOrRevoke: approvalStatusDesc.canRejectOrRevoke,
@@ -1420,7 +1702,7 @@ export default function CustomerDetailPage() {
   }, []);
 
   const useLegacyRegistrationLayout = useMemo(() => {
-    if (!data || "error" in data) return true;
+    if (!data || "errorKey" in data) return true;
     return data.registrationLayout.length === 0;
   }, [data]);
 
@@ -1428,7 +1710,7 @@ export default function CustomerDetailPage() {
     RegistrationDetailLayoutItem,
     { kind: "field" }
   > | null => {
-    if (!data || "error" in data) return null;
+    if (!data || "errorKey" in data) return null;
     return resolveNewsletterAdminField(data);
   }, [data]);
 
@@ -1494,6 +1776,7 @@ export default function CustomerDetailPage() {
           value={serializeNewsletterSelectedChannels(selectedValues)}
         />
         <s-choice-list
+          name={`newsletter-choice-${apiKey}`}
           label={label}
           details={helpText}
           multiple
@@ -1595,7 +1878,7 @@ export default function CustomerDetailPage() {
   };
 
   const renderOneCustomDataEntry = (key: string, value: unknown) => {
-    if (!data || "error" in data) return null;
+    if (!data || "errorKey" in data) return null;
     const { fileList, isFileField, plainText } = parseCustomDataValueForAdmin(value);
     const label = data.customDataLabels?.[key] ?? key.replace(/_/g, " ");
 
@@ -1626,7 +1909,7 @@ export default function CustomerDetailPage() {
               const fname = file.name || `File ${idx + 1}`;
               const sizeKb = typeof file.size === "number" ? (file.size / 1024).toFixed(1) + " KB" : "";
               const mime = file.type || "";
-              const isImage = mime.startsWith("image/");
+              const canView = !mime || canPreviewCustomerFile(mime);
 
               return (
                 <s-box
@@ -1637,13 +1920,9 @@ export default function CustomerDetailPage() {
                 >
                   <s-stack direction="inline" gap="base" justifyContent="space-between" alignItems="center">
                     <s-stack direction="inline" gap="small" alignItems="center">
-                      {isImage && file.url ? (
-                        <s-thumbnail src={buildAuthenticatedFileProxyUrl(file.url, fname, true)} alt={fname} size="small" />
-                      ) : (
-                        <s-box padding="small-200" background="base" border="base" borderRadius="base">
-                          <s-icon type="file" />
-                        </s-box>
-                      )}
+                      <s-box padding="small-200" background="base" border="base" borderRadius="base">
+                        <s-icon type="file" />
+                      </s-box>
                       <s-stack gap="small-400">
                         <s-text type="strong">{fname}</s-text>
                         <s-text color="subdued">
@@ -1655,18 +1934,16 @@ export default function CustomerDetailPage() {
                     <s-button-group>
                       {file.url ? (
                         <>
-                          <s-button
-                            slot="secondary-actions"
-                            href={buildAuthenticatedFileProxyUrl(file.url, fname, true)}
-                            target="_blank"
-                          >
-                            View
-                          </s-button>
+                          {canView ? (
+                            <s-button slot="secondary-actions" onClick={() => void handleFileView(file.url!, fname)}>
+                              {cdUi.viewFile}
+                            </s-button>
+                          ) : null}
                           <s-button
                             slot="secondary-actions"
                             onClick={() => handleDownload(file.url!, fname)}
                           >
-                            Download
+                            {cdUi.download}
                           </s-button>
                         </>
                       ) : (
@@ -1674,7 +1951,7 @@ export default function CustomerDetailPage() {
                           slot="secondary-actions"
                           href={`/app/customer-file/${encodeURIComponent(data.id as string)}?field=${encodeURIComponent(key)}&index=${idx}`}
                         >
-                          Download
+                          {cdUi.download}
                         </s-button>
                       )}
                     </s-button-group>
@@ -1719,13 +1996,11 @@ export default function CustomerDetailPage() {
     );
   };
 
-  if (!data || "error" in data || "errorKey" in data) {
+  if (!data || "errorKey" in data) {
     return (
       <CustomerPageFrame>
         <s-page heading={adminUi.customerDetails} inlineSize="base">
-          <s-button slot="breadcrumb-actions" onClick={handleBack}>
-            Back
-          </s-button>
+          <PageBreadcrumbLink to="/app/customers">{adminUi.customers}</PageBreadcrumbLink>
           <s-section>
             <s-paragraph tone="critical">{cdUi.customerNotFound}</s-paragraph>
           </s-section>
@@ -1748,9 +2023,7 @@ export default function CustomerDetailPage() {
       heading={`${data.firstName} ${data.lastName}`}
       inlineSize="base"
     >
-      <s-button slot="breadcrumb-actions" onClick={handleBack}>
-        {adminUi.back}
-      </s-button>
+      <PageBreadcrumbLink to="/app/customers">{adminUi.customers}</PageBreadcrumbLink>
       {hasUnsavedChanges ? (
         <s-button
           slot="primary-action"
@@ -1799,6 +2072,7 @@ export default function CustomerDetailPage() {
               gap="base"
               alignItems="start"
             >
+              <s-stack gap="base">
               <s-section>
                 <s-stack gap="large-100">
                   <s-heading>{cdUi.registrationDetails}</s-heading>
@@ -2023,6 +2297,42 @@ export default function CustomerDetailPage() {
                           );
                         }
 
+                        if (fieldType === "country") {
+                          const rawCountryVal =
+                            customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const normalizedVal = rawCountryVal
+                            ? resolveCountryCode(rawCountryVal) || rawCountryVal
+                            : "";
+                          const hasKnownCountry = COUNTRY_ENTRIES.some((e) => e.code === normalizedVal);
+                          return (
+                            <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
+                              <input type="hidden" name={`customData.${apiKey}`} value={normalizedVal} />
+                              <s-select
+                                label={label}
+                                details={helpText}
+                                value={normalizedVal}
+                                onChange={(e) => {
+                                  const next = readFieldValue(e);
+                                  setCustomDataValues((prev) => ({
+                                    ...prev,
+                                    [apiKey]: next,
+                                  }));
+                                }}
+                              >
+                                <s-option value="">—</s-option>
+                                {normalizedVal && !hasKnownCountry ? (
+                                  <s-option value={normalizedVal}>{normalizedVal}</s-option>
+                                ) : null}
+                                {COUNTRY_ENTRIES.map((entry) => (
+                                  <s-option key={entry.code} value={entry.code}>
+                                    {`${entry.name} (${entry.code})`}
+                                  </s-option>
+                                ))}
+                              </s-select>
+                            </s-stack>
+                          );
+                        }
+
                         const selectOptions =
                           (fieldType === "dropdown" || fieldType === "radio") &&
                           options &&
@@ -2033,6 +2343,10 @@ export default function CustomerDetailPage() {
                         if (selectOptions) {
                           const v =
                             customDataValues[apiKey] ?? normalizeCustomDataValueForText(rawCustom);
+                          const finalSelectOptions =
+                            v && !selectOptions.some((o) => o.value === v)
+                              ? [...selectOptions, { label: v, value: v }]
+                              : selectOptions;
                           return (
                             <s-stack key={`fld-${layoutIdx}-${apiKey}`} gap="small-200">
                               <input type="hidden" name={`customData.${apiKey}`} value={v} />
@@ -2048,7 +2362,7 @@ export default function CustomerDetailPage() {
                                   }));
                                 }}
                               >
-                                {selectOptions.map((opt) => (
+                                {finalSelectOptions.map((opt) => (
                                   <s-option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </s-option>
@@ -2158,6 +2472,85 @@ export default function CustomerDetailPage() {
                     )}
                 </s-stack>
               </s-section>
+              {data.isCompanyRegistration ? (
+                <>
+                  <s-section>
+                    <s-stack gap="small">
+                      <s-heading>Tax details</s-heading>
+                      <s-text-field
+                        label={cdUi.taxId}
+                        name="b2bTaxRegistrationId"
+                        value={b2bTaxId}
+                        onInput={(e) => setB2bTaxId(readFieldValue(e))}
+                        autocomplete="off"
+                      />
+                      <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
+                      <s-select
+                        label={cdUi.taxSettings}
+                        value={b2bTaxSetting}
+                        onChange={(e) => setB2bTaxSetting(readFieldValue(e) as B2bTaxSetting)}
+                      >
+                        {B2B_TAX_SETTING_OPTIONS.map((opt) => (
+                          <s-option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </s-option>
+                        ))}
+                      </s-select>
+                    </s-stack>
+                  </s-section>
+                  <B2bCatalogMarketSection
+                    language={adminUiLanguage}
+                    planDisplayName={data.b2bCatalogCapabilities?.planDisplayName ?? null}
+                    b2bAvailable={data.b2bCatalogCapabilities?.b2bCompaniesAccessible === true}
+                    directCatalogsSupported={
+                      data.b2bCatalogCapabilities?.directCatalogsSupported === true
+                    }
+                    method={b2bCatalogMethod}
+                    marketId={b2bCatalogMarketId}
+                    catalogId={b2bCatalogId}
+                    useAsDefault={b2bCatalogUseAsDefault}
+                    record={
+                      data.b2bCatalogAssignment ?? {
+                        method: b2bCatalogMethod,
+                        marketId: b2bCatalogMarketId,
+                        catalogId: b2bCatalogId,
+                        override: true,
+                        syncStatus: "not_configured",
+                        lastError: null,
+                        verifiedAt: null,
+                        inheritedCatalogTitles: [],
+                        addressWarning: null,
+                        volumePricingNote: null,
+                        assignedDirectCatalogId: "",
+                      }
+                    }
+                    markets={catalogOptionsFetcher.data?.markets ?? []}
+                    catalogs={catalogOptionsFetcher.data?.catalogs ?? []}
+                    optionsLoading={catalogOptionsFetcher.state !== "idle"}
+                    optionsError={
+                      catalogOptionsFetcher.data && catalogOptionsFetcher.data.ok === false
+                        ? catalogOptionsFetcher.data.error || null
+                        : null
+                    }
+                    canRetry={data.status === "approved"}
+                    retrying={
+                      isWorkflowBusy &&
+                      workflowFetcher.formData?.get("intent") === "retryCatalogSync"
+                    }
+                    onMethodChange={setB2bCatalogMethod}
+                    onMarketChange={setB2bCatalogMarketId}
+                    onCatalogChange={setB2bCatalogId}
+                    onUseAsDefaultChange={setB2bCatalogUseAsDefault}
+                    onRetry={() =>
+                      workflowFetcher.submit(
+                        { intent: "retryCatalogSync" },
+                        { method: "post" },
+                      )
+                    }
+                  />
+                </>
+              ) : null}
+              </s-stack>
 
               <s-stack gap="base">
                 <s-section>
@@ -2473,8 +2866,11 @@ export default function CustomerDetailPage() {
                           disabled={!planAllowsResend || fetcher.state !== "idle" || isActionLocked}
                           loading={isResendingApproval}
                         >
-                          {cdUi.resendApprovalEmail}
+                          {data.classicCustomerAccounts ? cdUi.resendActivationLink : cdUi.resendApprovalEmail}
                         </s-button>
+                        {data.classicCustomerAccounts ? (
+                          <s-paragraph color="subdued">{cdUi.resendActivationHelp}</s-paragraph>
+                        ) : null}
                         {!planAllowsResend ? (
                           <s-paragraph color="subdued">
                             <s-text type="strong">
@@ -2534,19 +2930,21 @@ export default function CustomerDetailPage() {
                     <s-stack gap="small-300">
                       <s-text color="subdued">{cdUi.dateJoined}</s-text>
                       <s-text>
-                        {data.createdAt ? new Date(data.createdAt).toLocaleString() : "—"}
+                        {formatDateForRender(data.createdAt, hydrated, DATE_TIME_DEFAULT) ?? "—"}
                       </s-text>
                     </s-stack>
                     {data.approvalVerifiedAt && (
                       <s-stack gap="small-300">
                         <s-text color="subdued">{cdUi.verifiedAt}</s-text>
-                        <s-text>{new Date(data.approvalVerifiedAt).toLocaleString()}</s-text>
+                        <s-text>
+                          {formatDateForRender(data.approvalVerifiedAt, hydrated, DATE_TIME_DEFAULT)}
+                        </s-text>
                       </s-stack>
                     )}
                     {data.reviewedAt && (
                       <s-stack gap="small-300">
                         <s-text color="subdued">{cdUi.reviewedAt}</s-text>
-                        <s-text>{new Date(data.reviewedAt).toLocaleString()}</s-text>
+                        <s-text>{formatDateForRender(data.reviewedAt, hydrated, DATE_TIME_DEFAULT)}</s-text>
                       </s-stack>
                     )}
                     {data.reviewedBy && (
@@ -2557,29 +2955,18 @@ export default function CustomerDetailPage() {
                     )}
                   </s-stack>
                 </s-section>
-                {data.recentAuditLogs && data.recentAuditLogs.length > 0 && (
-                  <s-section>
-                    <s-stack gap="small">
-                      <s-heading>{cdUi.approvalActivity}</s-heading>
-                      {data.recentAuditLogs.map((log) => (
-                        <s-stack key={log.id} gap="small-400">
-                          <s-text type="strong">{log.eventType.replace(/[._]/g, " ")}</s-text>
-                          <s-text color="subdued">
-                            {log.outcome}
-                            {log.newState ? ` → ${log.newState.replace(/_/g, " ")}` : ""}
-                            {log.errorCode ? ` (${log.errorCode})` : ""}
-                          </s-text>
-                          <s-text color="subdued">
-                            {new Date(log.createdAt).toLocaleString()}
-                            {log.actorType
-                              ? ` · ${String(log.actorType).replace(/_/g, " ")}`
-                              : ""}
-                          </s-text>
-                        </s-stack>
-                      ))}
-                    </s-stack>
-                  </s-section>
-                )}
+                <CustomerApprovalActivity
+                  logs={activityLogs}
+                  ui={cdUi}
+                  language={adminUiLanguage}
+                  persisted={{
+                    status: data.status,
+                    approvalState: data.approvalState,
+                    approvalVerifiedAt: data.approvalVerifiedAt,
+                    grantSyncStatus: data.workflowMeta?.grantSyncStatus ?? null,
+                    checkoutGrantSynced: data.workflowMeta?.checkoutGrantSynced ?? null,
+                  }}
+                />
                 {newsletterAdminField && !data.isCompanyRegistration
                   ? renderNewsletterCheckboxRow(
                       newsletterAdminField.apiKey,
@@ -2613,6 +3000,7 @@ export default function CustomerDetailPage() {
                           value={b2bCheckoutToDraft ? "true" : "false"}
                         />
                         <s-choice-list
+                          name="b2bOrderSubmissionChoice"
                           label={cdUi.orderSubmission}
                           values={[b2bCheckoutToDraft ? "draft" : "auto"]}
                           onChange={(e) => {
@@ -2645,31 +3033,7 @@ export default function CustomerDetailPage() {
                         )
                       : null}
                     <s-section>
-                      <s-stack gap="base">
-                        <s-heading>Tax details</s-heading>
-                        <s-text-field
-                          label={cdUi.taxId}
-                          name="b2bTaxRegistrationId"
-                          value={b2bTaxId}
-                          onInput={(e) => setB2bTaxId(readFieldValue(e))}
-                          autocomplete="off"
-                        />
-                        <input type="hidden" name="b2bTaxSetting" value={b2bTaxSetting} />
-                        <s-select
-                          label={cdUi.taxSettings}
-                          value={b2bTaxSetting}
-                          onChange={(e) => setB2bTaxSetting(readFieldValue(e) as B2bTaxSetting)}
-                        >
-                          {B2B_TAX_SETTING_OPTIONS.map((opt) => (
-                            <s-option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </s-option>
-                          ))}
-                        </s-select>
-                      </s-stack>
-                    </s-section>
-                    <s-section>
-                      <s-stack gap="base">
+                      <s-stack gap="small">
                         <s-heading>Payment terms</s-heading>
                         <s-select
                           label={cdUi.paymentTerms}
@@ -2677,7 +3041,7 @@ export default function CustomerDetailPage() {
                           value={b2bPaymentTerms}
                           onChange={(e) => setB2bPaymentTerms(readFieldValue(e))}
                         >
-                          {data.paymentTermsOptions.map((opt) => (
+                          {paymentTermsOptions.map((opt) => (
                             <s-option key={opt.value} value={opt.value}>
                               {opt.label}
                             </s-option>
@@ -2692,6 +3056,33 @@ export default function CustomerDetailPage() {
             </s-grid>
           </s-query-container>
         </Form>
+
+        <s-modal
+          id="customer-file-preview-modal"
+          ref={(el) => { previewModalRef.current = el as OverlayModalElement | null; }}
+          size="large"
+          heading={activePreview?.name || cdUi.viewFile}
+          onHide={closeFilePreview}
+        >
+          {activePreview?.failed ? (
+            <s-banner tone="critical">{cdUi.filePreviewFailed}</s-banner>
+          ) : activePreview?.url ? (
+            activePreview.mime === "application/pdf" ? (
+              <iframe src={activePreview.url} title={activePreview.name} style={{ width: "100%", height: "60vh", border: 0 }} />
+            ) : (
+              <img src={activePreview.url} alt={activePreview.name} style={{ display: "block", maxWidth: "100%", maxHeight: "60vh", margin: "auto", objectFit: "contain" }} />
+            )
+          ) : (
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-spinner accessibilityLabel={cdUi.filePreviewLoading} />
+              <s-text>{cdUi.filePreviewLoading}</s-text>
+            </s-stack>
+          )}
+          <s-button slot="primary-action" onClick={() => activePreview && void handleDownload(activePreview.source, activePreview.name)} disabled={!activePreview}>
+            {cdUi.download}
+          </s-button>
+          <s-button slot="secondary-actions" onClick={closeFilePreview}>{cdUi.cancel}</s-button>
+        </s-modal>
 
         <s-modal
           id="delete-customer-modal"
@@ -2815,6 +3206,7 @@ export default function CustomerDetailPage() {
           <s-stack gap="base">
             <s-paragraph>{cdUi.companyReviewBody}</s-paragraph>
             <s-choice-list
+              name="companyDestinationChoice"
               label={cdUi.companyDestination}
               values={[selectedCompanyOption]}
               onChange={(e) => {
@@ -2897,7 +3289,7 @@ export function ErrorBoundary() {
   const error = useRouteError();
 
   if (shouldUseShopifyBoundary(error)) {
-    return boundary.error(error);
+    return <ShopifyAuthBoundary error={error} />;
   }
 
   return <CustomerDetailErrorPage error={error} />;

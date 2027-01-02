@@ -68,7 +68,7 @@ npm run build:storefront   # regenerate the minified assets (also runs before np
 npm run check:storefront   # fail if the assets are out of date with the sources
 npm test                   # asset sync + per-page asset placement tests
 npm run test:storefront:e2e  # browser checks of checkout guard, sign-in redirect and form (needs Microsoft Edge;
-                             # the flag dropdown check also needs internet access to flagcdn.com)
+                             # the flag dropdown check uses locally bundled country flag assets)
 ```
 
 ## Customization

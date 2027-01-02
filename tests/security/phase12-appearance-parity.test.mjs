@@ -202,8 +202,9 @@ test("base CSS borderless rules strip border, shadow, radius, and fill", () => {
     css,
     /approvefy-card-layout--borderless[\s\S]*?border:\s*none;[\s\S]*?border-radius:\s*0;[\s\S]*?box-shadow:\s*none;[\s\S]*?background:\s*transparent;/,
   );
-  /* Status mode remains independently borderless */
+  /* Status mode keeps an independent card contract */
   assert.match(css, /\.approvefy-status-mode/);
+  assert.match(css, /--approvefy-card-border/);
 });
 
 test("appearance parity matrix: width, spacing, colours, inputs, buttons share root contract", () => {

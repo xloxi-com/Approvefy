@@ -12,13 +12,18 @@
  */
 
 const fs = require("node:fs");
+const net = require("node:net");
 const path = require("node:path");
 const { safeParseDbUrlInfo, isLocalHost } = require("../dev-safety-guard.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const STAGING_ROOT = path.resolve(REPO_ROOT, "..", "_approvefy-v2-staging");
 
-const AUTHORIZED_PREVIEW_APP_ID = "d915bdc3b1b08393f68636970989c5e8";
+// Isolated local preview uses the dedicated Approvefy Preview client on the authorized test store.
+// Never use the production Approvefy client or production credentials for local preview.
+// Shopify CLI 5.x store-specific Next-Gen preview may rewrite URLs for that store only.
+// Production TOML files, production stores, and hosted Approvefy Preview stay unchanged.
+const AUTHORIZED_PREVIEW_APP_ID = "d45d785991a477fcd9ce2bdca1d1d691";
 const AUTHORIZED_PREVIEW_STORE = "test-kqnmlfaz.myshopify.com";
 const LOCAL_STAGING_DB =
   "postgresql://postgres@127.0.0.1:55433/approvefy_v2_staging?schema=public";
@@ -37,9 +42,12 @@ const BRIDGE_ENV_KEYS = [
   "DIRECT_URL",
   "APPROVEFY_LOCAL_STORAGE_DIR",
   "APPROVEFY_ENCRYPTION_KEY",
+  "APPROVEFY_REGISTRATION_PASSWORD_KEY",
+  "APPROVEFY_LEGACY_PASSWORD_WORKFLOW",
   "APPROVEFY_DEV_RECOVERY_TOKEN",
   "APPROVEFY_DISABLE_OUTBOUND_EMAIL",
   "SHOPIFY_APP_SUBSCRIPTION_TEST",
+  "APPROVEFY_PREVIEW_TEST_BILLING",
   "APPROVEFY_DURABLE_RATE_LIMIT",
   "APPROVEFY_RATE_LIMIT_PEPPER",
   "APPROVEFY_ANALYTICS_COLLECTION",
@@ -157,10 +165,44 @@ function clearIsolatedWebEnvBridge(env = process.env) {
   }
 }
 
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
 /**
+ * Resolves true when a TCP connection to host:port succeeds within timeoutMs.
+ */
+function probeTcpPort(host, port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (ok) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
+/**
+ * The bridge is only valid while the isolated runner that wrote it is alive.
+ * A runner killed without cleanup (closed terminal, tree-kill) leaves the file
+ * behind; reusing it would point a plain `shopify app dev` at a staging
+ * Postgres that nobody started.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{ isProcessAlive?: (pid: number) => boolean }} [options]
  * @returns {{ ok: true, env: Record<string,string>, bridgePath: string } | { ok: false, reason: string }}
  */
-function loadIsolatedWebEnvBridge(env = process.env) {
+function loadIsolatedWebEnvBridge(env = process.env, options = {}) {
+  const checkAlive = options.isProcessAlive || isProcessAlive;
   const bridgePath = resolveBridgePath(env);
   if (!fs.existsSync(bridgePath)) {
     return { ok: false, reason: "bridge-missing" };
@@ -177,6 +219,9 @@ function loadIsolatedWebEnvBridge(env = process.env) {
   const errors = validateIsolatedPreviewEnv(parsed.env);
   if (errors.length > 0) {
     return { ok: false, reason: "bridge-rejected", errors };
+  }
+  if (!checkAlive(parsed.writerPid)) {
+    return { ok: false, reason: "bridge-stale", bridgePath };
   }
   return { ok: true, env: parsed.env, bridgePath };
 }
@@ -235,4 +280,6 @@ module.exports = {
   clearIsolatedWebEnvBridge,
   loadIsolatedWebEnvBridge,
   mergeIsolatedWebProcessEnv,
+  isProcessAlive,
+  probeTcpPort,
 };

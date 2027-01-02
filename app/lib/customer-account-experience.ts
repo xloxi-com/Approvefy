@@ -58,20 +58,6 @@ export function redirectSignInLinksFromExperience(
   return experience !== "shopify_default";
 }
 
-/**
- * Legacy flag: custom Approvefy header dropdown was tied to `approvefy_account_menu`.
- * Dropdown rendering is retired; this still identifies the stored preference.
- */
-export function experienceUsesAccountMenu(experience: CustomerAccountExperience): boolean {
-  return experience === "approvefy_account_menu";
-}
-
-export function experienceUsesDirectRegistration(
-  experience: CustomerAccountExperience,
-): boolean {
-  return experience === "direct_registration";
-}
-
 /** Persist both keys so older readers keep working. */
 export function applyCustomerAccountExperienceToSettings(
   settings: Record<string, unknown>,

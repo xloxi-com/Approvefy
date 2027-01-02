@@ -28,7 +28,7 @@ test("App Embed schema exposes only guidance — no duplicated Admin security co
   const schema = schemaSettings(embed);
   assert.equal(schema.target, "head");
   const ids = (schema.settings || []).map((s) => s.id).filter(Boolean);
-  assert.deepEqual(ids, []);
+  assert.deepEqual(ids, ["proxy_base"]);
   assert.ok((schema.settings || []).some((s) => s.type === "paragraph"));
   for (const banned of [
     "enable_custom_registration",
@@ -52,7 +52,7 @@ test("App Embed schema exposes only guidance — no duplicated Admin security co
 test("App Embed still renders checkout-guard-early and respects legacy enable_custom_registration false", () => {
   assert.match(embed, /render ['"]checkout-guard-early['"]/);
   assert.match(embed, /enable_custom_registration == false/);
-  assert.match(embed, /__APPROVEFY_APP_EMBED_ENABLED = true/);
+  assert.match(embed, /__APPROVEFY_APP_EMBED_ENABLED\s*=\s*true/);
   assert.match(embed, /__APPROVEFY_REGISTRATION_FORM_ENABLED/);
   assert.match(embed, /Approvefy Admin/);
 });
@@ -60,7 +60,7 @@ test("App Embed still renders checkout-guard-early and respects legacy enable_cu
 test("Registration Form schema keeps Form ID only; copy comes from Admin snapshot", () => {
   const schema = schemaSettings(formBlock);
   const ids = (schema.settings || []).map((s) => s.id).filter(Boolean);
-  assert.deepEqual(ids, ["form_id"]);
+  assert.deepEqual(ids, ["form_id", "proxy_base"]);
   assert.ok((schema.settings || []).some((s) => s.type === "paragraph"));
   for (const banned of ["heading", "description", "pending_message", "pending_message_fr"]) {
     assert.equal(ids.includes(banned), false, banned);

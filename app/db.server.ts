@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { getRequestScopedPrisma } from "./lib/request-context.server";
+import { recordPrismaQuery } from "./lib/request-timing.server";
 import { isCloudflareWorkersRuntime } from "./lib/runtime.server";
 
 /**
@@ -44,12 +45,29 @@ function getDatabaseUrlWithPool(): string {
   }
 }
 
+function instrumentPrismaClient(client: PrismaClient): PrismaClient {
+  return client.$extends({
+    query: {
+      async $allOperations({ args, query }) {
+        const started = performance.now();
+        try {
+          return await query(args);
+        } finally {
+          recordPrismaQuery(performance.now() - started);
+        }
+      },
+    },
+  }) as unknown as PrismaClient;
+}
+
 const prismaClientSingleton = (): PrismaClient => {
   const url = getDatabaseUrlWithPool();
-  return new PrismaClient({
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-    ...(url ? { datasources: { db: { url } } } : {}),
-  });
+  return instrumentPrismaClient(
+    new PrismaClient({
+      log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+      ...(url ? { datasources: { db: { url } } } : {}),
+    }),
+  );
 };
 
 export function createRequestScopedPrismaClient(connectionString: string): PrismaClient {
@@ -59,10 +77,12 @@ export function createRequestScopedPrismaClient(connectionString: string): Prism
     idleTimeoutMillis: 0,
     connectionTimeoutMillis: 10_000,
   });
-  return new PrismaClient({
-    adapter,
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  });
+  return instrumentPrismaClient(
+    new PrismaClient({
+      adapter,
+      log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+    }),
+  );
 }
 
 function resolvePrismaClient(): PrismaClient {

@@ -24,6 +24,7 @@ const EXPECTED_FIELD_TYPES = [
   "email",
   "phone",
   "address",
+  "address2",
   "city",
   "state",
   "zip_code",
@@ -70,13 +71,13 @@ test("1. Form Elements registry includes every required field type", () => {
   for (const t of EXPECTED_FIELD_TYPES) {
     assert.ok(keys.has(t), `missing field type in Add field registry: ${t}`);
   }
-  assert.equal(
-    keys.size,
-    Object.keys(
-      // getFieldTypeOptions length must match EN_FIELD
-      Object.fromEntries(options.map((o) => [o.value, true])),
-    ).length,
+  assert.equal(options.length, keys.size, "duplicate field type in Add field registry");
+  assert.deepEqual(
+    [...keys].filter((t) => !EXPECTED_FIELD_TYPES.includes(t)),
+    [],
+    "unexpected field type in Add field registry; add it to this matrix",
   );
+  assert.equal(keys.size, 26);
 });
 
 test("2. Protected Customer Data badge covers phone and address fields", () => {
@@ -198,7 +199,7 @@ test("6. Newsletter consent is opt-in only on approval path", () => {
   );
 
   const storefrontSrc = read(
-    "extensions-src/registration-form/registration-form.js",
+    "extensions-src/registration-form/registration-form-fields.js",
   );
   // Newsletter checkboxes must not ship with checked attribute by default
   const newsletterBlock = storefrontSrc.slice(
