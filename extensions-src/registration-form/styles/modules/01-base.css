@@ -1,0 +1,134 @@
+@tailwind components;
+@tailwind utilities;
+.approvefy-form-not-configured{padding:12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:14px;line-height:1.5;margin:0}
+.approvefy-auto-approval-opt-out{margin:0 0 12px}
+.approvefy-auto-approval-opt-out .custom-checkbox-item{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.approvefy-auto-approval-opt-out .form-description{margin:4px 0 0;font-size:12px;opacity:.85}
+.approvefy-registration .afy-hp,
+.custom-registration-form-el .afy-hp {
+position: absolute !important;
+left: -10000px !important;
+width: 1px !important;
+height: 1px !important;
+overflow: hidden !important;
+clip: rect(0, 0, 0, 0) !important;
+opacity: 0 !important;
+pointer-events: none !important;
+}
+body.template-customers-register #MainContent:has(#custom-registration-container.approvefy-form-active) form[action*="/account"],
+body.template-customers-register #MainContent:has(.shopify-section:not([data-approvefy-hidden-on-register]) [data-approvefy-registration-block] [data-approvefy-registration-root].approvefy-form-active) form[action*="/account"],
+.shopify-section[data-approvefy-hidden-for-success="1"],
+[data-approvefy-hidden-for-success="1"] {
+display: none !important;
+}
+html:has([data-approvefy-registration-block]),
+html:has(#custom-registration-container) { scrollbar-gutter: stable; }
+:is(.shopify-app-block, .shopify-block):has([data-approvefy-registration-block]) {
+width: 100%;
+max-width: 100%;
+align-self: stretch;
+justify-self: stretch;
+}
+[data-approvefy-registration-block] {
+width: 100%;
+max-width: 100%;
+margin: 0 auto;
+padding: 0;
+background: transparent;
+border: none;
+border-radius: 0;
+box-shadow: none;
+box-sizing: border-box;
+position: relative;
+z-index: 0;
+isolation: isolate;
+color: inherit;
+align-self: stretch;
+}
+[data-approvefy-registration-block] .approvefy-registration-mount {
+width: 100%;
+max-width: 100%;
+box-sizing: border-box;
+}
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-snapshot-missing]),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-eligibility-loading]:not([hidden])),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-customer-state-pending:not([hidden])),
+[data-approvefy-registration-block][data-approvefy-logged-in="1"]:has(.approvefy-status-panel) {
+min-height: 557px;
+}
+#custom-registration-container,
+[data-approvefy-registration-root],
+[data-approvefy-awaiting-config],
+#custom-registration-container.approvefy-registration,
+[data-approvefy-registration-root].approvefy-registration {
+position: relative;
+margin: var(--approvefy-container-margin-y, 24px) auto;
+padding: var(--approvefy-card-pad, var(--approvefy-card-padding, 32px));
+background: var(--approvefy-card-bg, #ffffff);
+color: var(--approvefy-card-text, #0f172a);
+border: var(--approvefy-card-border-width, 1px) solid var(--approvefy-card-border, var(--approvefy-input-border, #e2e8f0));
+border-radius: var(--approvefy-card-radius, 12px);
+box-shadow: var(--approvefy-card-shadow, 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.08));
+font-family: var(--approvefy-font-family, inherit);
+-webkit-font-smoothing: antialiased;
+box-sizing: border-box;
+overflow: visible;
+width: 100%;
+max-width: min(100%, var(--approvefy-form-max-width, 700px));
+margin-inline: var(--approvefy-form-align-margin-inline, auto);
+text-align: var(--approvefy-form-align-text, inherit);
+align-self: stretch;
+}
+[data-approvefy-registration-root].approvefy-card-layout--borderless,
+[data-approvefy-registration-root][data-approvefy-card-layout="borderless"],
+#custom-registration-container.approvefy-card-layout--borderless,
+[id^="custom-registration-container-"].approvefy-card-layout--borderless {
+border: none;
+border-color: transparent;
+border-radius: 0;
+box-shadow: none;
+background: transparent;
+padding: var(--approvefy-card-pad, var(--approvefy-card-padding, 32px));
+}
+[data-approvefy-registration-root] *,
+[data-approvefy-registration-root] *::before,
+[data-approvefy-registration-root] *::after {
+box-sizing: border-box;
+}
+[data-approvefy-registration-root] ::selection {
+background-color: Highlight;
+color: HighlightText;
+}
+.shopify-section:has([data-approvefy-registration-block] [data-approvefy-registration-root]) {
+margin-top: 0;
+}
+.shopify-section:has([data-approvefy-registration-block] [data-approvefy-registration-root]) [data-approvefy-registration-root] {
+margin-top: 0;
+margin-bottom: 24px;
+}
+[data-approvefy-registration-block].approvefy-form-active { position: relative; }
+:is([data-approvefy-registration-block], [data-approvefy-registration-root]).approvefy-form-active:has(.open) :is(.custom-registration-form-el, .form-step, .form-fields-grid) {
+overflow: visible !important;
+}
+[data-approvefy-registration-root] :is(.approvefy-form-title, h2.approvefy-form-title, h2) {
+display: block !important;
+visibility: visible !important;
+margin: 0 0 8px 0;
+padding: 0;
+font-size: var(--approvefy-title-font-size, 28px);
+font-weight: 600;
+line-height: 1.25;
+letter-spacing: -0.025em;
+color: var(--approvefy-heading-color, var(--approvefy-card-text, #0f172a));
+text-align: var(--approvefy-title-text-align, left);
+overflow-wrap: break-word;
+}
+[data-approvefy-registration-root] :is(.approvefy-form-description, .form-description) {
+display: block !important;
+visibility: visible !important;
+margin: 0 0 24px 0;
+font-size: var(--approvefy-desc-font-size, 14px);
+line-height: 1.6;
+color: var(--approvefy-secondary-text, #64748b);
+text-align: var(--approvefy-desc-text-align, left);
+}

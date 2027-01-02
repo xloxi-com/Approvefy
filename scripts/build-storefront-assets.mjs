@@ -2,7 +2,8 @@
 /**
  * Minifies the storefront scripts of the `registration-form` theme app extension.
  *
- * Edit the readable sources in `extensions-src/registration-form/`, then run
+ * Edit the readable sources in `extensions-src/registration-form/` (registration
+ * form JS/CSS live as ordered modules and are concatenated before minify), then run
  * `npm run build:storefront`. The generated files in `extensions/registration-form/assets/`
  * are what `shopify app dev` / `shopify app deploy` upload.
  *
@@ -27,6 +28,7 @@ import {
   optimizeLiquidSource,
   writePreviewFixturesFromProduction,
 } from "./optimize-theme-liquid.mjs";
+import { writeConcatenatedStorefrontSources } from "./concat-storefront-sources.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -372,6 +374,18 @@ export async function buildStorefrontCss() {
 async function main() {
   const check = process.argv.includes("--check");
   let stale = 0;
+
+  const concat = await writeConcatenatedStorefrontSources({ check });
+  if (check && concat.stale.length) {
+    stale += concat.stale.length;
+    for (const file of concat.stale) {
+      console.error(`out of date: ${file} (run npm run build:storefront)`);
+    }
+  } else if (!check) {
+    console.log(
+      `concatenated registration-form.js from ${concat.js.files.length} modules; css from ${concat.css.files.length} modules`,
+    );
+  }
 
   const phoneLiquid = await generatePhoneCountryLiquid();
   if (!check) {
