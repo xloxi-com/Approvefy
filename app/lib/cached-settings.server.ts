@@ -2,7 +2,7 @@
  * Shop-scoped cached reads for hot paths (api.config, admin loaders).
  */
 import prisma from "../db.server";
-import { CACHE_TTL, getCache, setCache, shopKey } from "./cache.server";
+import { CACHE_TTL, getCache, invalidateCache, setCache, shopKey } from "./cache.server";
 import { dedupeRequestInflight } from "./request-inflight.server";
 
 /** Coalesce concurrent identical reads. Workers keep this request-scoped. */
@@ -72,6 +72,23 @@ const formConfigSelect = {
   updatedAt: true,
 } as const;
 
+function sameInstant(left: Date | string | null | undefined, right: Date | string | null | undefined): boolean {
+  if (left == null || right == null) return left == null && right == null;
+  return new Date(left).getTime() === new Date(right).getTime();
+}
+
+function formConfigCacheKey(
+  shop: string,
+  opts?: { formId?: string | null; formType?: string | null },
+): string {
+  const formId = opts?.formId?.trim() || "";
+  const formType = opts?.formType?.trim() || "";
+  return shopKey(
+    shop,
+    formId ? `formConfig:${formId}` : formType ? `formConfig:type:${formType}` : "formConfig",
+  );
+}
+
 export async function getCachedAppSettings(shop: string): Promise<CachedAppSettingsRow | null> {
   const key = shopKey(shop, "appSettings");
   const cached = getCache<CachedAppSettingsRow | null>(key);
@@ -93,16 +110,42 @@ export async function getCachedAppSettings(shop: string): Promise<CachedAppSetti
   });
 }
 
+/**
+ * Storefront config reads keep the isolate LRU, but confirm the cached row still
+ * matches the shared AppSettings.updatedAt stamp. Other isolates therefore see
+ * admin saves without waiting for the 90s TTL, without disabling cache globally
+ * or adding a storefront HTTP round-trip.
+ */
+export async function getStorefrontAppSettings(shop: string): Promise<CachedAppSettingsRow | null> {
+  const key = shopKey(shop, "appSettings");
+  const cached = getCache<CachedAppSettingsRow | null>(key);
+  if (cached === undefined) return getCachedAppSettings(shop);
+
+  try {
+    const stamp = await prisma.appSettings.findUnique({
+      where: { shop },
+      select: { updatedAt: true },
+    });
+    if (!stamp) {
+      if (cached === null) return null;
+      invalidateCache(key);
+      return getCachedAppSettings(shop);
+    }
+    if (cached && sameInstant(cached.updatedAt, stamp.updatedAt)) return cached;
+    invalidateCache(key);
+    return getCachedAppSettings(shop);
+  } catch {
+    return cached;
+  }
+}
+
 export async function getCachedFormConfig(
   shop: string,
   opts?: { formId?: string | null; formType?: string | null },
 ): Promise<CachedFormConfigRow | null> {
   const formId = opts?.formId?.trim() || "";
   const formType = opts?.formType?.trim() || "";
-  const cacheKey = shopKey(
-    shop,
-    formId ? `formConfig:${formId}` : formType ? `formConfig:type:${formType}` : "formConfig",
-  );
+  const cacheKey = formConfigCacheKey(shop, opts);
   const cached = getCache<CachedFormConfigRow>(cacheKey);
   if (cached) return cached;
 
@@ -141,4 +184,32 @@ export async function getCachedFormConfig(
       return null;
     }
   });
+}
+
+/** Same version-aware freshness as AppSettings, using FormConfig.updatedAt + saveGeneration. */
+export async function getStorefrontFormConfig(
+  shop: string,
+  opts?: { formId?: string | null; formType?: string | null },
+): Promise<CachedFormConfigRow | null> {
+  const cacheKey = formConfigCacheKey(shop, opts);
+  const cached = getCache<CachedFormConfigRow>(cacheKey);
+  if (!cached) return getCachedFormConfig(shop, opts);
+
+  try {
+    const stamp = await prisma.formConfig.findFirst({
+      where: { id: cached.id, shop },
+      select: { updatedAt: true, saveGeneration: true },
+    });
+    if (
+      stamp &&
+      sameInstant(cached.updatedAt, stamp.updatedAt) &&
+      cached.saveGeneration === stamp.saveGeneration
+    ) {
+      return cached;
+    }
+    invalidateCache(cacheKey);
+    return getCachedFormConfig(shop, opts);
+  } catch {
+    return cached;
+  }
 }

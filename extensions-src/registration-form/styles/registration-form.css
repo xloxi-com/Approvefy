@@ -120,7 +120,7 @@ font-weight: 600;
 line-height: 1.25;
 letter-spacing: -0.025em;
 color: var(--approvefy-heading-color, var(--approvefy-card-text, #0f172a));
-text-align: var(--approvefy-title-text-align, left);
+text-align: left !important;
 overflow-wrap: break-word;
 }
 [data-approvefy-registration-root] :is(.approvefy-form-description, .form-description) {
@@ -130,9 +130,9 @@ margin: 0 0 24px 0;
 font-size: var(--approvefy-desc-font-size, 14px);
 line-height: 1.6;
 color: var(--approvefy-secondary-text, #64748b);
-text-align: var(--approvefy-desc-text-align, left);
+text-align: left !important;
 }
-:is(#custom-registration-container, [id^="custom-registration-container-"], [data-approvefy-registration-root]) :is(h2.approvefy-login-panel__title, h2.approvefy-status-panel__title, h2.approvefy-account-panel__title, .approvefy-verify-error__title) {
+:is(#custom-registration-container, [id^="custom-registration-container-"], [data-approvefy-registration-root]) :is(h2, .approvefy-form-title, .approvefy-form-description, .form-description, .approvefy-login-panel__desc, .approvefy-status-panel__body) {
 text-align: left !important;
 }
 [data-approvefy-registration-root] .approvefy-auth-tabs {
@@ -1010,15 +1010,12 @@ outline-offset: 2px;
 .custom-message.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; text-align: center; }
 .custom-message .approvefy-contact-link { font-weight: 600; text-decoration: underline; color: inherit; }
 @media (max-width: 749px) {
-[data-approvefy-registration-root] :is(.approvefy-form-title, h2.approvefy-form-title) { text-align: var(--approvefy-title-text-align-mobile, left); }
-[data-approvefy-registration-root] :is(.approvefy-form-description, .form-description) { text-align: var(--approvefy-desc-text-align-mobile, left); }
 #custom-registration-container,
 [data-approvefy-registration-root] {
 padding: max(16px, min(var(--approvefy-card-pad, var(--approvefy-card-padding, 32px)), 20px));
 }
 #custom-registration-container.approvefy-status-mode,
 [data-approvefy-registration-root].approvefy-status-mode {
-padding: max(16px, min(var(--approvefy-card-pad, var(--approvefy-card-padding, 32px)), 20px));
 margin-inline: var(--approvefy-form-align-margin-inline, auto);
 max-width: min(100%, var(--approvefy-form-max-width, 700px));
 width: 100%;
@@ -1041,7 +1038,7 @@ max-width: 100%;
 box-sizing: border-box;
 }
 [data-approvefy-registration-root] .approvefy-login-panel { gap: 12px; padding: 0; }
-[data-approvefy-registration-root] :is(.approvefy-login-panel__desc, .approvefy-status-panel__body, .custom-form-field > label) { text-align: left; }
+[data-approvefy-registration-root] .custom-form-field > label { text-align: left; }
 [data-approvefy-registration-root] :is(h2, h3, .approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-form-title):focus { outline: none; }
 [data-approvefy-registration-root] :is(h2, h3, .approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-form-title):focus-visible { outline: 2px solid var(--approvefy-accent-color, #0f172a); outline-offset: 2px; }
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-snapshot-missing]),

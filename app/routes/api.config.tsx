@@ -49,7 +49,7 @@ import {
     enforceFormPlanLimitsForShop,
     isFormIdAllowedForPlan,
 } from "../lib/enforce-plan-limits.server";
-import { getCachedAppSettings, getCachedFormConfig } from "../lib/cached-settings.server";
+import { getStorefrontAppSettings, getStorefrontFormConfig } from "../lib/cached-settings.server";
 import {
     readStorefrontRedirectBooleanSetting,
     STOREFRONT_REDIRECT_DEFAULTS,
@@ -348,7 +348,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         let formConfigUpdatedAt: string | null = null;
 
         const formConfigPromise = shop && !guardOnly
-            ? getCachedFormConfig(shop, { formId, formType }).then((dbConfig) => {
+            ? getStorefrontFormConfig(shop, { formId, formType }).then((dbConfig) => {
                   // An explicitly selected form must exist, belong to this shop, and be enabled.
                   if (!dbConfig || (requestedFormId && dbConfig.enabled === false)) {
                       return {
@@ -390,7 +390,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                   showProgressBar: true,
               });
 
-        const settingsPromise = shop ? getCachedAppSettings(shop) : Promise.resolve(null);
+        const settingsPromise = shop ? getStorefrontAppSettings(shop) : Promise.resolve(null);
 
         // Live tags stay on the shared config payload: checkout guard reuses this response.
         // Registration-row experience state does not consume tags, but checkout authorization does.
@@ -534,7 +534,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
                 if (requestedFormId) {
                     resolvedConfig = toLockedFormConfig(requestedFormId);
                 } else {
-                    const allowedConfig = await getCachedFormConfig(shop!, { formId: allowedFormId });
+                    const allowedConfig = await getStorefrontFormConfig(shop!, { formId: allowedFormId });
                     if (allowedConfig) {
                         formConfigUpdatedAt = allowedConfig.updatedAt.toISOString();
                         resolvedConfig = {

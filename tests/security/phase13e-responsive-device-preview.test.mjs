@@ -61,7 +61,8 @@ test("4. Responsive preview CSS mirrors storefront stacking for mobile mode only
   assert.match(css, /\[data-fb-preview-mode="mobile"\].*field-w-30.*field-w-50/s);
   assert.match(css, /grid-column:\s*span 12/);
   assert.match(css, /font-size:\s*16px/);
-  assert.match(css, /approvefy-title-text-align-mobile/);
+  assert.match(css, /text-align:\s*left\s*!important/);
+  assert.doesNotMatch(css, /approvefy-title-text-align-mobile/);
   assert.doesNotMatch(css, /\[data-fb-preview-mode="tablet"\].*span 12/);
   assert.doesNotMatch(css, /\[data-fb-preview-mode="desktop"\].*span 12/);
 });

@@ -321,6 +321,20 @@ test("concurrent Settings writes reject the stale revision", () => {
   assert.match(saveTranslations, /isStaleTranslationRevision/);
 });
 
+test("translation saves keep unsaved edits, sync the new revision, and skip duplicate submits", () => {
+  const settings = read("app/routes/app.settings.tsx");
+  assert.match(settings, /if \(isSaving\) return;/);
+  assert.match(settings, /if \(translationsRevision\) formData.set\("translationsRevision", translationsRevision\);/);
+  assert.match(settings, /if \(data.translationsRevision\) setTranslationsRevision\(data.translationsRevision\);/);
+  assert.match(settings, /if \(payload.formTranslations && !hasUnsavedChangesRef.current\)/);
+  assert.match(settings, /if \(payload.translationsRevision && !hasUnsavedChangesRef.current\)/);
+  assert.match(settings, /if \(hasUnsavedChangesRef.current\) return;/);
+  assert.match(
+    settings,
+    /error: "Translations were updated in another session. Reload Settings and save again."/,
+  );
+});
+
 test("translation revision ignores unrelated settings timestamps and empty core packs", () => {
   const first = lock.sanitizeStoredFormTranslations({ fr: { submit: "Envoyer" } });
   const same = lock.sanitizeStoredFormTranslations({

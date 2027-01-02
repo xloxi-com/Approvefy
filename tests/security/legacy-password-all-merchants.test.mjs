@@ -622,7 +622,9 @@ async function loadConfigRoute() {
     "db.server": `export default { registration: { findFirst: async () => null, findMany: async () => [], updateMany: async () => ({ count: 0 }) }, formConfig: { findMany: async () => [] } };`,
     "cached-settings.server": `
       export async function getCachedAppSettings(shop) { return { shop, defaultLanguage: "en", enabledLanguages: ["en"], formTranslations: {}, customerApprovalSettings: {}, customerAccountsVersion: globalThis.__pw.version, updatedAt: new Date(0) }; }
-      export async function getCachedFormConfig(shop) { return { id: "form_1", shop, name: "F", formType: "wholesale", enabled: true, isDefault: true, fields: globalThis.__pw.fields, updatedAt: new Date(0) }; }`,
+      export async function getCachedFormConfig(shop) { return { id: "form_1", shop, name: "F", formType: "wholesale", enabled: true, isDefault: true, fields: globalThis.__pw.fields, updatedAt: new Date(0) }; }
+      export async function getStorefrontAppSettings(shop) { return getCachedAppSettings(shop); }
+      export async function getStorefrontFormConfig(shop) { return getCachedFormConfig(shop); }`,
     "app-subscription.server": `export async function shopHasActiveAppSubscription() { return true; } export async function resolveStorefrontBillingAccess() { return "active"; }`,
     "shopify-customer-accounts.server": `export async function detectShopifyCustomerAccountsVersion() { return { version: "unknown" }; } export async function resolveStorefrontCustomerAccountsVersion() { return "unknown"; }`,
     "merchant-plan.server": `export async function getMerchantPlanForShop() { return "standard"; } export function filterStorefrontFieldsForPlan(f) { return f; } export function sanitizeFormTypeForPlan(t) { return t || "wholesale"; }`,

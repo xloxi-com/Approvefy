@@ -121,11 +121,7 @@ export function buildPreviewFrameStyle(
  */
 export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
 /* Phase 13E: mirror storefront @media (max-width: 749px) */
-[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-title,
-[data-fb-preview-mode="mobile"] #custom-registration-container h2.approvefy-form-title {
-  text-align: var(--approvefy-title-text-align-mobile, left) !important;
-}
-[data-fb-preview-mode="mobile"] #custom-registration-container :is(.approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-verify-error__title) {
+[data-fb-preview-mode="mobile"] #custom-registration-container :is(h2, .approvefy-form-title, .approvefy-form-description, .form-description, .approvefy-login-panel__desc, .approvefy-status-panel__body) {
   text-align: left !important;
 }
 [data-fb-preview-mode="mobile"] [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
@@ -134,11 +130,6 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   box-shadow: none;
   background: transparent;
 }
-[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-description,
-[data-fb-preview-mode="mobile"] #custom-registration-container .form-description {
-  text-align: var(--approvefy-desc-text-align-mobile, left) !important;
-}
-
 /* Phase 13E: mirror storefront @media (max-width: 640px) field stacking */
 [data-fb-preview-mode="mobile"] #custom-registration-form .form-fields-grid {
   column-gap: var(--approvefy-field-stack-gap, 16px);

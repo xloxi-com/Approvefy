@@ -648,26 +648,14 @@ ${approvefyFormRoot(" button")} {
 ${approvefyFormRoot(" h2.approvefy-form-title")} {
   color: var(--approvefy-heading-color);
   font-size: var(--approvefy-title-font-size);
-  text-align: var(--approvefy-title-text-align);
+  text-align: left !important;
 }
 
 ${approvefyFormRoot(" .approvefy-form-description")},
 ${approvefyFormRoot(" .form-description")} {
   font-size: var(--approvefy-desc-font-size);
   color: var(--approvefy-secondary-text);
-  text-align: var(--approvefy-desc-text-align);
-}
-
-@media (max-width: 749px) {
-  ${approvefyFormRoot(" .approvefy-form-title")},
-  ${approvefyFormRoot(" h2.approvefy-form-title")} {
-    text-align: var(--approvefy-title-text-align-mobile);
-  }
-
-  ${approvefyFormRoot(" .approvefy-form-description")},
-  ${approvefyFormRoot(" .form-description")} {
-    text-align: var(--approvefy-desc-text-align-mobile);
-  }
+  text-align: left !important;
 }`;
 
   const fieldRules = `${approvefyFormRoot(" .custom-form-field > label")} {

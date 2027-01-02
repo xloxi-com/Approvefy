@@ -73,6 +73,12 @@ async function loadCompiledApiConfigRoute() {
               export async function getCachedFormConfig(shop) {
                 return globalThis.__p2ConfigMock.getForm(shop);
               }
+              export async function getStorefrontAppSettings(shop) {
+                return globalThis.__p2ConfigMock.getSettings(shop);
+              }
+              export async function getStorefrontFormConfig(shop) {
+                return globalThis.__p2ConfigMock.getForm(shop);
+              }
             `,
             "app-subscription.server": `
               export async function shopHasActiveAppSubscription() { return true; }

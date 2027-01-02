@@ -38,11 +38,12 @@ test("mobile auth CSS covers 320-440px and fills the theme content width", () =>
   );
   assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, \[id\^="approvefy-login-email"\]/);
   assert.match(mobile, /box-sizing: border-box/);
-  assert.match(css, /#custom-registration-container[\s\S]*h2\.approvefy-login-panel__title/);
+  assert.match(css, /#custom-registration-container[\s\S]*:is\(h2, \.approvefy-form-title/);
   assert.match(css, /text-align: left !important;/);
   assert.doesNotMatch(mobile, /\.approvefy-login-panel__title \{ text-align: center; \}/);
   assert.match(css, /\.approvefy-login-panel__title \{[\s\S]*?text-align: left !important;/);
-  assert.match(mobile, /\.approvefy-login-panel__desc/);
+  assert.match(css, /\.approvefy-login-panel__desc/);
+  assert.match(css, /\.approvefy-form-title[\s\S]*?text-align: left !important;/);
   assert.match(css, /\.approvefy-status-panel__title[\s\S]*?text-align: left;/);
   assert.doesNotMatch(css, /\.approvefy-status-panel__title[\s\S]*?text-align: center !important/);
   assert.match(mobile, /overflow: visible/);

@@ -93,6 +93,70 @@ test("staging DB translation revision survives unrelated AppSettings writes and 
       ),
       true,
     );
+
+    const afterEditRevision = lock.translationDocumentRevision(
+      lock.sanitizeStoredFormTranslations(afterEdit.rows[0].formTranslations),
+    );
+    const secondSave = lock.sanitizeStoredFormTranslations({
+      ...nextPacks,
+      de: { submit: "Absenden" },
+    });
+    await client.query(
+      `UPDATE "AppSettings" SET "formTranslations" = $2::jsonb, "updatedAt" = NOW() WHERE shop = $1`,
+      [shop, JSON.stringify(secondSave)],
+    );
+    const afterSecond = await client.query(
+      `SELECT "formTranslations" FROM "AppSettings" WHERE shop = $1`,
+      [shop],
+    );
+    const secondRevision = lock.translationDocumentRevision(
+      lock.sanitizeStoredFormTranslations(afterSecond.rows[0].formTranslations),
+    );
+    assert.equal(
+      lock.isStaleTranslationRevision(
+        lock.sanitizeStoredFormTranslations(afterEdit.rows[0].formTranslations),
+        afterEditRevision,
+      ),
+      false,
+    );
+    assert.notEqual(secondRevision, afterEditRevision);
+    assert.equal(
+      lock.isStaleTranslationRevision(
+        lock.sanitizeStoredFormTranslations(afterSecond.rows[0].formTranslations),
+        afterEditRevision,
+      ),
+      true,
+    );
+    assert.equal(
+      lock.isStaleTranslationRevision(
+        lock.sanitizeStoredFormTranslations(afterSecond.rows[0].formTranslations),
+        secondRevision,
+      ),
+      false,
+    );
+    assert.equal(
+      lock.isStaleTranslationRevision(
+        lock.sanitizeStoredFormTranslations(afterSecond.rows[0].formTranslations),
+        revision,
+      ),
+      true,
+    );
+
+    await client.query(
+      `UPDATE "AppSettings" SET "shopCountryCode" = 'DE', "updatedAt" = NOW() WHERE shop = $1`,
+      [shop],
+    );
+    const afterUnrelated = await client.query(
+      `SELECT "formTranslations", "updatedAt" FROM "AppSettings" WHERE shop = $1`,
+      [shop],
+    );
+    assert.equal(
+      lock.isStaleTranslationRevision(
+        lock.sanitizeStoredFormTranslations(afterUnrelated.rows[0].formTranslations),
+        secondRevision,
+      ),
+      false,
+    );
   } finally {
     await client.query(`DELETE FROM "AppSettings" WHERE shop = $1`, [shop]).catch(() => {});
     client.release();
