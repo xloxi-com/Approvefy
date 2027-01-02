@@ -168,7 +168,8 @@ test("storefront assets unchanged", () => {
   // Dead header helper removed and chevron SVG path reused (183514 B; 56351 B default gzip).
   // Account state machine replaces the verifying first-paint card and in-page My account tabs (186825 B; 57043 B default gzip).
   // Field HTML builders moved to a lazy module; guest init no longer waits on status (176308 B; 54212 B default gzip).
-  assert.equal(js.length, 176308);
+  // Registration reuses the boot config payload when the section Form ID matches (176916 B; 54404 B default gzip).
+  assert.equal(js.length, 176916);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
@@ -182,5 +183,5 @@ test("storefront assets unchanged", () => {
   // Status-card details use a responsive two-line layout and clearer status hierarchy.
   // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
   assert.equal(css.length, 50168);
-  assert.equal(zlib.gzipSync(js).length, 54212);
+  assert.equal(zlib.gzipSync(js).length, 54404);
 });

@@ -179,14 +179,53 @@
     configPromise = nextPromise;
     return nextPromise;
   }
+  function approvefyConfigUrlWithoutFormId(url) {
+    var raw = String(url || '');
+    var q = raw.indexOf('?');
+    if (q === -1) return raw;
+    var path = raw.slice(0, q);
+    var parts = raw.slice(q + 1).split('&');
+    var kept = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i] || parts[i].indexOf('formId=') === 0) continue;
+      kept.push(parts[i]);
+    }
+    return kept.length ? path + '?' + kept.join('&') : path;
+  }
+  function approvefyConfigMatchesSelectedForm(payload, selectedFormId) {
+    if (!selectedFormId) return true;
+    if (!payload || typeof payload !== 'object') return false;
+    var got =
+      payload.id != null && String(payload.id).trim() !== ''
+        ? payload.id
+        : payload.formId;
+    return String(got || '') === String(selectedFormId);
+  }
+  function fetchSelectedFormConfig() {
+    return fetchConfigWithTimeout(
+      configUrl,
+      { cache: 'no-store', credentials: 'same-origin' },
+      CONFIG_FETCH_TIMEOUT_MS
+    );
+  }
   var seededConfig = readCachedConfig();
+  var prefetchUrl = window.__approvefyConfigPrefetchUrl || '';
   var prefetchHadCustomerId =
-    window.__approvefyConfigPrefetchUrl &&
-    String(window.__approvefyConfigPrefetchUrl).indexOf('customerShopifyId=') !== -1;
+    prefetchUrl && String(prefetchUrl).indexOf('customerShopifyId=') !== -1;
+  var prefetchCustomerOk = !resolvedLoggedInCustomerId || prefetchHadCustomerId;
   var canReusePrefetch =
-    window.__approvefyConfigPrefetchUrl === configUrl &&
+    prefetchUrl === configUrl &&
     window.__approvefyConfigPromise &&
-    (!resolvedLoggedInCustomerId || prefetchHadCustomerId);
+    prefetchCustomerOk;
+  // App embed boot can start /config before the section block publishes its Form ID.
+  // Reuse that in-flight payload when it is the selected form; otherwise keep Form ID isolation.
+  var canReusePrefetchForSelectedForm =
+    !canReusePrefetch &&
+    window.__approvefyConfigPromise &&
+    prefetchCustomerOk &&
+    prefetchUrl &&
+    configUrl &&
+    approvefyConfigUrlWithoutFormId(prefetchUrl) === approvefyConfigUrlWithoutFormId(configUrl);
   if (canReusePrefetch) {
     configPromise = wireConfigPromise(
       withConfigTimeout(window.__approvefyConfigPromise.then(approvefyCloneConfig), CONFIG_FETCH_TIMEOUT_MS),
@@ -197,13 +236,30 @@
   } else if (seededConfig && !cfg.customerLoggedIn) {
     configPromise = wireConfigPromise(Promise.resolve(seededConfig), locale, null);
     publishPageConfigPromise(configUrl, configPromise);
-  } else {
+  } else if (canReusePrefetchForSelectedForm) {
+    var selectedFormIdForPrefetch = readEmbedFormId();
     configPromise = wireConfigPromise(
-      fetchConfigWithTimeout(
-        configUrl,
-        { cache: 'no-store', credentials: 'same-origin' },
+      withConfigTimeout(
+        window.__approvefyConfigPromise
+          .then(approvefyCloneConfig)
+          .then(function (prefetched) {
+            if (approvefyConfigMatchesSelectedForm(prefetched, selectedFormIdForPrefetch)) {
+              return prefetched;
+            }
+            return fetchSelectedFormConfig();
+          })
+          .catch(function () {
+            return fetchSelectedFormConfig();
+          }),
         CONFIG_FETCH_TIMEOUT_MS
       ),
+      locale,
+      null
+    );
+    publishPageConfigPromise(configUrl, configPromise);
+  } else {
+    configPromise = wireConfigPromise(
+      fetchSelectedFormConfig(),
       locale,
       null
     );

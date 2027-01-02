@@ -259,6 +259,9 @@ test("cached and uncached config paths keep Form ID isolation and a timeout", ()
   assert.match(js, /approvefyConfigInflightKey/);
   assert.match(js, /if \(configPromiseFormId !== selectedFormId\)/);
   assert.match(js, /readEmbedFormId/);
+  assert.match(js, /canReusePrefetchForSelectedForm/);
+  assert.match(js, /approvefyConfigMatchesSelectedForm/);
+  assert.match(js, /approvefyConfigUrlWithoutFormId/);
 });
 
 test("failed configuration paints a localized retry instead of an empty card", () => {
