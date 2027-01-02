@@ -122,11 +122,10 @@ export function buildPreviewFrameStyle(
 export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
 /* Phase 13E: mirror storefront @media (max-width: 749px) */
 [data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-form-title,
-[data-fb-preview-mode="mobile"] #custom-registration-container h2.approvefy-form-title,
-[data-fb-preview-mode="mobile"] #custom-registration-container h2 {
+[data-fb-preview-mode="mobile"] #custom-registration-container h2.approvefy-form-title {
   text-align: var(--approvefy-title-text-align-mobile, left) !important;
 }
-[data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-login-panel__title {
+[data-fb-preview-mode="mobile"] #custom-registration-container :is(.approvefy-login-panel__title, .approvefy-status-panel__title, .approvefy-account-panel__title, .approvefy-verify-error__title) {
   text-align: left !important;
 }
 [data-fb-preview-mode="mobile"] [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {

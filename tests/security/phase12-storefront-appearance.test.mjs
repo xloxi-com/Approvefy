@@ -238,7 +238,7 @@ test("storefront CSS applies card chrome only to #custom-registration-container"
   );
   const gutterIdx = src.indexOf("Viewport gutter on the transparent outer shell");
   assert.ok(gutterIdx >= 0, "mobile outer-shell gutter comment present");
-  const mobile640 = src.slice(gutterIdx, gutterIdx + 700);
+  const mobile640 = src.slice(gutterIdx, gutterIdx + 1100);
   assert.match(mobile640, /\[data-approvefy-registration-block\]\s*\{[^}]*padding-inline:\s*16px/s);
   assert.match(mobile640, /margin-block:\s*16px/);
   // Card padding/radius must remain Appearance tokens — not hardcoded on the container in mobile CSS.

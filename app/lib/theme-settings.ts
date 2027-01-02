@@ -95,9 +95,9 @@ export const THEME_DEFAULTS: ThemeSettings = {
   headingColor: "#111827",
   formDescriptionColor: "#6b7280",
   formTitleTextAlign: "left",
-  formTitleTextAlignMobile: "center",
+  formTitleTextAlignMobile: "left",
   formDescriptionTextAlign: "left",
-  formDescriptionTextAlignMobile: "center",
+  formDescriptionTextAlignMobile: "left",
   baseFontSize: "14px",
   formTitleFontSize: "28px",
   formDescriptionFontSize: "14px",
@@ -645,8 +645,7 @@ ${approvefyFormRoot(" button")} {
 `;
 
   const titleDescRules = `${approvefyFormRoot(" .approvefy-form-title")},
-${approvefyFormRoot(" h2.approvefy-form-title")},
-${approvefyFormRoot(" h2")} {
+${approvefyFormRoot(" h2.approvefy-form-title")} {
   color: var(--approvefy-heading-color);
   font-size: var(--approvefy-title-font-size);
   text-align: var(--approvefy-title-text-align);
@@ -661,8 +660,7 @@ ${approvefyFormRoot(" .form-description")} {
 
 @media (max-width: 749px) {
   ${approvefyFormRoot(" .approvefy-form-title")},
-  ${approvefyFormRoot(" h2.approvefy-form-title")},
-  ${approvefyFormRoot(" h2")} {
+  ${approvefyFormRoot(" h2.approvefy-form-title")} {
     text-align: var(--approvefy-title-text-align-mobile);
   }
 

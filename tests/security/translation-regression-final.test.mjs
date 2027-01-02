@@ -317,6 +317,23 @@ test("concurrent Settings writes reject the stale revision", () => {
   assert.match(saveTranslations, /updateMany/);
   assert.match(generalSave, /updateMany/);
   assert.match(read("app/routes/app.settings.tsx"), /settingsUpdatedAt/);
+  assert.match(saveTranslations, /translationsRevision/);
+  assert.match(saveTranslations, /isStaleTranslationRevision/);
+});
+
+test("translation revision ignores unrelated settings timestamps and empty core packs", () => {
+  const first = lock.sanitizeStoredFormTranslations({ fr: { submit: "Envoyer" } });
+  const same = lock.sanitizeStoredFormTranslations({
+    en: {},
+    fr: { submit: "Envoyer" },
+    de: {},
+  });
+  const changed = lock.sanitizeStoredFormTranslations({ fr: { submit: "Soumettre" } });
+  const revision = lock.translationDocumentRevision(first);
+  assert.equal(lock.translationDocumentRevision(same), revision);
+  assert.equal(lock.isStaleTranslationRevision(same, revision), false);
+  assert.equal(lock.isStaleTranslationRevision(changed, revision), true);
+  assert.equal(lock.isStaleTranslationRevision(changed, ""), false);
 });
 
 test("deleting and replacing an option mints a new identity", () => {

@@ -1,7 +1,11 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { parseCustomerApprovalSettings } from "../lib/customer-approval-settings.server";
-import { getCachedAppSettings } from "../lib/cached-settings.server";
+import prisma from "../db.server";
+import {
+  sanitizeStoredFormTranslations,
+  translationDocumentRevision,
+} from "../lib/settings-optimistic-lock";
 import { readPersistedCustomerAccountsVersion } from "../lib/shopify-customer-accounts.server";
 import {
   inspectSettingsCheckoutSection,
@@ -52,7 +56,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     );
   }
   if (part === "language") {
-    const settingsRow = await getCachedAppSettings(shop);
+    const settingsRow = await prisma.appSettings.findUnique({
+      where: { shop },
+      select: { customerApprovalSettings: true, formTranslations: true },
+    });
     const cas = parseCustomerApprovalSettings(settingsRow?.customerApprovalSettings);
     const formTranslationsRaw = settingsRow?.formTranslations;
     const formTranslations =
@@ -70,7 +77,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       formTranslations,
       admin,
     });
-    return Response.json({ ok: true, part, ...identity, ...language }, { headers });
+    return Response.json(
+      {
+        ok: true,
+        part,
+        ...identity,
+        ...language,
+        translationsRevision: translationDocumentRevision(
+          sanitizeStoredFormTranslations(formTranslations),
+        ),
+      },
+      { headers },
+    );
   }
 
   return Response.json({ ok: false }, { status: 400, headers });

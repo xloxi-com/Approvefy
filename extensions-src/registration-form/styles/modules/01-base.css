@@ -110,7 +110,7 @@ margin-bottom: 24px;
 :is([data-approvefy-registration-block], [data-approvefy-registration-root]).approvefy-form-active:has(.open) :is(.custom-registration-form-el, .form-step, .form-fields-grid) {
 overflow: visible !important;
 }
-[data-approvefy-registration-root] :is(.approvefy-form-title, h2.approvefy-form-title, h2) {
+[data-approvefy-registration-root] :is(.approvefy-form-title, h2.approvefy-form-title) {
 display: block !important;
 visibility: visible !important;
 margin: 0 0 8px 0;
@@ -131,4 +131,7 @@ font-size: var(--approvefy-desc-font-size, 14px);
 line-height: 1.6;
 color: var(--approvefy-secondary-text, #64748b);
 text-align: var(--approvefy-desc-text-align, left);
+}
+:is(#custom-registration-container, [id^="custom-registration-container-"], [data-approvefy-registration-root]) :is(h2.approvefy-login-panel__title, h2.approvefy-status-panel__title, h2.approvefy-account-panel__title, .approvefy-verify-error__title) {
+text-align: left !important;
 }

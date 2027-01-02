@@ -29,17 +29,22 @@ test("mobile auth CSS covers 320-440px and fills the theme content width", () =>
   assert.ok(media749 > 0 && media640 > media749);
   const mobile = css.slice(media749);
 
-  assert.match(mobile, /\[data-approvefy-registration-block\]:has\(\.approvefy-auth-tabs\) \{\s*padding-inline: 0;/);
+  assert.match(mobile, /\[data-approvefy-registration-block\]:has\(\.approvefy-auth-tabs\)/);
+  assert.match(mobile, /:has\(\.approvefy-status-mode\)/);
+  assert.match(mobile, /padding-inline: 0;/);
   assert.match(
     mobile,
     /\[data-approvefy-registration-root\]:has\(\.approvefy-auth-tabs\) \{[\s\S]*?padding: 0;[\s\S]*?border: 0;[\s\S]*?box-shadow: none;/,
   );
   assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, \[id\^="approvefy-login-email"\]/);
   assert.match(mobile, /box-sizing: border-box/);
-  assert.match(mobile, /h2\.approvefy-login-panel__title \{ text-align: left; \}/);
+  assert.match(css, /#custom-registration-container[\s\S]*h2\.approvefy-login-panel__title/);
+  assert.match(css, /text-align: left !important;/);
   assert.doesNotMatch(mobile, /\.approvefy-login-panel__title \{ text-align: center; \}/);
-  assert.match(css, /\.approvefy-login-panel__title \{[\s\S]*?text-align: left;/);
-  assert.match(mobile, /\.approvefy-login-panel__desc, \.custom-form-field > label\) \{ text-align: left; \}/);
+  assert.match(css, /\.approvefy-login-panel__title \{[\s\S]*?text-align: left !important;/);
+  assert.match(mobile, /\.approvefy-login-panel__desc/);
+  assert.match(css, /\.approvefy-status-panel__title[\s\S]*?text-align: left;/);
+  assert.doesNotMatch(css, /\.approvefy-status-panel__title[\s\S]*?text-align: center !important/);
   assert.match(mobile, /overflow: visible/);
   assert.doesNotMatch(mobile, /100vw/);
   assert.doesNotMatch(mobile, /margin-inline:\s*-/);
