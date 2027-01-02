@@ -201,16 +201,16 @@ describe("Customer approval lifecycle presentation", () => {
     assert.match(guardSrc, /Never hide or disable Shopify's official <shopify-account>/);
   });
 
-  test("responsive card CSS stacks actions and respects reduced motion", () => {
+  test("responsive card CSS keeps accessible actions and respects reduced motion", () => {
     assert.match(cssSrc, /@media \(max-width: 480px\)/);
     assert.match(cssSrc, /flex-direction: column/);
     assert.match(cssSrc, /prefers-reduced-motion: reduce/);
     assert.match(cssSrc, /overflow-wrap: anywhere/);
     assert.match(cssSrc, /focus-visible/);
     assert.match(cssSrc, /min-height: 46px/);
-    assert.match(cssSrc, /width: 56px/);
-    assert.match(cssSrc, /height: 56px/);
-    assert.match(cssSrc, /border-radius: 18px/);
+    assert.match(cssSrc, /width: 48px/);
+    assert.match(cssSrc, /height: 48px/);
+    assert.match(cssSrc, /border-radius: 12px/);
     assert.match(cssSrc, /max-width: min\(100%, 560px/);
   });
 

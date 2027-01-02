@@ -88,8 +88,10 @@ function factory(email) {
 }
 
 describe("Premium status card UI", () => {
-  test("Liquid first paint includes centered header, connected stepper, and info panel", () => {
+  test("Liquid first paint includes compact header, connected stepper, and info panel", () => {
     assert.match(liquid, /approvefy-status-panel__head/);
+    assert.match(css, /\.approvefy-status-panel__head\s*\{[^}]*grid-template-columns:\s*48px minmax\(0, 1fr\)/);
+    assert.match(css, /\.approvefy-status-panel__head > :is\([^}]*grid-column:\s*1 \/ -1/);
     assert.match(liquid, /approvefy-status-panel__steps/);
     assert.match(liquid, /approvefy-status-panel__info/);
     assert.match(liquid, /approvefy-status-panel__secondary/);
@@ -127,6 +129,10 @@ describe("Premium status card UI", () => {
     const signedIn = factory("customer@example.test").buildLoggedInPendingSubmittedHtml();
     assert.match(signedIn, /Registered account<\/span><span class="approvefy-status-panel__meta">customer@example\.test<\/span>/);
     assert.match(liquid, /status_account_label[^]*approvefy-status-panel__meta/);
+    assert.equal((signedIn.match(/class="approvefy-status-panel__chip"/g) || []).length, 1);
+    assert.equal((liquid.match(/class="approvefy-status-panel__chip"/g) || []).length, 1);
+    assert.match(signedIn, /data-approvefy-status-refresh="1"/);
+    assert.match(signedIn, /data-approvefy-status-logout="1"/);
     const builtCss = read("extensions/registration-form/assets/registration-form.css");
     const bundle = read("app/lib/workers-bundled-assets.generated.ts");
     const encoded = bundle.match(/^export const WORKERS_STOREFRONT_REGISTRATION_CSS = (.*);$/m);
@@ -135,9 +141,11 @@ describe("Premium status card UI", () => {
     assert.ok(Buffer.byteLength(builtCss) <= 51000);
   });
 
-  test("CSS keeps merchant tokens, 44px targets, and stacked mobile actions", () => {
+  test("CSS keeps merchant tokens, 44px targets, and compact mobile actions", () => {
     assert.match(css, /--approvefy-primary-button-bg/);
     assert.match(css, /min-height: 46px/);
+    assert.doesNotMatch(css, /\.approvefy-status-panel__secondary\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(css, /\.approvefy-status-panel__secondary > \*\s*\{[^}]*border:\s*0/);
     assert.match(css, /@media \(max-width: 480px\)/);
     assert.match(css, /prefers-reduced-motion: reduce/);
     assert.match(css, /max-width: min\(100%, 560px/);

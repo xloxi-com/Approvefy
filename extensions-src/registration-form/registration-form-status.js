@@ -83,8 +83,7 @@
       }
       info += '<div class="' + p + 'row"><span class="' + p + 'glyph" aria-hidden="true">' + svgIcon('lock') +
         '</span><div class="' + p + 'copy"><span class="' + p + 'kicker">' + d.escapeHtml(d.tOr('statusB2bLabel', 'B2B access')) +
-        '</span><span class="' + p + 'meta">' + d.escapeHtml(b2bHint(status)) + '</span></div><span class="' + p + 'chip">' +
-        d.escapeHtml(badge) + '</span></div></div>';
+        '</span><span class="' + p + 'meta">' + d.escapeHtml(b2bHint(status)) + '</span></div></div></div>';
       var actions = '';
       if (opts.primaryHref && opts.primaryLabel) {
         actions += '<a href="' + d.escapeHtml(opts.primaryHref) + '" class="custom-submit-btn ' + p + 'btn"' +
