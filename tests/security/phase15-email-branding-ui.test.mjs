@@ -268,7 +268,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
   // Consecutive identical CSS bodies merged without changing cascade order (48799 B).
   // Status-card details use a responsive two-line layout and clearer status hierarchy.
-  assert.equal(css.length, 50278);
+  // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
+  assert.equal(css.length, 50168);
   assert.equal(zlib.gzipSync(js).length, 54212);
   assert.ok(zlib.gzipSync(css).length >= 8200);
 });

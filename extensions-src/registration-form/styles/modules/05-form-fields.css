@@ -9,7 +9,6 @@ color: var(--approvefy-label-color, var(--approvefy-input-text, var(--approvefy-
 }
 .custom-form-field .custom-help-text { margin: -2px 0 8px 0; font-size: 12.5px; line-height: 1.45; color: var(--approvefy-secondary-text, #64748b); }
 .custom-form-field .required { color: #dc2626; }
-.custom-form-heading .custom-heading-h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; margin: 4px 0; }
 .custom-form-heading .custom-heading-h2 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; margin: 4px 0; }
 .custom-form-heading .custom-heading-h3 { font-size: 1rem; font-weight: 600; color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a)); margin: 0 0 2px; }
 .custom-form-heading .custom-heading-h4 { font-size: 0.9rem; font-weight: 600; color: #334155; margin: 4px 0 2px; }
