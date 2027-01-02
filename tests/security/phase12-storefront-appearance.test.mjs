@@ -225,7 +225,7 @@ test("storefront CSS applies card chrome only to #custom-registration-container"
   // Card styles target the inner registration root (id + Liquid/JS data attr).
   assert.match(
     src,
-    /#custom-registration-container,\s*\[data-approvefy-registration-root\](?:,\s*#custom-registration-container\.approvefy-registration,\s*\[data-approvefy-registration-root\]\.approvefy-registration)?\s*\{[\s\S]*?--approvefy-card-padding/,
+    /#custom-registration-container,\s*\[data-approvefy-registration-root\](?:,\s*\[data-approvefy-awaiting-config\])?(?:,\s*#custom-registration-container\.approvefy-registration,\s*\[data-approvefy-registration-root\]\.approvefy-registration)?\s*\{[\s\S]*?--approvefy-card-padding/,
   );
   assert.doesNotMatch(
     src,
@@ -236,14 +236,14 @@ test("storefront CSS applies card chrome only to #custom-registration-container"
     src,
     /\.shopify-section:has\(\[data-approvefy-registration-block\] #custom-registration-container\) #custom-registration-container \{[^}]*padding:\s*28px/s,
   );
-  const gutterIdx = src.indexOf("Viewport gutter on the transparent outer shell");
-  assert.ok(gutterIdx >= 0, "mobile outer-shell gutter comment present");
-  const mobile640 = src.slice(gutterIdx, gutterIdx + 1100);
-  assert.match(mobile640, /\[data-approvefy-registration-block\]\s*\{[^}]*padding-inline:\s*16px/s);
-  assert.match(mobile640, /margin-block:\s*16px/);
-  // Card padding/radius must remain Appearance tokens — not hardcoded on the container in mobile CSS.
-  assert.doesNotMatch(mobile640, /border-radius:\s*\d+px/);
-  assert.doesNotMatch(mobile640, /padding:\s*20px 16px/);
+  const mobile = src.slice(src.indexOf("@media (max-width: 749px)"));
+  const flat = mobile.match(/:is\(#custom-registration-container, \[data-approvefy-registration-root\], \[data-approvefy-awaiting-config\]\) \{([^}]+)\}/)?.[1];
+  assert.ok(flat, "mobile root resets chrome without changing desktop Appearance");
+  assert.match(flat, /padding: 0 !important;/);
+  assert.match(flat, /border-radius: 0 !important;/);
+  assert.match(flat, /background: transparent !important;/);
+  assert.match(mobile, /margin-block: 16px/);
+  assert.doesNotMatch(mobile, /padding-inline: 16px/);
   assert.doesNotMatch(src, /padding:\s*20px 16px;\s*\n\s*border-radius:\s*10px/);
 
   // JS must not paint the outer block as a second card.

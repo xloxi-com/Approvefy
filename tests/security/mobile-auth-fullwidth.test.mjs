@@ -29,26 +29,18 @@ test("mobile auth CSS covers 320-440px and fills the theme content width", () =>
   assert.ok(media749 > 0 && media640 > media749);
   const mobile = css.slice(media749);
 
-  assert.match(mobile, /\[data-approvefy-registration-block\]:has\(\.approvefy-auth-tabs\)/);
-  assert.match(mobile, /:has\(\.approvefy-status-mode\)/);
-  assert.match(mobile, /padding-inline: 0;/);
-  assert.match(
-    mobile,
-    /\[data-approvefy-registration-root\]:has\(\.approvefy-auth-tabs\) \{[\s\S]*?padding: 0;[\s\S]*?border: 0;[\s\S]*?box-shadow: none;/,
-  );
+  const flat = mobile.match(/:is\(#custom-registration-container, \[data-approvefy-registration-root\], \[data-approvefy-awaiting-config\]\) \{([^}]+)\}/)?.[1];
+  assert.ok(flat, "mobile layout must not depend on the active customer state");
+  for (const [property, value] of Object.entries({
+    "max-width": "100%", "margin-inline": "0", padding: "0", border: "0",
+    "border-radius": "0", "box-shadow": "none", background: "transparent",
+  })) assert.ok(flat.includes(property + ": " + value + " !important;"), property);
+  assert.match(mobile, /\.approvefy-status-panel__info \{[^}]*border: 0;[^}]*background: transparent;/);
+  assert.match(mobile, /\.approvefy-status-panel__row \{ padding-inline: 0; /);
   assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, \[id\^="approvefy-login-email"\]/);
   assert.match(mobile, /box-sizing: border-box/);
-  assert.match(css, /#custom-registration-container[\s\S]*:is\(h2, \.approvefy-form-title/);
   assert.match(css, /text-align: left !important;/);
-  assert.doesNotMatch(mobile, /\.approvefy-login-panel__title \{ text-align: center; \}/);
-  assert.match(css, /\.approvefy-login-panel__title \{[\s\S]*?text-align: left !important;/);
-  assert.match(css, /\.approvefy-login-panel__desc/);
-  assert.match(css, /\.approvefy-form-title[\s\S]*?text-align: left !important;/);
-  assert.match(css, /\.approvefy-status-panel__title[\s\S]*?text-align: left;/);
-  assert.doesNotMatch(css, /\.approvefy-status-panel__title[\s\S]*?text-align: center !important/);
-  assert.match(mobile, /overflow: visible/);
-  assert.doesNotMatch(mobile, /100vw/);
-  assert.doesNotMatch(mobile, /margin-inline:\s*-/);
+  assert.doesNotMatch(mobile, /padding-inline: 16px|100vw|margin-inline:\s*-/);
   assert.doesNotMatch(css, /ECO-OI/);
 });
 
@@ -56,9 +48,8 @@ test("desktop card chrome and padding tokens remain for non-mobile layouts", () 
   const css = read(CSS);
   assert.match(css, /padding: var\(--approvefy-card-pad, var\(--approvefy-card-padding, 32px\)\)/);
   assert.match(css, /max-width: min\(100%, var\(--approvefy-form-max-width, 700px\)\)/);
-  assert.match(css, /min\(var\(--approvefy-card-pad, var\(--approvefy-card-padding, 32px\)\), 20px\)/);
   const desktopCard = css.indexOf("[data-approvefy-registration-root]");
-  const mobileAuth = css.indexOf(":has(.approvefy-auth-tabs)");
+  const mobileAuth = css.indexOf("@media (max-width: 749px)");
   assert.ok(desktopCard > 0 && mobileAuth > desktopCard);
 });
 

@@ -185,6 +185,7 @@ test("storefront assets unchanged", () => {
   // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
   // Bottom account links replace segmented tabs without changing status-card styles.
   // Review step and account link refinement keeps storefront CSS under the 51,000 B ceiling (50952 B).
-  assert.equal(css.length, 50952);
+  // Shared Appearance typography and borderless mobile layout (50461 B).
+  assert.equal(css.length, 50461);
   assert.equal(zlib.gzipSync(js).length, 54417);
 });

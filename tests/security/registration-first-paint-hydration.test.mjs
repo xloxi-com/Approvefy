@@ -312,9 +312,9 @@ test("mobile 320-440 keeps full-width auth navigation and desktop keeps the conf
     assert.ok(width <= 749, `${width}px is inside the mobile auth contract`);
   }
   const mobile = css.slice(css.indexOf("@media (max-width: 749px)"));
-  assert.match(mobile, /\[data-approvefy-registration-root\]:has\(\.approvefy-auth-tabs\) \{[\s\S]*?width: 100%;[\s\S]*?max-width: 100%;/);
+  assert.match(mobile, /:is\(#custom-registration-container, \[data-approvefy-registration-root\], \[data-approvefy-awaiting-config\]\) \{[^}]*width: 100%;[^}]*max-width: 100% !important;/);
   assert.match(mobile, /\.approvefy-auth-tabs/);
-  assert.match(css, /@media \(max-width: 640px\)[\s\S]*padding-inline: 16px/);
+  assert.doesNotMatch(mobile, /padding-inline: 16px/);
   assert.match(css, /max-width: min\(100%, var\(--approvefy-form-max-width, 700px\)\)/);
 });
 

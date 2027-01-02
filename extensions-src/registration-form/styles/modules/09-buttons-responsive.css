@@ -46,28 +46,24 @@ outline-offset: 2px;
 .custom-message.warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; text-align: center; }
 .custom-message .approvefy-contact-link { font-weight: 600; text-decoration: underline; color: inherit; }
 @media (max-width: 749px) {
-#custom-registration-container,
-[data-approvefy-registration-root] {
-padding: max(16px, min(var(--approvefy-card-pad, var(--approvefy-card-padding, 32px)), 20px));
-}
-#custom-registration-container.approvefy-status-mode,
-[data-approvefy-registration-root].approvefy-status-mode {
-margin-inline: var(--approvefy-form-align-margin-inline, auto);
-max-width: min(100%, var(--approvefy-form-max-width, 700px));
+/* The theme owns the gutter; every mobile customer view shares its content width.
+   Important chrome resets also cover previously published custom Appearance CSS. */
+:is(#custom-registration-container, [data-approvefy-registration-root], [data-approvefy-awaiting-config]) {
 width: 100%;
+max-width: 100% !important;
+margin-inline: 0 !important;
+padding: 0 !important;
+border: 0 !important;
+border-radius: 0 !important;
+box-shadow: none !important;
+background: transparent !important;
 }
-[data-approvefy-registration-block]:has(.approvefy-auth-tabs) { padding-inline: 0; }
-[data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
-width: 100%;
-max-width: 100%;
-margin-inline: 0;
-padding: 0;
+.approvefy-status-panel__info {
 border: 0;
 border-radius: 0;
-box-shadow: none;
 background: transparent;
-overflow: visible;
 }
+.approvefy-status-panel__row { padding-inline: 0; }
 [data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, [id^="approvefy-login-email"], [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
 width: 100%;
 max-width: 100%;
@@ -85,21 +81,10 @@ min-height: 761px;
 }
 }
 @media (max-width: 640px) {
-/* Viewport gutter on the transparent outer shell only — do not override card padding/radius tokens */
-[data-approvefy-registration-block] {
-padding-inline: 16px;
-}
-[data-approvefy-registration-block]:has(.approvefy-auth-tabs),
-[data-approvefy-registration-block]:has(.approvefy-status-mode),
-[data-approvefy-registration-block]:has(.approvefy-account-panel),
-[data-approvefy-registration-block]:has(.approvefy-verify-error) {
-padding-inline: 0;
-}
 [data-approvefy-registration-root],
 [data-approvefy-registration-block] [data-approvefy-registration-root],
 .shopify-section:has([data-approvefy-registration-block] [data-approvefy-registration-root]) [data-approvefy-registration-root] {
 margin-block: 16px;
-margin-inline: auto;
 }
 [data-approvefy-registration-root] .approvefy-auth-tabs {
 margin-top: 12px;

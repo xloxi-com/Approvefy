@@ -124,11 +124,15 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
 [data-fb-preview-mode="mobile"] #custom-registration-container :is(h2, .approvefy-form-title, .approvefy-form-description, .form-description, .approvefy-login-panel__desc, .approvefy-status-panel__body) {
   text-align: left !important;
 }
-[data-fb-preview-mode="mobile"] [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
+[data-fb-preview-mode="mobile"] #custom-registration-container {
+  width: 100%;
+  max-width: 100% !important;
+  margin-inline: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
 /* Phase 13E: mirror storefront @media (max-width: 640px) field stacking */
 [data-fb-preview-mode="mobile"] #custom-registration-form .form-fields-grid {
