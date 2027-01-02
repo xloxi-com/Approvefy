@@ -76,7 +76,7 @@ max-width: 100%;
 box-sizing: border-box;
 }
 [data-approvefy-registration-root] .approvefy-login-panel { gap: 12px; padding: 0; }
-[data-approvefy-registration-root] .approvefy-login-panel__title { text-align: center; }
+[data-approvefy-registration-root] h2.approvefy-login-panel__title { text-align: left; }
 [data-approvefy-registration-root] :is(.approvefy-login-panel__desc, .custom-form-field > label) { text-align: left; }
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-snapshot-missing]),
 [data-approvefy-registration-block][data-approvefy-logged-in="1"]:has([data-approvefy-eligibility-loading]:not([hidden])),

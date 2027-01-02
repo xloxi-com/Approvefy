@@ -127,7 +127,7 @@ export const FORM_BUILDER_PREVIEW_RESPONSIVE_CSS = `
   text-align: var(--approvefy-title-text-align-mobile, left) !important;
 }
 [data-fb-preview-mode="mobile"] #custom-registration-container .approvefy-login-panel__title {
-  text-align: center !important;
+  text-align: left !important;
 }
 [data-fb-preview-mode="mobile"] [data-approvefy-registration-root]:has(.approvefy-auth-tabs) {
   padding: 0;

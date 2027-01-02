@@ -184,6 +184,7 @@ test("storefront assets unchanged", () => {
   // Status-card details use a responsive two-line layout and clearer status hierarchy.
   // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
   // Bottom account links replace segmented tabs without changing status-card styles.
-  assert.equal(css.length, 49764);
+  // Login heading stays left-aligned on every viewport, including merchant mobile title center (49763 B).
+  assert.equal(css.length, 49763);
   assert.equal(zlib.gzipSync(js).length, 54417);
 });
