@@ -94,8 +94,9 @@ describe("auth tab navigation", () => {
 
   test("async config still resolves the initial tab from the URL", () => {
     const src = read(FORM);
-    assert.match(src, /var initialTab = !cfg\.customerLoggedIn \? resolveApprovefyInitialAuthTab\(\) : 'register'/);
-    assert.match(src, /mountLiquidAuthTabs\([\s\S]*resolveApprovefyInitialAuthTab\(\)/);
+    assert.match(src, /var initialTab = !cfg\.customerLoggedIn \? resolveApprovefyInitialAuthTab\(\) : resolveLoggedInAccountTab\(\)/);
+    assert.match(src, /function resolveLoggedInAccountTab/);
+    assert.match(src, /t === 'account' \|\| t === 'login'/);
   });
 
   test("multiple form instances bind tab handlers once per root", () => {

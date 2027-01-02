@@ -442,7 +442,7 @@ const EXPECT = {
   "liquid-first status / guest": (s) =>
     s.state.formPresent && s.state.statusPanels === 0 && !s.state.statusHeading,
   "liquid-first status / unregistered": (s) =>
-    s.state.formVisible && s.state.statusName !== "pending" && s.state.statusName !== "approved" && s.state.statusName !== "rejected",
+    s.state.formVisible && !/verif/i.test(s.state.statusHeading) && s.state.statusName !== "pending" && s.state.statusName !== "approved" && s.state.statusName !== "rejected",
   "liquid-first status / pending": (s) =>
     s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "pending" &&
     /under review/i.test(s.state.statusBadge) && s.state.statusSteps === 3 && s.state.refreshBtn &&
@@ -456,7 +456,7 @@ const EXPECT = {
   "liquid-first status / revoked": (s) =>
     s.state.statusPanels === 1 && !s.state.formPresent && s.state.statusName === "revoked" && /revoked/i.test(s.state.statusBadge),
   "liquid-first status / verification error": (s) =>
-    !s.state.formVisible && (s.state.eligibilityError || /verif/i.test(s.state.statusHeading)) && s.state.statusPanels <= 1,
+    !s.state.formVisible && s.state.eligibilityError && !/application under review/i.test(s.state.statusHeading) && s.state.statusPanels === 0,
   "liquid-first status / pending FR": (s) =>
     s.state.statusPanels === 1 && /examen/i.test(s.state.statusBadge) && /Actualiser|statut/i.test(s.state.refreshLabel),
   "liquid-first status refresh / pending": (s) =>

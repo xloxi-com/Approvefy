@@ -117,7 +117,16 @@ fr: {
       statusB2bRestricted: 'Acc\u00e8s B2B non autoris\u00e9',
       statusB2bAuthorized: 'Acc\u00e8s B2B autoris\u00e9',
       statusVerificationHeading: 'V\u00e9rification de votre compte',
-      statusVerificationMessage: 'Nous v\u00e9rifions le statut de votre compte. Veuillez patienter ou r\u00e9essayer.'
+      statusVerificationMessage: 'Nous v\u00e9rifions le statut de votre compte. Veuillez patienter ou r\u00e9essayer.',
+      yourAccountHeading: 'Votre compte',
+      accountSignedInSuccess: 'Connexion r\u00e9ussie',
+      accountApplicationLabel: 'Demande B2B',
+      accountApplicationNotSubmitted: 'Non envoy\u00e9e',
+      accountUnregisteredDescription: 'Terminez votre inscription B2B pour acc\u00e9der aux prix de gros.',
+      completeB2bRegistration: 'Terminer l\'inscription B2B',
+      verificationUnavailableHeading: 'Impossible de v\u00e9rifier votre compte.',
+      verificationUnavailableMessage:
+        'Nous n\'avons pas pu confirmer le statut de votre demande B2B. L\'acc\u00e8s de gros reste restreint jusqu\'\u00e0 une v\u00e9rification r\u00e9ussie.'
     }
   };
   var FIELD_LABEL_FR = {

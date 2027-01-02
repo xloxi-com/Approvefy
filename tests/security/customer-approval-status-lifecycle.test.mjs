@@ -55,8 +55,10 @@ describe("Customer approval status card contract", () => {
   test("trusted pending first paint does not render a second registration form", () => {
     assert.match(liquidForm, /if customer and trusted_paint != blank/);
     assert.match(liquidForm, /assign paint_status_card = true/);
-    assert.match(liquidForm, /assign hold_logged_in_form = false/);
-    assert.match(liquidForm, /status_paint: 'verifying'/);
+    assert.match(liquidForm, /trusted_unregistered/);
+    assert.match(liquidForm, /data-st="unregistered"/);
+    assert.doesNotMatch(liquidForm, /status_paint: 'verifying'/);
+    assert.doesNotMatch(liquidForm, /approvefy-status-panel--verifying/);
     assert.match(liquidCard, /if st == 'pending'/);
     assert.match(liquidCard, /email_registration_rejected/);
     assert.match(liquidCard, /step2c/);
@@ -111,6 +113,12 @@ describe("Customer approval status card contract", () => {
       "account_logout",
       "status_verification_heading",
       "status_verification_message",
+      "your_account_heading",
+      "account_signed_in_success",
+      "account_application_not_submitted",
+      "complete_b2b_registration",
+      "verification_unavailable_heading",
+      "verification_unavailable_message",
       "email_registration_rejected",
     ];
     for (const lang of ["en", "fr", "de", "es", "it", "nl", "pl", "pt"]) {
@@ -317,14 +325,17 @@ describe("Customer approval lifecycle presentation", () => {
     vm.runInNewContext(`${code}\nthis.classify = classifyStatusFromConfig;`, sandbox);
     assert.equal(sandbox.classify({ customerAuth: { experienceState: "approved_wholesale" } }), "approved");
     assert.equal(sandbox.classify({ customerAuth: { experienceState: "revoked" } }), "revoked");
-    assert.equal(sandbox.classify({ customerAuth: { experienceState: "unknown" } }), "verifying");
+    assert.equal(sandbox.classify({ customerAuth: { experienceState: "unknown" } }), "loading_error");
     assert.equal(
       sandbox.classify({ customerAuth: { experienceState: "authenticated_unregistered" } }),
       "eligible",
     );
     const eligibleIdx = jsSrc.indexOf("if (next === 'eligible')");
-    const verifyingIdx = jsSrc.indexOf("if (next === 'verifying' || next === 'unknown')");
-    assert.ok(eligibleIdx > 0 && verifyingIdx > eligibleIdx);
+    const errorIdx = jsSrc.indexOf("if (next === 'loading_error' || next === 'verifying' || next === 'unknown')");
+    assert.ok(eligibleIdx > 0 && errorIdx > eligibleIdx);
+    assert.doesNotMatch(jsSrc, /approvefy-auth-tab--link/);
+    assert.match(jsSrc, /data-approvefy-complete-registration/);
+    assert.match(jsSrc, /yourAccountHeading/);
     assert.match(jsSrc, /revealEligibleRegistrationForm\(inlineRoot\)/);
     assert.equal(
       sandbox.classify({

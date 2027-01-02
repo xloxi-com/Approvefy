@@ -202,8 +202,18 @@ describe("Storefront auth panel UI", () => {
   test("guest auth tabs default to Log in and honor explicit Sign up links", () => {
     const src = read(RUNTIME);
     assert.match(src, /function resolveApprovefyInitialAuthTab\s*\(/);
-    assert.match(src, /var initialTab = !cfg\.customerLoggedIn \? resolveApprovefyInitialAuthTab\(\) : 'register'/);
+    assert.match(src, /var initialTab = !cfg\.customerLoggedIn \? resolveApprovefyInitialAuthTab\(\) : resolveLoggedInAccountTab\(\)/);
     assert.doesNotMatch(src, /var initialTab = 'register'/);
+    const loggedInCode = extractFunctions(RUNTIME, ["resolveLoggedInAccountTab"]);
+    const runLoggedIn = (search) => {
+      const sandbox = { URLSearchParams, location: { search }, window: { location: { search } } };
+      vm.runInNewContext(`${loggedInCode}\nthis.resolve = resolveLoggedInAccountTab;`, sandbox);
+      return sandbox.resolve();
+    };
+    assert.equal(runLoggedIn(""), "register");
+    assert.equal(runLoggedIn("?tab=register"), "register");
+    assert.equal(runLoggedIn("?tab=account"), "login");
+    assert.equal(runLoggedIn("?tab=login"), "login");
 
     const code = extractFunctions(RUNTIME, ["resolveApprovefyInitialAuthTab"]);
     const run = (search) => {

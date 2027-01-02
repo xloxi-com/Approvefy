@@ -254,7 +254,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // JS-only country/phone selects resolve local flag assets from the registration-form.js URL (183956 B; 56454 B default gzip).
   // Processing customers keep the processing card; return-to-store no longer falls back to continue shopping (184251 B; 56498 B default gzip).
   // Dead header helper removed and chevron SVG path reused (183514 B; 56351 B default gzip).
-  assert.equal(js.length, 183514);
+  // Account state machine replaces the verifying first-paint card and in-page My account tabs (186825 B; 57043 B default gzip).
+  assert.equal(js.length, 186825);
   // Removed dead .address-autocomplete-* styles while keeping portaled dropdown z-index + keyboard focus styling (48,571 B).
   // Native register hide now requires a visible page-level form or a non-hidden section block.
   // CTI block chrome removed so Company/Country/BTW/KVK match normal inputs.
@@ -266,8 +267,8 @@ test("storefront assets unchanged by branding UI work", () => {
   // Storefront CSS punctuation minify keeps the same rules under a lower shipped size (48413 B).
   // Consecutive identical CSS bodies merged without changing cascade order (48799 B).
   // Status-card details use a responsive two-line layout and clearer status hierarchy.
-  assert.equal(css.length, 50055);
-  assert.equal(zlib.gzipSync(js).length, 56351);
+  assert.equal(css.length, 50278);
+  assert.equal(zlib.gzipSync(js).length, 57043);
   assert.ok(zlib.gzipSync(css).length >= 8200);
 });
 

@@ -219,9 +219,27 @@
     return 'login';
   }
 
-  // Liquid-first forms keep their server HTML, so the Log in / Sign up tabs must be added around it.
+  function resolveLoggedInAccountTab() {
+    try {
+      var t = String(new URLSearchParams(window.location.search || '').get('tab') || '').toLowerCase();
+      if (t === 'account' || t === 'login') return 'login';
+    } catch (eAcctTab) {}
+    return 'register';
+  }
+
   function mountLiquidAuthTabs(rootEl, tabsHtml, loginPanelHtml, startOnLogin) {
     if (!rootEl || !tabsHtml) return;
+    if (rootEl.querySelector('.approvefy-auth-tabs') && !rootEl.querySelector('[id^="approvefy-panel-login"]') && loginPanelHtml) {
+      var loggedRegister = document.createElement('div');
+      loggedRegister.id = 'approvefy-panel-register';
+      loggedRegister.setAttribute('role', 'tabpanel');
+      if (startOnLogin) loggedRegister.hidden = true;
+      var loggedTabs = rootEl.querySelector('.approvefy-auth-tabs');
+      while (loggedTabs.nextSibling) loggedRegister.appendChild(loggedTabs.nextSibling);
+      loggedTabs.insertAdjacentHTML('afterend', loginPanelHtml);
+      rootEl.appendChild(loggedRegister);
+      return;
+    }
     if (rootEl.querySelector('.approvefy-auth-tabs') && rootEl.querySelector('[id^="approvefy-panel-login"]')) {
       var existingRegister = rootEl.querySelector('[id^="approvefy-panel-register"]');
       if (existingRegister) existingRegister.hidden = !!startOnLogin;
@@ -275,12 +293,21 @@
     }
     function writeAuthTabQuery(tabName) {
       try {
-        var n = tabName === 'register' ? 'register' : 'login';
+        var n = tabName === 'register' ? 'register' : (authOpts && authOpts.loggedIn ? 'account' : 'login');
         var p = new URLSearchParams(window.location.search);
         if (p.get('tab') === n) return;
         p.set('tab', n);
         history.replaceState(0, '', window.location.pathname + '?' + p + window.location.hash);
       } catch (eTabWrite) {}
+    }
+
+    var completeBtn = rootEl.querySelector('[data-approvefy-complete-registration="1"]');
+    if (completeBtn && !completeBtn.__approvefyCompleteBound) {
+      completeBtn.__approvefyCompleteBound = true;
+      completeBtn.addEventListener('click', function () {
+        activateTab('register', false);
+        writeAuthTabQuery('register');
+      });
     }
 
     tabButtons.forEach(function (btn, idx) {
@@ -1107,6 +1134,18 @@
       emailApprovalRemovedContactSupport: 'Your account no longer shows as approved. Please contact support.',
       statusVerificationHeading: 'Verifying your account',
       statusVerificationMessage: 'We are verifying your account status. Please wait or try again.',
+      yourAccountHeading: 'Your account',
+      accountSignedInSuccess: 'Successfully signed in',
+
+      accountApplicationLabel: 'B2B application',
+      accountApplicationNotSubmitted: 'Not submitted',
+      accountUnregisteredDescription: 'Complete your B2B registration to access wholesale prices.',
+
+      completeB2bRegistration: 'Complete B2B registration',
+      verificationUnavailableHeading: 'Unable to verify your account.',
+      verificationUnavailableMessage:
+        'Account status could not be verified. Access stays restricted.',
+
       applicationProcessingHeading: APP_UNDER_REVIEW_HEADING,
       applicationProcessingMessage:
         'Your application is still being processed. Please check back later.',
@@ -1553,7 +1592,6 @@
     return rebuildConfigPromise({ cacheBust: true });
   }
 
-  /** Always hits the network — used to reconcile stale sessionStorage config after a fast cache render. */
   function fetchLatestConfigFromNetwork() {
     var expectedLocale = locale;
     var requestId = localeConfigRequestId;
@@ -2134,11 +2172,15 @@
     setRegHidden(slot, true);
   }
   function setFormHoldHidden(scope, hide) {
-    var hold = scope && scope.querySelector('[data-approvefy-eligibility-form]');
-    if (!hold) return;
-    setRegHidden(hold, hide);
-    if (hide) hold.setAttribute('aria-hidden', 'true');
-    else hold.removeAttribute('aria-hidden');
+    if (!scope || !scope.querySelector) return;
+    var hold = scope.querySelector('[data-approvefy-eligibility-form]');
+    var form = scope.querySelector('.custom-registration-form-el, [data-approvefy-liquid-form]');
+    if (hold) {
+      setRegHidden(hold, hide);
+      if (hide) hold.setAttribute('aria-hidden', 'true');
+      else hold.removeAttribute('aria-hidden');
+    }
+    if (form && (!hold || !hold.contains(form))) setRegHidden(form, hide);
   }
   function clearLiquidStatusMode(root) {
     if (!root || !root.classList) return;
@@ -2161,11 +2203,7 @@
     mount.removeAttribute('data-approvefy-awaiting-eligibility');
     var root = liquidRegistrationRoot(mount);
     if (root) root.removeAttribute('data-approvefy-awaiting-eligibility');
-    hideCustomerStateChrome(mount, state === 'loading_error' || state === 'verifying');
-    if (state === 'verifying') {
-      var verifyHold = mount.querySelector('[data-approvefy-eligibility-loading]');
-      if (verifyHold) setRegHidden(verifyHold, false);
-    }
+    hideCustomerStateChrome(mount, state === 'loading_error');
     setFormHoldHidden(mount, state !== 'eligible' && state !== 'unauthenticated');
     if (state === 'eligible' || state === 'unauthenticated' || state === 'loading_error') {
       clearLiquidStatusMode(root);
@@ -4343,6 +4381,9 @@
     if (!mount) return;
     if (approvefyInstanceGlobals.__approvefyPreserveResolvedUi && mount.getAttribute('data-approvefy-resolved-state')) return;
     var root = liquidRegistrationRoot(mount) || mount.querySelector('[data-approvefy-registration-root]') || mount;
+    if (root && root.getAttribute('data-st') === 'unregistered' && root.getAttribute('data-approvefy-awaiting-eligibility') !== '1') {
+      return;
+    }
     if (root) {
       root.setAttribute('data-approvefy-awaiting-eligibility', '1');
       clearLiquidStatusMode(root);
@@ -4437,27 +4478,30 @@
     if (!mount) return;
     if (cfg.customerLoggedIn) {
       var verifyRoot = liquidRegistrationRoot(mount) || mount;
-      var loading = mount.querySelector('[data-approvefy-eligibility-loading]');
       hideCustomerStateChrome(mount, true);
       setFormHoldHidden(mount, true);
+      clearLiquidStatusMode(verifyRoot);
       hideStatusSlot(verifyRoot);
-      var existingCard = mount.querySelector('.approvefy-status-panel__steps');
-      if (loading && loading.querySelector('.approvefy-status-panel__steps')) {
-        setRegHidden(loading, false);
-        loading.removeAttribute('aria-busy');
-      }
       var retryBox = mount.querySelector('[data-approvefy-eligibility-fallback]');
-      if (retryBox) {
-        setRegHidden(retryBox, false);
-        var retryEl = retryBox.querySelector('a,button');
-        if (retryEl) retryEl.onclick = function (ev) {
-          if (ev && ev.preventDefault) ev.preventDefault();
-          refreshConfigAndForm();
-        };
+      var homeHref = '/';
+      try {
+        if (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) homeHref = String(window.Shopify.routes.root);
+      } catch (eHomeHref) { void eHomeHref; }
+      if (!retryBox) {
+        retryBox = document.createElement('div');
+        retryBox.setAttribute('data-approvefy-eligibility-fallback', '1');
+        (verifyRoot || mount).appendChild(retryBox);
       }
-      var refreshBtn = mount.querySelector('[data-approvefy-status-refresh="1"]');
-      if (refreshBtn) refreshBtn.onclick = function () { refreshConfigAndForm(); };
-      stampResolvedRegistrationUi(existingCard && !(loading && loading.contains(existingCard)) ? (mount.getAttribute('data-approvefy-resolved-state') || 'verifying') : 'verifying');
+      retryBox.className = 'approvefy-customer-state-retry approvefy-verify-error';
+      retryBox.setAttribute('role', 'alert');
+        retryBox.innerHTML =
+        '<h2 class="approvefy-verify-error__title">' + escapeHtml(t('verificationUnavailableHeading')) + '</h2><p>' + escapeHtml(t('verificationUnavailableMessage')) + '</p><button type="button" class="custom-submit-btn" data-approvefy-eligibility-retry="1">' + escapeHtml(t('uploadRetry')) + '</button><a class="custom-submit-btn" href="' + escapeHtml(homeHref) + '">' + escapeHtml(t('returnToStore')) + '</a><a href="/account/logout" data-approvefy-status-logout="1">' + escapeHtml(t('accountLogout')) + '</a>';
+      retryBox.querySelector('[data-approvefy-eligibility-retry]').onclick = function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        refreshConfigAndForm();
+      };
+      setRegHidden(retryBox, false);
+      stampResolvedRegistrationUi('loading_error');
       return;
     }
     var liquidRoot = liquidRegistrationRoot(mount);
@@ -4534,10 +4578,16 @@
       liquidContainer.getAttribute('data-approvefy-status-mode') === '1' &&
       liquidContainer.querySelector('.approvefy-status-panel__steps')
     );
+    var trustedUnregisteredPaint = !!(
+      liquidContainer &&
+      liquidContainer.getAttribute('data-st') === 'unregistered' &&
+      liquidContainer.getAttribute('data-approvefy-awaiting-eligibility') !== '1'
+    );
     if (
       cfg.customerLoggedIn &&
       !approvefyInstanceGlobals.__approvefyPreserveResolvedUi &&
-      !trustedStatusPaint
+      !trustedStatusPaint &&
+      !trustedUnregisteredPaint
     ) {
       paintRegistrationInitializing(inlineRoot);
     }
@@ -5234,11 +5284,6 @@
       var api = approvefyStatusApi();
       return api ? api.buildProcessingStatusHtml() : '';
     }
-    function buildVerifyingStatusHtml() {
-      var api = approvefyStatusApi();
-      return api ? api.buildVerifyingStatusHtml() : '';
-    }
-
     function classifyStatusFromConfig(cfgObj) {
       var auth = (cfgObj && cfgObj.customerAuth) || {};
       var state = String(auth.experienceState || '').toLowerCase();
@@ -5258,7 +5303,7 @@
       }
       if (cfgObj && cfgObj.loggedInCustomerHasPendingRegistration === true) return 'pending';
       if (state === 'authenticated_unregistered') return 'eligible';
-      return 'verifying';
+      return 'loading_error';
     }
 
     function wireStatusRefreshHandlers(rootEl) {
@@ -5287,6 +5332,9 @@
         btn.disabled = true;
         btn.setAttribute('aria-busy', 'true');
         btn.setAttribute('aria-label', t('statusRefreshChecking'));
+        if (!btn.querySelector('.custom-btn-spinner')) {
+          btn.insertAdjacentHTML('afterbegin', '<span class="custom-btn-spinner" aria-hidden="true"></span>');
+        }
         if (msgEl) {
           msgEl.hidden = true;
           msgEl.textContent = '';
@@ -5336,9 +5384,8 @@
               stampResolvedRegistrationUi('eligible');
               return;
             }
-            if (next === 'verifying' || next === 'unknown') {
-              mountLoggedInPendingHtml(buildVerifyingStatusHtml());
-              return;
+            if (next === 'loading_error' || next === 'verifying' || next === 'unknown') {
+              throw new Error('refresh_unverified');
             }
             if (next === 'pending') {
               mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
@@ -5372,6 +5419,8 @@
               liveBtn.disabled = false;
               liveBtn.removeAttribute('aria-busy');
               liveBtn.removeAttribute('aria-label');
+              var spin = liveBtn.querySelector('.custom-btn-spinner');
+              if (spin) spin.remove();
             }
             wireStatusRefreshHandlers(document);
           });
@@ -5398,7 +5447,7 @@
           else if (next === 'rejected' || next === 'revoked') mountLoggedInPendingHtml(next === 'revoked' ? buildRevokedStatusHtml() : buildRejectedStatusHtml());
           else if (next === 'processing') mountLoggedInPendingHtml(buildProcessingStatusHtml());
           else if (next === 'pending') mountLoggedInPendingHtml(buildLoggedInPendingSubmittedHtml());
-          else mountLoggedInPendingHtml(buildVerifyingStatusHtml());
+          else paintRegistrationLoadError(inlineRoot);
         });
         return;
       }
@@ -5507,7 +5556,7 @@
       customerAuthMeta.experienceState || (cfg.customerLoggedIn ? '' : 'guest')
     );
     if (cfg.customerLoggedIn && !experienceState) {
-      mountLoggedInPendingHtml(buildVerifyingStatusHtml());
+      paintRegistrationLoadError(inlineRoot);
       return;
     }
     var shopifyFirstSignInContinueUrl = readShopifyFirstSignInContinueUrl();
@@ -5584,17 +5633,30 @@
       !!(casPendingGate && casPendingGate.showAuthTabsOnRegistration !== false);
     var authTabsHtml = '';
     var loginPanelHtml = '';
-    var initialTab = !cfg.customerLoggedIn ? resolveApprovefyInitialAuthTab() : 'register';
+    var initialTab = !cfg.customerLoggedIn ? resolveApprovefyInitialAuthTab() : resolveLoggedInAccountTab();
 
     if (showAuthTabs) {
       if (cfg.customerLoggedIn) {
-        var authTabsNavHref = storefrontCustomerAccountHref();
-        var authTabsNavLabel = t('myAccount');
-        var authTabsAriaLabel = escapeHtml(t('myAccount') + ' / ' + t('signUpTab'));
+        var accountSelected = initialTab === 'login';
+        var accountEmail = typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '';
         authTabsHtml =
-          '<div class="approvefy-auth-tabs" aria-label="' + authTabsAriaLabel + '">' +
-            '<a class="approvefy-auth-tab approvefy-auth-tab--link" data-approvefy-intentional-login="1" href="' + escapeHtml(authTabsNavHref) + '">' + escapeHtml(authTabsNavLabel) + '</a>' +
-            '<span class="approvefy-auth-tab approvefy-auth-tab--active" aria-current="page">' + escapeHtml(t('signUpTab')) + '</span>' +
+          '<div class="approvefy-auth-tabs" role="tablist">' +
+            '<button type="button" role="tab" id="approvefy-tab-login" class="approvefy-auth-tab' + (accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (accountSelected ? 'true' : 'false') + '" data-approvefy-tab="login">' + escapeHtml(t('myAccount')) + '</button>' +
+            '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!accountSelected ? 'true' : 'false') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
+          '</div>';
+        loginPanelHtml =
+          '<div id="approvefy-panel-login" class="approvefy-account-panel" role="tabpanel"' + (accountSelected ? '' : ' hidden') + '>' +
+            '<h2 class="approvefy-account-panel__title">' + escapeHtml(t('yourAccountHeading')) + '</h2>' +
+            '<p class="approvefy-account-panel__status">' + escapeHtml(t('accountSignedInSuccess')) + '</p>' +
+            '<p class="approvefy-status-panel__kicker">' + escapeHtml(t('statusAccountLabel')) + '</p>' +
+            '<p class="approvefy-status-panel__meta">' + escapeHtml(accountEmail) + '</p>' +
+            '<p class="approvefy-status-panel__kicker">' + escapeHtml(t('accountApplicationLabel')) + '</p>' +
+            '<p class="approvefy-status-panel__meta">' + escapeHtml(t('accountApplicationNotSubmitted')) + '</p>' +
+            '<p class="approvefy-account-panel__status">' + escapeHtml(t('accountUnregisteredDescription')) + '</p>' +
+            '<div class="approvefy-account-panel__actions">' +
+              '<button type="button" class="custom-submit-btn" data-approvefy-complete-registration="1">' + escapeHtml(t('completeB2bRegistration')) + '</button>' +
+              '<a class="approvefy-status-panel__logout approvefy-account-panel__logout" href="' + escapeHtml(storefrontLogoutHref()) + '" data-approvefy-status-logout="1">' + escapeHtml(t('accountLogout')) + '</a>' +
+            '</div>' +
           '</div>';
       } else {
         var loginSelected = initialTab === 'login';
@@ -5636,7 +5698,7 @@
 
     const formHTML = '<div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">' +
       authTabsHtml + loginPanelHtml +
-      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (!cfg.customerLoggedIn && showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
+      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
       formHeaderHtml +
       '<form id="custom-registration-form" class="custom-registration-form-el" novalidate>' +
       '<div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">' +
@@ -5721,7 +5783,7 @@
         liquidContainer,
         authTabsHtml,
         loginPanelHtml,
-        !cfg.customerLoggedIn && showAuthTabs && initialTab === 'login',
+        showAuthTabs && initialTab === 'login',
       );
       markInlineRegistrationMounted(inlineRoot);
       approvefyEnsureRegistrationRootClass(liquidContainer);
@@ -5769,6 +5831,7 @@
         resolveApprovefyCardLayout(config, liquidSnapshot),
       );
       bindApprovefyAuthTabsAndLogin(mountedAuthRoot, {
+        loggedIn: !!cfg.customerLoggedIn,
         accountVersion: accountVersion,
         returnTo: postLoginReturnTo,
         storefrontLoginUrl: cfg.storefrontLoginUrl,

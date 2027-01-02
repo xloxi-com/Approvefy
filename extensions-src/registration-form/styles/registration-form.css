@@ -220,8 +220,7 @@ box-sizing: border-box;
 }
 [data-approvefy-registration-root] .approvefy-login-panel__cta[aria-busy="true"] { opacity: 0.8; cursor: progress; }
 #custom-registration-container.approvefy-status-mode,
-[data-approvefy-registration-root].approvefy-status-mode,
-[data-approvefy-eligibility-loading].approvefy-status-mode {
+[data-approvefy-registration-root].approvefy-status-mode {
 background: var(--approvefy-card-bg, #ffffff);
 border: var(--approvefy-card-border-width, 1px) solid var(--approvefy-card-border, #e5e7eb);
 border-radius: var(--approvefy-card-radius, 16px);
@@ -296,6 +295,12 @@ border-radius: var(--approvefy-btn-radius, 10px); font: inherit; font-weight: 60
 .approvefy-status-panel__refresh:is(:hover, :active),
 .approvefy-status-panel__logout:is(:hover, :active) { background: color-mix(in srgb, var(--approvefy-heading-color, #111827) 6%, var(--approvefy-card-bg, #fff)); }
 .approvefy-status-panel__refresh:disabled { opacity: 0.65; cursor: wait; }
+.approvefy-status-panel__refresh[aria-busy="true"] .custom-btn-spinner { border-color: rgba(15, 23, 42, 0.2); border-top-color: currentColor; }
+.approvefy-account-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+.approvefy-account-panel__title { margin: 0; font-size: 22px; font-weight: 600; }
+.approvefy-account-panel__actions { display: flex; flex-direction: column; gap: 0.65rem; }
+.approvefy-verify-error { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; text-align: center; }
+.approvefy-verify-error__title { margin: 0; font-size: 1.25rem; font-weight: 700; }
 .approvefy-status-panel__refresh-msg { margin: 0; font-size: 0.8125rem; }
 .approvefy-status-panel__refresh-msg[hidden] { display: none !important; }
 .approvefy-status-mode :is(a, button):focus-visible { outline: 2px solid var(--approvefy-heading-color, #2b3791); outline-offset: 2px; }
@@ -313,12 +318,6 @@ min-height: 3rem;
 display: flex;
 align-items: center;
 justify-content: center;
-}
-[data-approvefy-eligibility-loading].approvefy-status-mode:not([hidden]),
-.approvefy-customer-state-pending.approvefy-status-mode:not([hidden]) {
-display: block;
-align-items: stretch;
-justify-content: flex-start;
 }
 [data-approvefy-eligibility-loading]:not([hidden]) > .ap-sr-only {
 position: static;
@@ -1024,8 +1023,7 @@ outline-offset: 2px;
 padding: max(16px, min(var(--approvefy-card-pad, var(--approvefy-card-padding, 32px)), 20px));
 }
 #custom-registration-container.approvefy-status-mode,
-[data-approvefy-registration-root].approvefy-status-mode,
-[data-approvefy-eligibility-loading].approvefy-status-mode {
+[data-approvefy-registration-root].approvefy-status-mode {
 padding: 1.25rem 1.15rem;
 margin-block: 1rem;
 margin-inline: 0.75rem;
