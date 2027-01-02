@@ -485,7 +485,7 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
     assert.ok(!frUrl.includes("return_to=%2Ffr%2Fpages%2Fcustomer-registration"));
   });
 
-  test("Interactive Login/Register tabs support keyboard navigation (ArrowRight/ArrowLeft) and email OTP handoff", () => {
+  test("Interactive Login/Register destination links support keyboard activation and email OTP handoff", () => {
     const code = extractFunctions("extensions-src/registration-form/registration-form.js", [
       "sanitizeApprovefyReturnTo",
       "extractApprovefyLocalePrefix",
@@ -532,17 +532,19 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       };
     }
 
-    const tabLogin = makeEl({ role: "tab", "data-approvefy-tab": "login", "aria-selected": "false" });
-    const tabRegister = makeEl({ role: "tab", "data-approvefy-tab": "register", "aria-selected": "true" });
+    const tabLogin = makeEl({ "data-approvefy-tab": "login" });
+    const tabRegister = makeEl({ "data-approvefy-tab": "register" });
     const panelLogin = makeEl({ hidden: true });
     const panelRegister = makeEl({ hidden: false });
+    panelLogin.querySelector = () => null;
+    panelRegister.querySelector = () => null;
     const emailInput = makeEl({});
     const errBox = makeEl({ hidden: true });
     const otpForm = makeEl({});
     otpForm.querySelector = (sel) => (sel === "#approvefy-login-email" ? emailInput : sel === "#approvefy-login-error" ? errBox : null);
 
     const rootEl = makeEl({});
-    rootEl.querySelectorAll = (sel) => (sel.includes('role="tab"') ? [tabLogin, tabRegister] : []);
+    rootEl.querySelectorAll = (sel) => (sel.includes("data-approvefy-tab") ? [tabLogin, tabRegister] : []);
     rootEl.querySelector = (sel) => {
       if (sel === "#approvefy-panel-login") return panelLogin;
       if (sel === "#approvefy-panel-register") return panelRegister;
@@ -560,10 +562,10 @@ describe("Phase 06 Suite 4 — Storefront Login/Register Tabs, Keyboard Nav & Ch
       onNavigate: (url) => { navigatedTo = url; },
     });
 
-    // Keyboard ArrowLeft from Register tab activates Login tab & moves focus
-    tabRegister.dispatch("keydown", { key: "ArrowLeft" });
-    assert.equal(tabLogin.getAttribute("aria-selected"), "true");
-    assert.equal(tabLogin.focused, true);
+    // Keyboard activation of the destination button shows Log in and focuses the panel.
+    tabLogin.dispatch("click");
+    assert.equal(tabLogin.classList.contains("approvefy-auth-tab--active"), true);
+    assert.equal(panelLogin.focused, true);
     assert.equal(panelLogin.hidden, false);
     assert.equal(panelRegister.hidden, true);
 

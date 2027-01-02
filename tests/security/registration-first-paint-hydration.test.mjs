@@ -159,7 +159,8 @@ test("direct tab=login and hard refresh keep Log in selected before hydration", 
   const css = read(CSS);
   const liquid = read(LIQUID);
   assert.match(liquid, /data-approvefy-tab="login"[^>]*>/);
-  assert.match(liquid, /approvefy-auth-tab--active" aria-selected="true" data-approvefy-tab="login"/);
+  assert.match(liquid, /approvefy-auth-tab\{% if guest_auth_tabs %\} approvefy-auth-tab--active\{% endif %\}" id="approvefy-tab-login/);
+  assert.doesNotMatch(liquid, /role="tab(?:list|panel)?"/);
   assert.doesNotMatch(liquid, /data-afy-reg[\s\S]{0,80}tab=login/);
 
   assert.equal(
@@ -279,7 +280,7 @@ test("hydration enhances Liquid tabs and does not recreate a valid form", () => 
   assert.match(js, /function mountLiquidAuthTabs/);
   assert.match(
     js,
-    /if \(rootEl\.querySelector\('\.approvefy-auth-tabs'\) && rootEl\.querySelector\('\[id\^="approvefy-panel-login"\]'\)\)/,
+    /if \(footer && rootEl\.querySelector\('\[id\^="approvefy-panel-login"\]'\)\)/,
   );
   assert.match(js, /existingRegister\.hidden = !!startOnLogin/);
   assert.match(js, /removeAttribute\('data-afy-reg'\)/);
