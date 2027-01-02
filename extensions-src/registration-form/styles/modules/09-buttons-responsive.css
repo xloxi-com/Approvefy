@@ -100,8 +100,8 @@ margin-block: 16px;
 margin-inline: auto;
 }
 [data-approvefy-registration-root] .approvefy-auth-tabs {
-gap: 2px;
-padding: 3px;
+margin-top: 16px;
+padding-top: 8px;
 }
 [data-approvefy-registration-root] .approvefy-auth-tab {
 padding: 10px 8px;

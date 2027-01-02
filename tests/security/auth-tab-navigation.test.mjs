@@ -85,6 +85,76 @@ describe("auth tab navigation", () => {
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-registration-root\] \[id\^="approvefy-panel-register"\]\[hidden\]/);
   });
 
+  test("auth navigation is a single destination link below the panels on Liquid and JS paths", () => {
+    const liquid = read(LIQUID);
+    const src = read(FORM);
+    const css = read(CSS);
+    const footer = liquid.indexOf('class="approvefy-auth-tabs"');
+    assert.ok(footer > liquid.lastIndexOf('</form>'));
+    assert.doesNotMatch(liquid, /role="tab(?:list|panel)?"/);
+    assert.ok(src.includes("</div>' + authTabsHtml + '</div>"));
+    assert.match(css, /\.approvefy-auth-tab--active \{ display: none; \}/);
+    assert.match(css, /\.approvefy-auth-tab \{[^}]*min-height: 44px;/);
+    assert.match(css, /\.approvefy-auth-tabs \{[^}]*border-top:/);
+    const code = extractFunctions(FORM, ["buildApprovefyAuthLinksHtml"]);
+    const locales = ["en", "fr", "de", "es", "it", "nl", "pl", "pt"];
+    const pairs = liquid.match(/assign aht = "([^"]+)"/)[1].split("|");
+    for (const [i, locale] of locales.entries()) {
+      const sandbox = {};
+      const translate = (key) => key;
+      const escape = (value) => value;
+      vm.runInNewContext(`${code}\nthis.build = buildApprovefyAuthLinksHtml;`, sandbox);
+      const html = sandbox.build(false, true, locale, translate, escape);
+      assert.match(html, /approvefy-auth-tab--active" data-approvefy-tab="login"/);
+      assert.doesNotMatch(html, /role="tab|tabindex="-1"/);
+      for (const hint of pairs[i].split("~")) assert.ok(html.includes(hint), locale);
+      const loggedIn = sandbox.build(true, false, locale, translate, escape);
+      assert.ok(loggedIn.includes("<strong>myAccount</strong>"));
+      assert.ok(!loggedIn.includes(pairs[i].split("~")[0]));
+    }
+  });
+
+  test("destination buttons keep both panels mounted, focus the newly visible heading, and preserve URL state", () => {
+    const code = extractFunctions(FORM, ["bindApprovefyAuthTabsAndLogin"]);
+    const location = { pathname: "/fr/pages/register", search: "?return_to=%2Fcart&tab=login", hash: "#form" };
+    const writes = [];
+    const panels = {};
+    for (const name of ["login", "register"]) {
+      const heading = { focused: false, setAttribute() {}, focus() { this.focused = true; } };
+      panels[name] = { id: "approvefy-panel-" + name, hidden: name === "register", value: name + "-typed", heading, querySelector: () => heading };
+    }
+    const buttons = ["login", "register"].map((name) => ({
+      attrs: {}, active: name === "login", getAttribute: (key) => key === "data-approvefy-tab" ? name : null,
+      setAttribute(key, value) { this.attrs[key] = value; },
+      addEventListener(key, action) { this[key] = action; },
+      classList: { toggle(_key, on) { buttons.find((button) => button.getAttribute("data-approvefy-tab") === name).active = on; } },
+    }));
+    const rootEl = {
+      attrs: {}, getAttribute(key) { return this.attrs[key]; }, setAttribute(key, value) { this.attrs[key] = value; },
+      querySelector: () => null, querySelectorAll: () => buttons,
+    };
+    const sandbox = {
+      URLSearchParams, window: { location },
+      history: { replaceState(_state, _title, url) { writes.push(url); location.search = url.slice(url.indexOf("?"), url.indexOf("#")); } },
+      approvefyFindScopedId(_root, id) { return id === "approvefy-panel-login" ? panels.login : id === "approvefy-panel-register" ? panels.register : null; },
+    };
+    vm.runInNewContext(`${code}\nthis.bind = bindApprovefyAuthTabsAndLogin;`, sandbox);
+    sandbox.bind(rootEl, { loggedIn: false });
+    assert.equal(buttons[1].attrs["aria-controls"], panels.register.id);
+    buttons[1].click();
+    assert.equal(panels.login.hidden, true);
+    assert.equal(panels.register.hidden, false);
+    assert.equal(buttons[0].active, false);
+    assert.equal(buttons[1].active, true);
+    assert.equal(panels.register.heading.focused, true);
+    assert.equal(writes[0], "/fr/pages/register?return_to=%2Fcart&tab=register#form");
+    buttons[0].click();
+    assert.equal(panels.register.value, "register-typed");
+    assert.equal(panels.login.value, "login-typed");
+    assert.equal(panels.login.heading.focused, true);
+    assert.equal(writes[1], "/fr/pages/register?return_to=%2Fcart&tab=login#form");
+  });
+
   test("manual tab switches update history without reload and honor back/forward", () => {
     const src = read(FORM);
     assert.match(src, /history\.replaceState/);

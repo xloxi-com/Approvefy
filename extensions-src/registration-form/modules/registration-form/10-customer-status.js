@@ -648,13 +648,9 @@
       if (cfg.customerLoggedIn) {
         var accountSelected = initialTab === 'login';
         var accountEmail = typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '';
-        authTabsHtml =
-          '<div class="approvefy-auth-tabs" role="tablist">' +
-            '<button type="button" role="tab" id="approvefy-tab-login" class="approvefy-auth-tab' + (accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (accountSelected ? 'true' : 'false') + '" data-approvefy-tab="login">' + escapeHtml(t('myAccount')) + '</button>' +
-            '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!accountSelected ? 'true' : 'false') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
-          '</div>';
+        authTabsHtml = buildApprovefyAuthLinksHtml(true, accountSelected, locale, t, escapeHtml);
         loginPanelHtml =
-          '<div id="approvefy-panel-login" class="approvefy-account-panel" role="tabpanel"' + (accountSelected ? '' : ' hidden') + '>' +
+          '<div id="approvefy-panel-login" class="approvefy-account-panel"' + (accountSelected ? '' : ' hidden') + '>' +
             '<h2 class="approvefy-account-panel__title">' + escapeHtml(t('yourAccountHeading')) + '</h2>' +
             '<p class="approvefy-account-panel__status">' + escapeHtml(t('accountSignedInSuccess')) + '</p>' +
             '<p class="approvefy-status-panel__kicker">' + escapeHtml(t('statusAccountLabel')) + '</p>' +
@@ -669,21 +665,16 @@
           '</div>';
       } else {
         var loginSelected = initialTab === 'login';
-        var tabsAria = escapeHtml(t('logInTab') + ' / ' + t('signUpTab'));
         var loginHrefClassic = buildApprovefyShopifyLoginHref({
           accountVersion: 'classic',
           returnTo: postLoginReturnTo,
           accountLoginUrl: cfg.accountLoginUrl,
           localePrefix: extractApprovefyLocalePrefix(window.location.pathname || '/'),
         });
-        authTabsHtml =
-          '<div class="approvefy-auth-tabs" role="tablist" aria-label="' + tabsAria + '">' +
-            '<button type="button" role="tab" id="approvefy-tab-login" class="approvefy-auth-tab' + (loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-login" tabindex="' + (loginSelected ? '0' : '-1') + '" data-approvefy-tab="login">' + escapeHtml(t('logInTab')) + '</button>' +
-            '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-register" tabindex="' + (!loginSelected ? '0' : '-1') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
-          '</div>';
+        authTabsHtml = buildApprovefyAuthLinksHtml(false, loginSelected, locale, t, escapeHtml);
 
         var loginHead =
-          '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
+          '<div id="approvefy-panel-login" class="approvefy-login-panel"' + (loginSelected ? '' : ' hidden') + '>' +
             '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInHeading')) + '</h2>' +
             '<p class="approvefy-login-panel__desc">' + escapeHtml(t(accountVersion === 'classic' ? 'loginClassicDescription' : 'loginOtpDescription')) + '</p>';
         if (accountVersion === 'classic') {
@@ -706,8 +697,8 @@
     }
 
     const formHTML = '<div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">' +
-      authTabsHtml + loginPanelHtml +
-      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
+      loginPanelHtml +
+      '<div id="approvefy-panel-register"' + (showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
       formHeaderHtml +
       '<form id="custom-registration-form" class="custom-registration-form-el" novalidate>' +
       '<div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">' +
@@ -718,7 +709,7 @@
       '<button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ' + (stepCount > 1 ? 'style="display:none"' : '') + '>' +
       '<span id="btn-text">' + escapeHtml(submitLabel) + '</span>' +
       '<span id="btn-loading" class="custom-btn-loading" style="display:none;"><span class="custom-btn-spinner" aria-hidden="true"></span><span>' + escapeHtml(t('processing')) + '</span></span>' +
-      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div></div>';
+      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div>' + authTabsHtml + '</div>';
     
     // Apply appearance styles before mount so cold loads do not flash/rescale after first paint.
     // Liquid-first: refresh only when api.config returns the shared root selector contract

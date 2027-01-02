@@ -145,6 +145,40 @@ describe("Customer account state machine storefront sequences", () => {
     assert.match(last.search, /return_to=/);
   });
 
+  test("guest bottom account links keep the form mounted and switch without another config fetch", async () => {
+    for (const liquidSnap of [true, false]) {
+      await setScenario({ customer: "guest", liquidSnap });
+      await recordSequence("/pages/customer-registration?tab=login&return_to=%2Fproducts%2Fwidget");
+      const loginFooter = await evaluate(cdp, `(() => {
+        const root = document.querySelector('[data-approvefy-registration-root]');
+        const footer = root.querySelector('.approvefy-auth-tabs');
+        const visible = [...footer.querySelectorAll('button')].filter((el) => el.getBoundingClientRect().height > 0);
+        return { last: root.lastElementChild === footer, count: visible.length,
+          label: visible[0]?.innerText, height: visible[0]?.getBoundingClientRect().height };
+      })()`);
+      assert.equal(loginFooter.last, true);
+      assert.equal(loginFooter.count, 1);
+      assert.match(loginFooter.label, /Don't have an account.*Sign up/i);
+      assert.ok(loginFooter.height >= 44);
+      const hasLoginEmail = await evaluate(cdp, `(() => { const input = document.querySelector('[id^="approvefy-login-email"]'); if (input) input.value = 'buyer@example.com'; return !!input; })()`);
+      const requests = await configRequests();
+      await click('[data-approvefy-tab="register"]');
+      await waitFor(cdp, `!document.querySelector('[id^="approvefy-panel-register"]').hidden`);
+      assert.equal((await evaluate(cdp, SNAPSHOT_JS)).formVisible, true);
+      assert.equal(await evaluate(cdp, `(() => { const field = document.querySelector('.custom-registration-form-el input[name="email"]'); if (field) field.value = 'keep@example.com'; return !!field; })()`), true);
+      const link = await evaluate(cdp, `document.querySelector('[data-approvefy-tab="login"]').innerText`);
+      assert.match(link, /Already have an account.*Log in/i);
+      await click('[data-approvefy-tab="login"]');
+      await waitFor(cdp, `!document.querySelector('[id^="approvefy-panel-login"]').hidden`);
+      if (hasLoginEmail) assert.equal(await evaluate(cdp, `document.querySelector('[id^="approvefy-login-email"]').value`), "buyer@example.com");
+      assert.match(await evaluate(cdp, "location.search"), /return_to=/);
+      await click('[data-approvefy-tab="register"]');
+      await waitFor(cdp, `!document.querySelector('[id^="approvefy-panel-register"]').hidden`);
+      assert.equal(await evaluate(cdp, `document.querySelector('.custom-registration-form-el input[name="email"]').value`), "keep@example.com");
+      assert.equal(await configRequests(), requests);
+    }
+  });
+
   test("signed-in unregistered Liquid-first paint shows the form without a verifying flash", async () => {
     await setScenario({ customer: "unregistered" });
     const seq = await recordSequence(

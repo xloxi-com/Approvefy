@@ -227,69 +227,85 @@
     return 'register';
   }
 
+  // Keep the existing auth intent/URL contract; only the destination action is visible.
+  // The localized prompts mirror the Liquid first-paint copy (no config round trip).
+  function buildApprovefyAuthLinksHtml(loggedIn, loginSelected, locale, t, escapeHtml) {
+    var hints = {
+      en: ["Already have an account?", "Don't have an account?"],
+      fr: ["Déjà un compte ?", "Pas encore de compte ?"],
+      de: ["Schon ein Konto?", "Noch kein Konto?"],
+      es: ["¿Ya tienes cuenta?", "¿No tienes cuenta?"],
+      it: ["Hai già un account?", "Non hai un account?"],
+      nl: ["Al een account?", "Nog geen account?"],
+      pl: ["Masz już konto?", "Nie masz konta?"],
+      pt: ["Já tem conta?", "Ainda não tem conta?"],
+    };
+    var copy = !loggedIn && hints[locale] || ['', ''];
+    function action(tab, active, hint, label) {
+      return '<button type="button" id="approvefy-tab-' + tab + '" class="approvefy-auth-tab' +
+        (active ? ' approvefy-auth-tab--active' : '') + '" data-approvefy-tab="' + tab + '">' +
+        (hint ? escapeHtml(hint) + ' ' : '') + '<strong>' + escapeHtml(label) + '</strong></button>';
+    }
+    return '<div class="approvefy-auth-tabs">' +
+      action('login', loginSelected, copy[0], t(loggedIn ? 'myAccount' : 'logInTab')) +
+      action('register', !loginSelected, copy[1], t('signUpTab')) + '</div>';
+  }
+
   function mountLiquidAuthTabs(rootEl, tabsHtml, loginPanelHtml, startOnLogin) {
     if (!rootEl || !tabsHtml) return;
-    if (rootEl.querySelector('.approvefy-auth-tabs') && !rootEl.querySelector('[id^="approvefy-panel-login"]') && loginPanelHtml) {
+    var footer = rootEl.querySelector('.approvefy-auth-tabs');
+    if (footer && !rootEl.querySelector('[id^="approvefy-panel-login"]') && loginPanelHtml) {
+      // Trusted unregistered Liquid markup has the form followed by the footer.
+      // Move existing nodes, never rebuild the form or discard typed values.
       var loggedRegister = document.createElement('div');
       loggedRegister.id = 'approvefy-panel-register';
-      loggedRegister.setAttribute('role', 'tabpanel');
-      if (startOnLogin) loggedRegister.hidden = true;
-      var loggedTabs = rootEl.querySelector('.approvefy-auth-tabs');
-      while (loggedTabs.nextSibling) loggedRegister.appendChild(loggedTabs.nextSibling);
-      loggedTabs.insertAdjacentHTML('afterend', loginPanelHtml);
-      rootEl.appendChild(loggedRegister);
-      return;
+      while (rootEl.firstChild && rootEl.firstChild !== footer) loggedRegister.appendChild(rootEl.firstChild);
+      footer.insertAdjacentHTML('beforebegin', loginPanelHtml);
+      rootEl.insertBefore(loggedRegister, footer);
     }
-    if (rootEl.querySelector('.approvefy-auth-tabs') && rootEl.querySelector('[id^="approvefy-panel-login"]')) {
+    if (footer && rootEl.querySelector('[id^="approvefy-panel-login"]')) {
       var existingRegister = rootEl.querySelector('[id^="approvefy-panel-register"]');
       if (existingRegister) existingRegister.hidden = !!startOnLogin;
       var existingLogin = rootEl.querySelector('[id^="approvefy-panel-login"]');
       if (existingLogin) existingLogin.hidden = !startOnLogin;
       var loginTabBtn = rootEl.querySelector('[data-approvefy-tab="login"]');
       var registerTabBtn = rootEl.querySelector('[data-approvefy-tab="register"]');
-      if (loginTabBtn) {
-        loginTabBtn.classList.toggle('approvefy-auth-tab--active', !!startOnLogin);
-        loginTabBtn.setAttribute('aria-selected', startOnLogin ? 'true' : 'false');
-      }
-      if (registerTabBtn) {
-        registerTabBtn.classList.toggle('approvefy-auth-tab--active', !startOnLogin);
-        registerTabBtn.setAttribute('aria-selected', startOnLogin ? 'false' : 'true');
-      }
+      if (loginTabBtn) loginTabBtn.classList.toggle('approvefy-auth-tab--active', !!startOnLogin);
+      if (registerTabBtn) registerTabBtn.classList.toggle('approvefy-auth-tab--active', !startOnLogin);
       try { document.documentElement.removeAttribute('data-afy-reg'); } catch (eAfyReg) { void eAfyReg; }
       return;
     }
     if (loginPanelHtml) {
       var registerPanel = document.createElement('div');
       registerPanel.id = 'approvefy-panel-register';
-      registerPanel.setAttribute('role', 'tabpanel');
-      registerPanel.setAttribute('aria-labelledby', 'approvefy-tab-register');
       if (startOnLogin) registerPanel.hidden = true;
       while (rootEl.firstChild) registerPanel.appendChild(rootEl.firstChild);
       rootEl.appendChild(registerPanel);
+      rootEl.insertAdjacentHTML('afterbegin', loginPanelHtml);
     }
-    (rootEl.querySelector('[data-approvefy-eligibility-form]') || rootEl).insertAdjacentHTML('afterbegin', tabsHtml + (loginPanelHtml || ''));
+    rootEl.insertAdjacentHTML('beforeend', tabsHtml);
   }
 
   function bindApprovefyAuthTabsAndLogin(rootEl, authOpts) {
     if (!rootEl || rootEl.getAttribute('data-approvefy-auth-tabs-bound') === '1') return;
     rootEl.setAttribute('data-approvefy-auth-tabs-bound', '1');
 
-    var tabButtons = Array.prototype.slice.call(rootEl.querySelectorAll('[role="tab"][data-approvefy-tab]'));
+    var tabButtons = Array.prototype.slice.call(rootEl.querySelectorAll('[data-approvefy-tab]'));
     var loginPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-login');
     var registerPanel = approvefyFindScopedId(rootEl, 'approvefy-panel-register');
 
     function activateTab(tabName, moveFocus) {
       tabButtons.forEach(function (btn) {
-        var isActive = btn.getAttribute('data-approvefy-tab') === tabName;
-        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
-        btn.setAttribute('tabindex', isActive ? '0' : '-1');
-        btn.classList.toggle('approvefy-auth-tab--active', isActive);
-        if (isActive && moveFocus && typeof btn.focus === 'function') {
-          btn.focus();
-        }
+        btn.classList.toggle('approvefy-auth-tab--active', btn.getAttribute('data-approvefy-tab') === tabName);
       });
       if (loginPanel) loginPanel.hidden = tabName !== 'login';
       if (registerPanel) registerPanel.hidden = tabName !== 'register';
+      var shown = tabName === 'login' ? loginPanel : registerPanel;
+      if (moveFocus && shown) {
+        var target = shown.querySelector('h2, h3, h4') || shown;
+        target.setAttribute('tabindex', '-1');
+        target.focus();
+      }
     }
     function writeAuthTabQuery(tabName) {
       try {
@@ -305,26 +321,18 @@
     if (completeBtn && !completeBtn.__approvefyCompleteBound) {
       completeBtn.__approvefyCompleteBound = true;
       completeBtn.addEventListener('click', function () {
-        activateTab('register', false);
+        activateTab('register', true);
         writeAuthTabQuery('register');
       });
     }
 
-    tabButtons.forEach(function (btn, idx) {
+    tabButtons.forEach(function (btn) {
+      var controlled = btn.getAttribute('data-approvefy-tab') === 'login' ? loginPanel : registerPanel;
+      if (controlled && controlled.id) btn.setAttribute('aria-controls', controlled.id);
       btn.addEventListener('click', function () {
         var nextTab = btn.getAttribute('data-approvefy-tab');
-        activateTab(nextTab, false);
+        activateTab(nextTab, true);
         writeAuthTabQuery(nextTab);
-      });
-      btn.addEventListener('keydown', function (e) {
-        var k = e.key;
-        if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'Home' && k !== 'End') return;
-        e.preventDefault();
-        var n = tabButtons.length;
-        var nextIdx = k === 'Home' ? 0 : k === 'End' ? n - 1 : (idx + (k === 'ArrowRight' ? 1 : n - 1)) % n;
-        var keyTab = tabButtons[nextIdx].getAttribute('data-approvefy-tab');
-        activateTab(keyTab, true);
-        writeAuthTabQuery(keyTab);
       });
     });
 
@@ -5447,13 +5455,9 @@
       if (cfg.customerLoggedIn) {
         var accountSelected = initialTab === 'login';
         var accountEmail = typeof cfg.customerEmail === 'string' ? cfg.customerEmail.trim() : '';
-        authTabsHtml =
-          '<div class="approvefy-auth-tabs" role="tablist">' +
-            '<button type="button" role="tab" id="approvefy-tab-login" class="approvefy-auth-tab' + (accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (accountSelected ? 'true' : 'false') + '" data-approvefy-tab="login">' + escapeHtml(t('myAccount')) + '</button>' +
-            '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!accountSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!accountSelected ? 'true' : 'false') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
-          '</div>';
+        authTabsHtml = buildApprovefyAuthLinksHtml(true, accountSelected, locale, t, escapeHtml);
         loginPanelHtml =
-          '<div id="approvefy-panel-login" class="approvefy-account-panel" role="tabpanel"' + (accountSelected ? '' : ' hidden') + '>' +
+          '<div id="approvefy-panel-login" class="approvefy-account-panel"' + (accountSelected ? '' : ' hidden') + '>' +
             '<h2 class="approvefy-account-panel__title">' + escapeHtml(t('yourAccountHeading')) + '</h2>' +
             '<p class="approvefy-account-panel__status">' + escapeHtml(t('accountSignedInSuccess')) + '</p>' +
             '<p class="approvefy-status-panel__kicker">' + escapeHtml(t('statusAccountLabel')) + '</p>' +
@@ -5468,21 +5472,16 @@
           '</div>';
       } else {
         var loginSelected = initialTab === 'login';
-        var tabsAria = escapeHtml(t('logInTab') + ' / ' + t('signUpTab'));
         var loginHrefClassic = buildApprovefyShopifyLoginHref({
           accountVersion: 'classic',
           returnTo: postLoginReturnTo,
           accountLoginUrl: cfg.accountLoginUrl,
           localePrefix: extractApprovefyLocalePrefix(window.location.pathname || '/'),
         });
-        authTabsHtml =
-          '<div class="approvefy-auth-tabs" role="tablist" aria-label="' + tabsAria + '">' +
-            '<button type="button" role="tab" id="approvefy-tab-login" class="approvefy-auth-tab' + (loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-login" tabindex="' + (loginSelected ? '0' : '-1') + '" data-approvefy-tab="login">' + escapeHtml(t('logInTab')) + '</button>' +
-            '<button type="button" role="tab" id="approvefy-tab-register" class="approvefy-auth-tab' + (!loginSelected ? ' approvefy-auth-tab--active' : '') + '" aria-selected="' + (!loginSelected ? 'true' : 'false') + '" aria-controls="approvefy-panel-register" tabindex="' + (!loginSelected ? '0' : '-1') + '" data-approvefy-tab="register">' + escapeHtml(t('signUpTab')) + '</button>' +
-          '</div>';
+        authTabsHtml = buildApprovefyAuthLinksHtml(false, loginSelected, locale, t, escapeHtml);
 
         var loginHead =
-          '<div id="approvefy-panel-login" class="approvefy-login-panel" role="tabpanel" aria-labelledby="approvefy-tab-login"' + (loginSelected ? '' : ' hidden') + '>' +
+          '<div id="approvefy-panel-login" class="approvefy-login-panel"' + (loginSelected ? '' : ' hidden') + '>' +
             '<h2 class="approvefy-login-panel__title">' + escapeHtml(t('logInHeading')) + '</h2>' +
             '<p class="approvefy-login-panel__desc">' + escapeHtml(t(accountVersion === 'classic' ? 'loginClassicDescription' : 'loginOtpDescription')) + '</p>';
         if (accountVersion === 'classic') {
@@ -5505,8 +5504,8 @@
     }
 
     const formHTML = '<div id="custom-registration-container" class="approvefy-registration ap-w-full" data-approvefy-registration-root="">' +
-      authTabsHtml + loginPanelHtml +
-      '<div id="approvefy-panel-register" role="tabpanel" aria-labelledby="approvefy-tab-register"' + (showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
+      loginPanelHtml +
+      '<div id="approvefy-panel-register"' + (showAuthTabs && initialTab === 'login' ? ' hidden' : '') + '>' +
       formHeaderHtml +
       '<form id="custom-registration-form" class="custom-registration-form-el" novalidate>' +
       '<div class="afy-hp" aria-hidden="true" inert style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);opacity:0;pointer-events:none">' +
@@ -5517,7 +5516,7 @@
       '<button type="submit" class="custom-submit-btn form-final-step" id="custom-submit-btn" ' + (stepCount > 1 ? 'style="display:none"' : '') + '>' +
       '<span id="btn-text">' + escapeHtml(submitLabel) + '</span>' +
       '<span id="btn-loading" class="custom-btn-loading" style="display:none;"><span class="custom-btn-spinner" aria-hidden="true"></span><span>' + escapeHtml(t('processing')) + '</span></span>' +
-      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div></div>';
+      '</button></form><div class="custom-message approvefy-form-footer-message" id="custom-message"></div></div>' + authTabsHtml + '</div>';
     
     // Apply appearance styles before mount so cold loads do not flash/rescale after first paint.
     // Liquid-first: refresh only when api.config returns the shared root selector contract
