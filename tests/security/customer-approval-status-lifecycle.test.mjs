@@ -208,8 +208,8 @@ describe("Customer approval lifecycle presentation", () => {
     assert.match(cssSrc, /overflow-wrap: anywhere/);
     assert.match(cssSrc, /focus-visible/);
     assert.match(cssSrc, /min-height: 46px/);
-    assert.match(cssSrc, /width: 48px/);
-    assert.match(cssSrc, /height: 48px/);
+    assert.match(cssSrc, /width: 44px/);
+    assert.match(cssSrc, /height: 44px/);
     assert.match(cssSrc, /border-radius: 12px/);
     assert.match(cssSrc, /max-width: min\(100%, 560px/);
   });

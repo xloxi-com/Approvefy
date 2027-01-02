@@ -297,7 +297,7 @@ test("authentication container width is independent of child content and hydrati
   assert.match(css, /\[data-approvefy-awaiting-config\]/);
   assert.match(css, /max-width: min\(100%, var\(--approvefy-form-max-width, 700px\)\)/);
   assert.match(css, /\.approvefy-auth-tabs \{[\s\S]*?width: 100%;/);
-  assert.match(css, /\.approvefy-auth-tab \{[\s\S]*?flex: 1 1 0;[\s\S]*?white-space: nowrap;/);
+  assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*justify-content: space-between;[^}]*white-space: normal;/);
   assert.doesNotMatch(css, /ECO-OI/);
   const rootBlock = css.slice(
     css.indexOf("#custom-registration-container,"),
@@ -306,7 +306,7 @@ test("authentication container width is independent of child content and hydrati
   assert.doesNotMatch(rootBlock, /fit-content|max-content|width:\s*auto/);
 });
 
-test("mobile 320-440 keeps full-width equal tabs and desktop keeps the configured card width", () => {
+test("mobile 320-440 keeps full-width auth navigation and desktop keeps the configured card width", () => {
   const css = read(CSS);
   for (const width of MOBILE_WIDTHS) {
     assert.ok(width <= 749, `${width}px is inside the mobile auth contract`);

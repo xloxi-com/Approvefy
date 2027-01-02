@@ -90,7 +90,7 @@ function factory(email) {
 describe("Premium status card UI", () => {
   test("Liquid first paint includes compact header, connected stepper, and info panel", () => {
     assert.match(liquid, /approvefy-status-panel__head/);
-    assert.match(css, /\.approvefy-status-panel__head\s*\{[^}]*grid-template-columns:\s*48px minmax\(0, 1fr\)/);
+    assert.match(css, /\.approvefy-status-panel__head\s*\{[^}]*grid-template-columns:\s*44px minmax\(0, 1fr\)/);
     assert.match(css, /\.approvefy-status-panel__head > :is\([^}]*grid-column:\s*1 \/ -1/);
     assert.match(liquid, /approvefy-status-panel__steps/);
     assert.match(liquid, /approvefy-status-panel__info/);
@@ -106,17 +106,21 @@ describe("Premium status card UI", () => {
     const pending = api.buildLoggedInPendingSubmittedHtml();
     assert.match(pending, /very\.long\.customer\.email\.address\.for\.wrap@merchant-example\.test/);
     assert.match(pending, /is-wait/);
+    assert.equal((pending.match(/aria-current="step"/g) || []).length, 1);
+    assert.match(liquid, /aria-current="step"/);
     assert.match(pending, /Under review/);
     assert.match(pending, /Available after approval/);
     const approved = api.buildApprovedStatusHtml();
     assert.match(approved, /is-done/);
     assert.doesNotMatch(approved, /is-wait/);
+    assert.doesNotMatch(approved, /aria-current="step"/);
     const rejected = api.buildRejectedStatusHtml();
     assert.match(rejected, /is-bad/);
     const revoked = api.buildRevokedStatusHtml();
     assert.match(revoked, /approvefy-status-panel--revoked/);
     const verifying = api.buildVerifyingStatusHtml();
     assert.match(verifying, /is-wait/);
+    assert.equal((verifying.match(/aria-current="step"/g) || []).length, 1);
     assert.match(verifying, /<li class=""><span class="approvefy-status-panel__dot"/);
   });
 
@@ -139,6 +143,13 @@ describe("Premium status card UI", () => {
     assert.ok(encoded, "Worker CSS bundle declaration missing");
     assert.equal(JSON.parse(encoded[1]), builtCss);
     assert.ok(Buffer.byteLength(builtCss) <= 51000);
+  });
+
+  test("Review step uses a bounded compositor-friendly pulse and respects reduced motion", () => {
+    assert.match(css, /\.approvefy-status-panel__dot\s*\{[^}]*width:\s*34px;[^}]*height:\s*34px/);
+    assert.match(css, /@media \(prefers-reduced-motion: no-preference\)[\s\S]*animation:\s*afy-review 1\.35s ease-out 3;/);
+    assert.match(css, /@keyframes afy-review[\s\S]*transform:\s*scale/);
+    assert.match(css, /\.is-done > \.approvefy-status-panel__dot\s*\{[^}]*background:\s*var\(--ap-st-ok\)/);
   });
 
   test("CSS keeps merchant tokens, 44px targets, and compact mobile actions", () => {

@@ -96,6 +96,10 @@ describe("auth tab navigation", () => {
     assert.match(css, /\.approvefy-auth-tab--active \{ display: none; \}/);
     assert.match(css, /\.approvefy-auth-tab \{[^}]*min-height: 44px;/);
     assert.match(css, /\.approvefy-auth-tabs \{[^}]*border-top:/);
+    assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*justify-content: space-between;/);
+    assert.match(css, /\.approvefy-auth-tab strong \{[^}]*margin-inline-start: auto;/);
+    assert.match(css, /html\[data-afy-reg\] \[data-approvefy-tab="login"\] \{ display: flex; \}/);
+    assert.match(css, /input\[name="login_email"\] \{[^}]*padding-inline-start: 38px;[^}]*data:image\/svg\+xml/);
     const code = extractFunctions(FORM, ["buildApprovefyAuthLinksHtml"]);
     const locales = ["en", "fr", "de", "es", "it", "nl", "pl", "pt"];
     const pairs = liquid.match(/assign aht = "([^"]+)"/)[1].split("|");

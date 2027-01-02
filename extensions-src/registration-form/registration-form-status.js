@@ -71,7 +71,8 @@
       var guest = status === 'guest_submitted' || status === 'guest_auto_approved';
       var badge = statusBadgeLabel(status);
       function stepItem(step, label) {
-        return '<li class="' + statusStepClass(status, step) + '"><span class="' + p + 'dot" aria-hidden="true"></span><span class="' +
+        var stepClass = statusStepClass(status, step);
+        return '<li class="' + stepClass + '"' + (stepClass === 'is-wait' ? ' aria-current="step"' : '') + '><span class="' + p + 'dot" aria-hidden="true"></span><span class="' +
           p + 'step">' + d.escapeHtml(label) + '</span></li>';
       }
       var info = '<div class="' + p + 'info">';

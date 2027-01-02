@@ -67,8 +67,8 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.match(cssSrc, /--approvefy-card-bg/);
     assert.match(cssSrc, /--approvefy-heading-color/);
     assert.match(cssSrc, /--approvefy-success-color/);
-    assert.match(cssSrc, /width:\s*48px/);
-    assert.match(cssSrc, /height:\s*48px/);
+    assert.match(cssSrc, /width:\s*44px/);
+    assert.match(cssSrc, /height:\s*44px/);
     assert.match(cssSrc, /border-radius:\s*12px/);
     assert.match(cssSrc, /max-width:\s*min\(100%,\s*560px/);
     assert.match(cssSrc, /#f8efd9/);

@@ -1,34 +1,39 @@
 [data-approvefy-registration-root] .approvefy-auth-tabs {
 display: flex;
-justify-content: center;
 width: 100%;
-margin: 20px 0 0;
-padding: 10px 0 0;
+margin: 14px 0 0;
+padding: 4px 0 0;
 border-top: 1px solid var(--approvefy-input-border, #e2e8f0);
 }
 [data-approvefy-registration-root] .approvefy-auth-tab {
 min-width: 0;
+width: 100%;
 margin: 0;
-padding: 6px 8px;
+padding: 0;
 border: 0;
 border-radius: 4px;
 background: transparent;
 color: var(--approvefy-secondary-text, #64748b);
 font-family: inherit;
-font-size: 14px;
+font-size: 13px;
 font-weight: 400;
 line-height: 1.5;
 min-height: 44px;
-display: block;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
 cursor: pointer;
-text-align: center;
+text-align: start;
 white-space: normal;
 overflow-wrap: anywhere;
 -webkit-tap-highlight-color: transparent;
 }
 [data-approvefy-registration-root] .approvefy-auth-tab strong {
 font-weight: 600;
-color: var(--approvefy-input-text, var(--approvefy-card-text, #0f172a));
+margin-inline-start: auto;
+text-align: end;
+color: var(--approvefy-heading-color, #2b3791);
 }
 [data-approvefy-registration-root] .approvefy-auth-tab strong::after { content: " →"; }
 [data-approvefy-registration-root] .approvefy-auth-tab:hover strong { text-decoration: underline; }
@@ -54,7 +59,7 @@ html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-regi
 html[data-afy-reg] [data-approvefy-registration-root] [id^="approvefy-panel-register"][hidden] {
 display: block !important;
 }
-html[data-afy-reg] [data-approvefy-tab="login"] { display: block; }
+html[data-afy-reg] [data-approvefy-tab="login"] { display: flex; }
 html[data-afy-reg] [data-approvefy-tab="register"] { display: none; }
 [data-approvefy-registration-root] .approvefy-login-panel__title {
 margin: 0;

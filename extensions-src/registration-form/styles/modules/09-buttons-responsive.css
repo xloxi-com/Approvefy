@@ -38,6 +38,7 @@ outline: 2px solid var(--approvefy-accent-color, #0f172a);
 outline-offset: 2px;
 }
 :is(.custom-submit-btn, .custom-prev-btn, .custom-next-btn):disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+.approvefy-login-panel__cta:not([aria-busy="true"])::after, .form-final-step [id^="btn-text"]::after { content: " →" / ""; }
 .custom-message, .approvefy-form-message { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 13.5px; line-height: 1.5; display: none; }
 [data-approvefy-registration-root] > .custom-message { width: 100%; margin-top: 20px; }
 .custom-message.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; text-align: center; }
@@ -101,12 +102,8 @@ margin-block: 16px;
 margin-inline: auto;
 }
 [data-approvefy-registration-root] .approvefy-auth-tabs {
-margin-top: 16px;
-padding-top: 8px;
-}
-[data-approvefy-registration-root] .approvefy-auth-tab {
-padding: 10px 8px;
-font-size: 13px;
+margin-top: 12px;
+padding-top: 4px;
 }
 .custom-registration-form-el .company-tax-address-fields { column-gap: var(--approvefy-field-stack-gap, 16px); }
 .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }

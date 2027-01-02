@@ -184,7 +184,7 @@ test("storefront assets unchanged", () => {
   // Status-card details use a responsive two-line layout and clearer status hierarchy.
   // Removed unused custom-heading-h1 rule; storefront headings clamp to h2/h3/h4 (50168 B).
   // Bottom account links replace segmented tabs without changing status-card styles.
-  // Status card layout refine keeps storefront CSS under the 51,000 B ceiling (50698 B).
-  assert.equal(css.length, 50698);
+  // Review step and account link refinement keeps storefront CSS under the 51,000 B ceiling (50952 B).
+  assert.equal(css.length, 50952);
   assert.equal(zlib.gzipSync(js).length, 54417);
 });
