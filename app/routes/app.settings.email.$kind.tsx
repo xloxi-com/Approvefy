@@ -107,7 +107,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     smtpConfigured: ctx.smtpConfigured,
     shopDisplayName,
     storeDomain,
-    savedAt: ctx.updatedAt,
+    savedAt: ctx.emailSectionRevision,
     languages,
     defaultLanguage,
     deeplConfigured: getTranslationProviderStatus().configured,
@@ -235,11 +235,17 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const ctx = await loadEmailCustomizerContext(admin, shop, kind);
     const merged = { ...ctx.cas, ...draft };
     const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim();
+    const expectedEmailRevision = String(formData.get("expectedEmailRevision") ?? "").trim();
     const res = await persistEmailCustomizerDraft(shop, kind, merged, {
       expectedUpdatedAt: expectedUpdatedAt || null,
+      expectedEmailRevision: expectedEmailRevision || expectedUpdatedAt || null,
     });
     if (res.error) return { error: res.error, conflict: res.conflict === true };
-    return { ok: true, updatedAt: res.updatedAt ?? null };
+    return {
+      ok: true,
+      updatedAt: res.updatedAt ?? null,
+      emailSectionRevision: res.emailSectionRevision ?? null,
+    };
   }
 
   return { error: "Invalid request" };

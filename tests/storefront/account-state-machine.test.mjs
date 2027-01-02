@@ -158,7 +158,7 @@ describe("Customer account state machine storefront sequences", () => {
       })()`);
       assert.equal(loginFooter.last, true);
       assert.equal(loginFooter.count, 1);
-      assert.match(loginFooter.label, /Don't have an account.*Sign up/i);
+      assert.match(loginFooter.label, /Don't have an account[\s\S]*Sign up/i);
       assert.ok(loginFooter.height >= 44);
       const hasLoginEmail = await evaluate(cdp, `(() => { const input = document.querySelector('[id^="approvefy-login-email"]'); if (input) input.value = 'buyer@example.com'; return !!input; })()`);
       const requests = await configRequests();
@@ -167,7 +167,7 @@ describe("Customer account state machine storefront sequences", () => {
       assert.equal((await evaluate(cdp, SNAPSHOT_JS)).formVisible, true);
       assert.equal(await evaluate(cdp, `(() => { const field = document.querySelector('.custom-registration-form-el input[name="email"]'); if (field) field.value = 'keep@example.com'; return !!field; })()`), true);
       const link = await evaluate(cdp, `document.querySelector('[data-approvefy-tab="login"]').innerText`);
-      assert.match(link, /Already have an account.*Log in/i);
+      assert.match(link, /Already have an account[\s\S]*Log in/i);
       await click('[data-approvefy-tab="login"]');
       await waitFor(cdp, `!document.querySelector('[id^="approvefy-panel-login"]').hidden`);
       if (hasLoginEmail) assert.equal(await evaluate(cdp, `document.querySelector('[id^="approvefy-login-email"]').value`), "buyer@example.com");

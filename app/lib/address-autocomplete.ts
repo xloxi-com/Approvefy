@@ -75,7 +75,7 @@ export function isAddressAutocompleteEnabled(field: unknown): boolean {
 
 export function sanitizeAutocompleteInput(raw: unknown): string {
   return String(raw ?? "")
-    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/[\u0000-\u001F\u007F]/g, "") // eslint-disable-line no-control-regex -- strip C0 controls from merchant input
     .trim()
     .slice(0, 200);
 }

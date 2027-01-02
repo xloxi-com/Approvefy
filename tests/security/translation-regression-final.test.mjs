@@ -298,13 +298,24 @@ test("blank overrides stay empty in editor status, reset, and storefront resolve
 });
 
 test("concurrent Settings writes reject the stale revision", () => {
-  const stored = { updatedAt: new Date("2026-12-01T10:00:00.000Z"), count: 0 };
-  const firstRevision = stored.updatedAt.toISOString();
-  assert.equal(lock.isStaleSettingsRevision(stored.updatedAt, firstRevision), false);
-
+  const stored = {
+    updatedAt: new Date("2026-12-01T10:00:00.000Z"),
+    defaultLanguage: "en",
+    languageOptions: [{ code: "en", name: "English" }],
+    customerApprovalSettings: { successMessage: "Thanks", approvalMode: "manual" },
+  };
+  const firstStore = lock.settingsSectionRevision("store", stored);
+  const firstLanguage = lock.settingsSectionRevision("language", stored);
   stored.updatedAt = new Date("2026-12-01T10:00:01.000Z");
-  stored.count = 1;
-  assert.equal(lock.isStaleSettingsRevision(stored.updatedAt, firstRevision), true);
+  assert.equal(lock.isStaleSettingsRevision(stored.updatedAt, "2026-12-01T10:00:00.000Z"), true);
+  assert.equal(lock.settingsSectionRevision("store", stored), firstStore);
+  assert.equal(lock.settingsSectionRevision("language", stored), firstLanguage);
+
+  stored.customerApprovalSettings = { successMessage: "Updated", approvalMode: "manual" };
+  assert.equal(
+    lock.isStaleSettingsSectionRevision(lock.settingsSectionRevision("store", stored), firstStore),
+    true,
+  );
   assert.equal(lock.optimisticLockHeld(0), false);
   assert.equal(lock.optimisticLockHeld(1), true);
 
@@ -313,9 +324,12 @@ test("concurrent Settings writes reject the stale revision", () => {
     settings.indexOf('intent === "saveTranslations"'),
     settings.indexOf('intent !== "save"'),
   );
-  const generalSave = settings.slice(settings.indexOf("const existingRow = await prisma.appSettings.findUnique"));
+  const generalSave = settings.slice(settings.indexOf('let existingRow = await prisma.appSettings.findUnique'));
   assert.match(saveTranslations, /updateMany/);
   assert.match(generalSave, /updateMany/);
+  assert.match(generalSave, /staleDirtySettingsSections/);
+  assert.match(generalSave, /settingsSectionRevisions/);
+  assert.doesNotMatch(generalSave, /isStaleSettingsRevision\(existingRow\?\.updatedAt/);
   assert.match(read("app/routes/app.settings.tsx"), /settingsUpdatedAt/);
   assert.match(saveTranslations, /translationsRevision/);
   assert.match(saveTranslations, /isStaleTranslationRevision/);

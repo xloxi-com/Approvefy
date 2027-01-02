@@ -106,6 +106,9 @@ interface ActionResponse {
   errorCode?: string;
   checkoutProtection?: CheckoutProtectionUiData;
   checkoutGuardSync?: CheckoutGuardSyncUi;
+  settingsUpdatedAt?: string | null;
+  settingsRevision?: string | null;
+  settingsSectionRevisions?: Record<string, string> | null;
 }
 
 type MerchantProtectionStatus = "active" | "pending" | "inactive" | "error";
@@ -148,6 +151,7 @@ export function CheckoutProtectionSection({
   setSettings,
   adminUiLanguage = "en",
   merchantPlan,
+  onSettingsLockSync,
 }: {
   initialData: CheckoutProtectionUiData;
   settings: CustomerApprovalSettings;
@@ -156,6 +160,11 @@ export function CheckoutProtectionSection({
   adminUiLanguage?: string;
   /** Approvefy subscription tier. Unrelated to capabilities.planDisplayName. */
   merchantPlan: MerchantPlanId;
+  onSettingsLockSync?: (lock: {
+    settingsUpdatedAt?: string | null;
+    settingsRevision?: string | null;
+    settingsSectionRevisions?: Record<string, string> | null;
+  }) => void;
 }) {
   const shopify = useAppBridge();
   const storeUi = useMemo(
@@ -222,6 +231,13 @@ export function CheckoutProtectionSection({
       }
       return;
     }
+    if (res.settingsRevision || res.settingsSectionRevisions) {
+      onSettingsLockSync?.({
+        settingsUpdatedAt: res.settingsUpdatedAt,
+        settingsRevision: res.settingsRevision,
+        settingsSectionRevisions: res.settingsSectionRevisions,
+      });
+    }
     if (res.checkoutProtection) {
       setData(res.checkoutProtection);
       setMode(res.checkoutProtection.desiredMode);
@@ -267,7 +283,7 @@ export function CheckoutProtectionSection({
         }
       }
     }
-  }, [fetcher.data, setSettings, shopify, ui]);
+  }, [fetcher.data, onSettingsLockSync, setSettings, shopify, ui]);
 
   useEffect(() => {
     const el = strictModalRef.current;

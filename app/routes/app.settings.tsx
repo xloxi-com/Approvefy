@@ -82,7 +82,6 @@ import {
 } from "../lib/translation-option-identity";
 import {
     repairEnglishPackInMemory,
-    resolveLanguagePack,
 } from "../lib/translation-resolver";
 import {
     applyTranslationReviewOnSave,
@@ -96,10 +95,19 @@ import {
 import {
     isStaleSettingsRevision,
     isStaleTranslationRevision,
+    mergeSettingsSectionsForSave,
     optimisticLockHeld,
+    parseDirtySettingsSections,
+    parseSettingsSectionRevisions,
     sanitizeStoredFormTranslations,
+    settingsDocumentRevision,
+    settingsLockPayload,
+    settingsSectionRevisions,
+    staleDirtySettingsSections,
     translationDocumentRevision,
+    type SettingsSectionId,
 } from "../lib/settings-optimistic-lock";
+import { computeDirtySettingsSections } from "../lib/settings-section-keys";
 import {
     isReservedTranslationPackCode,
     isValidCustomLanguageCode,
@@ -701,6 +709,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     let smtpSettings: Awaited<ReturnType<typeof getSmtpSettings>> = null;
     let appSettingsUpdatedAt: string | null = null;
     let translationsRevision = translationDocumentRevision({});
+    let settingsRevision = settingsDocumentRevision(null);
+    let settingsSectionRevisionsState = settingsSectionRevisions(null);
     if (shop) {
         type SettingsLoaderRow = {
             updatedAt: Date;
@@ -771,6 +781,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         }
         if (settings) {
                 appSettingsUpdatedAt = settings.updatedAt.toISOString();
+                settingsRevision = settingsDocumentRevision(settings);
+                settingsSectionRevisionsState = settingsSectionRevisions(settings);
                 defaultLanguage = (settings.defaultLanguage as string) || "en";
                 const opts = settings.languageOptions as unknown;
                 if (Array.isArray(opts) && opts.length > 0) {
@@ -1238,6 +1250,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         smtpSettings,
         appSettingsUpdatedAt,
         translationsRevision,
+        settingsRevision,
+        settingsSectionRevisions: settingsSectionRevisionsState,
         storeDomain: storeHandle,
         merchantPlan,
         checkoutProtection,
@@ -1484,6 +1498,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             },
         });
         invalidateCache(shopKey(shop, "appSettings"));
+        const postLoginLock = settingsLockPayload(
+            await prisma.appSettings.findUnique({
+                where: { shop },
+                select: {
+                    updatedAt: true,
+                    defaultLanguage: true,
+                    languageOptions: true,
+                    customerApprovalSettings: true,
+                    formTranslations: true,
+                },
+            }),
+        );
 
         let destinationWarning: string | null = null;
         let destinationOk = true;
@@ -1508,6 +1534,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             error: destinationOk
                 ? undefined
                 : destinationWarning || "Post-login destination page is missing or unpublished.",
+            ...postLoginLock,
             checkoutProtection: {
                 ...mapCheckoutReadinessToUi(readiness),
                 authSettings: {
@@ -1560,6 +1587,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ok: res.ok,
             intent,
             error: res.error,
+            ...settingsLockPayload(
+                await prisma.appSettings.findUnique({
+                    where: { shop },
+                    select: {
+                        updatedAt: true,
+                        defaultLanguage: true,
+                        languageOptions: true,
+                        customerApprovalSettings: true,
+                        formTranslations: true,
+                    },
+                }),
+            ),
             checkoutProtection: mapCheckoutReadinessToUi(readiness),
         };
     }
@@ -1695,6 +1734,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             error: res.error,
             errorCode: res.errorCode,
             checkoutGuardSync: guardSummary,
+            ...settingsLockPayload(
+                await prisma.appSettings.findUnique({
+                    where: { shop },
+                    select: {
+                        updatedAt: true,
+                        defaultLanguage: true,
+                        languageOptions: true,
+                        customerApprovalSettings: true,
+                        formTranslations: true,
+                    },
+                }),
+            ),
             checkoutProtection: mapCheckoutReadinessToUi(readiness),
         };
     }
@@ -2082,16 +2133,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             }
             const fresh = await prisma.appSettings.findUnique({
                 where: { shop },
-                select: { updatedAt: true, formTranslations: true },
+                select: {
+                    updatedAt: true,
+                    defaultLanguage: true,
+                    languageOptions: true,
+                    customerApprovalSettings: true,
+                    formTranslations: true,
+                },
             });
+            const lock = settingsLockPayload(fresh);
             return {
                 success: true,
                 translationsSaved: true,
                 formTranslations,
-                settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
+                settingsUpdatedAt: lock.settingsUpdatedAt,
                 translationsRevision: translationDocumentRevision(
                     sanitizeStoredFormTranslations(fresh?.formTranslations ?? formTranslations),
                 ),
+                settingsRevision: lock.settingsRevision,
+                settingsSectionRevisions: lock.settingsSectionRevisions,
                 storefrontSnapshotPublished: snapshotPublish.ok === true,
                 storefrontSnapshotError: snapshotPublish.ok ? null : snapshotPublish.error,
             };
@@ -2105,9 +2165,32 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return { error: "Invalid request" };
     }
 
-    const existingRow = await prisma.appSettings.findUnique({ where: { shop } });
-    const clientRevision = String(formData.get("settingsUpdatedAt") || "").trim();
-    if (isStaleSettingsRevision(existingRow?.updatedAt, clientRevision)) {
+    let existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+    const clientSectionRevisions = parseSettingsSectionRevisions(formData.get("settingsSectionRevisions"));
+    const dirtySettingsSections = parseDirtySettingsSections(formData.get("dirtySettingsSections"));
+    const clientSettingsRevision = String(formData.get("settingsRevision") || "").trim();
+    const clientTranslationsRevision = String(formData.get("translationsRevision") || "").trim();
+    const translationsDirty = String(formData.get("translationsDirty") || "") === "1";
+    const hasSectionLock = Object.keys(clientSectionRevisions).length > 0;
+    if (hasSectionLock) {
+        if (staleDirtySettingsSections(existingRow, clientSectionRevisions, dirtySettingsSections).length > 0) {
+            return {
+                error: "Settings were updated in another session. Reload Settings and save again.",
+            };
+        }
+    } else if (clientSettingsRevision && settingsDocumentRevision(existingRow) !== clientSettingsRevision) {
+        return {
+            error: "Settings were updated in another session. Reload Settings and save again.",
+        };
+    }
+    if (
+        translationsDirty &&
+        clientTranslationsRevision &&
+        isStaleTranslationRevision(
+            sanitizeStoredFormTranslations(existingRow?.formTranslations),
+            clientTranslationsRevision,
+        )
+    ) {
         return {
             error: "Settings were updated in another session. Reload Settings and save again.",
         };
@@ -2542,51 +2625,142 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
 
     try {
-        const customerApprovalJson = toDbJson(
-            withOnboardingSettingsSaved(settingsToPersist as unknown as Record<string, unknown>),
-        );
-
-        const updatePayload: {
-            defaultLanguage: string;
-            languageOptions: ReturnType<typeof toDbJson>;
-            updatedAt: Date;
-            customCss: string;
-            themeSettings: ReturnType<typeof toDbJson>;
-            formTranslations?: ReturnType<typeof toDbJson>;
-            customerApprovalSettings?: ReturnType<typeof toDbJson>;
-        } = {
-            defaultLanguage: safeDefaultLanguage,
-            languageOptions: toDbJson(languageOptions),
-            updatedAt: new Date(),
-            customCss,
-            themeSettings: toDbJson(themeSettings),
-        };
-        if (formTranslations && typeof formTranslations === "object" && !Array.isArray(formTranslations)) {
-            updatePayload.formTranslations = toDbJson(formTranslations);
-        }
-        updatePayload.customerApprovalSettings = customerApprovalJson;
-        if (existingRow) {
-            const locked = await prisma.appSettings.updateMany({
-                where: { shop, updatedAt: existingRow.updatedAt },
-                data: updatePayload,
-            });
-            if (!optimisticLockHeld(locked.count)) {
+        const languageDirty =
+            dirtySettingsSections.length === 0 || dirtySettingsSections.includes("language");
+        const persistTranslations = translationsDirty || languageDirty;
+        let saved = false;
+        for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+            if (attempt > 0) {
+                existingRow = await prisma.appSettings.findUnique({ where: { shop } });
+            }
+            if (hasSectionLock) {
+                if (staleDirtySettingsSections(existingRow, clientSectionRevisions, dirtySettingsSections).length > 0) {
+                    return {
+                        error: "Settings were updated in another session. Reload Settings and save again.",
+                    };
+                }
+            } else if (clientSettingsRevision && settingsDocumentRevision(existingRow) !== clientSettingsRevision) {
                 return {
                     error: "Settings were updated in another session. Reload Settings and save again.",
                 };
             }
-        } else {
+            if (
+                persistTranslations &&
+                clientTranslationsRevision &&
+                isStaleTranslationRevision(
+                    sanitizeStoredFormTranslations(existingRow?.formTranslations),
+                    clientTranslationsRevision,
+                )
+            ) {
+                return {
+                    error: "Settings were updated in another session. Reload Settings and save again.",
+                };
+            }
+
+            const mergedCas = mergeSettingsSectionsForSave({
+                latestCas: existingRow?.customerApprovalSettings,
+                incomingCas: settingsToPersist as unknown as Record<string, unknown>,
+                dirtySections: dirtySettingsSections,
+            });
+            if (
+                dirtySettingsSections.length === 0 ||
+                dirtySettingsSections.includes("store") ||
+                dirtySettingsSections.includes("checkout")
+            ) {
+                if (
+                    Object.prototype.hasOwnProperty.call(
+                        settingsToPersist as unknown as Record<string, unknown>,
+                        "registrationDestinationAvailable",
+                    )
+                ) {
+                    mergedCas.registrationDestinationAvailable = (
+                        settingsToPersist as unknown as Record<string, unknown>
+                    ).registrationDestinationAvailable;
+                }
+            }
+            const preservedCas = withPreservedOnboardingFlags(
+                mergedCas,
+                existingRow?.customerApprovalSettings &&
+                    typeof existingRow.customerApprovalSettings === "object" &&
+                    !Array.isArray(existingRow.customerApprovalSettings)
+                    ? (existingRow.customerApprovalSettings as Record<string, unknown>)
+                    : null,
+            );
+            settingsToPersist = withOnboardingSettingsSaved(preservedCas) as CustomerApprovalSettings;
+            const customerApprovalJson = toDbJson(settingsToPersist as unknown as Record<string, unknown>);
+
+            const writeLanguage = languageDirty;
+            const nextDefaultLanguage = writeLanguage
+                ? safeDefaultLanguage
+                : existingRow?.defaultLanguage || safeDefaultLanguage;
+            const nextLanguageOptions = writeLanguage
+                ? languageOptions
+                : Array.isArray(existingRow?.languageOptions)
+                  ? existingRow.languageOptions
+                  : languageOptions;
+            const clientSentTheme = Boolean(rawTheme && rawTheme.length > 0);
+            const clientSentCss = rawCustomCss !== null && typeof rawCustomCss === "string";
+            const nextThemeSettings = clientSentTheme
+                ? themeSettings
+                : existingRow?.themeSettings
+                  ? normalizeThemeSettings(existingRow.themeSettings)
+                  : themeSettings;
+            const nextCustomCss = clientSentCss
+                ? customCss
+                : typeof existingRow?.customCss === "string"
+                  ? existingRow.customCss
+                  : customCss;
+            const nextFormTranslations = persistTranslations
+                ? formTranslations
+                : existingRow?.formTranslations;
+
+            const updatePayload: {
+                defaultLanguage: string;
+                languageOptions: ReturnType<typeof toDbJson>;
+                updatedAt: Date;
+                customCss: string;
+                themeSettings: ReturnType<typeof toDbJson>;
+                formTranslations?: ReturnType<typeof toDbJson>;
+                customerApprovalSettings?: ReturnType<typeof toDbJson>;
+            } = {
+                defaultLanguage: nextDefaultLanguage,
+                languageOptions: toDbJson(nextLanguageOptions),
+                updatedAt: new Date(),
+                customCss: nextCustomCss,
+                themeSettings: toDbJson(nextThemeSettings),
+                customerApprovalSettings: customerApprovalJson,
+            };
+            if (persistTranslations && nextFormTranslations && typeof nextFormTranslations === "object") {
+                updatePayload.formTranslations = toDbJson(nextFormTranslations);
+            }
+            if (existingRow) {
+                const locked = await prisma.appSettings.updateMany({
+                    where: { shop, updatedAt: existingRow.updatedAt },
+                    data: updatePayload,
+                });
+                if (optimisticLockHeld(locked.count)) {
+                    saved = true;
+                    break;
+                }
+                continue;
+            }
             await prisma.appSettings.create({
                 data: {
                     shop,
-                    defaultLanguage: safeDefaultLanguage,
-                    languageOptions: toDbJson(languageOptions),
-                    formTranslations: formTranslations ? toDbJson(formTranslations) : undefined,
-                    customCss,
-                    themeSettings: toDbJson(themeSettings),
+                    defaultLanguage: nextDefaultLanguage,
+                    languageOptions: toDbJson(nextLanguageOptions),
+                    formTranslations: nextFormTranslations ? toDbJson(nextFormTranslations) : undefined,
+                    customCss: nextCustomCss,
+                    themeSettings: toDbJson(nextThemeSettings),
                     customerApprovalSettings: customerApprovalJson,
                 },
             });
+            saved = true;
+        }
+        if (!saved) {
+            return {
+                error: "Settings were updated in another session. Reload Settings and save again.",
+            };
         }
         invalidateCustomerApprovalModeCache(shop);
         invalidateCache(shopKey(shop, "appSettings"));
@@ -2672,14 +2846,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         }
         const fresh = await prisma.appSettings.findUnique({
             where: { shop },
-            select: { updatedAt: true, formTranslations: true },
+            select: {
+                updatedAt: true,
+                defaultLanguage: true,
+                languageOptions: true,
+                customerApprovalSettings: true,
+                formTranslations: true,
+            },
         });
+        const lock = settingsLockPayload(fresh);
         return {
             success: true,
-            settingsUpdatedAt: fresh?.updatedAt.toISOString() ?? null,
-            translationsRevision: translationDocumentRevision(
-                sanitizeStoredFormTranslations(fresh?.formTranslations),
-            ),
+            settingsUpdatedAt: lock.settingsUpdatedAt,
+            settingsRevision: lock.settingsRevision,
+            settingsSectionRevisions: lock.settingsSectionRevisions,
+            translationsRevision: lock.translationsRevision,
             storefrontSnapshotPublished: snapshotPublish.ok === true,
             storefrontSnapshotError: snapshotPublish.ok ? null : snapshotPublish.error,
         };
@@ -2784,6 +2965,8 @@ type SettingsPageLoaderData = {
     /** Server `AppSettings.updatedAt` when a row exists (for “last saved” + discard reset). */
     appSettingsUpdatedAt: string | null;
     translationsRevision: string;
+    settingsRevision: string;
+    settingsSectionRevisions: Record<SettingsSectionId, string>;
     storeDomain: string;
     merchantPlan: MerchantPlanId;
     checkoutProtection: CheckoutProtectionUiData;
@@ -2872,6 +3055,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         smtpSettings: loaderSmtpSettings,
         appSettingsUpdatedAt: initialAppSettingsUpdatedAt,
         translationsRevision: loaderTranslationsRevision,
+        settingsRevision: loaderSettingsRevision,
+        settingsSectionRevisions: loaderSettingsSectionRevisions,
         registrationPageDestination: loaderRegistrationPageDestination,
         appEmbedEnabled: loaderAppEmbedEnabled = false,
         themeSetupCheckAvailable: loaderThemeSetupCheckAvailable = false,
@@ -3013,6 +3198,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     /** Shown as “Last saved”; restored to server/save-bar baseline on Discard. */
     const [lastSavedAtDisplay, setLastSavedAtDisplay] = useState<string | null>(initialAppSettingsUpdatedAt ?? null);
     const [translationsRevision, setTranslationsRevision] = useState(loaderTranslationsRevision);
+    const [settingsRevision, setSettingsRevision] = useState(loaderSettingsRevision);
+    const [settingsSectionRevisions, setSettingsSectionRevisions] = useState(loaderSettingsSectionRevisions);
     const hydrated = useHydrated();
     const buildTranslationsFromLoader = useCallback(() => {
         const langs = new Set(["en", ...languageOptions.map((l) => l.code), ...Object.keys(formTranslations || {})]);
@@ -3089,6 +3276,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                   formTranslations?: Record<string, Record<string, string>>;
                   settingsUpdatedAt?: string | null;
                   translationsRevision?: string | null;
+                  settingsRevision?: string | null;
+                  settingsSectionRevisions?: Record<SettingsSectionId, string> | null;
               }
             | undefined;
         if (!data?.translationsSaved || !data?.formTranslations) return;
@@ -3102,6 +3291,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         lastSyncedTranslationsRevisionRef.current = data.translationsRevision ?? data.settingsUpdatedAt ?? "__none__";
         if (data.settingsUpdatedAt) setLastSavedAtDisplay(data.settingsUpdatedAt);
         if (data.translationsRevision) setTranslationsRevision(data.translationsRevision);
+        if (data.settingsRevision) setSettingsRevision(data.settingsRevision);
+        if (data.settingsSectionRevisions) setSettingsSectionRevisions(data.settingsSectionRevisions);
     }, [actionData]);
 
     const [showToast, setShowToast] = useState(false);
@@ -3385,8 +3576,8 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         if (justSaved) {
             skipSyncAfterSaveRef.current = true;
             const at =
-                (actionData as { settingsUpdatedAt?: string | null }).settingsUpdatedAt ??
-                initialAppSettingsUpdatedAt ??
+                (actionData as { settingsRevision?: string | null }).settingsRevision ??
+                loaderSettingsRevision ??
                 null;
             syncedServerRevisionRef.current = at ?? "__none__";
             return;
@@ -3395,7 +3586,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             skipSyncAfterSaveRef.current = false;
         }
 
-        const revision = initialAppSettingsUpdatedAt ?? "__none__";
+        const revision = loaderSettingsRevision ?? "__none__";
         const isFirstHydration = syncedServerRevisionRef.current === null;
         const serverRevisionChanged = syncedServerRevisionRef.current !== revision;
 
@@ -3430,7 +3621,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
     }, [
         initialSmtpSettings,
         initialCustomerApprovalSettings,
-        initialAppSettingsUpdatedAt,
+        loaderSettingsRevision,
         actionData,
         applyApprovalSettingsFromLoader,
     ]);
@@ -3456,11 +3647,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             translationsSaved?: boolean;
             formTranslations?: Record<string, Record<string, string>>;
             translationsRevision?: string | null;
+            settingsRevision?: string | null;
+            settingsSectionRevisions?: Record<SettingsSectionId, string> | null;
         } | undefined;
         if (data?.success) {
             const at = data.settingsUpdatedAt ?? null;
             if (at) setLastSavedAtDisplay(at);
             if (data.translationsRevision) setTranslationsRevision(data.translationsRevision);
+            if (data.settingsRevision) setSettingsRevision(data.settingsRevision);
+            if (data.settingsSectionRevisions) setSettingsSectionRevisions(data.settingsSectionRevisions);
 
             let translationsForBaseline = translations;
             if (data.translationsSaved && data.formTranslations) {
@@ -3488,7 +3683,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             };
             setBaselineVersion((v) => v + 1);
             // Mark loader revision synced so revalidation cannot clobber the just-saved UI.
-            syncedServerRevisionRef.current = at ?? "__none__";
+            syncedServerRevisionRef.current = data.settingsRevision ?? loaderSettingsRevision ?? "__none__";
             lastSyncedTranslationsRevisionRef.current =
                 (data.translationsSaved && data.translationsRevision) || at || "__none__";
             skipSyncAfterSaveRef.current = true;
@@ -3653,6 +3848,54 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         }
         formData.set("formTranslations", JSON.stringify(translations));
         if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
+        if (settingsRevision) formData.set("settingsRevision", settingsRevision);
+        formData.set("settingsSectionRevisions", JSON.stringify(settingsSectionRevisions));
+        if (translationsRevision) formData.set("translationsRevision", translationsRevision);
+        const baseline = lastSavedBaselineRef.current;
+        const baselineCas = baseline?.customerApprovalSettings ?? initialApprovalForCompare;
+        const translationsDirty = !serializedSettingsEqual(
+            translations,
+            baseline?.translations ?? initialTranslations,
+        );
+        const dirtySections = computeDirtySettingsSections({
+            baselineCas,
+            currentCas: customerApprovalSettings,
+            baselineLanguage: {
+                defaultLanguage: baseline?.selectedDefault ?? resolveDefaultLanguageForForm(defaultLanguage, languageOptions),
+                enabledCodes: baseline?.enabledCodes ?? languageOptions.map((l) => l.code),
+                customLanguages: baseline?.customLanguages ?? [],
+            },
+            currentLanguage: {
+                defaultLanguage: selectedDefault,
+                enabledCodes: [...enabledCodes],
+                customLanguages,
+            },
+            baselineSmtp: {
+                ...(baseline?.smtp ?? {
+                    host: initialSmtpSettings?.host ?? "",
+                    port: initialSmtpSettings?.port ?? 587,
+                    secure: initialSmtpSettings?.secure ?? false,
+                    user: initialSmtpSettings?.user ?? "",
+                    fromEmail: initialSmtpSettings?.fromEmail ?? "",
+                    fromName: initialSmtpSettings?.fromName ?? "",
+                }),
+                password: "",
+                provider: savedEmailProvider,
+            },
+            currentSmtp: {
+                host: smtpHost,
+                port: parseInt(smtpPort, 10) || 587,
+                secure: smtpSecure,
+                user: smtpUser,
+                fromEmail: smtpFromEmail,
+                fromName: smtpFromName,
+                password: smtpPassword,
+                provider: emailProvider,
+            },
+            translationsDirty,
+        });
+        formData.set("dirtySettingsSections", dirtySections.join(","));
+        formData.set("translationsDirty", translationsDirty ? "1" : "0");
         submit(formData, { method: "POST" });
     }, [
         customerApprovalSettings,
@@ -3671,6 +3914,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         submit,
         translations,
         lastSavedAtDisplay,
+        settingsRevision,
+        settingsSectionRevisions,
+        translationsRevision,
+        initialApprovalForCompare,
+        initialTranslations,
+        defaultLanguage,
+        languageOptions,
+        initialSmtpSettings,
+        savedEmailProvider,
     ]);
 
     const handleSaveBarSubmit = useCallback(
@@ -3865,6 +4117,7 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
         formData.set("targetLang", selectedLangTab);
         if (translationsRevision) formData.set("translationsRevision", translationsRevision);
         if (lastSavedAtDisplay) formData.set("settingsUpdatedAt", lastSavedAtDisplay);
+        if (settingsRevision) formData.set("settingsRevision", settingsRevision);
         if (reviewedTranslationKeysRef.current.length > 0) {
             formData.set("reviewedKeys", reviewedTranslationKeysRef.current.join(","));
         }
@@ -4040,7 +4293,9 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
             }
         }
         setLastSavedAtDisplay(initialAppSettingsUpdatedAt ?? null);
-    }, [initialAppSettingsUpdatedAt]);
+        if (loaderSettingsRevision) setSettingsRevision(loaderSettingsRevision);
+        if (loaderSettingsSectionRevisions) setSettingsSectionRevisions(loaderSettingsSectionRevisions);
+    }, [initialAppSettingsUpdatedAt, loaderSettingsRevision, loaderSettingsSectionRevisions]);
 
     const lastSavedAt = formatDateForRender(lastSavedAtDisplay, hydrated, DATE_TIME_MEDIUM);
     const lastSavedSubtitle =
@@ -4115,6 +4370,15 @@ function SettingsPage({ data }: { data: SettingsPageLoaderData }) {
                                 setSettings={setCustomerApprovalSettings}
                                 adminUiLanguage={adminUiLanguage}
                                 merchantPlan={merchantPlan}
+                                onSettingsLockSync={(lock) => {
+                                    if (lock.settingsUpdatedAt) setLastSavedAtDisplay(lock.settingsUpdatedAt);
+                                    if (lock.settingsRevision) setSettingsRevision(lock.settingsRevision);
+                                    if (lock.settingsSectionRevisions) {
+                                        setSettingsSectionRevisions(
+                                            lock.settingsSectionRevisions as Record<SettingsSectionId, string>,
+                                        );
+                                    }
+                                }}
                             />
                             ) : (
                             <s-section>

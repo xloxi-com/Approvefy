@@ -120,6 +120,7 @@ export function EmailCustomizerWorkspace({
     error?: string;
     conflict?: boolean;
     updatedAt?: string | null;
+    emailSectionRevision?: string | null;
     testSent?: boolean;
     renderOnly?: boolean;
     message?: string;
@@ -179,7 +180,8 @@ export function EmailCustomizerWorkspace({
   useEffect(() => {
     if (fetcher.data?.ok && fetcher.formData?.get("intent") === "save") {
       setBaseline(JSON.stringify(draft));
-      if (fetcher.data.updatedAt) setRevision(fetcher.data.updatedAt);
+      if (fetcher.data.emailSectionRevision) setRevision(fetcher.data.emailSectionRevision);
+      else if (fetcher.data.updatedAt) setRevision(fetcher.data.updatedAt);
     }
   }, [draft, fetcher.data, fetcher.formData]);
 
@@ -354,7 +356,10 @@ export function EmailCustomizerWorkspace({
     const fd = new FormData();
     fd.set("intent", "save");
     fd.set("casDraft", JSON.stringify(draft));
-    if (revision) fd.set("expectedUpdatedAt", revision);
+    if (revision) {
+      fd.set("expectedUpdatedAt", revision);
+      fd.set("expectedEmailRevision", revision);
+    }
     fetcher.submit(fd, { method: "POST" });
   }, [draft, fetcher, revision]);
 

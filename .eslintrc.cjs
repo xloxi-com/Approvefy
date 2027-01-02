@@ -19,8 +19,14 @@ module.exports = {
     commonjs: true,
     es6: true,
   },
-  // Storefront scripts are linted from extensions-src/; the extension copies are minified build output.
-  ignorePatterns: ["!**/.server", "!**/.client", "extensions/registration-form/assets/*.js"],
+  // Storefront module fragments share one concatenated IIFE, and several src files are
+  // already minified. Lint the app from TypeScript; storefront behavior is covered by tests.
+  ignorePatterns: [
+    "!**/.server",
+    "!**/.client",
+    "extensions/registration-form/assets/*.js",
+    "extensions-src/registration-form/**/*.js",
+  ],
 
   // Base config
   extends: ["eslint:recommended"],

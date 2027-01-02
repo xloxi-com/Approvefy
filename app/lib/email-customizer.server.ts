@@ -1,6 +1,11 @@
 import prisma from "../db.server";
 import { getEmailTemplateBySlug } from "../models/email-template.server";
 import { parseCustomerApprovalSettings } from "./customer-approval-settings.server";
+import {
+  isStaleSettingsSectionRevision,
+  optimisticLockHeld,
+  settingsSectionRevision,
+} from "./settings-optimistic-lock";
 import { toDbJson } from "./prisma-json.server";
 import { fetchStoreBrandSnapshot, invalidateStoreBrandCache } from "./email-v2/branding.server";
 import { buildOutboundEmailPayload } from "./email-v2/outbound-render.server";
@@ -77,7 +82,12 @@ export async function loadEmailCustomizerContext(
   const [row, template, brand, delivery] = await Promise.all([
     prisma.appSettings.findUnique({
       where: { shop },
-      select: { customerApprovalSettings: true, updatedAt: true },
+      select: {
+        customerApprovalSettings: true,
+        defaultLanguage: true,
+        languageOptions: true,
+        updatedAt: true,
+      },
     }),
     getEmailTemplateBySlug(shop, kind),
     fetchStoreBrandSnapshot(admin, shop),
@@ -90,6 +100,7 @@ export async function loadEmailCustomizerContext(
     brand,
     smtpConfigured: delivery.canSendTest,
     updatedAt: row?.updatedAt?.toISOString() ?? null,
+    emailSectionRevision: settingsSectionRevision("email", row),
     kind,
   };
 }
@@ -98,8 +109,8 @@ export async function persistEmailCustomizerDraft(
   shop: string,
   kind: EmailKind,
   draftEmailFields: Record<string, unknown>,
-  options?: { expectedUpdatedAt?: string | null },
-): Promise<{ error?: string; updatedAt?: string | null; conflict?: boolean }> {
+  options?: { expectedUpdatedAt?: string | null; expectedEmailRevision?: string | null },
+): Promise<{ error?: string; updatedAt?: string | null; emailSectionRevision?: string | null; conflict?: boolean }> {
   const logoErr = validateCustomizerLogo(kind, draftEmailFields);
   if (logoErr) return { error: logoErr };
 
@@ -124,11 +135,15 @@ export async function persistEmailCustomizerDraft(
     if (urlErr) return { error: urlErr };
   }
 
-  const existing = await prisma.appSettings.findUnique({ where: { shop } });
+  const clientEmailRevision = String(
+    options?.expectedEmailRevision || options?.expectedUpdatedAt || "",
+  ).trim();
+  const clientEmailRevisionIsIso = /^\d{4}-\d{2}-\d{2}T/.test(clientEmailRevision);
+  let existing = await prisma.appSettings.findUnique({ where: { shop } });
   if (
-    options?.expectedUpdatedAt &&
-    existing?.updatedAt &&
-    existing.updatedAt.toISOString() !== options.expectedUpdatedAt
+    clientEmailRevision &&
+    !clientEmailRevisionIsIso &&
+    isStaleSettingsSectionRevision(settingsSectionRevision("email", existing), clientEmailRevision)
   ) {
     return {
       error: "These email settings were saved somewhere else. Reload the page before saving again.",
@@ -203,40 +218,80 @@ export async function persistEmailCustomizerDraft(
   merged[modeKey] = nextMode;
 
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.appSettings.upsert({
-        where: { shop },
-        create: { shop, customerApprovalSettings: toDbJson(merged) },
-        update: { customerApprovalSettings: toDbJson(merged), updatedAt: new Date() },
-      });
-
-      const slug = kind === "approval" ? "approval" : "rejection";
-      const name = kind === "approval" ? "Approval" : "Rejection";
-      const fallbackSubject =
-        kind === "approval" ? "Your account has been approved" : "Your account registration update";
-      const fallbackBody =
-        kind === "approval"
-          ? "Congratulations! Your registration has been approved. You can now log in to your account."
-          : "Unfortunately, your registration was not approved at this time.";
-      const subjectFinal = subject.trim() || fallbackSubject;
-      // Preserve intentional-empty message sentinel; only revive fallback when truly missing.
-      const bodyFinal = isIntentionalEmptyEmailCopy(body)
-        ? body
-        : body.trim() || fallbackBody;
-      const existing = await tx.emailTemplate.findUnique({
-        where: { shop_slug: { shop, slug } },
-      });
-      if (existing) {
-        await tx.emailTemplate.update({
-          where: { id: existing.id },
-          data: { subject: subjectFinal, bodyHtml: bodyFinal },
-        });
-      } else {
-        await tx.emailTemplate.create({
-          data: { shop, slug, name, subject: subjectFinal, bodyHtml: bodyFinal },
-        });
+    let persisted = false;
+    for (let attempt = 0; attempt < 3 && !persisted; attempt++) {
+      if (attempt > 0) {
+        existing = await prisma.appSettings.findUnique({ where: { shop } });
+        if (
+          clientEmailRevision &&
+          !clientEmailRevisionIsIso &&
+          isStaleSettingsSectionRevision(settingsSectionRevision("email", existing), clientEmailRevision)
+        ) {
+          return {
+            error: "These email settings were saved somewhere else. Reload the page before saving again.",
+            conflict: true,
+          };
+        }
       }
-    });
+      const latestCurrent = parseCustomerApprovalSettings(existing?.customerApprovalSettings);
+      const latestMerged = { ...latestCurrent, ...draftEmailFields, ...merged };
+      try {
+        await prisma.$transaction(async (tx) => {
+          if (existing) {
+            const locked = await tx.appSettings.updateMany({
+              where: { shop, updatedAt: existing.updatedAt },
+              data: { customerApprovalSettings: toDbJson(latestMerged), updatedAt: new Date() },
+            });
+            if (!optimisticLockHeld(locked.count)) {
+              throw new Error("EMAIL_SETTINGS_LOCK_MISS");
+            }
+          } else {
+            await tx.appSettings.create({
+              data: { shop, customerApprovalSettings: toDbJson(latestMerged) },
+            });
+          }
+
+          const slug = kind === "approval" ? "approval" : "rejection";
+          const name = kind === "approval" ? "Approval" : "Rejection";
+          const fallbackSubject =
+            kind === "approval" ? "Your account has been approved" : "Your account registration update";
+          const fallbackBody =
+            kind === "approval"
+              ? "Congratulations! Your registration has been approved. You can now log in to your account."
+              : "Unfortunately, your registration was not approved at this time.";
+          const subjectFinal = subject.trim() || fallbackSubject;
+          // Preserve intentional-empty message sentinel; only revive fallback when truly missing.
+          const bodyFinal = isIntentionalEmptyEmailCopy(body)
+            ? body
+            : body.trim() || fallbackBody;
+          const existingTemplate = await tx.emailTemplate.findUnique({
+            where: { shop_slug: { shop, slug } },
+          });
+          if (existingTemplate) {
+            await tx.emailTemplate.update({
+              where: { id: existingTemplate.id },
+              data: { subject: subjectFinal, bodyHtml: bodyFinal },
+            });
+          } else {
+            await tx.emailTemplate.create({
+              data: { shop, slug, name, subject: subjectFinal, bodyHtml: bodyFinal },
+            });
+          }
+        });
+        persisted = true;
+      } catch (err) {
+        if (err instanceof Error && err.message === "EMAIL_SETTINGS_LOCK_MISS") {
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!persisted) {
+      return {
+        error: "These email settings were saved somewhere else. Reload the page before saving again.",
+        conflict: true,
+      };
+    }
   } catch {
     return {
       error: "Could not save email settings completely. Nothing was partially reported as saved — try again.",
@@ -248,9 +303,17 @@ export async function persistEmailCustomizerDraft(
 
   const fresh = await prisma.appSettings.findUnique({
     where: { shop },
-    select: { updatedAt: true },
+    select: {
+      updatedAt: true,
+      defaultLanguage: true,
+      languageOptions: true,
+      customerApprovalSettings: true,
+    },
   });
-  return { updatedAt: fresh?.updatedAt?.toISOString() ?? null };
+  return {
+    updatedAt: fresh?.updatedAt?.toISOString() ?? null,
+    emailSectionRevision: settingsSectionRevision("email", fresh),
+  };
 }
 
 export function isValidTestRecipient(email: string): boolean {

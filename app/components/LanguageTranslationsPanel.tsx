@@ -243,7 +243,6 @@ export function LanguageTranslationsPanel({
     setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const selectedLangName = enabledLangs.find((l) => l.code === targetLang)?.name || targetLang;
   const defaultLangName =
     enabledLangs.find((l) => l.code === (normalizeLangCode(defaultLanguage) || "en"))?.name ||
     defaultLanguage;

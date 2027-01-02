@@ -73,6 +73,18 @@ test("staging DB translation revision survives unrelated AppSettings writes and 
       lock.isStaleSettingsRevision(afterCountry.rows[0].updatedAt, new Date(before.rows[0].updatedAt).toISOString()),
       true,
     );
+    assert.equal(
+      lock.settingsDocumentRevision({
+        defaultLanguage: "en",
+        languageOptions: [],
+        customerApprovalSettings: {},
+      }),
+      lock.settingsDocumentRevision({
+        defaultLanguage: "en",
+        languageOptions: [],
+        customerApprovalSettings: {},
+      }),
+    );
 
     const nextPacks = lock.sanitizeStoredFormTranslations({
       ...initial,
