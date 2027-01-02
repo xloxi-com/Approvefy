@@ -1,18 +1,19 @@
 [data-approvefy-registration-root] .approvefy-auth-tabs {
 display: flex;
 width: 100%;
-margin: 14px 0 0;
-padding: 4px 0 0;
+margin: 20px 0 0;
+padding: 8px 0 0;
+background: transparent;
 border-top: 1px solid var(--approvefy-input-border, #e2e8f0);
 }
 [data-approvefy-registration-root] .approvefy-auth-tab {
 min-width: 0;
 width: 100%;
 margin: 0;
-padding: 0;
+padding: 8px 0 0;
 border: 0;
 border-radius: 4px;
-background: transparent;
+background: transparent !important;
 color: var(--approvefy-secondary-text, #64748b);
 font-family: inherit;
 font-size: 13px;
@@ -20,19 +21,24 @@ font-weight: 400;
 line-height: 1.5;
 min-height: 44px;
 display: flex;
+flex-direction: column;
 align-items: center;
-justify-content: space-between;
-gap: 8px;
+justify-content: center;
+gap: 0;
 cursor: pointer;
-text-align: start;
+text-align: center;
 white-space: normal;
 overflow-wrap: anywhere;
 -webkit-tap-highlight-color: transparent;
 }
 [data-approvefy-registration-root] .approvefy-auth-tab strong {
 font-weight: 600;
-margin-inline-start: auto;
-text-align: end;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+min-height: 44px;
+gap: 4px;
+text-align: center;
 color: var(--approvefy-heading-color, #2b3791);
 }
 [data-approvefy-registration-root] .approvefy-auth-tab strong::after { content: " →"; }

@@ -90,7 +90,7 @@ function factory(email) {
 describe("Premium status card UI", () => {
   test("Liquid first paint includes compact header, connected stepper, and info panel", () => {
     assert.match(liquid, /approvefy-status-panel__head/);
-    assert.match(css, /\.approvefy-status-panel__head\s*\{[^}]*grid-template-columns:\s*44px minmax\(0, 1fr\)/);
+    assert.match(css, /\.approvefy-status-panel__head\s*\{[^}]*grid-template-columns:\s*30px minmax\(0, 1fr\)/);
     assert.match(css, /\.approvefy-status-panel__head > :is\([^}]*grid-column:\s*1 \/ -1/);
     assert.match(liquid, /approvefy-status-panel__steps/);
     assert.match(liquid, /approvefy-status-panel__info/);
@@ -126,7 +126,7 @@ describe("Premium status card UI", () => {
 
   test("status details use separate label/value tracks and responsive chips", () => {
     assert.match(css, /\.approvefy-status-panel__copy\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/);
-    assert.match(css, /\.approvefy-status-panel__row\s*\{[^}]*grid-template-columns:\s*34px minmax\(0, 1fr\) minmax\(0, auto\)/);
+    assert.match(css, /\.approvefy-status-panel__row\s*\{[^}]*grid-template-columns:\s*20px minmax\(0, 1fr\)/);
     assert.match(css, /\.approvefy-status-panel__kicker\s*\{[^}]*display:\s*block/);
     assert.match(css, /\.approvefy-status-panel__meta\s*\{[^}]*display:\s*block/);
     assert.match(css, /\.approvefy-status-panel__chip\s*\{[^}]*grid-column:\s*2/);
@@ -146,18 +146,23 @@ describe("Premium status card UI", () => {
   });
 
   test("Review step uses a bounded compositor-friendly pulse and respects reduced motion", () => {
-    assert.match(css, /\.approvefy-status-panel__dot\s*\{[^}]*width:\s*34px;[^}]*height:\s*34px/);
+    assert.match(css, /\.approvefy-status-panel__dot\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px/);
     assert.match(css, /@media \(prefers-reduced-motion: no-preference\)[\s\S]*animation:\s*afy-review 1\.35s ease-out 3;/);
     assert.match(css, /@keyframes afy-review[\s\S]*transform:\s*scale/);
     assert.match(css, /\.is-done > \.approvefy-status-panel__dot\s*\{[^}]*background:\s*var\(--ap-st-ok\)/);
   });
 
-  test("CSS keeps merchant tokens, 44px targets, and compact mobile actions", () => {
+  test("CSS keeps merchant tokens and stacked actions/timeline at all widths", () => {
     assert.match(css, /--approvefy-primary-button-bg/);
     assert.match(css, /min-height: 46px/);
-    assert.doesNotMatch(css, /\.approvefy-status-panel__secondary\s*\{[^}]*flex-direction:\s*column/);
-    assert.match(css, /\.approvefy-status-panel__secondary > \*\s*\{[^}]*border:\s*0/);
-    assert.match(css, /@media \(max-width: 480px\)/);
+    assert.match(css, /\.approvefy-status-panel__secondary\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(css, /\.approvefy-status-panel__steps\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(css, /\.approvefy-status-panel__steps li\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\)[^}]*min-height:\s*43px/);
+    assert.match(css, /\.approvefy-status-panel__steps li:not\(:last-child\)::after\s*\{[^}]*top:\s*50%;[^}]*bottom:\s*0/);
+    assert.match(css, /\.approvefy-status-panel__info\s*\{[^}]*border-block:[^}]*background:\s*transparent/);
+    assert.match(css, /\.approvefy-status-panel__refresh,\s*\.approvefy-status-panel__logout\s*\{[^}]*width:\s*100%[^}]*border:\s*1px solid/);
+    assert.match(css, /\.approvefy-status-panel__logout\s*\{[^}]*border-color:\s*transparent/);
+    assert.match(css, /@media \(max-width: 749px\)/);
     assert.match(css, /prefers-reduced-motion: reduce/);
     assert.match(css, /max-width: min\(100%, 560px/);
     assert.match(css, /word-break: break-word/);

@@ -202,15 +202,15 @@ describe("Customer approval lifecycle presentation", () => {
   });
 
   test("responsive card CSS keeps accessible actions and respects reduced motion", () => {
-    assert.match(cssSrc, /@media \(max-width: 480px\)/);
+    assert.match(cssSrc, /@media \(max-width: 749px\)/);
     assert.match(cssSrc, /flex-direction: column/);
     assert.match(cssSrc, /prefers-reduced-motion: reduce/);
     assert.match(cssSrc, /overflow-wrap: anywhere/);
     assert.match(cssSrc, /focus-visible/);
     assert.match(cssSrc, /min-height: 46px/);
-    assert.match(cssSrc, /width: 44px/);
-    assert.match(cssSrc, /height: 44px/);
-    assert.match(cssSrc, /border-radius: 12px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__dot \{[^}]*width: 28px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__dot \{[^}]*height: 28px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__badge \{[^}]*border-radius: 0 6px 6px 0/);
     assert.match(cssSrc, /max-width: min\(100%, 560px/);
   });
 

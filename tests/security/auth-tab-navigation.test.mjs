@@ -95,9 +95,9 @@ describe("auth tab navigation", () => {
     assert.ok(src.includes("</div>' + authTabsHtml + '</div>"));
     assert.match(css, /\.approvefy-auth-tab--active \{ display: none; \}/);
     assert.match(css, /\.approvefy-auth-tab \{[^}]*min-height: 44px;/);
-    assert.match(css, /\.approvefy-auth-tabs \{[^}]*border-top:/);
-    assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*justify-content: space-between;/);
-    assert.match(css, /\.approvefy-auth-tab strong \{[^}]*margin-inline-start: auto;/);
+    assert.match(css, /\.approvefy-auth-tabs \{[^}]*background: transparent;[^}]*border-top:/);
+    assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*flex-direction: column;[^}]*justify-content: center;/);
+    assert.match(css, /\.approvefy-auth-tab strong \{[^}]*min-height: 44px;[^}]*text-align: center;/);
     assert.match(css, /html\[data-afy-reg\] \[data-approvefy-tab="login"\] \{ display: flex; \}/);
     assert.match(css, /input\[name="login_email"\] \{[^}]*padding-inline-start: 38px;[^}]*data:image\/svg\+xml/);
     const code = extractFunctions(FORM, ["buildApprovefyAuthLinksHtml"]);

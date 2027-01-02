@@ -58,12 +58,6 @@ border-radius: 0 !important;
 box-shadow: none !important;
 background: transparent !important;
 }
-.approvefy-status-panel__info {
-border: 0;
-border-radius: 0;
-background: transparent;
-}
-.approvefy-status-panel__row { padding-inline: 0; }
 [data-approvefy-registration-root]:has(.approvefy-auth-tabs) :is(.approvefy-auth-tabs, .approvefy-login-panel, .approvefy-login-form, .approvefy-login-panel__cta, [id^="approvefy-login-email"], [id^="approvefy-panel-register"], .custom-registration-form-el, .custom-form-field, .custom-submit-btn) {
 width: 100%;
 max-width: 100%;
@@ -85,10 +79,6 @@ min-height: 761px;
 [data-approvefy-registration-block] [data-approvefy-registration-root],
 .shopify-section:has([data-approvefy-registration-block] [data-approvefy-registration-root]) [data-approvefy-registration-root] {
 margin-block: 16px;
-}
-[data-approvefy-registration-root] .approvefy-auth-tabs {
-margin-top: 12px;
-padding-top: 4px;
 }
 .custom-registration-form-el .company-tax-address-fields { column-gap: var(--approvefy-field-stack-gap, 16px); }
 .custom-registration-form-el :is(.form-fields-grid, .company-tax-address-fields) .custom-form-field:is(.field-w-30, .field-w-50) { grid-column: span 12; }

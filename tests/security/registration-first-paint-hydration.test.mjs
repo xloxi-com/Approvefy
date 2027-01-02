@@ -297,7 +297,7 @@ test("authentication container width is independent of child content and hydrati
   assert.match(css, /\[data-approvefy-awaiting-config\]/);
   assert.match(css, /max-width: min\(100%, var\(--approvefy-form-max-width, 700px\)\)/);
   assert.match(css, /\.approvefy-auth-tabs \{[\s\S]*?width: 100%;/);
-  assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*justify-content: space-between;[^}]*white-space: normal;/);
+  assert.match(css, /\.approvefy-auth-tab \{[^}]*width: 100%;[^}]*display: flex;[^}]*flex-direction: column;[^}]*justify-content: center;[^}]*white-space: normal;/);
   assert.doesNotMatch(css, /ECO-OI/);
   const rootBlock = css.slice(
     css.indexOf("#custom-registration-container,"),

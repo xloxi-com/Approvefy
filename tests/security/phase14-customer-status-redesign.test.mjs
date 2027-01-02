@@ -56,7 +56,7 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.doesNotMatch(cssSrc, /approvefy-status-card--warning/);
   });
 
-  test("Status card uses merchant tokens, square icon, badge, and progress steps", () => {
+  test("Status card uses merchant tokens, compact inline icon, badge, and progress steps", () => {
     assert.match(jsSrc, /approvefy-status-mode/);
     assert.match(jsSrc, /data-approvefy-status-mode="1"/);
     assert.match(jsSrc, /approvefy-status-panel__/);
@@ -67,9 +67,9 @@ describe("Phase 14 — Customer registration status redesign", () => {
     assert.match(cssSrc, /--approvefy-card-bg/);
     assert.match(cssSrc, /--approvefy-heading-color/);
     assert.match(cssSrc, /--approvefy-success-color/);
-    assert.match(cssSrc, /width:\s*44px/);
-    assert.match(cssSrc, /height:\s*44px/);
-    assert.match(cssSrc, /border-radius:\s*12px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__icon\s*\{[^}]*width:\s*30px/);
+    assert.match(cssSrc, /\.approvefy-status-panel__icon \.approvefy-status-panel__svg\s*\{[^}]*height:\s*16px/);
+    assert.match(cssSrc, /border-radius:\s*6px 0 0 6px/);
     assert.match(cssSrc, /max-width:\s*min\(100%,\s*560px/);
     assert.match(cssSrc, /#f8efd9/);
     assert.match(cssSrc, /#fde8e8/);
@@ -78,7 +78,7 @@ describe("Phase 14 — Customer registration status redesign", () => {
       cssSrc,
       /\.approvefy-status-panel__title[\s\S]*text-align:\s*left/,
     );
-    assert.match(cssSrc, /max-width:\s*480px/);
+    assert.match(cssSrc, /max-width:\s*749px/);
     assert.match(cssSrc, /approvefy-status-panel__info/);
     assert.match(cssSrc, /border-radius:\s*var\(--approvefy-card-radius,\s*16px\)/);
   });

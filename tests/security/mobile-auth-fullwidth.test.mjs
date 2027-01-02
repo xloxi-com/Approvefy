@@ -35,8 +35,8 @@ test("mobile auth CSS covers 320-440px and fills the theme content width", () =>
     "max-width": "100%", "margin-inline": "0", padding: "0", border: "0",
     "border-radius": "0", "box-shadow": "none", background: "transparent",
   })) assert.ok(flat.includes(property + ": " + value + " !important;"), property);
-  assert.match(mobile, /\.approvefy-status-panel__info \{[^}]*border: 0;[^}]*background: transparent;/);
-  assert.match(mobile, /\.approvefy-status-panel__row \{ padding-inline: 0; /);
+  assert.match(css, /\.approvefy-status-panel__info \{[^}]*border-block:[^}]*background: transparent;/);
+  assert.match(css, /\.approvefy-status-panel__row \{[^}]*padding: 0.75rem 0;/);
   assert.match(mobile, /\.approvefy-auth-tabs, \.approvefy-login-panel, \.approvefy-login-form, \.approvefy-login-panel__cta, \[id\^="approvefy-login-email"\]/);
   assert.match(mobile, /box-sizing: border-box/);
   assert.match(css, /text-align: left !important;/);

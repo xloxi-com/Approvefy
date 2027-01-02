@@ -14,53 +14,53 @@ box-sizing: border-box;
 --ap-st-ok-ink: color-mix(in srgb, var(--approvefy-success-color, #1fa264) 65%, #132d20);
 }
 .approvefy-status-panel__inner { display: flex; flex-direction: column; gap: 1rem; width: 100%; box-sizing: border-box; }
-.approvefy-status-panel__head { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 0.65rem 0.75rem; }
+.approvefy-status-panel__head { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: stretch; row-gap: 0.65rem; }
 .approvefy-status-panel__head > :is(.approvefy-status-panel__title, .approvefy-status-panel__body) { grid-column: 1 / -1; }
 .approvefy-status-panel__icon {
-width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+width: 30px; min-height: 30px; border-radius: 6px 0 0 6px; display: inline-flex; align-items: center; justify-content: center;
 background: var(--ap-st-bg, #f8efd9); color: var(--ap-st-ink, #9a6b14);
 }
 .approvefy-status-panel__svg { width: 1.1em; height: 1.1em; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-.approvefy-status-panel__icon .approvefy-status-panel__svg { width: 24px; height: 24px; }
+.approvefy-status-panel__icon .approvefy-status-panel__svg { width: 16px; height: 16px; }
 .approvefy-status-panel__svg circle[r=".7"] { fill: currentColor; stroke: none; }
 :is(.approvefy-status-panel--approved, .approvefy-status-panel--guest_auto_approved) { --ap-st-bg: var(--ap-st-ok); --ap-st-ink: var(--ap-st-ok-ink); }
 :is(.approvefy-status-panel--rejected, .approvefy-status-panel--revoked) { --ap-st-bg: #fde8e8; --ap-st-ink: var(--approvefy-error-color, #b42318); }
-:is(.approvefy-status-panel--processing, .approvefy-status-panel--verifying) .approvefy-status-panel__icon { background: #f4f4f5; color: #52525b; }
-.approvefy-status-panel__badge { justify-self: start; max-width: 100%; min-width: 0; }
-.approvefy-status-panel__badge,
-.approvefy-status-panel__chip {
-display: inline-flex; align-items: center; padding: 0.25rem 0.65rem; border-radius: 999px;
-font-size: 0.75rem; line-height: 1.3; font-weight: 600; background: var(--ap-st-bg, #f8efd9); color: var(--ap-st-ink, #80570e); text-align: center; overflow-wrap: anywhere;
+:is(.approvefy-status-panel--processing, .approvefy-status-panel--verifying) { --ap-st-bg: #f4f4f5; --ap-st-ink: #52525b; }
+.approvefy-status-panel__badge {
+justify-self: start; max-width: 100%; min-width: 0; display: inline-flex; align-items: center; padding: 0.25rem 0.65rem 0.25rem 0.1rem; border-radius: 0 6px 6px 0;
+font-size: 0.75rem; line-height: 1.3; font-weight: 600; background: var(--ap-st-bg, #f8efd9); color: var(--ap-st-ink, #80570e); text-align: start; overflow-wrap: anywhere;
 }
 .approvefy-status-mode .approvefy-status-panel__title {
 display: block !important; width: 100%; margin: 0 !important; padding: 0 !important;
 text-align: left !important;
 }
 .approvefy-status-panel__body { margin: 0; max-width: none; }
-.approvefy-status-panel__steps { display: flex; list-style: none; margin: 0; padding: 0; width: 100%; }
-.approvefy-status-panel__steps li { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; font-size: 0.75rem; line-height: 1.3; overflow-wrap: anywhere; text-align: center; }
-.approvefy-status-panel__steps li:not(:last-child)::after { content: ""; position: absolute; top: 17px; left: calc(50% + 22px); right: calc(-50% + 22px); height: 2px; background: #e5e7eb; }
-.approvefy-status-panel__steps li.is-done:has(+ .is-done)::after { background: var(--approvefy-success-color, #1fa264); }
-.approvefy-status-panel__dot { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #d4d4d8; background: #fff; box-sizing: border-box; position: relative; z-index: 1; }
+.approvefy-status-panel__steps { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; width: 100%; }
+.approvefy-status-panel__steps li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 43px; min-width: 0; font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; text-align: start; }
+.approvefy-status-panel__steps li:not(:last-child)::after, .approvefy-status-panel__steps li + li::before { content: ""; position: absolute; inset-inline-start: 13px; width: 2px; background: #e5e7eb; }
+.approvefy-status-panel__steps li:not(:last-child)::after { top: 50%; bottom: 0; }
+.approvefy-status-panel__steps li + li::before { top: 0; bottom: 50%; }
+.approvefy-status-panel__steps li.is-done:has(+ .is-done)::after, .approvefy-status-panel__steps li.is-done + li.is-done::before { background: var(--approvefy-success-color, #1fa264); }
+.approvefy-status-panel__dot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #d4d4d8; background: var(--approvefy-card-bg, #fff); box-sizing: border-box; position: relative; z-index: 1; }
 .is-done > .approvefy-status-panel__dot { border-color: transparent; background: var(--ap-st-ok); color: var(--ap-st-ok-ink); }
-.is-done > .approvefy-status-panel__dot::before { content: ""; position: absolute; left: 11px; top: 6px; width: 7px; height: 12px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.is-wait > .approvefy-status-panel__dot { border-color: #b66d12; background: #fff7ed; }
-.is-wait > .approvefy-status-panel__dot::before { content: ""; position: absolute; left: 14px; top: 8px; width: 6px; height: 8px; border: solid #b66d12; border-width: 0 1.5px 1.5px 0; }
-.is-bad > .approvefy-status-panel__dot { border-color: var(--approvefy-error-color, #b42318); background: #fde8e8; }
-.is-bad > .approvefy-status-panel__dot::before { content: "×"; color: var(--approvefy-error-color, #b42318); font-size: 22px; font-weight: 600; line-height: 30px; }
+.is-done > .approvefy-status-panel__dot::before { content: ""; position: absolute; left: 9px; top: 5px; width: 6px; height: 10px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.is-wait > .approvefy-status-panel__dot { border-color: transparent; background: #fff5df; color: #92650a; }
+.is-wait > .approvefy-status-panel__dot::before { content: ""; position: absolute; inset: 4px; border: 1.5px solid currentColor; border-radius: 50%; background: linear-gradient(currentColor,currentColor) center 2px/1px 5px no-repeat, linear-gradient(currentColor,currentColor) calc(50% + 2px) center/5px 1px no-repeat; }
+.is-bad > .approvefy-status-panel__dot { border-color: transparent; background: #fde8e8; }
+.is-bad > .approvefy-status-panel__dot::before { content: "×"; display: block; text-align: center; color: var(--approvefy-error-color, #b42318); font-size: 20px; font-weight: 600; line-height: 24px; }
 .approvefy-status-panel__step { font-weight: 600; color: var(--approvefy-card-text, #0f172a); }
 .is-wait > .approvefy-status-panel__step { color: #80570e; }
-.approvefy-status-panel__info { display: flex; flex-direction: column; gap: 0; border: 1px solid color-mix(in srgb, var(--approvefy-card-text, #0f172a) 12%, var(--approvefy-card-bg, #fff)); border-radius: 12px; background: var(--approvefy-card-bg, #fff); text-align: left; }
-.approvefy-status-panel__row { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 0.75rem; min-width: 0; padding: 0.75rem; }
+.approvefy-status-panel__info { display: flex; flex-direction: column; gap: 0; border-block: 1px solid color-mix(in srgb, var(--approvefy-card-text, #0f172a) 12%, var(--approvefy-card-bg, #fff)); background: transparent; text-align: left; }
+.approvefy-status-panel__row { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 0.3rem 0.65rem; min-width: 0; padding: 0.75rem 0; }
 .approvefy-status-panel__row + .approvefy-status-panel__row { border-top: 1px solid color-mix(in srgb, var(--approvefy-card-text, #0f172a) 10%, var(--approvefy-card-bg, #fff)); }
-.approvefy-status-panel__glyph { width: 34px; height: 34px; border-radius: 9px; background: color-mix(in srgb, var(--approvefy-heading-color, #2b3791) 6%, var(--approvefy-card-bg, #fff)); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--approvefy-heading-color, #2b3791); }
+.approvefy-status-panel__glyph { width: 20px; height: 20px; margin-top: 2px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--approvefy-heading-color, #2b3791); }
 .approvefy-status-panel__copy { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
 .approvefy-status-panel__kicker { display: block; font-size: 0.75rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; color: var(--approvefy-secondary-text, #64748b); }
 .approvefy-status-panel__meta { display: block; font-size: 0.875rem; font-weight: 500; line-height: 1.4; color: var(--approvefy-card-text, #0f172a); overflow-wrap: anywhere; word-break: break-word; }
-.approvefy-status-panel__chip { justify-self: end; max-width: 7rem; min-width: 0; border-radius: 5px; background: var(--ap-st-ok); color: var(--ap-st-ok-ink); }
+.approvefy-status-panel__chip { grid-column: 2; justify-self: start; min-width: 0; color: var(--ap-st-ok-ink); font-size: 0.75rem; font-weight: 600; overflow-wrap: anywhere; }
+.approvefy-status-panel__chip::before { content: "✓ "; }
 .approvefy-status-panel__actions,
-.approvefy-status-panel__secondary { display: flex; width: 100%; }
-.approvefy-status-panel__actions { flex-direction: column; gap: 0.25rem; }
+.approvefy-status-panel__secondary { display: flex; flex-direction: column; width: 100%; gap: 0.5rem; }
 .approvefy-status-panel__btn,
 .approvefy-status-panel__refresh,
 .approvefy-status-panel__logout {
@@ -69,9 +69,8 @@ border-radius: var(--approvefy-btn-radius, 10px); font: inherit; font-weight: 60
 }
 .approvefy-status-panel__btn { width: 100%; background: var(--approvefy-primary-button-bg, var(--approvefy-success-color, #1fa264)); color: var(--approvefy-primary-button-text, #fff); border: 1px solid transparent; }
 .approvefy-status-panel__refresh,
-.approvefy-status-panel__logout { flex: 1 1 0; min-width: 0; background: var(--approvefy-card-bg, #fff); color: var(--approvefy-heading-color, #111827); border: 1px solid var(--approvefy-card-border, #d1d5db); }
-.approvefy-status-panel__secondary > * { background: transparent; border: 0; border-radius: 0; padding-inline: 0.35rem; text-align: center; font-size: 0.875rem; white-space: normal; }
-.approvefy-status-panel__secondary > * + * { border-inline-start: 1px solid var(--approvefy-card-border, #d1d5db); }
+.approvefy-status-panel__logout { width: 100%; min-width: 0; background: transparent; color: var(--approvefy-heading-color, #111827); border: 1px solid var(--approvefy-card-border, #d1d5db); }
+.approvefy-status-panel__logout { border-color: transparent; }
 .approvefy-status-panel__btn:is(:hover, :active) { filter: brightness(0.96); }
 .approvefy-status-panel__refresh:is(:hover, :active),
 .approvefy-status-panel__logout:is(:hover, :active) { background: color-mix(in srgb, var(--approvefy-heading-color, #111827) 6%, var(--approvefy-card-bg, #fff)); }
@@ -86,10 +85,6 @@ border-radius: var(--approvefy-btn-radius, 10px); font: inherit; font-weight: 60
 .approvefy-status-panel__refresh-msg { margin: 0; font-size: 0.8125rem; }
 .approvefy-status-panel__refresh-msg[hidden] { display: none !important; }
 .approvefy-status-mode :is(a, button):focus-visible { outline: 2px solid var(--approvefy-heading-color, #2b3791); outline-offset: 2px; }
-@media (max-width: 480px) {
-.approvefy-status-panel__row { grid-template-columns: 34px minmax(0, 1fr); gap: 0.35rem 0.65rem; }
-.approvefy-status-panel__chip { grid-column: 2; justify-self: start; max-width: 100%; }
-}
 @media (prefers-reduced-motion: no-preference) {
 .is-wait > .approvefy-status-panel__dot::after { content: ""; position: absolute; inset: -4px; border: 1px solid #b66d12; border-radius: 50%; opacity: 0; animation: afy-review 1.35s ease-out 3; pointer-events: none; }
 @keyframes afy-review { from { transform: scale(.88); opacity: .65; } to { transform: scale(1.55); opacity: 0; } }

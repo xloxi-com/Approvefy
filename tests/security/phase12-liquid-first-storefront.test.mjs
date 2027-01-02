@@ -372,7 +372,7 @@ test("JS-first logged-in registration reserves status-card height before hydrati
     css,
     /\[data-approvefy-registration-block\]\[data-approvefy-logged-in="1"\]:has\(\[data-approvefy-snapshot-missing\]\)/,
   );
-  assert.match(css, /min-height: 557px;/);
+  assert.match(css, /min-height: 700px;/);
   assert.match(css, /min-height: 761px;/);
   assert.doesNotMatch(
     css,
